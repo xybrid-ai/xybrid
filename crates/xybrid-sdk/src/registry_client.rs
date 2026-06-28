@@ -3750,6 +3750,7 @@ mod tests {
         for binding in [
             "rust",
             "flutter",
+            "godot",
             "kotlin",
             "react-native",
             "swift",

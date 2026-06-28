@@ -3502,8 +3502,8 @@ pub fn is_sdk_cache_configured() -> bool {
     sdk::is_sdk_cache_configured()
 }
 
-/// Register the binding identifier (`"flutter"`, `"kotlin"`, `"python"`,
-/// `"react-native"`, `"swift"`, `"unity"`) reported in the `X-Xybrid-Client`
+/// Register the binding identifier (`"flutter"`, `"godot"`, `"kotlin"`,
+/// `"python"`, `"react-native"`, `"swift"`, `"unity"`) reported in the `X-Xybrid-Client`
 /// registry header and on telemetry events.
 ///
 /// Each binding calls this once at SDK init with its hard-coded constant.
@@ -3526,6 +3526,7 @@ pub fn set_fallback_binding(binding: String) {
 fn resolve_binding(binding: &str) -> &'static str {
     match binding {
         "flutter" => "flutter",
+        "godot" => "godot",
         "kotlin" => "kotlin",
         "python" => "python",
         "react-native" => "react-native",
