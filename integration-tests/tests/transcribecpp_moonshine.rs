@@ -1,6 +1,8 @@
 //! Batch transcription with a model that has no alignment and a fixed audio limit.
 #![cfg(feature = "asr-transcribecpp")]
 
+use std::error::Error;
+
 use integration_tests::fixtures;
 use xybrid_core::audio::samples_to_wav;
 use xybrid_sdk::ir::{Envelope, EnvelopeKind};
@@ -35,8 +37,9 @@ fn moonshine_returns_text_without_alignment_and_rejects_overlong_audio() {
     let error = model
         .run(&Envelope::new(EnvelopeKind::Audio(overlong)), None)
         .unwrap_err();
+    let cause = error.source().expect("SDK retains the backend error");
     assert!(
-        error.to_string().contains("input audio too long"),
-        "{error}"
+        cause.to_string().contains("input audio too long"),
+        "{cause}"
     );
 }
