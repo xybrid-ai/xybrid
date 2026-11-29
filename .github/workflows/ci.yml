@@ -294,6 +294,8 @@ jobs:
       - name: Check platform-desktop
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo check -p xybrid-sdk --features platform-desktop
+      - name: Compare Bazel transcribe.cpp bindings with the pinned headers
+        run: cargo test --locked -p xybrid-transcribe-sys --features committed-bindings --test bindings_snapshot
 
   # The only Windows compile on a pull request. Its Linux and macOS legs
   # repeated check-platform-desktop and check-platform-macos exactly.

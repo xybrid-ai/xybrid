@@ -446,6 +446,8 @@ fn generate_bindings(tc_dir: &Path, out_dir: &Path, ndk_root: Option<&str>) {
         // Upstream's committed bindings use newtype enums; match them so the
         // status codes compare as values.
         .newtype_enum("transcribe_.*")
+        // Keep the checked-in snapshot independent of the host rustfmt version.
+        .formatter(bindgen::Formatter::Prettyplease)
         .layout_tests(false)
         .generate_comments(false)
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()));

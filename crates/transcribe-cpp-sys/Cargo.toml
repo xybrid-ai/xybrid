@@ -64,3 +64,7 @@ required-features = ["bindings"]
 [[example]]
 name = "coexist"
 required-features = ["coexist"]
+
+[[test]]
+name = "bindings_snapshot"
+required-features = ["committed-bindings"]

@@ -24,20 +24,28 @@ impl transcribe_status {
     pub const TRANSCRIBE_ERR_FILE_NOT_FOUND: transcribe_status = transcribe_status(3);
     pub const TRANSCRIBE_ERR_GGUF: transcribe_status = transcribe_status(4);
     pub const TRANSCRIBE_ERR_UNSUPPORTED_ARCH: transcribe_status = transcribe_status(5);
-    pub const TRANSCRIBE_ERR_UNSUPPORTED_VARIANT: transcribe_status = transcribe_status(6);
+    pub const TRANSCRIBE_ERR_UNSUPPORTED_VARIANT: transcribe_status = transcribe_status(
+        6,
+    );
     pub const TRANSCRIBE_ERR_OOM: transcribe_status = transcribe_status(7);
     pub const TRANSCRIBE_ERR_BACKEND: transcribe_status = transcribe_status(8);
     pub const TRANSCRIBE_ERR_SAMPLE_RATE: transcribe_status = transcribe_status(9);
-    pub const TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE: transcribe_status = transcribe_status(10);
+    pub const TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE: transcribe_status = transcribe_status(
+        10,
+    );
     pub const TRANSCRIBE_ERR_UNSUPPORTED_TASK: transcribe_status = transcribe_status(11);
-    pub const TRANSCRIBE_ERR_UNSUPPORTED_TIMESTAMPS: transcribe_status = transcribe_status(12);
+    pub const TRANSCRIBE_ERR_UNSUPPORTED_TIMESTAMPS: transcribe_status = transcribe_status(
+        12,
+    );
     pub const TRANSCRIBE_ERR_ABORTED: transcribe_status = transcribe_status(13);
     pub const TRANSCRIBE_ERR_BAD_STRUCT_SIZE: transcribe_status = transcribe_status(14);
     pub const TRANSCRIBE_ERR_UNSUPPORTED_PNC: transcribe_status = transcribe_status(15);
     pub const TRANSCRIBE_ERR_UNSUPPORTED_ITN: transcribe_status = transcribe_status(16);
     pub const TRANSCRIBE_ERR_INPUT_TOO_LONG: transcribe_status = transcribe_status(17);
     pub const TRANSCRIBE_ERR_OUTPUT_TRUNCATED: transcribe_status = transcribe_status(18);
-    pub const TRANSCRIBE_ERR_OUTPUT_REPETITION: transcribe_status = transcribe_status(19);
+    pub const TRANSCRIBE_ERR_OUTPUT_REPETITION: transcribe_status = transcribe_status(
+        19,
+    );
     pub const TRANSCRIBE_ERR_UNSUPPORTED_ROLE: transcribe_status = transcribe_status(20);
     pub const TRANSCRIBE_ERR_INPUT_TOO_SHORT: transcribe_status = transcribe_status(21);
 }
@@ -45,8 +53,9 @@ impl transcribe_status {
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
 pub struct transcribe_status(pub ::std::os::raw::c_uint);
 unsafe extern "C" {
-    pub fn transcribe_status_string(status: ::std::os::raw::c_int)
-    -> *const ::std::os::raw::c_char;
+    pub fn transcribe_status_string(
+        status: ::std::os::raw::c_int,
+    ) -> *const ::std::os::raw::c_char;
 }
 unsafe extern "C" {
     pub fn transcribe_version() -> *const ::std::os::raw::c_char;
@@ -55,41 +64,93 @@ unsafe extern "C" {
     pub fn transcribe_version_commit() -> *const ::std::os::raw::c_char;
 }
 impl transcribe_abi_struct {
-    pub const TRANSCRIBE_ABI_MODEL_LOAD_PARAMS: transcribe_abi_struct = transcribe_abi_struct(0);
-    pub const TRANSCRIBE_ABI_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(1);
-    pub const TRANSCRIBE_ABI_RUN_PARAMS: transcribe_abi_struct = transcribe_abi_struct(2);
-    pub const TRANSCRIBE_ABI_STREAM_PARAMS: transcribe_abi_struct = transcribe_abi_struct(3);
-    pub const TRANSCRIBE_ABI_CAPABILITIES: transcribe_abi_struct = transcribe_abi_struct(4);
+    pub const TRANSCRIBE_ABI_MODEL_LOAD_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        0,
+    );
+    pub const TRANSCRIBE_ABI_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        1,
+    );
+    pub const TRANSCRIBE_ABI_RUN_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        2,
+    );
+    pub const TRANSCRIBE_ABI_STREAM_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        3,
+    );
+    pub const TRANSCRIBE_ABI_CAPABILITIES: transcribe_abi_struct = transcribe_abi_struct(
+        4,
+    );
     pub const TRANSCRIBE_ABI_TIMINGS: transcribe_abi_struct = transcribe_abi_struct(5);
     pub const TRANSCRIBE_ABI_SEGMENT: transcribe_abi_struct = transcribe_abi_struct(6);
     pub const TRANSCRIBE_ABI_WORD: transcribe_abi_struct = transcribe_abi_struct(7);
     pub const TRANSCRIBE_ABI_TOKEN: transcribe_abi_struct = transcribe_abi_struct(8);
-    pub const TRANSCRIBE_ABI_STREAM_UPDATE: transcribe_abi_struct = transcribe_abi_struct(9);
-    pub const TRANSCRIBE_ABI_STREAM_TEXT: transcribe_abi_struct = transcribe_abi_struct(10);
-    pub const TRANSCRIBE_ABI_SESSION_LIMITS: transcribe_abi_struct = transcribe_abi_struct(11);
+    pub const TRANSCRIBE_ABI_STREAM_UPDATE: transcribe_abi_struct = transcribe_abi_struct(
+        9,
+    );
+    pub const TRANSCRIBE_ABI_STREAM_TEXT: transcribe_abi_struct = transcribe_abi_struct(
+        10,
+    );
+    pub const TRANSCRIBE_ABI_SESSION_LIMITS: transcribe_abi_struct = transcribe_abi_struct(
+        11,
+    );
     pub const TRANSCRIBE_ABI_EXT: transcribe_abi_struct = transcribe_abi_struct(12);
-    pub const TRANSCRIBE_ABI_DEVICE_INFO: transcribe_abi_struct = transcribe_abi_struct(13);
-    pub const TRANSCRIBE_ABI_SPEAKER_SEGMENT: transcribe_abi_struct = transcribe_abi_struct(14);
-    pub const TRANSCRIBE_ABI_BACKEND_INIT_PARAMS: transcribe_abi_struct = transcribe_abi_struct(15);
-    pub const TRANSCRIBE_ABI_DIARIZE_INFO: transcribe_abi_struct = transcribe_abi_struct(16);
-    pub const TRANSCRIBE_ABI_DIARIZE_SESSION_PARAMS: transcribe_abi_struct =
-        transcribe_abi_struct(17);
-    pub const TRANSCRIBE_ABI_DIARIZE_PARAMS: transcribe_abi_struct = transcribe_abi_struct(18);
-    pub const TRANSCRIBE_ABI_LANGID_INFO: transcribe_abi_struct = transcribe_abi_struct(19);
-    pub const TRANSCRIBE_ABI_LANGID_SESSION_PARAMS: transcribe_abi_struct =
-        transcribe_abi_struct(20);
-    pub const TRANSCRIBE_ABI_LANGID_PARAMS: transcribe_abi_struct = transcribe_abi_struct(21);
-    pub const TRANSCRIBE_ABI_LANGID_RESULT: transcribe_abi_struct = transcribe_abi_struct(22);
-    pub const TRANSCRIBE_ABI_LANGID_CANDIDATE: transcribe_abi_struct = transcribe_abi_struct(23);
+    pub const TRANSCRIBE_ABI_DEVICE_INFO: transcribe_abi_struct = transcribe_abi_struct(
+        13,
+    );
+    pub const TRANSCRIBE_ABI_SPEAKER_SEGMENT: transcribe_abi_struct = transcribe_abi_struct(
+        14,
+    );
+    pub const TRANSCRIBE_ABI_BACKEND_INIT_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        15,
+    );
+    pub const TRANSCRIBE_ABI_DIARIZE_INFO: transcribe_abi_struct = transcribe_abi_struct(
+        16,
+    );
+    pub const TRANSCRIBE_ABI_DIARIZE_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        17,
+    );
+    pub const TRANSCRIBE_ABI_DIARIZE_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        18,
+    );
+    pub const TRANSCRIBE_ABI_LANGID_INFO: transcribe_abi_struct = transcribe_abi_struct(
+        19,
+    );
+    pub const TRANSCRIBE_ABI_LANGID_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        20,
+    );
+    pub const TRANSCRIBE_ABI_LANGID_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        21,
+    );
+    pub const TRANSCRIBE_ABI_LANGID_RESULT: transcribe_abi_struct = transcribe_abi_struct(
+        22,
+    );
+    pub const TRANSCRIBE_ABI_LANGID_CANDIDATE: transcribe_abi_struct = transcribe_abi_struct(
+        23,
+    );
     pub const TRANSCRIBE_ABI_VAD_INFO: transcribe_abi_struct = transcribe_abi_struct(24);
-    pub const TRANSCRIBE_ABI_VAD_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(25);
-    pub const TRANSCRIBE_ABI_VAD_PARAMS: transcribe_abi_struct = transcribe_abi_struct(26);
-    pub const TRANSCRIBE_ABI_VAD_RESULT: transcribe_abi_struct = transcribe_abi_struct(27);
-    pub const TRANSCRIBE_ABI_VAD_SEGMENT: transcribe_abi_struct = transcribe_abi_struct(28);
-    pub const TRANSCRIBE_ABI_TURN_INFO: transcribe_abi_struct = transcribe_abi_struct(29);
-    pub const TRANSCRIBE_ABI_TURN_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(30);
-    pub const TRANSCRIBE_ABI_TURN_PARAMS: transcribe_abi_struct = transcribe_abi_struct(31);
-    pub const TRANSCRIBE_ABI_TURN_RESULT: transcribe_abi_struct = transcribe_abi_struct(32);
+    pub const TRANSCRIBE_ABI_VAD_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        25,
+    );
+    pub const TRANSCRIBE_ABI_VAD_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        26,
+    );
+    pub const TRANSCRIBE_ABI_VAD_RESULT: transcribe_abi_struct = transcribe_abi_struct(
+        27,
+    );
+    pub const TRANSCRIBE_ABI_VAD_SEGMENT: transcribe_abi_struct = transcribe_abi_struct(
+        28,
+    );
+    pub const TRANSCRIBE_ABI_TURN_INFO: transcribe_abi_struct = transcribe_abi_struct(
+        29,
+    );
+    pub const TRANSCRIBE_ABI_TURN_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        30,
+    );
+    pub const TRANSCRIBE_ABI_TURN_PARAMS: transcribe_abi_struct = transcribe_abi_struct(
+        31,
+    );
+    pub const TRANSCRIBE_ABI_TURN_RESULT: transcribe_abi_struct = transcribe_abi_struct(
+        32,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -119,7 +180,10 @@ pub type transcribe_log_callback = ::std::option::Option<
     ),
 >;
 unsafe extern "C" {
-    pub fn transcribe_log_set(cb: transcribe_log_callback, userdata: *mut ::std::os::raw::c_void);
+    pub fn transcribe_log_set(
+        cb: transcribe_log_callback,
+        userdata: *mut ::std::os::raw::c_void,
+    );
 }
 impl transcribe_task {
     pub const TRANSCRIBE_TASK_TRANSCRIBE: transcribe_task = transcribe_task(0);
@@ -130,12 +194,21 @@ impl transcribe_task {
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
 pub struct transcribe_task(pub ::std::os::raw::c_uint);
 impl transcribe_timestamp_kind {
-    pub const TRANSCRIBE_TIMESTAMPS_NONE: transcribe_timestamp_kind = transcribe_timestamp_kind(0);
-    pub const TRANSCRIBE_TIMESTAMPS_AUTO: transcribe_timestamp_kind = transcribe_timestamp_kind(1);
-    pub const TRANSCRIBE_TIMESTAMPS_SEGMENT: transcribe_timestamp_kind =
-        transcribe_timestamp_kind(2);
-    pub const TRANSCRIBE_TIMESTAMPS_WORD: transcribe_timestamp_kind = transcribe_timestamp_kind(3);
-    pub const TRANSCRIBE_TIMESTAMPS_TOKEN: transcribe_timestamp_kind = transcribe_timestamp_kind(4);
+    pub const TRANSCRIBE_TIMESTAMPS_NONE: transcribe_timestamp_kind = transcribe_timestamp_kind(
+        0,
+    );
+    pub const TRANSCRIBE_TIMESTAMPS_AUTO: transcribe_timestamp_kind = transcribe_timestamp_kind(
+        1,
+    );
+    pub const TRANSCRIBE_TIMESTAMPS_SEGMENT: transcribe_timestamp_kind = transcribe_timestamp_kind(
+        2,
+    );
+    pub const TRANSCRIBE_TIMESTAMPS_WORD: transcribe_timestamp_kind = transcribe_timestamp_kind(
+        3,
+    );
+    pub const TRANSCRIBE_TIMESTAMPS_TOKEN: transcribe_timestamp_kind = transcribe_timestamp_kind(
+        4,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -165,9 +238,15 @@ impl transcribe_itn_mode {
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
 pub struct transcribe_itn_mode(pub ::std::os::raw::c_uint);
 impl transcribe_diarize_mode {
-    pub const TRANSCRIBE_DIARIZE_MODE_DEFAULT: transcribe_diarize_mode = transcribe_diarize_mode(0);
-    pub const TRANSCRIBE_DIARIZE_MODE_OFF: transcribe_diarize_mode = transcribe_diarize_mode(1);
-    pub const TRANSCRIBE_DIARIZE_MODE_ON: transcribe_diarize_mode = transcribe_diarize_mode(2);
+    pub const TRANSCRIBE_DIARIZE_MODE_DEFAULT: transcribe_diarize_mode = transcribe_diarize_mode(
+        0,
+    );
+    pub const TRANSCRIBE_DIARIZE_MODE_OFF: transcribe_diarize_mode = transcribe_diarize_mode(
+        1,
+    );
+    pub const TRANSCRIBE_DIARIZE_MODE_ON: transcribe_diarize_mode = transcribe_diarize_mode(
+        2,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -198,7 +277,9 @@ unsafe extern "C" {
 impl transcribe_ext_slot {
     pub const TRANSCRIBE_EXT_SLOT_RUN: transcribe_ext_slot = transcribe_ext_slot(0);
     pub const TRANSCRIBE_EXT_SLOT_STREAM: transcribe_ext_slot = transcribe_ext_slot(1);
-    pub const TRANSCRIBE_EXT_SLOT_DIARIZE_RUN: transcribe_ext_slot = transcribe_ext_slot(2);
+    pub const TRANSCRIBE_EXT_SLOT_DIARIZE_RUN: transcribe_ext_slot = transcribe_ext_slot(
+        2,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -211,14 +292,27 @@ unsafe extern "C" {
     ) -> bool;
 }
 impl transcribe_backend_request {
-    pub const TRANSCRIBE_BACKEND_AUTO: transcribe_backend_request = transcribe_backend_request(0);
-    pub const TRANSCRIBE_BACKEND_CPU: transcribe_backend_request = transcribe_backend_request(1);
-    pub const TRANSCRIBE_BACKEND_METAL: transcribe_backend_request = transcribe_backend_request(2);
-    pub const TRANSCRIBE_BACKEND_VULKAN: transcribe_backend_request = transcribe_backend_request(3);
-    pub const TRANSCRIBE_BACKEND_CPU_ACCEL: transcribe_backend_request =
-        transcribe_backend_request(4);
-    pub const TRANSCRIBE_BACKEND_CUDA: transcribe_backend_request = transcribe_backend_request(5);
-    pub const TRANSCRIBE_BACKEND_ROCM: transcribe_backend_request = transcribe_backend_request(6);
+    pub const TRANSCRIBE_BACKEND_AUTO: transcribe_backend_request = transcribe_backend_request(
+        0,
+    );
+    pub const TRANSCRIBE_BACKEND_CPU: transcribe_backend_request = transcribe_backend_request(
+        1,
+    );
+    pub const TRANSCRIBE_BACKEND_METAL: transcribe_backend_request = transcribe_backend_request(
+        2,
+    );
+    pub const TRANSCRIBE_BACKEND_VULKAN: transcribe_backend_request = transcribe_backend_request(
+        3,
+    );
+    pub const TRANSCRIBE_BACKEND_CPU_ACCEL: transcribe_backend_request = transcribe_backend_request(
+        4,
+    );
+    pub const TRANSCRIBE_BACKEND_CUDA: transcribe_backend_request = transcribe_backend_request(
+        5,
+    );
+    pub const TRANSCRIBE_BACKEND_ROCM: transcribe_backend_request = transcribe_backend_request(
+        6,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -262,10 +356,18 @@ unsafe extern "C" {
     pub fn transcribe_device_get(index: ::std::os::raw::c_int) -> transcribe_device_t;
 }
 impl transcribe_device_type {
-    pub const TRANSCRIBE_DEVICE_TYPE_CPU: transcribe_device_type = transcribe_device_type(0);
-    pub const TRANSCRIBE_DEVICE_TYPE_GPU: transcribe_device_type = transcribe_device_type(1);
-    pub const TRANSCRIBE_DEVICE_TYPE_IGPU: transcribe_device_type = transcribe_device_type(2);
-    pub const TRANSCRIBE_DEVICE_TYPE_ACCEL: transcribe_device_type = transcribe_device_type(3);
+    pub const TRANSCRIBE_DEVICE_TYPE_CPU: transcribe_device_type = transcribe_device_type(
+        0,
+    );
+    pub const TRANSCRIBE_DEVICE_TYPE_GPU: transcribe_device_type = transcribe_device_type(
+        1,
+    );
+    pub const TRANSCRIBE_DEVICE_TYPE_IGPU: transcribe_device_type = transcribe_device_type(
+        2,
+    );
+    pub const TRANSCRIBE_DEVICE_TYPE_ACCEL: transcribe_device_type = transcribe_device_type(
+        3,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -296,7 +398,9 @@ unsafe extern "C" {
     pub fn transcribe_backend_available(kind: transcribe_backend_request) -> bool;
 }
 unsafe extern "C" {
-    pub fn transcribe_model_device(model: *const transcribe_model) -> transcribe_device_t;
+    pub fn transcribe_model_device(
+        model: *const transcribe_model,
+    ) -> transcribe_device_t;
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -381,17 +485,27 @@ unsafe extern "C" {
     ) -> transcribe_status;
 }
 impl transcribe_feature {
-    pub const TRANSCRIBE_FEATURE_INITIAL_PROMPT: transcribe_feature = transcribe_feature(0);
-    pub const TRANSCRIBE_FEATURE_TEMPERATURE_FALLBACK: transcribe_feature = transcribe_feature(1);
+    pub const TRANSCRIBE_FEATURE_INITIAL_PROMPT: transcribe_feature = transcribe_feature(
+        0,
+    );
+    pub const TRANSCRIBE_FEATURE_TEMPERATURE_FALLBACK: transcribe_feature = transcribe_feature(
+        1,
+    );
     pub const TRANSCRIBE_FEATURE_LONG_FORM: transcribe_feature = transcribe_feature(2);
-    pub const TRANSCRIBE_FEATURE_CANCELLATION: transcribe_feature = transcribe_feature(3);
+    pub const TRANSCRIBE_FEATURE_CANCELLATION: transcribe_feature = transcribe_feature(
+        3,
+    );
     pub const TRANSCRIBE_FEATURE_PNC: transcribe_feature = transcribe_feature(4);
     pub const TRANSCRIBE_FEATURE_ITN: transcribe_feature = transcribe_feature(5);
     pub const TRANSCRIBE_FEATURE_DIARIZATION: transcribe_feature = transcribe_feature(6);
     pub const TRANSCRIBE_FEATURE_VOCABULARY: transcribe_feature = transcribe_feature(7);
-    pub const TRANSCRIBE_FEATURE_CONTEXT_PROMPT: transcribe_feature = transcribe_feature(8);
+    pub const TRANSCRIBE_FEATURE_CONTEXT_PROMPT: transcribe_feature = transcribe_feature(
+        8,
+    );
     pub const TRANSCRIBE_FEATURE_INSTRUCT: transcribe_feature = transcribe_feature(9);
-    pub const TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX: transcribe_feature = transcribe_feature(10);
+    pub const TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX: transcribe_feature = transcribe_feature(
+        10,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -455,7 +569,9 @@ unsafe extern "C" {
     pub fn transcribe_close(session: *mut transcribe_session);
 }
 unsafe extern "C" {
-    pub fn transcribe_get_model(session: *const transcribe_session) -> *const transcribe_model;
+    pub fn transcribe_get_model(
+        session: *const transcribe_session,
+    ) -> *const transcribe_model;
 }
 unsafe extern "C" {
     pub fn transcribe_run(
@@ -474,8 +590,9 @@ unsafe extern "C" {
         params: *const transcribe_run_params,
     ) -> transcribe_status;
 }
-pub type transcribe_abort_callback =
-    ::std::option::Option<unsafe extern "C" fn(user_data: *mut ::std::os::raw::c_void) -> bool>;
+pub type transcribe_abort_callback = ::std::option::Option<
+    unsafe extern "C" fn(user_data: *mut ::std::os::raw::c_void) -> bool,
+>;
 unsafe extern "C" {
     pub fn transcribe_set_abort_callback(
         session: *mut transcribe_session,
@@ -507,21 +624,32 @@ unsafe extern "C" {
     ) -> transcribe_status;
 }
 impl transcribe_stream_state {
-    pub const TRANSCRIBE_STREAM_IDLE: transcribe_stream_state = transcribe_stream_state(0);
-    pub const TRANSCRIBE_STREAM_ACTIVE: transcribe_stream_state = transcribe_stream_state(1);
-    pub const TRANSCRIBE_STREAM_FINISHED: transcribe_stream_state = transcribe_stream_state(2);
-    pub const TRANSCRIBE_STREAM_FAILED: transcribe_stream_state = transcribe_stream_state(3);
+    pub const TRANSCRIBE_STREAM_IDLE: transcribe_stream_state = transcribe_stream_state(
+        0,
+    );
+    pub const TRANSCRIBE_STREAM_ACTIVE: transcribe_stream_state = transcribe_stream_state(
+        1,
+    );
+    pub const TRANSCRIBE_STREAM_FINISHED: transcribe_stream_state = transcribe_stream_state(
+        2,
+    );
+    pub const TRANSCRIBE_STREAM_FAILED: transcribe_stream_state = transcribe_stream_state(
+        3,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
 pub struct transcribe_stream_state(pub ::std::os::raw::c_uint);
 impl transcribe_stream_commit_policy {
-    pub const TRANSCRIBE_STREAM_COMMIT_AUTO: transcribe_stream_commit_policy =
-        transcribe_stream_commit_policy(0);
-    pub const TRANSCRIBE_STREAM_COMMIT_ON_FINALIZE: transcribe_stream_commit_policy =
-        transcribe_stream_commit_policy(1);
-    pub const TRANSCRIBE_STREAM_COMMIT_STABLE_PREFIX: transcribe_stream_commit_policy =
-        transcribe_stream_commit_policy(2);
+    pub const TRANSCRIBE_STREAM_COMMIT_AUTO: transcribe_stream_commit_policy = transcribe_stream_commit_policy(
+        0,
+    );
+    pub const TRANSCRIBE_STREAM_COMMIT_ON_FINALIZE: transcribe_stream_commit_policy = transcribe_stream_commit_policy(
+        1,
+    );
+    pub const TRANSCRIBE_STREAM_COMMIT_STABLE_PREFIX: transcribe_stream_commit_policy = transcribe_stream_commit_policy(
+        2,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -604,7 +732,9 @@ unsafe extern "C" {
     ) -> transcribe_stream_state;
 }
 unsafe extern "C" {
-    pub fn transcribe_stream_revision(session: *const transcribe_session) -> ::std::os::raw::c_int;
+    pub fn transcribe_stream_revision(
+        session: *const transcribe_session,
+    ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
     pub fn transcribe_stream_n_committed_segments(
@@ -622,7 +752,9 @@ unsafe extern "C" {
     ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
-    pub fn transcribe_stream_last_status(session: *const transcribe_session) -> transcribe_status;
+    pub fn transcribe_stream_last_status(
+        session: *const transcribe_session,
+    ) -> transcribe_status;
 }
 unsafe extern "C" {
     pub fn transcribe_tokenize(
@@ -662,8 +794,9 @@ unsafe extern "C" {
     ) -> *const ::std::os::raw::c_char;
 }
 unsafe extern "C" {
-    pub fn transcribe_raw_text(session: *const transcribe_session)
-    -> *const ::std::os::raw::c_char;
+    pub fn transcribe_raw_text(
+        session: *const transcribe_session,
+    ) -> *const ::std::os::raw::c_char;
 }
 unsafe extern "C" {
     pub fn transcribe_returned_timestamp_kind(
@@ -671,13 +804,19 @@ unsafe extern "C" {
     ) -> transcribe_timestamp_kind;
 }
 unsafe extern "C" {
-    pub fn transcribe_n_segments(session: *const transcribe_session) -> ::std::os::raw::c_int;
+    pub fn transcribe_n_segments(
+        session: *const transcribe_session,
+    ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
-    pub fn transcribe_n_words(session: *const transcribe_session) -> ::std::os::raw::c_int;
+    pub fn transcribe_n_words(
+        session: *const transcribe_session,
+    ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
-    pub fn transcribe_n_tokens(session: *const transcribe_session) -> ::std::os::raw::c_int;
+    pub fn transcribe_n_tokens(
+        session: *const transcribe_session,
+    ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
     pub fn transcribe_detected_language(
@@ -775,7 +914,9 @@ unsafe extern "C" {
     ) -> transcribe_status;
 }
 unsafe extern "C" {
-    pub fn transcribe_batch_n_results(session: *const transcribe_session) -> ::std::os::raw::c_int;
+    pub fn transcribe_batch_n_results(
+        session: *const transcribe_session,
+    ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
     pub fn transcribe_batch_status(
@@ -898,7 +1039,9 @@ unsafe extern "C" {
     pub fn transcribe_diarize_info_init(out: *mut transcribe_diarize_info);
 }
 unsafe extern "C" {
-    pub fn transcribe_diarize_session_params_init(params: *mut transcribe_diarize_session_params);
+    pub fn transcribe_diarize_session_params_init(
+        params: *mut transcribe_diarize_session_params,
+    );
 }
 unsafe extern "C" {
     pub fn transcribe_diarize_params_init(params: *mut transcribe_diarize_params);
@@ -1000,7 +1143,9 @@ unsafe extern "C" {
     pub fn transcribe_langid_info_init(out: *mut transcribe_langid_info);
 }
 unsafe extern "C" {
-    pub fn transcribe_langid_session_params_init(params: *mut transcribe_langid_session_params);
+    pub fn transcribe_langid_session_params_init(
+        params: *mut transcribe_langid_session_params,
+    );
 }
 unsafe extern "C" {
     pub fn transcribe_langid_params_init(params: *mut transcribe_langid_params);
@@ -1113,14 +1258,18 @@ unsafe extern "C" {
     );
 }
 impl transcribe_sortformer_preset {
-    pub const TRANSCRIBE_SORTFORMER_PRESET_DEFAULT: transcribe_sortformer_preset =
-        transcribe_sortformer_preset(0);
-    pub const TRANSCRIBE_SORTFORMER_PRESET_VERY_HIGH_LATENCY: transcribe_sortformer_preset =
-        transcribe_sortformer_preset(1);
-    pub const TRANSCRIBE_SORTFORMER_PRESET_HIGH_LATENCY: transcribe_sortformer_preset =
-        transcribe_sortformer_preset(2);
-    pub const TRANSCRIBE_SORTFORMER_PRESET_LOW_LATENCY: transcribe_sortformer_preset =
-        transcribe_sortformer_preset(3);
+    pub const TRANSCRIBE_SORTFORMER_PRESET_DEFAULT: transcribe_sortformer_preset = transcribe_sortformer_preset(
+        0,
+    );
+    pub const TRANSCRIBE_SORTFORMER_PRESET_VERY_HIGH_LATENCY: transcribe_sortformer_preset = transcribe_sortformer_preset(
+        1,
+    );
+    pub const TRANSCRIBE_SORTFORMER_PRESET_HIGH_LATENCY: transcribe_sortformer_preset = transcribe_sortformer_preset(
+        2,
+    );
+    pub const TRANSCRIBE_SORTFORMER_PRESET_LOW_LATENCY: transcribe_sortformer_preset = transcribe_sortformer_preset(
+        3,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -1132,7 +1281,9 @@ pub struct transcribe_sortformer_diarize_ext {
     pub preset: transcribe_sortformer_preset,
 }
 unsafe extern "C" {
-    pub fn transcribe_sortformer_diarize_ext_init(ext: *mut transcribe_sortformer_diarize_ext);
+    pub fn transcribe_sortformer_diarize_ext_init(
+        ext: *mut transcribe_sortformer_diarize_ext,
+    );
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1176,7 +1327,9 @@ unsafe extern "C" {
     pub fn transcribe_turn_info_init(out: *mut transcribe_turn_info);
 }
 unsafe extern "C" {
-    pub fn transcribe_turn_session_params_init(params: *mut transcribe_turn_session_params);
+    pub fn transcribe_turn_session_params_init(
+        params: *mut transcribe_turn_session_params,
+    );
 }
 unsafe extern "C" {
     pub fn transcribe_turn_params_init(params: *mut transcribe_turn_params);
@@ -1231,8 +1384,9 @@ unsafe extern "C" {
     ) -> transcribe_status;
 }
 unsafe extern "C" {
-    pub fn transcribe_turn_stream_flush(session: *mut transcribe_turn_session)
-    -> transcribe_status;
+    pub fn transcribe_turn_stream_flush(
+        session: *mut transcribe_turn_session,
+    ) -> transcribe_status;
 }
 unsafe extern "C" {
     pub fn transcribe_turn_stream_reset(session: *mut transcribe_turn_session);
@@ -1247,7 +1401,9 @@ unsafe extern "C" {
     pub fn transcribe_turn_probs(session: *const transcribe_turn_session) -> *const f32;
 }
 unsafe extern "C" {
-    pub fn transcribe_turn_speech_probs(session: *const transcribe_turn_session) -> *const f32;
+    pub fn transcribe_turn_speech_probs(
+        session: *const transcribe_turn_session,
+    ) -> *const f32;
 }
 unsafe extern "C" {
     pub fn transcribe_turn_get_timings(
@@ -1303,7 +1459,9 @@ unsafe extern "C" {
     pub fn transcribe_vad_info_init(out: *mut transcribe_vad_info);
 }
 unsafe extern "C" {
-    pub fn transcribe_vad_session_params_init(params: *mut transcribe_vad_session_params);
+    pub fn transcribe_vad_session_params_init(
+        params: *mut transcribe_vad_session_params,
+    );
 }
 unsafe extern "C" {
     pub fn transcribe_vad_params_init(params: *mut transcribe_vad_params);
@@ -1353,7 +1511,9 @@ unsafe extern "C" {
     ) -> transcribe_status;
 }
 unsafe extern "C" {
-    pub fn transcribe_vad_stream_flush(session: *mut transcribe_vad_session) -> transcribe_status;
+    pub fn transcribe_vad_stream_flush(
+        session: *mut transcribe_vad_session,
+    ) -> transcribe_status;
 }
 unsafe extern "C" {
     pub fn transcribe_vad_stream_reset(session: *mut transcribe_vad_session);
@@ -1393,10 +1553,12 @@ unsafe extern "C" {
     );
 }
 impl transcribe_whisper_prompt_condition {
-    pub const TRANSCRIBE_WHISPER_PROMPT_FIRST_SEGMENT: transcribe_whisper_prompt_condition =
-        transcribe_whisper_prompt_condition(0);
-    pub const TRANSCRIBE_WHISPER_PROMPT_ALL_SEGMENTS: transcribe_whisper_prompt_condition =
-        transcribe_whisper_prompt_condition(1);
+    pub const TRANSCRIBE_WHISPER_PROMPT_FIRST_SEGMENT: transcribe_whisper_prompt_condition = transcribe_whisper_prompt_condition(
+        0,
+    );
+    pub const TRANSCRIBE_WHISPER_PROMPT_ALL_SEGMENTS: transcribe_whisper_prompt_condition = transcribe_whisper_prompt_condition(
+        1,
+    );
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
