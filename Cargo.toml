@@ -10,6 +10,7 @@ members = [
     "crates/xybrid-cli",
     "crates/llama-cpp-sys",
     "crates/whisper-cpp-sys",
+    "crates/transcribe-cpp-sys",
     "crates/zzz-sys",
     "crates/xybrid-llama",
     "crates/xybrid-whisper",

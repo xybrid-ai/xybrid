@@ -1,0 +1,40 @@
+# xybrid-transcribe-sys, Bazel-native (spike). Same shape as
+# //crates/whisper-cpp-sys: no build.rs, no bindgen, no libclang.
+#   transcribe compile -> //:transcribe (a cc_library on //:llama's ggml)
+#   stock-ggml rewrite -> //:transcribe_stock_ggml (genrule)
+#   bindgen            -> COMMITTED src/bindings.rs (regenerate by building
+#                         with cargo `--features bindings` and copying
+#                         $OUT_DIR/bindings.rs over it)
+#   link ordering      -> the cc_library dep edge
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@xybrid_version//:version.bzl", "XYBRID_VERSION")
+
+filegroup(
+    name = "transcribe_notices",
+    srcs = ["NOTICE"],
+    visibility = ["//visibility:public"],
+)
+
+rust_library(
+    name = "xybrid_transcribe_sys",
+    version = XYBRID_VERSION,
+    srcs = glob(["src/**/*.rs"]),
+    crate_features = [
+        "bindings",
+        "committed-bindings",
+    ],
+    edition = "2021",
+    # //:transcribe carries llama's ggml transitively. The cargo manifest's
+    # dependency on xybrid-llama-sys exists only for its build-script metadata,
+    # so it is deliberately absent here (as in //crates/whisper-cpp-sys).
+    deps = ["//:transcribe"],
+    visibility = ["//visibility:public"],
+)
+
+# Dir-basename alias so `//crates/transcribe-cpp-sys` resolves to the target
+# above (the package is `xybrid-transcribe-sys`, its lib `xybrid_transcribe_sys`).
+alias(
+    name = "transcribe-cpp-sys",
+    actual = ":xybrid_transcribe_sys",
+    visibility = ["//visibility:public"],
+)
