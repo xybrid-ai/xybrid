@@ -1,0 +1,89 @@
+docs/sdk/MODEL_METADATA.md
+  s_6eee714b9ca4df::t_e720b10bd37c4d 94-110
+.github/workflows/bazel.yml
+  s_6eee714b9ca4df::t_e720b10bd37c4d 286-289
+.github/workflows/README.md
+  s_6eee714b9ca4df::t_c7ae8492ffedcc 212-213
+.github/workflows/ci.yml
+  s_6eee714b9ca4df::t_7113029e4bf21a 17,50,518-540,954
+.github/workflows/release-publish.yml
+  s_6eee714b9ca4df::t_dcb46b20196fef 320
+BUILD.bazel
+  s_6eee714b9ca4df::t_9db395589bc8c2 27-40
+Cargo.lock
+  s_6eee714b9ca4df::t_a12db897f7e9a1 6493
+crates/transcribe-cpp-sys/Cargo.toml
+  s_6eee714b9ca4df::t_522c35fc895aa9 16-17
+crates/transcribe-cpp-sys/build.rs
+  s_6eee714b9ca4df::t_a3c504b306bd9b 117-143,172-177
+crates/xybrid-cli/Cargo.toml
+  s_6eee714b9ca4df::t_1db1421ce1458d 42
+crates/xybrid-cli/src/commands/run/observability.rs
+  s_6eee714b9ca4df::t_ddd62719a6213a 159,173-174
+crates/xybrid-core/BUILD.bazel
+  s_6eee714b9ca4df::t_be36e92c7b6cd0 99-101,124-126
+crates/xybrid-core/Cargo.toml
+  s_6eee714b9ca4df::t_7888163b72c466 33,211-214
+crates/xybrid-core/src/execution/executor.rs
+  s_6eee714b9ca4df::t_17fad151eb7bc8 303,385-389,575-576,1025-1034,1160,1162-1167,1169-1173,5625-5640
+crates/xybrid-core/src/execution/template/metadata.rs
+  s_6eee714b9ca4df::t_beac25afbcf023 151-156,814,889-890,991
+crates/xybrid-core/src/features.rs
+  s_6eee714b9ca4df::t_0035644ec135ee 22
+crates/xybrid-core/src/ir/envelope.rs
+  s_6eee714b9ca4df::t_5b8dec57818987 1240-1269,1305-1306
+crates/xybrid-core/src/ir/mod.rs
+  s_6eee714b9ca4df::t_94e258bdc36fbf 20-23
+crates/xybrid-core/src/runtime_adapter/mod.rs
+  s_6eee714b9ca4df::t_956c9624be6432 150-154
+crates/xybrid-core/src/runtime_adapter/transcribe_cpp.rs
+  s_6eee714b9ca4df::t_d41a245dad129e 1-298
+crates/xybrid-sdk/Cargo.toml
+  s_6eee714b9ca4df::t_15a191bf39d9d3 137
+crates/xybrid-sdk/README.md
+  s_6eee714b9ca4df::t_72f5d8b25bc957 53-83
+crates/xybrid-sdk/src/lib.rs
+  s_6eee714b9ca4df::t_de2a981d3f26d3 296-298
+crates/xybrid-sdk/src/metadata_gen.rs
+  s_6eee714b9ca4df::t_f726343409a8c8 153-156,171-181,502-526,1125-1128,1329,1353-1355,1357,2487-2522,3018,3038,3049,3055
+crates/xybrid-sdk/src/model.rs
+  s_6eee714b9ca4df::t_5eb857ce9b4894 3508,3510,3540-3549,3593,3596-3598,3639-3644,4446-4452,4464,7731-7752
+crates/xybrid-sdk/src/observability.rs
+  s_6eee714b9ca4df::t_4fde3999729cda 508,551-559,1966
+crates/xybrid-sdk/src/registry_client.rs
+  s_6eee714b9ca4df::t_69d208fe580048 136,3794-3807
+crates/xybrid-sdk/src/result.rs
+  s_6eee714b9ca4df::t_d68fee8aba26b6 488-492
+crates/xybrid/Cargo.toml
+  s_6eee714b9ca4df::t_22da3cb0cd48e4 29
+docs/sdk/model_metadata.schema.json
+  s_6eee714b9ca4df::t_8e6b20dfc80038 611-628
+integration-tests/Cargo.toml
+  s_6eee714b9ca4df::t_b690b97be14a9a 19-21
+integration-tests/fixtures/models/models.json
+  s_6eee714b9ca4df::t_d64eceef408e3e 30-85
+integration-tests/tests/transcribecpp_batch.rs
+  s_6eee714b9ca4df::t_f8e867c300eac2 1-70
+integration-tests/tests/transcribecpp_moonshine.rs
+  s_6eee714b9ca4df::t_afcec41b17ef45 1-42
+tools/scripts/ci_gate.py
+  s_6eee714b9ca4df::t_3dccc134e1f6e3 88-108,350
+tools/scripts/tests/test_ci_gate.py
+  s_6eee714b9ca4df::t_bb17af09adb0ff 253,294-297,304,306,325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "1db7a3ee0f617175704cf10325b0db16c0521173",
+  "prompts": {},
+  "sessions": {
+    "s_6eee714b9ca4df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a228fc-a776-7530-b675-08fd16033518",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
