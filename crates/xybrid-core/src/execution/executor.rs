@@ -1085,7 +1085,7 @@ impl TemplateExecutor {
         let preprocessed = self.run_preprocessing(metadata, input)?;
 
         // Check if this is BERT-style inference with token IDs
-        let result_envelope = if preprocessed.is_token_ids() {
+        let mut result_envelope = if preprocessed.is_token_ids() {
             debug!(target: "xybrid_core", "Detected BERT-style inference (token IDs)");
             // BERT-style models need input_ids, attention_mask, and token_type_ids as int64
             let (ids, attention_mask, token_type_ids) = preprocessed
@@ -1161,14 +1161,17 @@ impl TemplateExecutor {
 
         // RawOutputs carries only the payload. Keep the runtime-specific ASR
         // metadata alongside the postprocessed text.
-        let metadata_key = match runtime_type {
-            "whispercpp" => Some(Envelope::DETECTED_LANGUAGE_METADATA_KEY),
-            "transcribecpp" => Some(Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY),
-            _ => None,
+        let metadata_keys: &[&str] = match runtime_type {
+            "whispercpp" => &[Envelope::DETECTED_LANGUAGE_METADATA_KEY],
+            "transcribecpp" => &[
+                Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY,
+                Envelope::TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY,
+            ],
+            _ => &[],
         };
-        if let Some(key) = metadata_key {
-            if let Some(value) = result_envelope.metadata.get(key) {
-                result.metadata.insert(key.to_string(), value.clone());
+        for &key in metadata_keys {
+            if let Some(value) = result_envelope.metadata.remove(key) {
+                result.metadata.insert(key.to_string(), value);
             }
         }
 

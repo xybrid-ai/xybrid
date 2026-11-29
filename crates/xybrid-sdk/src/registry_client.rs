@@ -38,7 +38,7 @@
 use crate::cache::CacheManager;
 use crate::ci::is_ci;
 use crate::download::{DownloadStatus, ProgressReporter};
-use crate::model::SdkError;
+use crate::model::{ModelLoader, SdkError};
 use crate::platform::current_platform;
 use crate::source::detect_platform;
 use crate::telemetry_optout::is_telemetry_opted_out;
@@ -54,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use xybrid_core::execution::{ExecutionTemplate, ModelMetadata};
+use xybrid_core::execution::ModelMetadata;
 use xybrid_core::http::{
     parse_retry_after, CircuitBreaker, CircuitConfig, RetryAfterBudget, RetryPolicy,
     MAX_RETRY_AFTER,
@@ -2179,12 +2179,8 @@ pub(crate) fn resolved_is_chat(resolved: &ResolvedVariant) -> bool {
     // The full parse, not just the template tag: metadata that fails it would
     // fail the local load too, so the model could never take over from the
     // cloud.
-    ModelMetadata::deserialize(metadata).is_ok_and(|metadata| {
-        matches!(
-            metadata.execution_template,
-            ExecutionTemplate::Gguf { .. } | ExecutionTemplate::VisionLanguage { .. }
-        )
-    })
+    ModelMetadata::deserialize(metadata)
+        .is_ok_and(|metadata| ModelLoader::is_llm_template(&metadata))
 }
 
 /// Aggregate cache statistics across all managed model cache roots.

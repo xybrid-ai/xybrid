@@ -52,8 +52,9 @@ fn asr_stage(input: String) -> String {
 
 ### Transcribe a recording with timestamps
 
-For a local source build, initialize the llama.cpp and transcribe.cpp
-submodules and enable the SDK's `asr-transcribecpp` Cargo feature. The
+Enable the SDK's `asr-transcribecpp` Cargo feature. The published native crate
+includes the pinned transcribe.cpp sources and headers. For a repository build,
+initialize the llama.cpp and transcribe.cpp submodules. The
 `TranscribeCpp` execution template selects CPU batch transcription for a GGUF
 speech model. Its `model_file` is relative to the bundle's `model_metadata.json`.
 
@@ -70,7 +71,7 @@ let model = ModelLoader::from_directory("integration-tests/fixtures/models/parak
 let wav = std::fs::read("integration-tests/fixtures/input/jfk.wav")?;
 let result = model.run(&Envelope::new(EnvelopeKind::Audio(wav)), None)?;
 println!("{}", result.text().unwrap_or_default());
-if let Some(timing) = result.transcript_timestamps() {
+if let Some(timing) = result.transcript_timestamps()? {
     for word in timing.words {
         println!("{}–{} ms  {}", word.start_ms, word.end_ms, word.text);
     }
@@ -79,7 +80,9 @@ if let Some(timing) = result.transcript_timestamps() {
 
 Each timestamp measures milliseconds from the start of the recording.
 Parakeet returns segments, words, and tokens. Other model families may
-provide fewer levels or return `None` when they have no alignment.
+provide fewer levels or return `Ok(None)` when they have no alignment.
+If timestamp extraction or decoding fails, `transcript_timestamps()` returns
+the error and `text()` still returns the transcript.
 
 ### Using Common Types
 

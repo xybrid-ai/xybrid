@@ -1,6 +1,7 @@
 //! Offline speech recognition with transcribe.cpp, using xybrid's ggml.
 
 use std::ffi::{c_char, CStr, CString};
+use std::fmt;
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
@@ -20,6 +21,14 @@ pub struct TranscribeCppRuntime {
     // The native session may change threads, but its result buffers may only
     // be accessed by one caller at a time.
     loaded: Option<(PathBuf, Mutex<Session>)>,
+}
+
+impl fmt::Debug for TranscribeCppRuntime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TranscribeCppRuntime")
+            .field("loaded", &self.loaded.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ModelRuntime for TranscribeCppRuntime {
@@ -123,15 +132,7 @@ impl Session {
         // SAFETY: the native result belongs to the session and remains valid
         // until the next run. All returned text and rows are copied first.
         let text = unsafe { copy_text(ffi::transcribe_full_text(self.0.as_ptr()))? };
-        let mut output = Envelope::new(EnvelopeKind::Text(text));
-        if let Some(timestamps) = self.timestamps()? {
-            let json = serde_json::to_string(&timestamps)
-                .map_err(|e| AdapterError::SerializationError(e.to_string()))?;
-            output
-                .metadata
-                .insert(Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY.into(), json);
-        }
-        Ok(output)
+        Ok(transcript_envelope(text, self.timestamps()))
     }
 
     fn timestamps(&self) -> AdapterResult<Option<TranscriptTimestamps>> {
@@ -191,6 +192,30 @@ impl Session {
             }))
         }
     }
+}
+
+fn transcript_envelope(
+    text: String,
+    timestamps: AdapterResult<Option<TranscriptTimestamps>>,
+) -> Envelope {
+    let mut output = Envelope::new(EnvelopeKind::Text(text));
+    let encoded = timestamps.and_then(|timing| {
+        timing
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| AdapterError::SerializationError(e.to_string()))
+    });
+    let (key, value) = match encoded {
+        Ok(Some(json)) => (Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY, json),
+        Ok(None) => return output,
+        Err(error) => (
+            Envelope::TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY,
+            error.to_string(),
+        ),
+    };
+    output.metadata.insert(key.into(), value);
+    output
 }
 
 /// # Safety
@@ -294,5 +319,23 @@ mod tests {
                 Err(AdapterError::InferenceFailed(_))
             ));
         }
+    }
+
+    #[test]
+    fn failed_alignment_keeps_transcript_and_records_cause() {
+        let output = transcript_envelope(
+            "hello".into(),
+            Err(AdapterError::InferenceFailed(
+                "unsupported timestamp kind".into(),
+            )),
+        );
+        assert!(matches!(output.kind, EnvelopeKind::Text(text) if text == "hello"));
+        assert!(
+            output.metadata[Envelope::TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY]
+                .contains("unsupported timestamp kind")
+        );
+        assert!(!output
+            .metadata
+            .contains_key(Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY));
     }
 }

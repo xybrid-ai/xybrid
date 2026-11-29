@@ -1304,6 +1304,9 @@ impl Envelope {
     pub const PHONEME_TIMINGS_METADATA_KEY: &'static str = "phoneme_timings";
     /// JSON-encoded [`TranscriptTimestamps`] when an ASR model returned alignment.
     pub const TRANSCRIPT_TIMESTAMPS_METADATA_KEY: &'static str = "transcript_timestamps";
+    /// Failure to read alignment from an otherwise successful ASR run.
+    pub const TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY: &'static str =
+        "transcript_timestamps_error";
     /// Metadata key carrying an ASR runtime's auto-detected language code.
     pub const DETECTED_LANGUAGE_METADATA_KEY: &'static str = "detected_language";
 

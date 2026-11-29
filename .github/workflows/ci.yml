@@ -534,6 +534,21 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: transcribecpp-batch
+          components: clippy
+      - name: Lint the enabled transcription backend and SDK
+        run: cargo clippy -p xybrid-core -p xybrid-sdk --all-targets --features asr-transcribecpp -- -D warnings
+      - name: Test the transcription adapter and native ABI
+        run: |
+          cargo test -p xybrid-core --features asr-transcribecpp --lib runtime_adapter::transcribe_cpp
+          cargo test -p xybrid-transcribe-sys --features committed-bindings --lib
+      - name: Check the Cargo package includes the pinned native sources
+        run: |
+          cargo package --offline --list -p xybrid-transcribe-sys > "$RUNNER_TEMP/package-files"
+          grep -qx NOTICE "$RUNNER_TEMP/package-files"
+          git -C vendor/transcribe-cpp ls-files -- src include | LC_ALL=C sort > "$RUNNER_TEMP/expected-sources"
+          sed -n 's|^native/||p' "$RUNNER_TEMP/package-files" | LC_ALL=C sort | diff -u "$RUNNER_TEMP/expected-sources" -
+      - name: Check speculative loading with the speech backend enabled
+        run: cargo test -p xybrid-sdk --features asr-transcribecpp --lib downloaded_speech_gguf_cannot_replace
       - uses: ./.github/actions/fetch-model
         with:
           model: parakeet-tdt-ctc-110m

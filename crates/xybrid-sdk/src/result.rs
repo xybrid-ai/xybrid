@@ -485,9 +485,24 @@ impl InferenceResult {
         self.output_type == OutputType::Embedding
     }
 
-    /// Alignment returned by batch speech recognition, when the model supplies timestamps.
-    pub fn transcript_timestamps(&self) -> Option<crate::TranscriptTimestamps> {
-        serde_json::from_str(self.metadata(Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY)?).ok()
+    /// Returns alignment from batch speech recognition, or `Ok(None)` when none was provided.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend could not read the timestamps or the stored alignment
+    /// could not be decoded. The transcript remains available through [`Self::text`].
+    pub fn transcript_timestamps(&self) -> crate::SdkResult<Option<crate::TranscriptTimestamps>> {
+        if let Some(error) = self.metadata(Envelope::TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY) {
+            return Err(crate::SdkError::inference(format!(
+                "Could not read transcript timestamps: {error}"
+            )));
+        }
+        self.metadata(Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY)
+            .map(|json| serde_json::from_str(json))
+            .transpose()
+            .map_err(|e| {
+                crate::SdkError::inference_src("Could not decode transcript timestamps", e)
+            })
     }
 
     /// Get metadata value from the envelope.
@@ -518,6 +533,37 @@ pub(crate) fn output_type_for_envelope(envelope: &Envelope) -> OutputType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_timestamps_distinguish_absent_malformed_and_failed_alignment() {
+        use std::error::Error;
+        let envelope = Envelope::new(EnvelopeKind::Text("hello".into()));
+        let result = InferenceResult::new(envelope.clone(), "parakeet", 1);
+        assert!(result.transcript_timestamps().unwrap().is_none());
+
+        let mut malformed = envelope.clone();
+        malformed.metadata.insert(
+            Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY.into(),
+            "invalid json".into(),
+        );
+        let result = InferenceResult::new(malformed, "parakeet", 1);
+        let error = result.transcript_timestamps().unwrap_err();
+        assert!(error.source().unwrap().is::<serde_json::Error>());
+        assert_eq!(result.text(), Some("hello"));
+
+        let mut failed = envelope;
+        failed.metadata.insert(
+            Envelope::TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY.into(),
+            "native row unavailable".into(),
+        );
+        let result = InferenceResult::new(failed, "parakeet", 1);
+        assert!(result
+            .transcript_timestamps()
+            .unwrap_err()
+            .to_string()
+            .contains("native row unavailable"));
+        assert_eq!(result.text(), Some("hello"));
+    }
 
     #[test]
     fn speculative_cloud_error_is_not_inherited_from_an_envelope() {

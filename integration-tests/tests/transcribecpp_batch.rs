@@ -51,6 +51,7 @@ fn parakeet_returns_text_and_timestamps_for_jfk() {
     assert_eq!(normalize(result.text().unwrap()), JFK);
     let timestamps = result
         .transcript_timestamps()
+        .expect("read Parakeet alignment")
         .expect("Parakeet supplies timestamps");
     assert_eq!(timestamps.granularity, TimestampGranularity::Token);
     assert_spans_in_clip(&timestamps.segments);

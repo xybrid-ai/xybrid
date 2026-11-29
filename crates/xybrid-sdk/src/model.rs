@@ -3498,7 +3498,7 @@ impl ModelLoader {
 
     /// Builds the handle for the bundle in `model_dir`. `speculative` is true
     /// only for the handle a speculative download swaps into a cloud-backed
-    /// model, which must never become a decision model.
+    /// chat model. Its local replacement must accept the same input.
     fn create_model_handle(model_dir: &PathBuf, speculative: bool) -> SdkResult<ModelHandle> {
         let metadata_path = model_dir.join("model_metadata.json");
         let metadata_str = std::fs::read_to_string(&metadata_path)
@@ -3511,13 +3511,16 @@ impl ModelLoader {
         {
             metadata = refreshed;
         }
-        Self::validate_native_execution_template(&metadata)?;
-        if speculative && matches!(metadata.execution_template, ExecutionTemplate::Decision(_)) {
-            return Err(decision_capability_refusal(
-                &metadata.model_id,
-                "speculative execution",
-            ));
+        if speculative && !Self::is_llm_template(&metadata) {
+            return Err(SdkError::UnsupportedModelCapability {
+                model_id: metadata.model_id.clone(),
+                capability: "speculative execution".into(),
+                hint:
+                    "The downloaded model must accept chat input to replace the cloud chat handle"
+                        .into(),
+            });
         }
+        Self::validate_native_execution_template(&metadata)?;
 
         // Create executor with base path
         let mut executor = TemplateExecutor::with_base_path(model_dir.to_str().unwrap_or("."));
@@ -3578,7 +3581,7 @@ impl ModelLoader {
         )))
     }
 
-    fn is_llm_template(metadata: &ModelMetadata) -> bool {
+    pub(crate) fn is_llm_template(metadata: &ModelMetadata) -> bool {
         matches!(
             metadata.execution_template,
             ExecutionTemplate::Gguf { .. } | ExecutionTemplate::VisionLanguage { .. }
@@ -11205,8 +11208,7 @@ mod tests {
         crate::metadata_gen::write_metadata(&dir, &stale).unwrap();
         std::fs::write(&gguf, header(&[("lfm3.decision.type", "lfm3-d1")])).unwrap();
 
-        // The handle is built for a decision model: the speculative swap,
-        // which refuses only those, refuses it without loading anything.
+        // A speculative chat handle refuses the refreshed decision model before loading weights.
         let error = match ModelLoader::create_model_handle(&dir, true) {
             Ok(_) => panic!("a speculative swap must refuse a decision model"),
             Err(error) => error,

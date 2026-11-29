@@ -29,7 +29,7 @@ fn moonshine_returns_text_without_alignment_and_rejects_overlong_audio() {
         .unwrap()
         .to_lowercase()
         .contains("fellow americans"));
-    assert!(result.transcript_timestamps().is_none());
+    assert!(result.transcript_timestamps().unwrap().is_none());
 
     // This model's offline limit is 81.9 s. A failing request must not
     // return the preceding transcription or a truncated success.
