@@ -189,6 +189,9 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-bolt/**",
         "crates/xybrid-ffi-facade/**",
         ".github/workflows/build-react-native.yml",
+        # The published-package app; verify-react-native-published.yml runs
+        # it, and no job here builds it.
+        "!bindings/react-native/consumer-smoke/**",
         "!**.md",
     ],
     "unity_editor": [

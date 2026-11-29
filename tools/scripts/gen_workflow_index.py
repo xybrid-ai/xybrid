@@ -88,6 +88,7 @@ WORKFLOW_FILES = frozenset(
         "trusted-zzz-sdk.yml",
         "unity-activation.yml",
         "unity-editor.yml",
+        "verify-react-native-published.yml",
         "web-webgpu.yml",
         "welcome.yml",
     }

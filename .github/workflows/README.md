@@ -156,6 +156,7 @@ Cut, validate, publish and announce a release.
 | [`llamacpp-update.yml`](llamacpp-update.yml) | Release: llama.cpp stable update | push to `master`, schedule (`43 7 * * *`), workflow_dispatch | none | Daily: open a PR for each new llama.cpp stable release; once it is validated and its natives are published, push the release branch. |
 | [`release-prep.yml`](release-prep.yml) | Release: Prepare | push to `release/v*`, workflow_dispatch | attestations, contents, id-token, pull-requests | Release step 1: build every artifact on a release/v* branch, create the draft release, open the release PR. |
 | [`release-publish.yml`](release-publish.yml) | Release: Publish | pull_request (closed) to `master`, workflow_dispatch | contents, id-token | Release step 2: when the release PR merges, publish the release and the language packages. |
+| [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on current Expo by running FunctionGemma in Release apps on an Android emulator and an iOS Simulator; weekly against npm latest. |
 | [`build-unity.yml`](build-unity.yml) | Release: Unity bundles | push of tags `v*`, workflow_dispatch | contents | On a v* tag, build the Unity native libraries for every platform and upload the bundles to the release. |
 
 ### Security

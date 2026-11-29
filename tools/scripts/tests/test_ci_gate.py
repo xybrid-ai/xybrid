@@ -350,6 +350,8 @@ class LaneTests(unittest.TestCase):
             ".github/workflows/build-android.yml": {"android"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
+            # Only verify-react-native-published.yml runs the published-package app.
+            "bindings/react-native/consumer-smoke/qualify.ts": set(),
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
