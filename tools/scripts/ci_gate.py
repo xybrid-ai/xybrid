@@ -98,7 +98,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-core/Cargo.toml",
         "crates/xybrid-sdk/**",
         "integration-tests/Cargo.toml",
-        "integration-tests/tests/transcribecpp_batch.rs",
+        "integration-tests/tests/transcribecpp_*.rs",
         "integration-tests/src/fixtures.rs",
         "integration-tests/download.sh",
         "integration-tests/fixtures/input/jfk.wav",
