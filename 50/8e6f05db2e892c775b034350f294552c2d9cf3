@@ -1,0 +1,65 @@
+crates/xybrid-sdk/src/result.rs
+  s_5a4827e1b71b8e::t_4f7e62f65e6b66 496-498,503-505,545-548,555-558,560-564
+  s_5a4827e1b71b8e::t_08c0ae97481910 488-495,499-502,537-544,549-554,559,565-566
+  s_5a4827e1b71b8e::t_56fb176de98089 567
+crates/xybrid-core/src/ir/envelope.rs
+  s_5a4827e1b71b8e::t_08c0ae97481910 1307
+  s_5a4827e1b71b8e::t_4f7e62f65e6b66 1308-1309
+crates/xybrid-sdk/README.md
+  s_5a4827e1b71b8e::t_08c0ae97481910 74,83-85
+  s_6eee714b9ca4df::t_4bd1c180cc220a 55-57
+crates/xybrid-core/src/execution/executor.rs
+  s_5a4827e1b71b8e::t_08c0ae97481910 1088,1164-1170,1172-1174
+integration-tests/tests/transcribecpp_batch.rs
+  s_5a4827e1b71b8e::t_08c0ae97481910 54
+.github/workflows/ci.yml
+  s_6eee714b9ca4df::t_a1475f630d6680 531-545
+integration-tests/tests/transcribecpp_moonshine.rs
+  s_5a4827e1b71b8e::t_08c0ae97481910 32
+crates/xybrid-core/src/runtime_adapter/transcribe_cpp.rs
+  s_5a4827e1b71b8e::t_08c0ae97481910 4,26-33,135,201-202,207-211,216-220,340
+  s_5a4827e1b71b8e::t_4f7e62f65e6b66 197-200,203-206,212-215,324-339
+  s_6eee714b9ca4df::t_8610e4bb8a3597 323
+.github/workflows/release-publish.yml
+  s_5a4827e1b71b8e::t_c5ae7edc359872 260-262
+crates/transcribe-cpp-sys/Cargo.toml
+  s_5a4827e1b71b8e::t_85ad1a37e30cc4 16-17
+crates/transcribe-cpp-sys/build.rs
+  s_5a4827e1b71b8e::t_801c231d1dd855 120-127
+crates/transcribe-cpp-sys/native/include
+  s_5a4827e1b71b8e::t_d5c0cbec8714bb 1
+crates/transcribe-cpp-sys/native/src
+  s_5a4827e1b71b8e::t_ae766049ffa8d3 1
+crates/xybrid-sdk/src/model.rs
+  s_5a4827e1b71b8e::t_a41d894aceddaf 3501,3514-3521,3523,3584,11211
+crates/xybrid-sdk/src/model/registry_load_tests.rs
+  s_5a4827e1b71b8e::t_9301bdd0d44955 181-226
+crates/xybrid-sdk/src/registry_client.rs
+  s_5a4827e1b71b8e::t_06c642003dd3e5 41,57,2182-2183
+docs/telemetry/registry.md
+  s_6eee714b9ca4df::t_e9986c023a8f05 118,182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "508e6f05db2e892c775b034350f294552c2d9cf3",
+  "prompts": {},
+  "sessions": {
+    "s_5a4827e1b71b8e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a228fc-a776-7530-b675-08fd16033518",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_6eee714b9ca4df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a228fc-a776-7530-b675-08fd16033518",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
