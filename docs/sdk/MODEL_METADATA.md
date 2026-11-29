@@ -91,6 +91,23 @@ model's cache directory for Hugging Face repos
 regenerates the metadata on every run instead of reading the file, so run the
 edited directory with `xybrid run --directory`.
 
+### `TranscribeCpp`
+
+Use this template for batch speech recognition with a transcribe.cpp GGUF.
+The required `model_file` is relative to the bundle root. Enable
+`asr-transcribecpp` in Cargo or `--//:asr_transcribecpp=true` in Bazel.
+
+```json
+{
+  "type": "TranscribeCpp",
+  "model_file": "parakeet.gguf"
+}
+```
+
+Pass a recording as an audio envelope. The CPU runtime returns transcript
+text and, when the model supplies alignment, timestamps in milliseconds
+from the beginning of the recording.
+
 ### `ZzzPhonon`
 
 Phonon speech from one GGUF through the opt-in `tts-zzz` CPU backend. The

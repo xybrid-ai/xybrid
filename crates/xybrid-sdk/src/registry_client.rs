@@ -133,6 +133,7 @@ fn build_client_header_with(binding: &str, opted_out: bool, ci: bool) -> Option<
 /// decision artifact until the open reference comparison closes (P02 in
 /// docs/development/decision-conformance.md).
 const ARTIFACT_BACKENDS: &[&str] = &[
+    "asr-transcribecpp",
     "asr-whispercpp-coreml",
     "llamacpp-lfm3",
     "llamacpp-lfm3vl",
@@ -3787,6 +3788,20 @@ mod tests {
             !header.contains("backends=,"),
             "leading comma in backends list: {}",
             header
+        );
+    }
+
+    #[test]
+    fn resolve_url_requests_transcribe_artifacts_when_enabled() {
+        assert_eq!(
+            resolve_url(
+                "http://r",
+                "parakeet",
+                "macos-arm64",
+                &["asr-transcribecpp"],
+                None
+            ),
+            "http://r/v1/models/parakeet/resolve?platform=macos-arm64&backends=asr-transcribecpp"
         );
     }
 

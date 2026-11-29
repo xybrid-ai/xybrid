@@ -485,6 +485,11 @@ impl InferenceResult {
         self.output_type == OutputType::Embedding
     }
 
+    /// Alignment returned by batch speech recognition, when the model supplies timestamps.
+    pub fn transcript_timestamps(&self) -> Option<crate::TranscriptTimestamps> {
+        serde_json::from_str(self.metadata(Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY)?).ok()
+    }
+
     /// Get metadata value from the envelope.
     pub fn metadata(&self, key: &str) -> Option<&String> {
         self.envelope.metadata.get(key)

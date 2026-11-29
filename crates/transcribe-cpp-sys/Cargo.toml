@@ -12,11 +12,9 @@ description = "Raw FFI bindings to transcribe.cpp. Compiles the transcribe libra
 # silently static-linking two copies of ggml into one binary. Same reasoning
 # as `xybrid-whisper-sys`'s `links = "whisper"`.
 links = "transcribe"
-publish = false
 
-# The transcribe.cpp source tree is the workspace submodule
-# `vendor/transcribe-cpp/`, consumed by build.rs. It does not live under this
-# crate's manifest dir and is never bundled into its tarball.
+# build.rs uses vendor/transcribe-cpp in the workspace. Published consumers
+# enabling bindings fetch the same pinned sources into Cargo's output directory.
 
 [lib]
 name = "xybrid_transcribe_sys"

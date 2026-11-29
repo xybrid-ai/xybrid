@@ -1237,6 +1237,36 @@ pub struct ToolCallResult {
     pub content: serde_json::Value,
 }
 
+/// Finest time alignment a speech recognizer returned for an input clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimestampGranularity {
+    /// Timing per segment.
+    Segment,
+    /// Timing per word.
+    Word,
+    /// Timing per model token.
+    Token,
+}
+
+/// Recognized text and its source interval in milliseconds from the start of the audio.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TranscriptSpan {
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+/// Time alignment accompanying the transcript in a text envelope.
+/// Each list contains the timed rows the model emitted at that level.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TranscriptTimestamps {
+    pub granularity: TimestampGranularity,
+    pub segments: Vec<TranscriptSpan>,
+    pub words: Vec<TranscriptSpan>,
+    pub tokens: Vec<TranscriptSpan>,
+}
+
 /// When one phoneme is spoken in a synthesized TTS clip.
 ///
 /// A TTS result carries a JSON array of these under
@@ -1272,6 +1302,8 @@ impl Envelope {
     /// [`PhonemeTiming`]) on a TTS audio envelope. Present only when the model
     /// reports token durations and at least one phoneme was timed.
     pub const PHONEME_TIMINGS_METADATA_KEY: &'static str = "phoneme_timings";
+    /// JSON-encoded [`TranscriptTimestamps`] when an ASR model returned alignment.
+    pub const TRANSCRIPT_TIMESTAMPS_METADATA_KEY: &'static str = "transcript_timestamps";
     /// Metadata key carrying an ASR runtime's auto-detected language code.
     pub const DETECTED_LANGUAGE_METADATA_KEY: &'static str = "detected_language";
 

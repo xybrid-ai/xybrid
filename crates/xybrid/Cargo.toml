@@ -26,6 +26,7 @@ platform-macos = ["xybrid-sdk/platform-macos"]
 platform-desktop = ["xybrid-sdk/platform-desktop"]
 
 # Individual feature forwarders.
+asr-transcribecpp = ["xybrid-sdk/asr-transcribecpp"]
 ort-download = ["xybrid-sdk/ort-download"]
 ort-dynamic = ["xybrid-sdk/ort-dynamic"]
 ort-coreml = ["xybrid-sdk/ort-coreml"]

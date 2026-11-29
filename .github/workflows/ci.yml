@@ -14,7 +14,7 @@ on:
     inputs:
       lanes:
         description: >-
-          Lanes to run, comma-separated: candle, whispercpp, policy_routing,
+          Lanes to run, comma-separated: candle, whispercpp, transcribecpp, policy_routing,
           llamacpp, android, apple, flutter, react_native, unity_editor,
           choice. Empty runs every lane.
         type: string
@@ -47,6 +47,7 @@ jobs:
       python_sdk: ${{ steps.filter.outputs.python_sdk }}
       candle: ${{ steps.filter.outputs.candle }}
       whispercpp: ${{ steps.filter.outputs.whispercpp }}
+      transcribecpp: ${{ steps.filter.outputs.transcribecpp }}
       policy_routing: ${{ steps.filter.outputs.policy_routing }}
       llamacpp: ${{ steps.filter.outputs.llamacpp }}
       android: ${{ steps.filter.outputs.android }}
@@ -520,6 +521,29 @@ jobs:
           cargo test -p integration-tests --features asr-whispercpp \
             --test whispercpp_integration -- --nocapture
 
+  test-transcribecpp-batch:
+    name: Test transcribe.cpp batch timestamps (real model)
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.transcribecpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: transcribecpp-batch
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: parakeet-tdt-ctc-110m
+          file: model.gguf
+          sha256: 486414fd90185a8c8a4ced7c123cfb133ff4f7958426c6b8bd9049946b56b448
+      - name: Check timestamped transcription through the Rust SDK
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: cargo test -p integration-tests --features asr-transcribecpp --test transcribecpp_batch
+
   # Drives the real `xybrid` binary through a policy-routed hybrid stage: the
   # local leg is a real GGUF model (FunctionGemma 270M), the cloud leg is a
   # local fake DeepSeek endpoint. Compile-only lanes cannot prove that a policy
@@ -933,6 +957,7 @@ jobs:
       - web
       - test-candle
       - test-whispercpp-integration
+      - test-transcribecpp-batch
       - test-policy-routing
       - llamacpp-validate
       - android

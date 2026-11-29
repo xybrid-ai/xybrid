@@ -50,6 +50,37 @@ fn asr_stage(input: String) -> String {
 }
 ```
 
+### Transcribe a recording with timestamps
+
+For a local source build, initialize the llama.cpp and transcribe.cpp
+submodules and enable the SDK's `asr-transcribecpp` Cargo feature. The
+`TranscribeCpp` execution template selects CPU batch transcription for a GGUF
+speech model. Its `model_file` is relative to the bundle's `model_metadata.json`.
+
+From the repository root, `./integration-tests/download.sh parakeet-tdt-ctc-110m`
+prepares an English Parakeet bundle. This example transcribes the included
+11-second WAV recording.
+
+```rust
+use xybrid_sdk::ir::{Envelope, EnvelopeKind};
+use xybrid_sdk::ModelLoader;
+
+let model = ModelLoader::from_directory("integration-tests/fixtures/models/parakeet-tdt-ctc-110m")?
+    .load()?;
+let wav = std::fs::read("integration-tests/fixtures/input/jfk.wav")?;
+let result = model.run(&Envelope::new(EnvelopeKind::Audio(wav)), None)?;
+println!("{}", result.text().unwrap_or_default());
+if let Some(timing) = result.transcript_timestamps() {
+    for word in timing.words {
+        println!("{}–{} ms  {}", word.start_ms, word.end_ms, word.text);
+    }
+}
+```
+
+Each timestamp measures milliseconds from the start of the recording.
+Parakeet returns segments, words, and tokens. Other model families may
+provide fewer levels or return `None` when they have no alignment.
+
 ### Using Common Types
 
 ```rust

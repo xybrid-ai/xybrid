@@ -3500,18 +3500,14 @@ impl ModelLoader {
     /// only for the handle a speculative download swaps into a cloud-backed
     /// model, which must never become a decision model.
     fn create_model_handle(model_dir: &PathBuf, speculative: bool) -> SdkResult<ModelHandle> {
-        // Load metadata
         let metadata_path = model_dir.join("model_metadata.json");
         let metadata_str = std::fs::read_to_string(&metadata_path)
             .map_err(|e| SdkError::load_src("Failed to read model_metadata.json", e))?;
         let mut metadata: ModelMetadata = serde_json::from_str(&metadata_str)
             .map_err(|e| SdkError::load_src("Failed to parse metadata", e))?;
-        // A sidecar generated before decision models existed names a decision
-        // artifact as a chat model. Every directory load passes here, so a
-        // cache or a model file from an older SDK loads again without a
-        // manual cleanup.
+        // Older generated sidecars classified speech and decision GGUFs as chat models.
         if let Some(refreshed) =
-            crate::metadata_gen::refresh_generated_decision_sidecar(model_dir, &metadata)
+            crate::metadata_gen::refresh_generated_gguf_sidecar(model_dir, &metadata)
         {
             metadata = refreshed;
         }
@@ -3541,6 +3537,16 @@ impl ModelLoader {
 
     fn validate_native_execution_template(metadata: &ModelMetadata) -> SdkResult<()> {
         let browser_format = match &metadata.execution_template {
+            ExecutionTemplate::TranscribeCpp { .. }
+                if !xybrid_core::features::enabled().contains(&"asr-transcribecpp") =>
+            {
+                return Err(SdkError::UnsupportedBackendCapability {
+                    model_id: metadata.model_id.clone(),
+                    backend: "transcribecpp".into(),
+                    capability: "speech recognition".into(),
+                    hint: "Enable the asr-transcribecpp feature to run this model".into(),
+                });
+            }
             ExecutionTemplate::TfLite { .. } => "TFLite",
             ExecutionTemplate::LiteRtLm { .. } => "LiteRT-LM",
             ExecutionTemplate::ZzzEmbed { .. } | ExecutionTemplate::ZzzPhonon { .. } => {
@@ -3584,10 +3590,12 @@ impl ModelLoader {
         if Self::is_llm_template(metadata) {
             return true;
         }
-        // A scorer answers one batch run, whatever task its bundle declares.
+        // These templates return batch results, whatever task their bundle declares.
         if matches!(
             metadata.execution_template,
-            ExecutionTemplate::ChoiceScorer { .. } | ExecutionTemplate::Decision(_)
+            ExecutionTemplate::ChoiceScorer { .. }
+                | ExecutionTemplate::Decision(_)
+                | ExecutionTemplate::TranscribeCpp { .. }
         ) {
             return false;
         }
@@ -3628,7 +3636,12 @@ impl ModelLoader {
         ) {
             return OutputType::Audio;
         }
-        if Self::is_llm_template(metadata) {
+        if Self::is_llm_template(metadata)
+            || matches!(
+                metadata.execution_template,
+                ExecutionTemplate::TranscribeCpp { .. }
+            )
+        {
             return OutputType::Text;
         }
         if matches!(
@@ -4430,7 +4443,13 @@ impl XybridModel {
     pub fn warmup(&self) -> SdkResult<()> {
         self.touch();
         log::info!(target: "xybrid_sdk", "Warming up model: {}", self.model_id);
-        let is_llm = self.is_llm();
+        let expects_audio = self.handle.read().is_ok_and(|handle| {
+            matches!(
+                handle.metadata.execution_template,
+                ExecutionTemplate::TranscribeCpp { .. }
+            ) || (ModelLoader::check_streaming_support(&handle.metadata)
+                && !ModelLoader::is_llm_template(&handle.metadata))
+        });
 
         // Create a minimal input based on expected input type
         let warmup_input = match self.output_type {
@@ -4442,7 +4461,7 @@ impl XybridModel {
                 metadata: std::collections::HashMap::new(),
             },
             // For ASR models, use minimal audio (1 second of silence at 16kHz)
-            OutputType::Text if self.supports_streaming && !is_llm => {
+            OutputType::Text if expects_audio => {
                 // Create a minimal WAV file with silence
                 let silence_samples = vec![0i16; 16000]; // 1 second at 16kHz
                 let audio_bytes = Self::create_wav_bytes(&silence_samples, 16000);
@@ -7707,6 +7726,28 @@ mod tests {
         let loader = ModelLoader::from_registry_with_platform("whisper-tiny", "macos-arm64");
         assert_eq!(loader.model_id(), Some("whisper-tiny"));
         assert_eq!(loader.source_type(), "registry");
+    }
+
+    #[test]
+    fn transcribe_models_return_batch_text_and_require_the_compiled_backend() {
+        let mut metadata = ModelMetadata::onnx("asr", "1", "model.gguf");
+        metadata.execution_template = ExecutionTemplate::TranscribeCpp {
+            model_file: "model.gguf".into(),
+        };
+        metadata
+            .metadata
+            .insert("task".into(), serde_json::json!("asr"));
+        assert_eq!(ModelLoader::infer_output_type(&metadata), OutputType::Text);
+        assert!(!ModelLoader::check_streaming_support(&metadata));
+        let result = ModelLoader::validate_native_execution_template(&metadata);
+        if xybrid_core::features::enabled().contains(&"asr-transcribecpp") {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(
+                result,
+                Err(SdkError::UnsupportedBackendCapability { .. })
+            ));
+        }
     }
 
     #[test]

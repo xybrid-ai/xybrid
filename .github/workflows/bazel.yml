@@ -283,6 +283,10 @@ jobs:
             //:transcribe \
             //crates/transcribe-cpp-sys:xybrid_transcribe_sys
 
+      - name: Link the Linux CLI with batch transcription enabled
+        if: env.BUILDBUDDY_API_KEY != ''
+        run: bazelisk build --config=remote --//:asr_transcribecpp=true //crates/xybrid-cli:xybrid
+
       # cquery resolves the Linux select arms without loading other toolchains.
       - name: Verify both transcription backends share llama's ggml
         if: env.BUILDBUDDY_API_KEY != ''

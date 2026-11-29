@@ -317,6 +317,7 @@ jobs:
           # whisper-sys depends on llama-sys (it compiles against that crate's
           # ggml via DEP_LLAMA_*), so it follows llama, and both precede core.
           publish_crate xybrid-whisper-sys
+          publish_crate xybrid-transcribe-sys
           publish_crate xybrid-whisper
           publish_crate xybrid-zzz-sys
           publish_crate xybrid-observability

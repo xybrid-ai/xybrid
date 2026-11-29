@@ -125,6 +125,33 @@ fn fail(title: &str, details: &[String]) -> ! {
     process::exit(1);
 }
 
+/// Cargo registry packages omit workspace submodules. Cache the same revision
+/// in this build's output directory, reusing a previous fetch after a retry.
+fn fetch_pinned_sources(out_dir: &Path) -> PathBuf {
+    const UPSTREAM: &str = "https://github.com/handy-computer/transcribe.cpp";
+    let dir = out_dir.join("transcribe.cpp");
+    std::fs::create_dir_all(&dir).expect("create transcribe.cpp build directory");
+
+    let git = |args: &[&str]| {
+        process::Command::new("git")
+            .current_dir(&dir)
+            .args(args)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !git(&["init", "-q"])
+        || (!git(&["cat-file", "-e", TRANSCRIBE_CPP_COMMIT])
+            && !git(&["fetch", "--depth=1", UPSTREAM, TRANSCRIBE_CPP_COMMIT]))
+        || !git(&["checkout", "--detach", "-q", TRANSCRIBE_CPP_COMMIT])
+    {
+        fail(
+            "xybrid-transcribe-sys: could not fetch the pinned transcribe.cpp source",
+            &[format!("{UPSTREAM} at {TRANSCRIBE_CPP_COMMIT}")],
+        );
+    }
+    dir
+}
+
 fn compile_transcribe_cpp() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("cargo sets it"));
@@ -153,17 +180,12 @@ fn compile_transcribe_cpp() {
             )
         });
 
-    let tc_dir = root.join("vendor").join("transcribe-cpp");
-    if !tc_dir.join("src").join("CMakeLists.txt").exists() {
-        fail(
-            "xybrid-transcribe-sys: transcribe.cpp sources not found",
-            &[
-                format!("Looked in: {}", tc_dir.display()),
-                "Populate the submodule:".into(),
-                "  git submodule update --init vendor/transcribe-cpp".into(),
-            ],
-        );
-    }
+    let vendored = root.join("vendor/transcribe-cpp");
+    let tc_dir = if vendored.join("src/CMakeLists.txt").is_file() {
+        vendored
+    } else {
+        fetch_pinned_sources(&out_dir)
+    };
     println!("cargo:rerun-if-changed={}", tc_dir.join("src").display());
     println!(
         "cargo:rerun-if-changed={}",
