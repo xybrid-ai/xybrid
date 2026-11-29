@@ -295,8 +295,6 @@ jobs:
       - name: Check platform-desktop
         if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo check -p xybrid-sdk --features platform-desktop
-      - name: Compare Bazel transcribe.cpp bindings with the pinned headers
-        run: cargo test --locked -p xybrid-transcribe-sys --features committed-bindings --test bindings_snapshot
 
   # The only Windows compile on a pull request. Its Linux and macOS legs
   # repeated check-platform-desktop and check-platform-macos exactly.
@@ -540,7 +538,7 @@ jobs:
       - name: Test the transcription adapter and native ABI
         run: |
           cargo test -p xybrid-core --features asr-transcribecpp --lib runtime_adapter::transcribe_cpp
-          cargo test -p xybrid-transcribe-sys --features committed-bindings --lib
+          cargo test --locked -p xybrid-transcribe-sys --features committed-bindings --lib --test bindings_snapshot
       - name: Check the Cargo package includes the pinned native sources
         run: |
           cargo package --offline --list -p xybrid-transcribe-sys > "$RUNNER_TEMP/package-files"
