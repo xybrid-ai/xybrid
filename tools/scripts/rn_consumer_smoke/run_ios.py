@@ -51,13 +51,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: .app not found: {args.app}", file=sys.stderr)
         return 1
 
-    simctl("uninstall", args.udid, args.bundle_id, check=False)
-    simctl("install", args.udid, str(args.app))
-    stage_ios(args.model_dir, udid=args.udid, bundle_id=args.bundle_id)
-
-    launched_at = time.time()
-    simctl("launch", args.udid, args.bundle_id)
-
     def pull() -> None:
         container = simctl("get_app_container", args.udid, args.bundle_id, "data", check=False)
         if container.returncode != 0:
@@ -67,7 +60,15 @@ def main(argv: list[str] | None = None) -> int:
         if remote.is_file():
             report_host.write_bytes(remote.read_bytes())
 
+    launched_at = None
     try:
+        simctl("uninstall", args.udid, args.bundle_id, check=False)
+        simctl("install", args.udid, str(args.app))
+        stage_ios(args.model_dir, udid=args.udid, bundle_id=args.bundle_id)
+
+        launched_at = time.time()
+        simctl("launch", args.udid, args.bundle_id)
+
         wait_for_report(pull, report_host, timeout_s=args.timeout, started_after=launched_at)
         validate_report_file(report_host)
         print(f"ok: {report_host}", flush=True)
@@ -76,26 +77,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 124 if "timed out" in str(exc) else 1
     finally:
-        if report_host.exists():
-            print(f"report at {report_host}", flush=True)
-        try:
-            pull()
-        except Exception:
-            pass
         # Simulator system log snippet for failures.
-        log_path = out_dir / "simctl-spawn-log.txt"
-        spawned = simctl(
-            "spawn",
-            args.udid,
-            "log",
-            "show",
-            "--last",
-            "5m",
-            "--predicate",
-            'subsystem CONTAINS "react" OR eventMessage CONTAINS "xybrid"',
-            check=False,
-        )
-        log_path.write_text(spawned.stdout or spawned.stderr or "", encoding="utf-8")
+        try:
+            spawned = simctl(
+                "spawn",
+                args.udid,
+                "log",
+                "show",
+                "--last",
+                "5m",
+                "--predicate",
+                'subsystem CONTAINS "react" OR eventMessage CONTAINS "xybrid"',
+                check=False,
+            )
+            (out_dir / "simctl-spawn-log.txt").write_text(
+                spawned.stdout or spawned.stderr or "", encoding="utf-8"
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"warning: could not collect iOS logs: {exc}", file=sys.stderr)
+        if launched_at is not None:
+            try:
+                if not report_host.exists():
+                    pull()
+                if report_host.exists():
+                    print(f"report at {report_host}", flush=True)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"warning: could not collect iOS report: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -51,36 +51,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: APK not found: {args.apk}", file=sys.stderr)
         return 1
 
-    adb("wait-for-device")
-    # Clear any previous install so we never read a stale report.
-    adb("uninstall", args.package, check=False)
-    adb("install", "-r", str(args.apk))
-
-    stage_android(args.model_dir, package=args.package)
-
-    # Clear logcat and launch; ACTIVITY is the Expo main activity.
-    adb("logcat", "-c", check=False)
-    launched_at = time.time()
-    launch = adb(
-        "shell",
-        "am",
-        "start",
-        "-n",
-        f"{args.package}/.MainActivity",
-        check=False,
-    )
-    if launch.returncode != 0:
-        # Expo / RN 0.88 may use a different activity name; fall back to the launcher intent.
-        adb(
-            "shell",
-            "monkey",
-            "-p",
-            args.package,
-            "-c",
-            "android.intent.category.LAUNCHER",
-            "1",
-        )
-
     remote_report = f"/data/data/{args.package}/files/{REPORT_FILE_NAME}"
 
     def pull() -> None:
@@ -90,7 +60,25 @@ def main(argv: list[str] | None = None) -> int:
             return
         adb("pull", remote_report, str(report_host))
 
+    launched_at = None
     try:
+        adb("wait-for-device")
+        # Clear any previous install so we never read a stale report.
+        adb("uninstall", args.package, check=False)
+        adb("install", "-r", str(args.apk))
+        stage_android(args.model_dir, package=args.package)
+
+        adb("logcat", "-c", check=False)
+        launched_at = time.time()
+        launch = adb(
+            "shell", "am", "start", "-n", f"{args.package}/.MainActivity", check=False
+        )
+        if launch.returncode != 0:
+            # Fall back to the launcher intent if Expo used a different activity.
+            adb(
+                "shell", "monkey", "-p", args.package, "-c", "android.intent.category.LAUNCHER", "1"
+            )
+
         wait_for_report(pull, report_host, timeout_s=args.timeout, started_after=launched_at)
         validate_report_file(report_host)
         print(f"ok: {report_host}", flush=True)
@@ -99,16 +87,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 124 if "timed out" in str(exc) else 1
     finally:
-        # Retain runtime logs and whatever report we have.
-        logcat = adb("logcat", "-d", check=False)
-        logcat_path.write_text(logcat.stdout or logcat.stderr or "", encoding="utf-8")
-        if report_host.exists():
-            print(f"report at {report_host}", flush=True)
-        # Also try a last-chance pull for artifact upload.
         try:
-            pull()
-        except Exception:
-            pass
+            logcat = adb("logcat", "-d", check=False)
+            logcat_path.write_text(logcat.stdout or logcat.stderr or "", encoding="utf-8")
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"warning: could not collect Android logs: {exc}", file=sys.stderr)
+        if launched_at is not None:
+            try:
+                if not report_host.exists():
+                    pull()
+                if report_host.exists():
+                    print(f"report at {report_host}", flush=True)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"warning: could not collect Android report: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

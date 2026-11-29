@@ -6,7 +6,7 @@
  * quality. Success is recorded only after model/conversation handles release.
  */
 
-import { File, Paths } from 'expo-file-system';
+import { Directory, Paths } from 'expo-file-system';
 
 import {
   ConversationContext,
@@ -37,8 +37,8 @@ const REACT_NATIVE_VERSION: string = require('react-native/package.json').versio
 const EXPO_VERSION: string = require('expo/package.json').version;
 
 function modelDirectoryPath(): string {
-  // Native loaders want a filesystem path; File.uri is file://…
-  return new File(Paths.document, MODEL_DIR_NAME).uri.replace(/^file:\/\//, '');
+  // Expo returns a file URI, while the native loader takes a filesystem path.
+  return new Directory(Paths.document, MODEL_DIR_NAME).uri.replace(/^file:\/\//, '');
 }
 
 export async function runQualification(): Promise<SmokeReport> {
@@ -172,25 +172,31 @@ export async function runQualification(): Promise<SmokeReport> {
       await chat.release();
     }
 
+    const colours = ['red', 'blue'];
     const grammar = await jsonSchemaToGbnf({
       type: 'object',
-      properties: { colour: { type: 'string' } },
+      properties: { colour: { type: 'string', enum: colours } },
       required: ['colour'],
       additionalProperties: false,
     });
-    const structured = await model.run(Envelope.text('Give a colour as JSON.'), {
+    const structured = await model.run(Envelope.text('Give red or blue as a colour in JSON.'), {
       generationConfig: { grammar, maxTokens: 32 },
     });
-    let colour: string | undefined;
+    let jsonOk = false;
     try {
-      const parsed = JSON.parse(structured.text ?? '');
-      colour = typeof parsed.colour === 'string' ? parsed.colour : undefined;
+      const parsed: unknown = JSON.parse(structured.text ?? '');
+      jsonOk =
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        !Array.isArray(parsed) &&
+        Object.keys(parsed).length === 1 &&
+        'colour' in parsed &&
+        colours.some((colour) => colour === parsed.colour);
     } catch {
-      colour = undefined;
+      // Invalid JSON is recorded as a failed check below.
     }
-    const jsonOk = typeof colour === 'string' && colour.length > 0;
     record('constrained_json', jsonOk, structured.text?.slice(0, 80));
-    if (!jsonOk) throw new Error('constrained JSON output missing colour string');
+    if (!jsonOk) throw new Error('expected a JSON object with only colour set to red or blue');
   } catch (error) {
     fatal = isXybridError(error) ? `${error.code}: ${error.message}` : String(error);
     const seen = new Set(results.map((r) => r.id));

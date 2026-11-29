@@ -1,15 +1,18 @@
-"""Report validation and timeout handling for the RN consumer-smoke host runners."""
+"""Report validation, timeout handling, and diagnostics for the RN smoke runners."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from rn_consumer_smoke import run_android, run_ios
 from rn_consumer_smoke.report import (
     REPORT_SCHEMA_VERSION,
     REQUIRED_STEP_IDS,
@@ -161,6 +164,56 @@ class WaitForReportTests(unittest.TestCase):
                     poll_s=0.01,
                     started_after=1_700_000_000,
                 )
+
+
+class RunnerDiagnosticsTests(unittest.TestCase):
+    def test_android_install_failure_collects_logcat(self):
+        install_error = subprocess.CalledProcessError(1, ["adb", "install"])
+
+        def adb(*args, check=True):
+            if args[0] == "install":
+                raise install_error
+            stdout = "Android diagnostic" if args == ("logcat", "-d") else ""
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run_android, "adb", adb):
+            out_dir = Path(tmp)
+            apk = out_dir / "app.apk"
+            apk.touch()
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                run_android.main(
+                    ["--apk", str(apk), "--model-dir", tmp, "--out-dir", tmp]
+                )
+            self.assertIs(caught.exception, install_error)
+            self.assertEqual((out_dir / "logcat.txt").read_text(), "Android diagnostic")
+
+    def test_ios_launch_failure_retains_original_error(self):
+        launch_error = subprocess.CalledProcessError(1, ["simctl", "launch"])
+        for log_error in (None, OSError("log collection failed")):
+            with self.subTest(log_error=log_error):
+                def simctl(*args, check=True):
+                    if args[0] == "launch":
+                        raise launch_error
+                    if args[0] == "spawn" and log_error is not None:
+                        raise log_error
+                    stdout = "iOS diagnostic" if args[0] == "spawn" else ""
+                    return subprocess.CompletedProcess(args, 0, stdout, "")
+
+                with (
+                    tempfile.TemporaryDirectory() as tmp,
+                    patch.object(run_ios, "simctl", side_effect=simctl) as simctl_mock,
+                    patch.object(run_ios, "stage_ios"),
+                ):
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        run_ios.main(
+                            ["--app", tmp, "--udid", "test", "--model-dir", tmp, "--out-dir", tmp]
+                        )
+                    self.assertIs(caught.exception, launch_error)
+                    self.assertIn("spawn", [call.args[0] for call in simctl_mock.call_args_list])
+                    if log_error is None:
+                        self.assertEqual(
+                            (Path(tmp) / "simctl-spawn-log.txt").read_text(), "iOS diagnostic"
+                        )
 
 
 if __name__ == "__main__":
