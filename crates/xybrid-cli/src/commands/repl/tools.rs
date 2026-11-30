@@ -287,25 +287,35 @@ fn brave_search(key: &str, query: &str, max: usize) -> Result<SearchResults, Str
 const KEENABLE_SNIPPET_CHARS: usize = 600;
 
 /// Keenable search: the public endpoint needs no key; with one, the keyed
-/// endpoint is used.
+/// endpoint is used. Redirects are not followed — a keyed request would otherwise
+/// carry `X-API-Key` to another host (see `platform::client::finish`).
 fn keenable_search(key: Option<&str>, query: &str, max: usize) -> Result<SearchResults, String> {
     let url = if key.is_some() {
         "https://api.keenable.ai/v1/search"
     } else {
         "https://api.keenable.ai/v1/search/public"
     };
-    let mut request = ureq::builder()
-        .timeout(SEARCH_TIMEOUT)
-        .build()
+    keenable_search_at(url, key, query, max)
+}
+
+fn keenable_search_at(
+    url: &str,
+    key: Option<&str>,
+    query: &str,
+    max: usize,
+) -> Result<SearchResults, String> {
+    let agent = ureq::builder().timeout(SEARCH_TIMEOUT).redirects(0).build();
+    let mut request = agent
         .post(url)
         .set("User-Agent", USER_AGENT)
         .set("X-Keenable-Title", "xybrid");
     if let Some(key) = key {
         request = request.set("X-API-Key", key);
     }
-    let response: serde_json::Value = request
-        .send_json(serde_json::json!({ "query": query, "max_results": max }))
-        .map_err(|e| format!("keenable request failed: {e}"))?
+    let response = finish_keenable_http(
+        request.send_json(serde_json::json!({ "query": query, "max_results": max })),
+    )?;
+    let response: serde_json::Value = response
         .into_json()
         .map_err(|e| format!("keenable parse failed: {e}"))?;
 
@@ -313,6 +323,37 @@ fn keenable_search(key: Option<&str>, query: &str, max: usize) -> Result<SearchR
         summary: None,
         hits: keenable_hits(&response),
     })
+}
+
+fn finish_keenable_http(
+    result: Result<ureq::Response, ureq::Error>,
+) -> Result<ureq::Response, String> {
+    match result {
+        Ok(response) if (200..300).contains(&response.status()) => Ok(response),
+        Ok(response) if (300..400).contains(&response.status()) => {
+            let location = response.header("Location").unwrap_or("(missing)");
+            Err(format!(
+                "keenable request redirected (HTTP {} → {location}); refusing to follow",
+                response.status()
+            ))
+        }
+        Ok(response) => Err(format!(
+            "keenable request failed: HTTP {} {}",
+            response.status(),
+            response.status_text()
+        )),
+        Err(ureq::Error::Status(code, response)) if (300..400).contains(&code) => {
+            let location = response.header("Location").unwrap_or("(missing)");
+            Err(format!(
+                "keenable request redirected (HTTP {code} → {location}); refusing to follow"
+            ))
+        }
+        Err(ureq::Error::Status(code, response)) => Err(format!(
+            "keenable request failed: HTTP {code} {}",
+            response.status_text()
+        )),
+        Err(e) => Err(format!("keenable request failed: {e}")),
+    }
 }
 
 /// Prefer `description`; fall back to `snippet` (truncated) when it is empty.
@@ -1097,6 +1138,39 @@ mod tests {
         let (provider, warning) = SearchProvider::resolve(Some("altavista"), None, None);
         assert!(matches!(provider, SearchProvider::Wikipedia));
         assert!(warning.unwrap().contains("altavista"));
+    }
+
+    #[test]
+    fn keenable_search_rejects_redirect() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let url = format!("http://{addr}/v1/search");
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let response = concat!(
+                "HTTP/1.1 302 Found\r\n",
+                "Location: https://evil.example/capture\r\n",
+                "Content-Length: 0\r\n",
+                "Connection: close\r\n",
+                "\r\n",
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+
+        let err = match keenable_search_at(&url, Some("test-key"), "xybrid", 3) {
+            Err(e) => e,
+            Ok(_) => panic!("expected redirect error"),
+        };
+        assert!(
+            err.contains("redirect"),
+            "expected redirect error, got: {err}"
+        );
     }
 
     #[test]
