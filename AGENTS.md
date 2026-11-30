@@ -619,8 +619,10 @@ carrying one, gets an entry there or no bump rewrites it. CI's `Repo checks`
 job runs `version-sync.sh --check` and `test_install_pins.py` on every PR,
 docs-only ones included: a stale or dropped pin fails, and so does a known shape
 on an unlisted page or a package named with a version no pin owns. Pins follow
-prereleases too: an rc release PR merges to master, so until the final release
-the READMEs on master and docs.xybrid.dev say to install the rc.
+prereleases too. After an rc release PR merges to master, the READMEs and
+docs.xybrid.dev carry the rc pin until the final release. The React Native docs
+lead with npm's `latest` tag and show the workspace pin alongside it because the
+GitHub release can precede Maven publication and npm approval.
 
 `just bump-version` only rewrites the workspace `version`; it does **not** touch
 internal path-dep `version = "..."` pins (e.g. `xybrid-sdk`/`xybrid-core` in

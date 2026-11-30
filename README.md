@@ -179,8 +179,10 @@ let result = try await model.runAsync(envelope: Envelope.text("Hello world"))
 **Install** in a React Native 0.76+ app with the New Architecture (or an Expo SDK 52+ development build):
 
 ```sh
-npm install @xybrid/react-native@0.21.0
+npm install --save-exact @xybrid/react-native@latest
 ```
+
+To match this repository's release, use `npm install --save-exact @xybrid/react-native@0.21.0` once that version is available on npm.
 
 For bare React Native, run `cd ios && pod install`. For Expo, run `npx expo prebuild`; Expo Go cannot load the native module.
 

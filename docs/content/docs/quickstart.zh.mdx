@@ -120,8 +120,10 @@ val result = model.runAsync(envelope)
 **安装**：React Native 0.76+ 应用需启用新架构；Expo SDK 52+ 需使用开发构建。
 
 ```bash
-npm install @xybrid/react-native@0.21.0
+npm install --save-exact @xybrid/react-native@latest
 ```
+
+如需使用本指南对应的 Xybrid 版本，请在该版本发布到 npm 后运行 `npm install --save-exact @xybrid/react-native@0.21.0`。
 
 原生 React Native 应用运行 `cd ios && pod install`；Expo 应用运行 `npx expo prebuild`。Expo Go 无法加载该原生模块。
 
