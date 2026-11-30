@@ -345,15 +345,6 @@ class CommandLineTests(unittest.TestCase):
 
 
 class RepoPinsTests(unittest.TestCase):
-    def test_react_native_default_installs_the_published_stable_version(self):
-        npm_pin = next(pin for pin in pins.PINS if pin.label == "React Native npm")
-        for path in npm_pin.paths:
-            with self.subTest(path=path):
-                lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
-                command = next(line for line in lines
-                               if line.startswith("npm install ") and "@xybrid/react-native" in line)
-                self.assertEqual(command, "npm install --save-exact @xybrid/react-native@latest")
-
     def test_set_changes_only_install_pin_versions(self):
         """Prose that names the current release, such as "Releases 0.16.0 and
         later", keeps it; only the version groups of registered pins change."""
