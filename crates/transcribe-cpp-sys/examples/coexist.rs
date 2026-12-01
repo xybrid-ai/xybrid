@@ -6,7 +6,7 @@
 //! or crash at backend registration.
 //!
 //! ```text
-//! cargo run -p xybrid-transcribe-sys --features bindings --release \
+//! cargo run -p xybrid-transcribe-sys --features coexist --release \
 //!     --example coexist -- <whisper.bin> <transcribe.gguf> <audio.wav> [cpu|gpu]
 //! ```
 
