@@ -1,0 +1,19 @@
+integration-tests/tests/transcribecpp_moonshine.rs
+  s_6eee714b9ca4df::t_b2c727614d6698 4-5,40,42-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "6b425078b4b17b7b182189359b40a83f0d7db2b5",
+  "prompts": {},
+  "sessions": {
+    "s_6eee714b9ca4df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a228fc-a776-7530-b675-08fd16033518",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
