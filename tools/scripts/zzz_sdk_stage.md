@@ -39,10 +39,10 @@ and gitlinks cannot change in C.
    six-target staging set below. Fetch C's raw Git objects only from the fixed
    public SDK origin; recompute the actual source-policy binding with no
    approved-checksum substitution. Initialize fresh private Git stores for the
-   two fixed public submodule origins, fetch each exact gitlink commit, and
-   materialize C plus both submodules from raw blobs. No `git checkout`, filter,
+   fixed public submodule origins, fetch each exact gitlink commit, and
+   materialize C and its submodules from raw blobs. No `git checkout`, filter,
    hook, candidate script or dependency installer runs. Verify actual source
-   contents/modes and both complete submodule contents before returning.
+   contents/modes and the complete contents of each submodule before returning.
 2. **Minimal mirror broker.** Only this step references `ZZZ_GITHUB_TOKEN` and
    `ZZZ_RELEASE_REPOSITORY` from the existing `zzz-engine` environment. Repeat
    runtime context and strict schema-5 pins before constructing a token-bearing

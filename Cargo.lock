@@ -6592,6 +6592,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xybrid-transcribe-sys"
+version = "0.21.0"
+dependencies = [
+ "bindgen",
+ "cc",
+ "hound",
+ "xybrid-llama-sys",
+ "xybrid-whisper-sys",
+]
+
+[[package]]
 name = "xybrid-web-runtime"
 version = "0.21.0"
 dependencies = [

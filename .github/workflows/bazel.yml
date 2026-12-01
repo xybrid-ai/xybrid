@@ -50,12 +50,13 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "tools/unity-runtime-smoke/**"
-      # Also built or read by the jobs: //:whisper's sources,
+      # Also built or read by the jobs: the whisper.cpp and transcribe.cpp sources,
       # //integration-tests:all and the fixtures crate tests read,
       # //xtask:xtask_test, the Flutter cdylib, the Windows bolt smoke, the C#
       # the DLL audit reads its required exports from, and the Rust metadata
       # fixtures xybrid-core's inline tests read.
       - "vendor/whisper-cpp"
+      - "vendor/transcribe-cpp"
       - "integration-tests/**"
       - "xtask/**"
       - "bindings/flutter/rust/**"
@@ -264,12 +265,12 @@ jobs:
             exit 1
           fi
 
-      # The RBE-proven hermetic linux chain (PR #326 gates 3B/4), plus the
-      # whisper.cpp chain that sits on the same ggml. //:whisper is a plain
-      # cc_library depending on //:llama, so building both here is what proves
-      # the single-ggml invariant holds in the Bazel graph — not just in cargo,
-      # where the build script has to hand-order the link flags.
-      - name: Build llama + whisper chains on RBE (linux, hermetic)
+      # The source and license comparisons need the initialized submodule.
+      - name: Check transcribe.cpp sources and notices
+        run: python3 -m unittest tools/scripts/tests/test_transcribe_sources.py
+
+      # Compile both transcription backends against llama.cpp's ggml on Linux.
+      - name: Build llama, whisper and transcribe chains on RBE (linux, hermetic)
         if: env.BUILDBUDDY_API_KEY != ''
         run: |
           bazelisk build --config=remote \
@@ -278,35 +279,25 @@ jobs:
             //crates/xybrid-llama:xybrid_llama \
             //:whisper \
             //crates/whisper-cpp-sys:xybrid_whisper_sys \
-            //crates/xybrid-whisper:xybrid_whisper
+            //crates/xybrid-whisper:xybrid_whisper \
+            //:transcribe \
+            //crates/transcribe-cpp-sys:xybrid_transcribe_sys
 
-      # Exactly one ggml must reach the link. A future whisper.cpp bump that
-      # stops compiling against llama's pinned ggml would otherwise be fixed by
-      # someone reaching for whisper's bundled copy, silently shipping two
-      # tensor runtimes in one binary. This asserts the graph shape instead of
-      # trusting the convention.
-      # cquery, NOT query: the unconfigured `query` loads every arm of every
-      # select in the transitive closure, which drags in hermetic-llvm's
-      # per-arch kernel-headers repos and fails to resolve one of them. cquery
-      # evaluates the resolved configuration only, which is also the graph we
-      # actually care about asserting on.
-      - name: Assert whisper links llama's ggml, not a second copy
+      # cquery resolves the Linux select arms without loading other toolchains.
+      - name: Verify both transcription backends share llama's ggml
         if: env.BUILDBUDDY_API_KEY != ''
         run: |
-          deps=$(bazelisk cquery --config=remote 'deps(//:whisper)' --output=label)
-          # //:llama on every hermetic lane; //:llama_metal on --//:metal=true.
-          if ! grep -qE '^//:llama(_metal)? ' <<<"$deps"; then
-            echo "FATAL: //:whisper depends on neither //:llama nor //:llama_metal," >&2
-            echo "       so it is not building on the ggml the rest of the binary" >&2
-            echo "       already links." >&2
-            exit 1
-          fi
-          if grep -q 'vendor/whisper-cpp/ggml' <<<"$deps"; then
-            echo "FATAL: //:whisper pulled in whisper.cpp's bundled ggml." >&2
-            echo "       Two ggml copies in one binary is the failure mode the" >&2
-            echo "       whole design exists to prevent." >&2
-            exit 1
-          fi
+          for backend in whisper transcribe; do
+            deps=$(bazelisk cquery --config=remote "deps(//:${backend})" --output=label)
+            if ! grep -qE '^//:llama(_metal)? ' <<<"$deps"; then
+              echo "::error:://:${backend} is missing llama.cpp's ggml dependency"
+              exit 1
+            fi
+            if grep -Eq 'vendor/(whisper|transcribe)-cpp/ggml' <<<"$deps"; then
+              echo "::error:://:${backend} includes a second ggml tree"
+              exit 1
+            fi
+          done
 
       # Tests under Bazel. Bazel BUILDS every shipped artifact; these targets are
       # what stop it from shipping unverified. Runs on this ubuntu runner

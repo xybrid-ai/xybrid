@@ -292,12 +292,13 @@ BAZEL_PATHS = [
     "Cargo.toml",
     "Cargo.lock",
     "tools/unity-runtime-smoke/**",
-    # Also built or read by the jobs: //:whisper's sources,
+    # Also built or read by the jobs: the whisper.cpp and transcribe.cpp sources,
     # //integration-tests:all and the fixtures crate tests read,
     # //xtask:xtask_test, the Flutter cdylib, the Windows bolt smoke, the C#
     # the DLL audit reads its required exports from, and the Rust metadata
     # fixtures xybrid-core's inline tests read.
     "vendor/whisper-cpp",
+    "vendor/transcribe-cpp",
     "integration-tests/**",
     "xtask/**",
     "bindings/flutter/rust/**",

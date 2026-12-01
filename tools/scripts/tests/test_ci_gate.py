@@ -389,7 +389,8 @@ class BazelGateTests(unittest.TestCase):
         for path in (
             "MODULE.bazel", "crates/xybrid-core/src/lib.rs", "bazel/ggml/android.bzl",
             "crates/xybrid-core/BUILD.bazel", "spike/BUILD.bazel", "tools/scripts/ci_gate.py",
-            "vendor/llama-cpp", "vendor/whisper-cpp", "integration-tests/fixtures/models/models.json",
+            "vendor/llama-cpp", "vendor/whisper-cpp", "vendor/transcribe-cpp",
+            "integration-tests/fixtures/models/models.json",
             "xtask/src/main.rs", "bindings/flutter/rust/src/lib.rs", "tools/windows-smoke/Program.cs",
             "bindings/unity/Runtime/Bolt/XybridBolt.cs", "bindings/web/test/fixtures/rust-metadata-gguf.json",
             ".github/actions/free-disk-space/action.yml", ".github/workflows/bazel.yml",
