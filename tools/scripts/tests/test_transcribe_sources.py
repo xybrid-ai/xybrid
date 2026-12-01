@@ -83,7 +83,7 @@ def cmake_sources():
 def bazel_sources():
     """What //:transcribe's glob plus //:transcribe_miniz compile, relative to src/."""
     src = VENDOR / "src"
-    cpp = [str(p.relative_to(src)) for p in src.rglob("*.cpp")]
+    cpp = [p.relative_to(src).as_posix() for p in src.rglob("*.cpp")]
     return sorted(cpp + ["third_party/miniz/miniz.c"])
 
 

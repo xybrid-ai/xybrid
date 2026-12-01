@@ -871,8 +871,8 @@ cc_library(
 # downstream patches and its CMake add_subdirectory()s it, so its CMake is never
 # run. Upstream's src/CMakeLists.txt lists exactly the files under src/ (143
 # today, miniz.c included), so a glob matches it; the cargo build script parses
-# that list instead. Two call sites in src/transcribe.cpp need transcribe.cpp's
-# patched ggml; :transcribe_stock_ggml rewrites them (see
+# that list instead. :transcribe_stock_ggml adapts src/transcribe.cpp for
+# the stock ggml registration and device info APIs (see
 # tools/scripts/transcribe_stock_ggml.py, kept equal to the cargo build's
 # STOCK_GGML_REWRITES).
 py_binary(

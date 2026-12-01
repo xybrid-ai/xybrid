@@ -6,8 +6,12 @@
 //! builds, rather than the ggml transcribe.cpp vendors. The `bindings` feature
 //! forwards to `xybrid-llama-sys/bindings`, and the build script compiles
 //! transcribe.cpp's library sources against llama's ggml headers, with one
-//! file rewritten for the two places that need transcribe.cpp's patched ggml
-//! (see `build.rs`).
+//! file rewritten for stock ggml registration and device info (see `build.rs`).
+//! Shared ggml registration is controlled by the host.
+//! `transcribe_init_backends_ex` returns `TRANSCRIBE_ERR_BACKEND` for a mask
+//! that narrows registration, including one narrowed by `TRANSCRIBE_BACKENDS`.
+//! The environment variable cannot restrict shared registration, and
+//! `transcribe_allowed_backends` returns `TRANSCRIBE_BACKEND_MASK_ALL`.
 //!
 //! The `links = "transcribe"` declaration in `Cargo.toml` enforces the other
 //! half: a dependency graph that also pulls upstream's `transcribe-cpp-sys`,
@@ -20,7 +24,7 @@
 //!
 //! # Safety and stability
 //!
-//! Every item under [`bindings`] is `unsafe extern "C"` and mirrors the
+//! Functions under `bindings` are `unsafe extern "C"` and mirror the
 //! upstream C ABI one-to-one. transcribe.cpp is pre-1.0 and may break its ABI
 //! on minor releases; the version this crate compiles is pinned by the
 //! `vendor/transcribe-cpp` submodule.
@@ -72,5 +76,26 @@ mod tests {
         let size =
             unsafe { transcribe_abi_struct_size(transcribe_abi_struct::TRANSCRIBE_ABI_RUN_PARAMS) };
         assert_eq!(size, std::mem::size_of::<transcribe_run_params>());
+    }
+
+    #[test]
+    fn shared_ggml_rejects_backend_restrictions() {
+        let mut params = std::mem::MaybeUninit::uninit();
+        // SAFETY: the initializer writes the entire struct and the synchronous
+        // init call reads it while it is live. A null pointer uses defaults.
+        unsafe {
+            transcribe_backend_init_params_init(params.as_mut_ptr());
+            let mut params = params.assume_init();
+            params.allowed_backends = TRANSCRIBE_BACKEND_MASK_CPU;
+            assert_eq!(
+                transcribe_init_backends_ex(&params),
+                transcribe_status::TRANSCRIBE_ERR_BACKEND
+            );
+            assert_eq!(transcribe_allowed_backends(), TRANSCRIBE_BACKEND_MASK_ALL);
+            assert_eq!(
+                transcribe_init_backends_ex(std::ptr::null()),
+                transcribe_status::TRANSCRIBE_OK
+            );
+        }
     }
 }

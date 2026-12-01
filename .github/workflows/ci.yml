@@ -345,6 +345,10 @@ jobs:
         env:
           XYBRID_LLAMA_CPP_VULKAN: "1"
         run: cargo check -p xybrid-sdk --features platform-desktop
+      - name: Test transcribe.cpp with Vulkan-enabled ggml
+        env:
+          XYBRID_LLAMA_CPP_VULKAN: "1"
+        run: cargo test --locked -p xybrid-transcribe-sys --features bindings,xybrid-llama-sys/vision --lib
 
   clippy-llm:
     needs: tooling-changes

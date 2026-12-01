@@ -3,11 +3,10 @@
 
 Usage: transcribe_stock_ggml.py <in transcribe.cpp> <out transcribe.cpp>
 
-transcribe.cpp vendors ggml with six downstream patches. Two call sites in
-src/transcribe.cpp need them: the backend registration filter (patch 0002,
-``ggml_backend_set_reg_filter``) and ``ggml_backend_dev_props::device_uuid``
-(patch 0006). xybrid compiles transcribe.cpp against llama.cpp's ggml, so the
-Bazel build (``//:transcribe``) rewrites those two sites with this tool.
+transcribe.cpp vendors ggml with six downstream patches. xybrid shares
+llama.cpp's stock ggml, so this tool removes the registration filter
+(patch 0002), rejects requests to restrict registration, and substitutes
+a null device UUID for the field from patch 0006.
 
 The cargo build applies the same rewrites in
 ``crates/transcribe-cpp-sys/build.rs`` (``STOCK_GGML_REWRITES``); keep both
@@ -33,6 +32,19 @@ REWRITES = [
         "}();\n",
     ),
     (
+        "static transcribe_status set_host_backend_mask(uint32_t mask) {\n",
+        "static transcribe_status set_host_backend_mask(uint32_t mask) {\n"
+        "    if (effective_backend_mask(mask) != TRANSCRIBE_BACKEND_MASK_ALL) {\n"
+        "        transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,\n"
+        '                            "transcribe_init_backends_ex: shared ggml cannot restrict backend registration");\n'
+        "        return TRANSCRIBE_ERR_BACKEND;\n"
+        "    }\n",
+    ),
+    (
+        "                           [&] { return effective_backend_mask(host_backend_mask()); });\n",
+        "                           [] { return static_cast<uint32_t>(TRANSCRIBE_BACKEND_MASK_ALL); });\n",
+    ),
+    (
         "    staged.device_uuid  = props.device_uuid;\n",
         "    // xybrid: stock ggml has no device_uuid (transcribe.cpp ggml patch 0006).\n"
         "    staged.device_uuid  = nullptr;\n",
@@ -41,6 +53,7 @@ REWRITES = [
 
 
 def rewrite(text: str) -> str:
+    text = text.replace("\r\n", "\n")
     for old, new in REWRITES:
         count = text.count(old)
         if count != 1:
@@ -57,7 +70,7 @@ def main(argv: list[str]) -> int:
         raise SystemExit(__doc__)
     with open(argv[1], encoding="utf-8") as src:
         text = src.read()
-    with open(argv[2], "w", encoding="utf-8") as dst:
+    with open(argv[2], "w", encoding="utf-8", newline="\n") as dst:
         dst.write(rewrite(text))
     return 0
 

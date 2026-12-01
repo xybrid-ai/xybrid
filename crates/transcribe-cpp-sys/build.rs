@@ -16,21 +16,18 @@
 //!     neither drop nor add a translation unit silently.
 //!   - Headers and archives come from `DEP_LLAMA_SRC` / `DEP_LLAMA_ROOT`,
 //!     forwarded by `xybrid-llama-sys` because it declares `links = "llama"`.
-//!   - [`assert_no_bundled_ggml`] fails the build if a source under the
-//!     vendored `ggml/` would reach the compile.
+//!   - [`library_sources`] checks that every source resolves inside `src/`.
+//!     The vendored `ggml/` cannot reach the compiler.
 //!
 //! # Stock ggml versus transcribe.cpp's patched ggml
 //!
 //! transcribe.cpp uses two things only its patched ggml has: the backend
 //! registration filter (`ggml_backend_set_reg_filter`, patch 0002) and the
-//! `device_uuid` field of `ggml_backend_dev_props` (patch 0006). Both are in
-//! `src/transcribe.cpp`, so that one file is rewritten into `$OUT_DIR` before
-//! compiling ([`rewrite_for_stock_ggml`]). Each rewrite must match exactly
-//! once, so an upstream change to either site fails the build instead of
-//! compiling something unexpected. The effect: the allowed-backend mask and
-//! `TRANSCRIBE_BACKENDS` no longer filter registration (xybrid decides which
-//! backends are compiled in), and `transcribe_device_info::device_uuid` is
-//! always NULL.
+//! `device_uuid` field of `ggml_backend_dev_props` (patch 0006). Cargo rewrites
+//! `src/transcribe.cpp` into `$OUT_DIR` before compiling. Each rewrite must
+//! match exactly once. The host controls which ggml backends are available,
+//! so explicit requests to narrow registration fail, and
+//! `transcribe_device_info::device_uuid` is always NULL.
 //!
 //! # Gating
 //!
@@ -45,8 +42,7 @@ use std::process;
 /// (`git submodule status vendor/transcribe-cpp`). This is tag `v0.5.2`.
 const TRANSCRIBE_CPP_COMMIT: &str = "af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982";
 
-/// The two call sites that need transcribe.cpp's patched ggml, and what each
-/// becomes on stock ggml. See the module docs.
+/// Rewrites for stock ggml's registration and device info. See the module docs.
 const STOCK_GGML_REWRITES: &[(&str, &str)] = &[
     (
         "static const bool s_backend_reg_filter_installed = [] {\n    \
@@ -59,6 +55,19 @@ const STOCK_GGML_REWRITES: &[(&str, &str)] = &[
          return false;\n}();\n",
     ),
     (
+        "static transcribe_status set_host_backend_mask(uint32_t mask) {\n",
+        "static transcribe_status set_host_backend_mask(uint32_t mask) {\n    \
+         if (effective_backend_mask(mask) != TRANSCRIBE_BACKEND_MASK_ALL) {\n        \
+         transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,\n                            \
+         \"transcribe_init_backends_ex: shared ggml cannot restrict backend registration\");\n        \
+         return TRANSCRIBE_ERR_BACKEND;\n    \
+         }\n",
+    ),
+    (
+        "                           [&] { return effective_backend_mask(host_backend_mask()); });\n",
+        "                           [] { return static_cast<uint32_t>(TRANSCRIBE_BACKEND_MASK_ALL); });\n",
+    ),
+    (
         "    staged.device_uuid  = props.device_uuid;\n",
         "    // xybrid: stock ggml has no device_uuid (transcribe.cpp ggml patch 0006).\n    \
          staged.device_uuid  = nullptr;\n",
@@ -69,6 +78,8 @@ fn main() {
     println!("cargo:rerun-if-changed=wrapper.h");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=XYBRID_TRANSCRIBE_SYS_WORKSPACE_ROOT");
+    println!("cargo:rerun-if-env-changed=XYBRID_LLAMA_CPP_VULKAN");
+    println!("cargo:rerun-if-env-changed=VULKAN_SDK");
 
     if env::var_os("CARGO_FEATURE_BINDINGS").is_none() {
         return;
@@ -169,7 +180,6 @@ fn compile_transcribe_cpp() {
 
     let src_dir = tc_dir.join("src");
     let sources = library_sources(&src_dir);
-    assert_no_bundled_ggml(&tc_dir, &sources);
 
     // The one file that needs the stock-ggml rewrite compiles from $OUT_DIR;
     // its quoted includes still resolve through `-I src`.
@@ -277,13 +287,19 @@ fn compile_transcribe_cpp() {
 
 /// The `add_library(transcribe ...)` source list from upstream's
 /// `src/CMakeLists.txt`, as absolute paths. Fails if the block cannot be
-/// found, is empty, or names a file that does not exist.
+/// found, is empty, names a missing file, or escapes the source directory.
 fn library_sources(src_dir: &Path) -> Vec<PathBuf> {
     let cmake = src_dir.join("CMakeLists.txt");
     let text = std::fs::read_to_string(&cmake).unwrap_or_else(|e| {
         fail(
             "xybrid-transcribe-sys: cannot read src/CMakeLists.txt",
             &[format!("{}: {e}", cmake.display())],
+        )
+    });
+    let canonical_src = src_dir.canonicalize().unwrap_or_else(|e| {
+        fail(
+            "xybrid-transcribe-sys: cannot resolve source directory",
+            &[format!("{}: {e}", src_dir.display())],
         )
     });
     let Some(start) = text.find("add_library(transcribe") else {
@@ -315,7 +331,23 @@ fn library_sources(src_dir: &Path) -> Vec<PathBuf> {
                 );
             }
             let path = src_dir.join(token);
-            if !path.is_file() {
+            let resolved = path.canonicalize().unwrap_or_else(|e| {
+                fail(
+                    "xybrid-transcribe-sys: cannot resolve listed source file",
+                    &[format!("{}: {e}", path.display())],
+                )
+            });
+            if !resolved.starts_with(&canonical_src) {
+                fail(
+                    "xybrid-transcribe-sys: listed source escapes src/",
+                    &[format!(
+                        "{} resolves to {}",
+                        path.display(),
+                        resolved.display()
+                    )],
+                );
+            }
+            if !resolved.is_file() {
                 fail(
                     "xybrid-transcribe-sys: listed source file missing",
                     &[format!("{}", path.display())],
@@ -359,31 +391,16 @@ fn library_sources(src_dir: &Path) -> Vec<PathBuf> {
     sources
 }
 
-/// Fail if anything under transcribe.cpp's vendored `ggml/` would compile.
-fn assert_no_bundled_ggml(tc_dir: &Path, sources: &[PathBuf]) {
-    let bundled = tc_dir.join("ggml");
-    for source in sources {
-        if source.starts_with(&bundled) {
-            fail(
-                "xybrid-transcribe-sys: would compile transcribe.cpp's vendored ggml",
-                &[
-                    format!("Source: {}", source.display()),
-                    "This crate links the ggml that xybrid-llama-sys builds. Two ggml".into(),
-                    "copies in one binary is the failure this design exists to prevent.".into(),
-                ],
-            );
-        }
-    }
-}
-
 /// Copy `src/transcribe.cpp` to `out`, applying [`STOCK_GGML_REWRITES`].
 fn rewrite_for_stock_ggml(original: &Path, out: &Path) {
-    let mut text = std::fs::read_to_string(original).unwrap_or_else(|e| {
-        fail(
-            "xybrid-transcribe-sys: cannot read src/transcribe.cpp",
-            &[format!("{}: {e}", original.display())],
-        )
-    });
+    let mut text = std::fs::read_to_string(original)
+        .unwrap_or_else(|e| {
+            fail(
+                "xybrid-transcribe-sys: cannot read src/transcribe.cpp",
+                &[format!("{}: {e}", original.display())],
+            )
+        })
+        .replace("\r\n", "\n");
     for (old, new) in STOCK_GGML_REWRITES {
         let n = text.matches(old).count();
         if n != 1 {
@@ -411,7 +428,7 @@ fn rewrite_for_stock_ggml(original: &Path, out: &Path) {
 }
 
 /// Platform libraries ggml's and transcribe's objects reference, re-emitted
-/// after the archives. Must stay in sync with `xybrid-whisper-sys`.
+/// after the archives. Match the backends linked by `xybrid-llama-sys`.
 fn emit_platform_deps(target_os: &str) {
     match target_os {
         "android" => {
@@ -421,6 +438,18 @@ fn emit_platform_deps(target_os: &str) {
         "linux" => {
             println!("cargo:rustc-link-lib=stdc++");
             println!("cargo:rustc-link-lib=pthread");
+            // Cargo passes this same flag to xybrid-llama-sys. Its DEP_LLAMA_ROOT
+            // already supplies the archive search paths, including ggml-vulkan.
+            if matches!(env::var("XYBRID_LLAMA_CPP_VULKAN").as_deref(), Ok("1")) {
+                if let Some(sdk) = env::var_os("VULKAN_SDK") {
+                    let lib = PathBuf::from(sdk).join("lib");
+                    if lib.is_dir() {
+                        println!("cargo:rustc-link-search=native={}", lib.display());
+                    }
+                }
+                println!("cargo:rustc-link-lib=static:-bundle=ggml-vulkan");
+                println!("cargo:rustc-link-lib=vulkan");
+            }
         }
         "macos" | "ios" => {
             println!("cargo:rustc-link-lib=c++");
@@ -472,15 +501,17 @@ fn with_cross_compile_sysroot(
 ) -> bindgen::Builder {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target = env::var("TARGET").unwrap_or_default();
+    let ios_simulator = target.ends_with("-sim") || target == "x86_64-apple-ios";
     let clang_target = match target.strip_suffix("-sim") {
         Some(base) => format!("{}-simulator", base.replace("aarch64", "arm64")),
+        None if ios_simulator => format!("{target}-simulator"),
         None => target.clone(),
     };
     builder = builder.clang_arg(format!("--target={clang_target}"));
 
     if target_os == "macos" || target_os == "ios" {
         let sdk = if target_os == "ios" {
-            if target.contains("sim") {
+            if ios_simulator {
                 "iphonesimulator"
             } else {
                 "iphoneos"

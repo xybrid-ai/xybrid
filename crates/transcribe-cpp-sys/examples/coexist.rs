@@ -21,6 +21,11 @@ fn load_wav_16k_mono(path: &str) -> Vec<f32> {
     let mut reader = hound::WavReader::open(path).expect("open wav");
     assert_eq!(reader.spec().sample_rate, 16_000, "audio must be 16 kHz");
     assert_eq!(reader.spec().channels, 1, "audio must be mono");
+    assert!(
+        reader.spec().sample_format == hound::SampleFormat::Int
+            && reader.spec().bits_per_sample == 16,
+        "audio must be 16-bit PCM"
+    );
     reader
         .samples::<i16>()
         .map(|s| f32::from(s.expect("sample")) / 32768.0)
@@ -38,6 +43,7 @@ fn main() {
     }
     let gpu = args.get(4).map(String::as_str) == Some("gpu");
     let pcm = load_wav_16k_mono(&args[3]);
+    let sample_count = i32::try_from(pcm.len()).expect("audio exceeds the native sample limit");
     let audio_s = pcm.len() as f64 / 16_000.0;
 
     // SAFETY (whole block): both C APIs are used per their headers; every
@@ -55,7 +61,7 @@ fn main() {
         wp.print_realtime = false;
         wp.print_timestamps = false;
         let t = Instant::now();
-        let rc = wh::whisper_full(wctx, wp, pcm.as_ptr(), pcm.len() as i32);
+        let rc = wh::whisper_full(wctx, wp, pcm.as_ptr(), sample_count);
         let whisper_ms = t.elapsed().as_secs_f64() * 1e3;
         assert_eq!(rc, 0, "whisper_full failed");
         let mut wtext = String::new();
@@ -88,7 +94,7 @@ fn main() {
             "session init failed"
         );
         let t = Instant::now();
-        let st = tc::transcribe_run(session, pcm.as_ptr(), pcm.len() as i32, ptr::null());
+        let st = tc::transcribe_run(session, pcm.as_ptr(), sample_count, ptr::null());
         let tc_ms = t.elapsed().as_secs_f64() * 1e3;
         assert_eq!(
             st,
@@ -100,7 +106,7 @@ fn main() {
             .into_owned();
 
         // --- whisper again, after transcribe touched the shared ggml ------
-        let rc = wh::whisper_full(wctx, wp, pcm.as_ptr(), pcm.len() as i32);
+        let rc = wh::whisper_full(wctx, wp, pcm.as_ptr(), sample_count);
         assert_eq!(rc, 0, "second whisper_full failed");
         let mut wtext2 = String::new();
         for i in 0..wh::whisper_full_n_segments(wctx) {

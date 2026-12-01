@@ -47,10 +47,13 @@ fn load_wav_16k_mono(path: &str) -> Vec<f32> {
     let interleaved: Vec<f32> = match spec.sample_format {
         // dr_wav's s16 -> f32 is x * (1 / 32768); dividing by a power of two
         // is exact, so this matches the CLI bit for bit.
-        hound::SampleFormat::Int => reader
-            .samples::<i16>()
-            .map(|s| f32::from(s.expect("sample")) / 32768.0)
-            .collect(),
+        hound::SampleFormat::Int => {
+            assert_eq!(spec.bits_per_sample, 16, "integer audio must be 16-bit PCM");
+            reader
+                .samples::<i16>()
+                .map(|s| f32::from(s.expect("sample")) / 32768.0)
+                .collect()
+        }
         hound::SampleFormat::Float => reader
             .samples::<f32>()
             .map(|s| s.expect("sample"))
@@ -82,6 +85,7 @@ fn main() {
     };
     let stream_chunk_ms: i32 = args.get(4).map(|s| s.parse().expect("ms")).unwrap_or(0);
     let pcm = load_wav_16k_mono(&args[2]);
+    let sample_count = i32::try_from(pcm.len()).expect("audio exceeds the native sample limit");
 
     // SAFETY (whole block): every call follows transcribe.h's contract —
     // params structs are initialised by their _init function, handles come
@@ -117,7 +121,9 @@ fn main() {
         let t_run = Instant::now();
         let run_st;
         if stream_chunk_ms > 0 {
-            let chunk = std::cmp::max(1, stream_chunk_ms * 16_000 / 1000) as usize;
+            let requested_samples = i64::from(stream_chunk_ms) * 16;
+            let chunk = usize::try_from(requested_samples.min(i64::from(sample_count.max(1))))
+                .expect("stream chunk fits in the PCM buffer");
             println!("stream: chunk={stream_chunk_ms} ms ({chunk} samples)");
             let mut sp: transcribe_stream_params = std::mem::zeroed();
             transcribe_stream_params_init(&mut sp);
@@ -157,7 +163,7 @@ fn main() {
             }
             run_st = st;
         } else {
-            run_st = transcribe_run(session, pcm.as_ptr(), pcm.len() as i32, &rp);
+            run_st = transcribe_run(session, pcm.as_ptr(), sample_count, &rp);
         }
         let run_ms = t_run.elapsed().as_secs_f64() * 1e3;
 
