@@ -1,0 +1,97 @@
+BUILD.bazel
+  s_2018106c914602::t_41de0bdd2652bc 869-953,960,964-992
+  s_2018106c914602::t_888c3501f178ab 958-959,961-962
+  s_2018106c914602::t_2645f6bc43b245 954-957,963
+crates/transcribe-cpp-sys/examples/transcribe_spike.rs
+  s_2018106c914602::t_4d560dde4fcb22 1-164,175-178,184-255
+  s_2018106c914602::t_bb795812de0233 179-183
+  s_5a4827e1b71b8e::t_8a73c54ce7e6e8 165-174
+crates/transcribe-cpp-sys/examples/coexist.rs
+  s_2018106c914602::t_c966974c72e68c 1-32,37-51,54-77,83-84,90-92,101-130
+  s_2018106c914602::t_bb795812de0233 33-36,52-53,78-82,85-89,93-100
+tools/scripts/tests/test_transcribe_sources.py
+  s_5a4827e1b71b8e::t_19c8644776557f 99-104
+  s_2018106c914602::t_98e2545c6ddc1b 118-119
+  s_2018106c914602::t_f13a28044ac72d 1-98,105-117,120-131
+crates/transcribe-cpp-sys/NOTICE
+  s_6eee714b9ca4df::t_8a4d563cad002f 1-84
+tools/scripts/zzz_sdk_stage.md
+  s_5a4827e1b71b8e::t_a83bfda5a7c755 42-43,45
+crates/transcribe-cpp-sys/BUILD.bazel
+  s_2018106c914602::t_a48df20c66d2c2 1-11,18-40
+  s_5a4827e1b71b8e::t_19c8644776557f 12-17
+tools/scripts/tests/test_zzz_sdk_stage.py
+  s_5a4827e1b71b8e::t_a83bfda5a7c755 406
+  s_6eee714b9ca4df::t_108edcf76a7c9c 3,306,473-477
+  s_5a4827e1b71b8e::t_7c002479f7f50c 478
+.github/workflows/bazel.yml
+  s_6eee714b9ca4df::t_d6cb09a07338b0 268-271
+  s_6eee714b9ca4df::t_108edcf76a7c9c 296
+  s_5a4827e1b71b8e::t_a83bfda5a7c755 53,59,272-273,282-284,286-287,290-295,297-300
+tools/scripts/zzz_sdk_stage.py
+  s_5a4827e1b71b8e::t_a83bfda5a7c755 41-45,486
+tools/scripts/BUILD.bazel
+  s_2018106c914602::t_4c14b07ea7826a 4
+NOTICE
+  s_5a4827e1b71b8e::t_19c8644776557f 29-49
+crates/transcribe-cpp-sys/build.rs
+  s_2018106c914602::t_7923531336f9c4 297-304
+  s_2018106c914602::t_bb795812de0233 156,312,342-346,352-356,393-396,399
+  s_2018106c914602::t_aa867050a21ba6 326-341,347
+  s_2018106c914602::t_9edc22070db864 1-155,157-296,305-311,313-325,348-351,357-392,397-398,400-520
+Cargo.toml
+  s_2018106c914602::t_aa69fbf3a6839a 13
+crates/transcribe-cpp-sys/Cargo.toml
+  s_2018106c914602::t_81335e87a88a73 1-34,38-44,46-56
+  s_2018106c914602::t_021495f5a1580a 35-37,45,57-66
+.gitmodules
+  s_2018106c914602::t_bde54b7c26c573 9-12
+tools/scripts/ci_gate.py
+  s_5a4827e1b71b8e::t_a83bfda5a7c755 295,301
+tools/scripts/tests/test_ci_gate.py
+  s_5a4827e1b71b8e::t_a83bfda5a7c755 392-393
+tools/scripts/transcribe_stock_ggml.py
+  s_2018106c914602::t_273b90e0a5d6ef 1-66
+crates/transcribe-cpp-sys/wrapper.h
+  s_2018106c914602::t_9ae2a388388127 1-17
+crates/transcribe-cpp-sys/src/bindings.rs
+  s_2018106c914602::t_d20e85a3f75bfd 1-1452
+crates/transcribe-cpp-sys/src/lib.rs
+  s_2018106c914602::t_74d05170cecb68 1-76
+Cargo.lock
+  s_5a4827e1b71b8e::t_445abb7ba60665 6594-6604
+vendor/transcribe-cpp
+  s_2018106c914602::t_340e88972212c6 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "7358d47c842ccdd7763f8e7c8f1cb4c9540de0af",
+  "prompts": {},
+  "sessions": {
+    "s_2018106c914602": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "79e2b19b-52b3-4e19-ba3f-1ed67e6b673f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_5a4827e1b71b8e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a228fc-a776-7530-b675-08fd16033518",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_6eee714b9ca4df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a228fc-a776-7530-b675-08fd16033518",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
