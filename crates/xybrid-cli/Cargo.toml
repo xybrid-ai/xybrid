@@ -39,6 +39,7 @@ llm-llamacpp-vision = ["llm-llamacpp", "xybrid-sdk/llm-llamacpp-vision"]
 
 # Speech recognition
 asr-whispercpp = ["xybrid-sdk/asr-whispercpp"]
+asr-transcribecpp = ["xybrid-sdk/asr-transcribecpp"]
 
 # PLATFORM PRESETS
 #

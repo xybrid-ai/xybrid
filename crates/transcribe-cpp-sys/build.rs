@@ -88,30 +88,6 @@ fn main() {
     compile_transcribe_cpp();
 }
 
-/// Walk up to the workspace root (the directory whose `Cargo.toml` has a
-/// `[workspace]` table). Mirrors `xybrid-whisper-sys`.
-fn workspace_root(manifest_dir: &Path) -> PathBuf {
-    if let Ok(root) = env::var("XYBRID_TRANSCRIBE_SYS_WORKSPACE_ROOT") {
-        let explicit = PathBuf::from(root);
-        if !explicit.as_os_str().is_empty() {
-            return explicit;
-        }
-    }
-
-    let mut dir = manifest_dir.to_path_buf();
-    for _ in 0..6 {
-        let Some(parent) = dir.parent() else { break };
-        let candidate = parent.join("Cargo.toml");
-        if let Ok(content) = std::fs::read_to_string(&candidate) {
-            if content.lines().any(|line| line.trim() == "[workspace]") {
-                return parent.to_path_buf();
-            }
-        }
-        dir = parent.to_path_buf();
-    }
-    manifest_dir.join("..").join("..")
-}
-
 /// Abort with a framed, actionable message.
 fn fail(title: &str, details: &[String]) -> ! {
     const RULE: &str = "========================================================";
@@ -128,7 +104,6 @@ fn fail(title: &str, details: &[String]) -> ! {
 fn compile_transcribe_cpp() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("cargo sets it"));
-    let root = workspace_root(&manifest_dir);
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
 
@@ -153,17 +128,15 @@ fn compile_transcribe_cpp() {
             )
         });
 
-    let tc_dir = root.join("vendor").join("transcribe-cpp");
-    if !tc_dir.join("src").join("CMakeLists.txt").exists() {
-        fail(
-            "xybrid-transcribe-sys: transcribe.cpp sources not found",
-            &[
-                format!("Looked in: {}", tc_dir.display()),
-                "Populate the submodule:".into(),
-                "  git submodule update --init vendor/transcribe-cpp".into(),
-            ],
-        );
-    }
+    // Cargo expands native/{src,include} into regular files in the .crate.
+    // A workspace checkout with Git symlinks disabled can use the submodule
+    // directly. Preserve the explicit workspace override for cross builds.
+    let bundled = manifest_dir.join("native");
+    let tc_dir = match env::var_os("XYBRID_TRANSCRIBE_SYS_WORKSPACE_ROOT") {
+        Some(root) if !root.is_empty() => PathBuf::from(root).join("vendor/transcribe-cpp"),
+        _ if bundled.join("src/CMakeLists.txt").is_file() => bundled,
+        _ => manifest_dir.join("../../vendor/transcribe-cpp"),
+    };
     println!("cargo:rerun-if-changed={}", tc_dir.join("src").display());
     println!(
         "cargo:rerun-if-changed={}",

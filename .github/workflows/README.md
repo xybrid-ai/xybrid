@@ -209,7 +209,8 @@ under `tools/scripts/tests/`, which take about two minutes and no toolchain.
 
 **Lanes.** A lane validates one area (a backend, a binding) and runs only when
 that area's paths change. The backend lanes are `ci.yml` jobs: `test-candle`,
-`test-whispercpp-integration`, `test-policy-routing` and `llamacpp-validate`.
+`test-whispercpp-integration`, `test-transcribecpp-batch`, `test-policy-routing` and
+`llamacpp-validate`.
 The SDK lanes are files `ci.yml` calls (`workflow_call`): `build-android.yml`,
 `build-apple.yml`, `build-flutter.yml`, `build-react-native.yml` and
 `unity-editor.yml`, whose checks read `Android / Build Android .so (all ABIs)`

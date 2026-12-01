@@ -30,6 +30,7 @@ xybrid-llama = { path = "../xybrid-llama", version = "0.21.0", optional = true }
 # Safe whisper.cpp wrappers. Gated behind `asr-whispercpp`, which also pulls
 # `llm-llamacpp` — that is where the shared ggml comes from.
 xybrid-whisper = { path = "../xybrid-whisper", version = "0.21.0", optional = true }
+xybrid-transcribe-sys = { path = "../transcribe-cpp-sys", version = "0.21.0", optional = true }
 xybrid-zzz-sys = { path = "../zzz-sys", version = "0.21.0", optional = true }
 # Real Jinja engine for the llama.cpp chat-template fallback: when llama.cpp's
 # hardcoded non-Jinja matcher rejects a GGUF's embedded template (returns -1),
@@ -206,6 +207,10 @@ asr-whispercpp = [
     "dep:xybrid-whisper",
     "xybrid-whisper/bindings",
 ]
+
+# Batch ASR with model-native alignment. The sys crate enables the shared
+# llama.cpp ggml through its bindings feature.
+asr-transcribecpp = ["dep:xybrid-transcribe-sys", "xybrid-transcribe-sys/bindings"]
 
 # zzz CPU engine, pinned Kitten TTS 2 profile. Links the privately staged
 # pinned `libzzz_embed.a` through `xybrid-zzz-sys`; there is no source-build

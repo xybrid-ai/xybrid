@@ -148,6 +148,12 @@ pub enum ExecutionTemplate {
         translate: bool,
     },
 
+    /// GGUF speech recognition with the transcribe.cpp batch runtime.
+    TranscribeCpp {
+        /// Path to the speech model GGUF relative to the bundle root.
+        model_file: String,
+    },
+
     /// Vision-language model execution for image+text LLM inputs.
     VisionLanguage {
         /// Path to the language model file (usually GGUF) relative to bundle root.
@@ -805,6 +811,7 @@ pub fn backend_label_from_template(
         // engine to hint at — so this is reported unconditionally rather than
         // deferring to the hint like the GGUF arms above.
         ExecutionTemplate::GgmlWhisper { .. } => Some("whispercpp"),
+        ExecutionTemplate::TranscribeCpp { .. } => Some("transcribecpp"),
         // The template fixes the runtime to the pinned zzz engine slice; no
         // hint participates.
         ExecutionTemplate::ZzzEmbed { .. } | ExecutionTemplate::ZzzPhonon { .. } => Some("zzz"),
@@ -879,7 +886,8 @@ pub fn quantization_label_from_metadata(metadata: &ModelMetadata) -> Option<Stri
     }
     let model_file = match &metadata.execution_template {
         ExecutionTemplate::Decision(spec) => Some(&spec.model_file),
-        ExecutionTemplate::Gguf { model_file, .. } => Some(model_file),
+        ExecutionTemplate::Gguf { model_file, .. }
+        | ExecutionTemplate::TranscribeCpp { model_file } => Some(model_file),
         ExecutionTemplate::VisionLanguage { model_file, .. } => Some(model_file),
         ExecutionTemplate::LiteRtLm { model_file, .. } => Some(model_file),
         // Only GGUF-style file names encode a quantization; a scorer declares
@@ -980,6 +988,7 @@ pub fn span_kind_from_template(template: &ExecutionTemplate) -> &'static str {
             // remains excluded), so the swim-lane colour is fixed.
             "cpu"
         }
+        ExecutionTemplate::TranscribeCpp { .. } => "cpu",
         // ONNX Runtime on its CPU provider, like the plain ONNX arm.
         ExecutionTemplate::ChoiceScorer { .. } | ExecutionTemplate::Decision(_) => "cpu",
         ExecutionTemplate::Onnx { .. }

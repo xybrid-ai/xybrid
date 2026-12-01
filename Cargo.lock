@@ -6490,6 +6490,7 @@ dependencies = [
  "windows-sys 0.59.0",
  "xybrid-llama",
  "xybrid-llama-sys",
+ "xybrid-transcribe-sys",
  "xybrid-whisper",
  "xybrid-zzz-sys",
  "yuvutils-rs",
