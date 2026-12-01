@@ -1,0 +1,21 @@
+.github/workflows/ci.yml
+  s_5a4827e1b71b8e::t_1c484f4593d481 538-543,546-548
+tools/scripts/ci_gate.py
+  s_5a4827e1b71b8e::t_c4997569a707c7 101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "a01cf11088eb8a681c32193dfba4aeb02219a3d7",
+  "prompts": {},
+  "sessions": {
+    "s_5a4827e1b71b8e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a228fc-a776-7530-b675-08fd16033518",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
