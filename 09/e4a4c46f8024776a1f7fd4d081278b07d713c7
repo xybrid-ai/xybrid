@@ -1,0 +1,23 @@
+crates/transcribe-cpp-sys/examples/coexist.rs
+  s_1fb8dbf2ff451a::t_60b1692c2dfefb 9
+crates/transcribe-cpp-sys/.gitignore
+  s_1fb8dbf2ff451a::t_e020a4cc4841a8 1
+crates/transcribe-cpp-sys/clean.sh
+  s_1fb8dbf2ff451a::t_834842103eb285 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "09e4a4c46f8024776a1f7fd4d081278b07d713c7",
+  "prompts": {},
+  "sessions": {
+    "s_1fb8dbf2ff451a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a233a2-1647-7d50-acfe-e48ed845681c",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
