@@ -420,11 +420,11 @@ impl std::fmt::Debug for WhisperModel {
 /// differently, so the first prompt word needs the space to condition the
 /// decoder on the token split it saw in training. A prompt that is blank after
 /// trimming is treated as no prompt (a null `initial_prompt`).
-fn native_prompt(prompt: Option<&str>) -> Result<Option<CString>, WhisperError> {
+fn native_prompt(prompt: Option<&str>) -> WhisperResult<Option<CString>> {
     prompt
         .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(|p| CString::new(format!(" {p}")))
+        .filter(|prompt| !prompt.is_empty())
+        .map(|prompt| CString::new(format!(" {prompt}")))
         .transpose()
         .map_err(|_| WhisperError::InvalidInput("prompt contains a null byte".into()))
 }
@@ -448,33 +448,29 @@ mod tests {
     mod native_prompt {
         use super::super::{native_prompt, WhisperError};
 
-        fn render(prompt: Option<&str>) -> Option<String> {
-            native_prompt(prompt)
-                .expect("valid prompt")
-                .map(|c| c.into_string().expect("utf-8"))
-        }
-
         #[test]
-        fn prepends_a_single_leading_space() {
-            assert_eq!(render(Some("Jarv, Quarry.")).as_deref(), Some(" Jarv, Quarry."));
-        }
-
-        #[test]
-        fn trims_before_prepending() {
-            assert_eq!(render(Some("  Jarv  ")).as_deref(), Some(" Jarv"));
+        fn prepends_one_space_to_trimmed_text() {
+            for (input, expected) in [
+                ("Jarv, Quarry.", " Jarv, Quarry."),
+                ("  Jarv  ", " Jarv"),
+                (" Jarv", " Jarv"),
+            ] {
+                let prompt = native_prompt(Some(input)).unwrap().unwrap();
+                assert_eq!(prompt.to_bytes(), expected.as_bytes());
+            }
         }
 
         #[test]
         fn blank_or_missing_prompt_is_no_prompt() {
-            assert_eq!(render(Some("   ")), None);
-            assert_eq!(render(None), None);
+            assert_eq!(native_prompt(Some("   ")).unwrap(), None);
+            assert_eq!(native_prompt(None).unwrap(), None);
         }
 
         #[test]
-        fn interior_null_byte_is_rejected() {
+        fn interior_null_byte_is_rejected_without_echoing_the_prompt() {
             assert!(matches!(
                 native_prompt(Some("Jarv\0Quarry")),
-                Err(WhisperError::InvalidInput(_))
+                Err(WhisperError::InvalidInput(message)) if message == "prompt contains a null byte"
             ));
         }
     }
