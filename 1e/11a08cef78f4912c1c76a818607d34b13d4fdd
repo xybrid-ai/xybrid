@@ -1,0 +1,46 @@
+crates/transcribe-cpp-sys/examples/coexist.rs
+  s_55b9b075e20137::t_3295d346102d59 24-28,46,64,97,109
+crates/transcribe-cpp-sys/examples/transcribe_spike.rs
+  s_55b9b075e20137::t_3295d346102d59 50-56,88,124-126,166
+crates/transcribe-cpp-sys/tests/bindings_snapshot.rs
+  s_55b9b075e20137::t_8df6104cc6e5ed 8
+tools/scripts/tests/test_transcribe_sources.py
+  s_55b9b075e20137::t_8df6104cc6e5ed 86
+crates/transcribe-cpp-sys/build.rs
+  s_1fb8dbf2ff451a::t_4589e6aa074b3c 343-347
+  s_55b9b075e20137::t_c5fc9ad288fef6 19-20,26-30,45,57-69,81-82,290,299-304,334-342,348-350,396-403,431,441-452,504,507,514
+tools/scripts/transcribe_stock_ggml.py
+  s_55b9b075e20137::t_8df6104cc6e5ed 6-9,34-46,56,73
+crates/transcribe-cpp-sys/src/lib.rs
+  s_55b9b075e20137::t_3295d346102d59 10
+  s_55b9b075e20137::t_8df6104cc6e5ed 9,11-14,27,80-99
+  s_55b9b075e20137::t_28e051d96170a0 100
+BUILD.bazel
+  s_55b9b075e20137::t_8df6104cc6e5ed 874-875
+.github/workflows/ci.yml
+  s_55b9b075e20137::t_3295d346102d59 348-351
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "1e11a08cef78f4912c1c76a818607d34b13d4fdd",
+  "prompts": {},
+  "sessions": {
+    "s_1fb8dbf2ff451a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a233a2-1647-7d50-acfe-e48ed845681c",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_55b9b075e20137": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a233a2-1647-7d50-acfe-e48ed845681c",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
