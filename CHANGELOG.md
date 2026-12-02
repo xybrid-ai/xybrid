@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **llama.cpp:** update to [v0.9.0](https://github.com/ggml-org/llama.cpp/releases/tag/v0.9.0) (commit `cd959bae99ff4bed22bef2604f45241c09bbb8c8`).
 
+### Fixed
+
+- **Android, React Native and Expo: the SDK loads in apps that shrink with R8.**
+  The Kotlin AAR shipped no keep rules, so a minified release build (Expo 58's
+  default among them) removed the Java names `libxybrid_bolt.so` looks up
+  through JNI; `JNI_OnLoad` returned `JNI_ERR` and every call failed with
+  `NoSuchMethodError` in `ai.xybrid.Native.<clinit>`. The AAR now ships
+  `bindings/kotlin/consumer-rules.pro` as its `proguard.txt`. On 0.21.0 and
+  earlier, add that file's two `-keep` rules to the app's `proguard-rules.pro`.
+
 ## [0.21.0] - 2026-11-22
 
 ### Added

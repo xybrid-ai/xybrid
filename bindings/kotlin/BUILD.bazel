@@ -201,6 +201,14 @@ pkg_files(
     renames = {"bazel/R.txt": "R.txt"},
 )
 
+# Keep rules for consumers that shrink with R8: the names the JNI glue resolves
+# from Java. AGP packages the same file from consumerProguardFiles.
+pkg_files(
+    name = "aar_proguard",
+    srcs = ["consumer-rules.pro"],
+    renames = {"consumer-rules.pro": "proguard.txt"},
+)
+
 # Android's asset merge carries the complete native licenses into consumer APKs.
 pkg_files(
     name = "aar_llama_notices",
@@ -229,6 +237,7 @@ pkg_zip(
         ":aar_classes",
         ":aar_manifest",
         ":aar_rtxt",
+        ":aar_proguard",
         ":aar_llama_notices",
     ] + [":jni_bolt_" + abi for abi, _, _, _ in ANDROID_ABIS] +
         [":jni_cxx_" + abi for abi, _, _, _ in ANDROID_ABIS] +
