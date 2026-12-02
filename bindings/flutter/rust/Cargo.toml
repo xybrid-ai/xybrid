@@ -1,7 +1,7 @@
 [package]
 name = "xybrid_flutter"
 version = "0.22.0"  # Hardcoded (not workspace) — cargokit hashes this file to detect changes
-# That hash covers only this directory, not the workspace crates or the
+# The hash covers only this directory, not the workspace crates or the
 # vendored llama.cpp this library links. If native code changes on a release
 # branch after the version bump, or the branch is rebased or re-cut after
 # release-prep ran, change a line of this file too (blank lines do not count),
