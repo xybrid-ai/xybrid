@@ -1,0 +1,105 @@
+crates/xybrid/README.md
+  s_205abb430cc0f9::t_2a90cc65170600 9
+crates/xybrid/Cargo.toml
+  s_205abb430cc0f9::t_49de97c562e898 17
+bindings/python/pyproject.toml
+  s_205abb430cc0f9::t_2a90cc65170600 7
+bindings/flutter/rust/Cargo.toml
+  s_205abb430cc0f9::t_2a90cc65170600 3
+bindings/flutter/pubspec.yaml
+  s_205abb430cc0f9::t_2a90cc65170600 3
+bindings/unity/package.json
+  s_205abb430cc0f9::t_2a90cc65170600 3
+docs/content/docs/(integration)/sdks/flutter.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 26
+Package.swift
+  s_205abb430cc0f9::t_2a90cc65170600 13,40
+docs/content/docs/(integration)/sdks/android.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 14
+bindings/flutter/CHANGELOG.md
+  s_205abb430cc0f9::t_146cef8299b362 5-10
+docs/content/docs/quickstart.zh.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 15,59,90,123,156,229
+bindings/apple/XybridFFI-Info.plist
+  s_205abb430cc0f9::t_2a90cc65170600 10,12
+bindings/unity/README.md
+  s_205abb430cc0f9::t_2a90cc65170600 45,62
+crates/xybrid-sdk/Cargo.toml
+  s_205abb430cc0f9::t_49de97c562e898 17-18,43,48
+crates/transcribe-cpp-sys/Cargo.toml
+  s_205abb430cc0f9::t_49de97c562e898 42-43
+bindings/flutter/README.md
+  s_205abb430cc0f9::t_2a90cc65170600 18
+bindings/react-native/package.json
+  s_205abb430cc0f9::t_2a90cc65170600 3
+bindings/apple/README.md
+  s_205abb430cc0f9::t_2a90cc65170600 13,20
+docs/content/docs/(integration)/sdks/flutter.zh.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 26
+crates/xybrid-core/Cargo.toml
+  s_205abb430cc0f9::t_49de97c562e898 28-29,32-34
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 17
+crates/xybrid-llama/Cargo.toml
+  s_205abb430cc0f9::t_49de97c562e898 24
+docs/content/docs/(integration)/sdks/ios.zh.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 18
+crates/whisper-cpp-sys/Cargo.toml
+  s_205abb430cc0f9::t_49de97c562e898 49
+CHANGELOG.md
+  s_205abb430cc0f9::t_146cef8299b362 10-11,14-19,30-33,35-38
+Cargo.toml
+  s_205abb430cc0f9::t_2a90cc65170600 25
+docs/content/docs/(integration)/sdks/ios.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 18
+docs/content/docs/(integration)/sdks/android.zh.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 14
+crates/xybrid-whisper/Cargo.toml
+  s_205abb430cc0f9::t_49de97c562e898 27
+bindings/kotlin/README.md
+  s_205abb430cc0f9::t_2a90cc65170600 15
+bindings/kotlin/build.gradle.kts
+  s_205abb430cc0f9::t_2a90cc65170600 8
+docs/content/docs/quickstart.mdx
+  s_205abb430cc0f9::t_2a90cc65170600 15,59,90,123,156,230
+bindings/react-native/android/build.gradle
+  s_205abb430cc0f9::t_2a90cc65170600 62
+README.md
+  s_205abb430cc0f9::t_2a90cc65170600 124,143,165,182,241
+README.zh-CN.md
+  s_205abb430cc0f9::t_2a90cc65170600 142,159,181,230
+README.ja-JP.md
+  s_205abb430cc0f9::t_2a90cc65170600 142,159,181,230
+.github/llamacpp-version.json
+  s_205abb430cc0f9::t_adb9f29d9912ee 6-9
+Cargo.lock
+  s_205abb430cc0f9::t_271b3143e771b2 2759,6375,6389,6396,6429,6502,6514,6523,6536,6545,6566,6597,6608,6615,6624,6633,6641,6654
+bindings/flutter/example/pubspec.lock
+  s_205abb430cc0f9::t_a28596d7177369 422
+bindings/observability-js/package.json
+  s_205abb430cc0f9::t_a6f611cabe6072 3
+bindings/observability-js/src/version.ts
+  s_205abb430cc0f9::t_9f35faea49521a 2
+bindings/python/xybrid/_bolt/__init__.py
+  s_205abb430cc0f9::t_8d98c63092b044 4988
+bindings/web/package.json
+  s_205abb430cc0f9::t_11613c46a8023b 3,58
+bindings/web/src/version.ts
+  s_205abb430cc0f9::t_b9df141adb53e4 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "ceb95c7d56a9e2c2224581f2349ac1a52a48ef01",
+  "prompts": {},
+  "sessions": {
+    "s_205abb430cc0f9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236ff-a392-7f70-b86c-f1b4a59130e5",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
