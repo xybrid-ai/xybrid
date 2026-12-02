@@ -1,0 +1,19 @@
+bindings/flutter/rust/Cargo.toml
+  s_57f1cd88ad5910::t_80b313c4d25ca6 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "f5aa39e69d4b567e2a032a820623738a1132f704",
+  "prompts": {},
+  "sessions": {
+    "s_57f1cd88ad5910": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "246c1a4e-1189-4e01-a1ed-88001daeebb6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
