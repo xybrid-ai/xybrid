@@ -274,14 +274,29 @@ pub fn warning(msg: &str) {
     println!("  {} {}", warn("!"), msg);
 }
 
+/// Print a warning message on stderr, keeping stdout for command output.
+pub fn warning_stderr(msg: &str) {
+    eprintln!("  {} {}", warn("!"), msg);
+}
+
 /// Print an error message.
 pub fn err(msg: &str) {
     eprintln!("  {} {}", error("✖"), msg);
 }
 
+/// Print a status message on stderr, so machine-readable stdout stays clean.
+pub fn status(msg: &str) {
+    eprintln!("  {} {}", dim("›"), dim(msg));
+}
+
 /// Print an info/hint message.
 pub fn hint(msg: &str) {
     println!("  {} {}", dim("›"), dim(msg));
+}
+
+/// Print an info/hint message on stderr, keeping stdout for command output.
+pub fn hint_stderr(msg: &str) {
+    eprintln!("  {} {}", dim("›"), dim(msg));
 }
 
 // ── Table ────────────────────────────────────────────────────
@@ -360,6 +375,21 @@ pub fn download_bar(total: u64, label: &str) -> ProgressBar {
     );
     pb.set_message(label.to_string());
     pb
+}
+
+/// Drive a [`download_bar`] from an SDK [`DownloadStatus`].
+///
+/// Takes the byte counts straight from the download rather than
+/// back-computing them from the fraction, and re-sizes the bar when the SDK
+/// reports a total — a multi-file model's real total is the sum across every
+/// artifact, which the caller's `resolved.size_bytes` does not cover.
+pub fn apply_download_status(pb: &ProgressBar, status: &xybrid_sdk::DownloadStatus) {
+    if let Some(total) = status.total_bytes {
+        if pb.length() != Some(total) {
+            pb.set_length(total);
+        }
+    }
+    pb.set_position(status.downloaded_bytes);
 }
 
 /// Create a branded indeterminate spinner.

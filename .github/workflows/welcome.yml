@@ -1,4 +1,5 @@
-name: Welcome first-time contributors
+# Purpose: Welcome first-time contributors on their first issue or pull request.
+name: "Community: Welcome contributors"
 
 on:
   issues:
@@ -7,7 +8,7 @@ on:
     types: [opened]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: welcome-${{ github.event.issue.number || github.event.pull_request.number }}
   cancel-in-progress: false
 
 permissions:
@@ -40,6 +41,6 @@ jobs:
             - [ ] `cargo fmt --all` clean
             - [ ] `cargo clippy --workspace -- -D warnings` clean
             - [ ] `cargo test -p <affected-crate>` passes
-            - [ ] Commits are DCO-signed (`git commit -s`)
+            - [ ] Agreed to the [CLA](https://github.com/xybrid-ai/xybrid/blob/master/CLA.md)
 
             See [`CONTRIBUTING.md`](https://github.com/xybrid-ai/xybrid/blob/master/CONTRIBUTING.md#where-to-start) for the full guide. A maintainer will be along for review.

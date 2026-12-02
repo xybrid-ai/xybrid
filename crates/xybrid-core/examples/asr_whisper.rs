@@ -113,6 +113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Parse output
         match &output_envelope.kind {
+            EnvelopeKind::DecisionRequest(_) | EnvelopeKind::Decisions(_) => {
+                return Err("Unexpected decision output".into());
+            }
             EnvelopeKind::Text(text) => {
                 println!("═══════════════════════════════════════════════════════");
                 println!("  Whisper ASR Result");
@@ -132,6 +135,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             EnvelopeKind::Image { .. } | EnvelopeKind::MultiPart(_) => {
                 println!("❌ Unexpected vision output");
                 return Err("Expected text output, got vision output".into());
+            }
+            EnvelopeKind::ChoiceRequest(_) | EnvelopeKind::ChoiceScores(_) => {
+                println!("❌ Unexpected choice output");
+                return Err("Expected text output, got choice output".into());
             }
         }
     } else {
@@ -161,6 +168,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Parse output
         match &output_envelope.kind {
+            EnvelopeKind::DecisionRequest(_) | EnvelopeKind::Decisions(_) => {
+                return Err("Unexpected decision output".into());
+            }
             EnvelopeKind::Text(text) => {
                 println!("═══════════════════════════════════════════════════════");
                 println!("  Whisper ASR Result");
@@ -180,6 +190,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             EnvelopeKind::Image { .. } | EnvelopeKind::MultiPart(_) => {
                 println!("❌ Unexpected vision output");
                 return Err("Expected text output, got vision output".into());
+            }
+            EnvelopeKind::ChoiceRequest(_) | EnvelopeKind::ChoiceScores(_) => {
+                println!("❌ Unexpected choice output");
+                return Err("Expected text output, got choice output".into());
             }
         }
     }

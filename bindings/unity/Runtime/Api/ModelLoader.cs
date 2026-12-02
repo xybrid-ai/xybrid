@@ -113,16 +113,18 @@ namespace Xybrid
         }
 
         /// <summary>
-        /// Creates a loader that serves from the cloud gateway while the model's
-        /// weights download in the background, instead of blocking on the download.
+        /// Tries the registry id at the gateway while the weights download.
+        /// Only ids also listed in the gateway catalog can be served remotely.
         /// </summary>
         /// <remarks>
         /// Opts this load into speculation explicitly, so it does not depend on
         /// <see cref="XybridClient.SetSpeculativeCloud"/>. It still requires a
-        /// resolvable API key and a model that is not already cached; otherwise it
-        /// behaves exactly like <see cref="FromRegistry"/>.
-        /// <see cref="WillSpeculate"/> reports which of the two you will get.
-        /// LLM/chat models only.
+        /// resolvable API key, a model that is not already cached, and a chat
+        /// model the registry serves as a direct download (GGUF or
+        /// vision-language, not a <c>.xyb</c> bundle); otherwise it behaves
+        /// exactly like <see cref="FromRegistry"/>.
+        /// <see cref="WillSpeculate"/> checks the first two before loading;
+        /// <c>IsCloudServing()</c> on the loaded model reports the outcome.
         /// </remarks>
         /// <param name="modelId">The model ID.</param>
         /// <exception cref="ArgumentNullException">Thrown if modelId is null.</exception>
@@ -136,19 +138,75 @@ namespace Xybrid
         }
 
         /// <summary>
-        /// Gets whether <see cref="Load"/> will actually speculate: speculation is
-        /// in effect for this loader, an API key resolves, and the model is not
+        /// Gets whether <see cref="Load"/> may speculate: speculation is in
+        /// effect for this loader, an API key resolves, and the model is not
         /// already cached.
         /// </summary>
         /// <remarks>
         /// Always false for every source but
         /// <see cref="FromRegistrySpeculative"/>, which turns speculation on for
         /// itself regardless of <see cref="XybridClient.SetSpeculativeCloud"/>.
-        /// Reads the local cache to answer; never hits the network.
+        /// Reads the local cache to answer; never hits the network, so it cannot
+        /// know the model type: <see cref="Load"/> asks the registry and
+        /// speculates only for a chat model.
         /// </remarks>
-        public bool WillSpeculate =>
-            _source == Source.RegistrySpeculative &&
-            XybridBolt.XybridBolt.WillSpeculateForModel(_value);
+        public bool WillSpeculate
+        {
+            get
+            {
+                if (_source != Source.RegistrySpeculative)
+                {
+                    return false;
+                }
+                // The answer depends on the cache, which Android only has once
+                // the default folder is set.
+                XybridBolt.AndroidCacheFolder.ApplyDefault();
+                return XybridBolt.XybridBolt.WillSpeculateForModel(_value);
+            }
+        }
+
+        /// <summary>
+        /// Starts downloading the model's weights in the background, without
+        /// loading them.
+        /// </summary>
+        /// <remarks>
+        /// This is how you drive a progress bar: <see cref="Load"/> blocks, so
+        /// there is no object to poll while it runs — this is that object. The
+        /// download fills the SDK cache, so the <see cref="Load"/> afterwards
+        /// returns immediately.
+        /// <code>
+        /// using var download = ModelLoader.FromRegistry("qwen3-0.6b").StartDownload();
+        /// while (!download.IsFinished())
+        /// {
+        ///     var status = download.Status();
+        ///     slider.value = status.Progress;
+        ///     yield return null;
+        /// }
+        /// </code>
+        /// <see cref="XybridBolt.XybridDownload.Status"/> never blocks, so it is
+        /// safe to read once per frame from a coroutine; await
+        /// <c>download.Progress(token)</c> for pushed updates instead. Cancelling
+        /// that token only unsubscribes — call
+        /// <see cref="XybridBolt.XybridDownload.Cancel"/> to stop the transfer.
+        /// </remarks>
+        /// <returns>
+        /// A download handle, or <c>null</c> for a source with nothing to fetch
+        /// (a local bundle, directory, model file, or Hugging Face repo).
+        /// </returns>
+        /// <exception cref="ObjectDisposedException">Thrown if this loader is disposed.</exception>
+        public XybridBolt.XybridDownload StartDownload()
+        {
+            ThrowIfDisposed();
+
+            switch (_source)
+            {
+                case Source.Registry:
+                case Source.RegistrySpeculative:
+                    return XybridBolt.XybridDownload.FromRegistry(_value);
+                default:
+                    return null;
+            }
+        }
 
         /// <summary>
         /// Loads the model and prepares it for inference.
@@ -157,36 +215,37 @@ namespace Xybrid
         /// <exception cref="ObjectDisposedException">Thrown if this loader is disposed.</exception>
         /// <exception cref="XybridException">Thrown if model loading fails.</exception>
         /// <exception cref="ModelNotFoundException">Thrown if the model cannot be found.</exception>
-        public Model Load()
+        public Model Load(ObservationOptions observation = null)
         {
             ThrowIfDisposed();
 
             try
             {
-                XybridBolt.XybridModel bolt;
+                XybridBolt.XybridModelSource source;
                 switch (_source)
                 {
                     case Source.Registry:
-                        bolt = XybridBolt.XybridModel.FromRegistry(_value);
+                        source = new XybridBolt.XybridModelSource.Registry(_value, false);
                         break;
                     case Source.Bundle:
-                        bolt = XybridBolt.XybridModel.FromBundle(_value);
+                        source = new XybridBolt.XybridModelSource.Bundle(_value);
                         break;
                     case Source.Directory:
-                        bolt = XybridBolt.XybridModel.FromDirectory(_value);
+                        source = new XybridBolt.XybridModelSource.Directory(_value);
                         break;
                     case Source.HuggingFace:
-                        bolt = XybridBolt.XybridModel.FromHuggingface(_value);
+                        source = new XybridBolt.XybridModelSource.HuggingFace(_value, null);
                         break;
                     case Source.ModelFile:
-                        bolt = XybridBolt.XybridModel.FromModelFile(_value);
+                        source = new XybridBolt.XybridModelSource.ModelFile(_value);
                         break;
                     case Source.RegistrySpeculative:
-                        bolt = XybridBolt.XybridModel.FromRegistrySpeculative(_value);
+                        source = new XybridBolt.XybridModelSource.Registry(_value, true);
                         break;
                     default:
                         throw new InvalidOperationException("Unknown model source.");
                 }
+                var bolt = XybridBolt.XybridModel.Load(source, observation?.ToBolt());
 
                 return new Model(bolt);
             }

@@ -5,9 +5,12 @@
 //! | Module | Contents |
 //! |--------|----------|
 //! | [`metadata`] | `ExecutionTemplate`, `ModelMetadata`, `PipelineStage`, `ExecutionMode` |
+//! | [`choice`] | `ChoiceScorerSpec` and its byte-field encoding |
 //! | [`steps`] | `PreprocessingStep`, `PostprocessingStep`, helper types |
 //! | [`voice`] | `VoiceConfig`, `VoiceFormat`, `VoiceInfo`, `VoiceLoader` |
 
+mod choice;
+mod decision;
 mod metadata;
 mod steps;
 mod voice;
@@ -20,6 +23,9 @@ pub use metadata::{
 };
 pub use metadata::{VisionEncoderConfig, VisionPreprocessingPreset};
 
+// Re-export choice-scorer spec types
+pub use choice::{ByteFieldSpec, ByteOverflow, ChoiceScorerSpec, OnnxByteOptionScorerSpec};
+
 // Re-export step types
 pub use steps::{
     ImageNormalizePreset, ImageResizeMode, ImageTensorLayout, InterpolationMethod, MelScaleType,
@@ -28,3 +34,6 @@ pub use steps::{
 
 // Re-export voice types
 pub use voice::{VoiceConfig, VoiceFormat, VoiceInfo, VoiceLoader, VoiceSelectionStrategy};
+
+// Versioned local decision execution.
+pub use decision::{DecisionTemplate, LIQUID_TEXT_V1};

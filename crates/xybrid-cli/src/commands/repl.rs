@@ -27,9 +27,12 @@ use targeting::{
     parse_repl_target, parse_stage_config_target, stage_config_allows_local_cache,
     stage_is_locally_available, target_allows_local,
 };
-use warmup::warmup_models;
+use warmup::{refuse_choice_scorer_stages, warmup_models};
 
-use super::utils::{maybe_warn_thinking_budget, thinking_budget_exhausted, THINKING_BUDGET_HINT};
+use super::utils::{
+    load_speculative_model, maybe_warn_thinking_budget, refuse_choice_scorer,
+    thinking_budget_exhausted, THINKING_BUDGET_HINT,
+};
 use crate::ui;
 
 /// Arguments for the interactive REPL, grouped to keep the entry point legible.
@@ -104,51 +107,38 @@ pub(crate) fn handle_repl_command(args: ReplArgs) -> Result<()> {
         false
     };
 
-    // Holds the cloud-backed (or already-local) model produced by the
-    // speculative path, installed into `loaded_model` below.
+    // Holds the cloud-backed model when the speculative load speculated,
+    // installed into `loaded_model` below.
     #[cfg(any(feature = "llm-mistral", feature = "llm-llamacpp"))]
     let mut speculative_model: Option<xybrid_sdk::model::XybridModel> = None;
 
     // --huggingface: load from HuggingFace repo
     let stages = if want_speculative {
         let model_id = model.clone().expect("want_speculative implies a model id");
-        // Serve the registry model itself: the gateway routes its id to xycloud
-        // (the CPU cluster that runs the edge model) while it downloads locally.
-        let loader = ModelLoader::from_registry(&model_id).with_speculative_cloud(true);
-
-        if loader.will_speculate() {
-            ui::ok(&format!(
-                "Speculative cloud: serving '{}' via xycloud while it downloads in the background",
-                model_id
-            ));
-        } else if xybrid_sdk::cache::CacheManager::new()
-            .map(|c| c.is_extracted(&model_id))
-            .unwrap_or(false)
-        {
-            ui::hint("Model already cached locally — running on device (no speculation needed)");
-        } else {
-            ui::hint(
-                "Speculative cloud unavailable (no API key?) — downloading, then running locally",
-            );
-        }
-
-        let model_obj = loader
-            .load()
-            .context("Failed to load speculative cloud model")?;
-        #[cfg(any(feature = "llm-mistral", feature = "llm-llamacpp"))]
-        {
-            speculative_model = Some(model_obj);
-        }
-        #[cfg(not(any(feature = "llm-mistral", feature = "llm-llamacpp")))]
-        {
-            drop(model_obj);
-        }
-
-        // No bundle_path: the weights aren't on disk yet, so warmup and the
-        // local-load block skip this stage — the speculative model drives the
-        // loop and transparently switches to local once the download lands.
+        let model_obj = load_speculative_model(&model_id)?;
         let mut stage = StageDescriptor::new(&model_id);
         stage.target = execution_target.clone();
+        if model_obj.is_speculative() {
+            // No bundle_path: the weights aren't on disk yet, so warmup and the
+            // local-load block skip this stage — the speculative model drives
+            // the loop and transparently switches to local once the download
+            // lands.
+            #[cfg(any(feature = "llm-mistral", feature = "llm-llamacpp"))]
+            {
+                speculative_model = Some(model_obj);
+            }
+        } else {
+            // The model is on disk (cached, no API key, or not a chat model,
+            // which the load downloaded), so run it like any registry model:
+            // from its extracted directory, through the local paths below.
+            let model_dir = RegistryClient::from_env()
+                .context("Failed to initialize registry client")?
+                .resolve_offline(&model_id)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("'{model_id}' loaded but is missing from the model cache")
+                })?;
+            stage.bundle_path = Some(model_dir.to_string_lossy().to_string());
+        }
         vec![stage]
     } else if let Some(ref repo) = huggingface {
         let sp = ui::spinner(&format!("Loading from HuggingFace: {}...", repo));
@@ -295,6 +285,13 @@ pub(crate) fn handle_repl_command(args: ReplArgs) -> Result<()> {
         }
     }
 
+    // A choice scorer cannot answer a turn: the chat route needs an LLM and
+    // the orchestrator refuses a scorer stage. Refuse now, before warmup
+    // reports it ready.
+    if let Some(model) = loaded_model.as_ref() {
+        refuse_choice_scorer(model, "the REPL runs text turns")?;
+    }
+
     // Tool calling: on by default when the bundle's metadata declares
     // support (`tool_calling: true`), off via --no-tools or `/tools off`.
     // The flag is advisory and per-model — most bundles do not declare it,
@@ -373,6 +370,9 @@ pub(crate) fn handle_repl_command(args: ReplArgs) -> Result<()> {
     let mut orchestrator = Orchestrator::new();
     let bridge = xybrid_sdk::bridge_orchestrator_events(&orchestrator);
 
+    // A pipeline's scorer stage, too, would warm and then be refused on the
+    // first turn; the single-model check above covers only one stage.
+    refuse_choice_scorer_stages(&stages)?;
     warmup_models(&stages);
 
     println!();
@@ -586,6 +586,9 @@ fn load_stages(
         let name = config.name.as_deref().unwrap_or("unnamed");
         ui::kv("Pipeline", name);
         for stage_config in &config.stages {
+            if let Some(message) = stage_config.unapplied_execution_provider_warning() {
+                ui::warning(&message);
+            }
             let model_id = stage_config.model_id();
             let mut desc = StageDescriptor::new(&model_id);
             let configured_target = parse_stage_config_target(stage_config);
@@ -618,8 +621,8 @@ fn ensure_model_cached(
 
     if !client.is_cached(model_id, None).unwrap_or(false) {
         let pb = ui::download_bar(resolved.size_bytes, model_id);
-        let model_dir = client.fetch_extracted(model_id, None, |p| {
-            pb.set_position((p * resolved.size_bytes as f32) as u64);
+        let model_dir = client.fetch_extracted(model_id, None, |status| {
+            ui::apply_download_status(&pb, &status);
         })?;
         pb.finish_and_clear();
         ui::ok(&format!("{} downloaded", model_id));
@@ -837,7 +840,16 @@ fn handle_special_command(
                     let role = envelope.role().map(|r| r.as_str()).unwrap_or("unknown");
                     let text = match &envelope.kind {
                         EnvelopeKind::Text(t) => t.as_str(),
-                        _ => "[non-text]",
+                        // Core refuses a conversation that holds a choice
+                        // request, so label it rather than fold it into text.
+                        EnvelopeKind::ChoiceRequest(_) => "[choice request]",
+                        EnvelopeKind::ChoiceScores(_) => "[choice scores]",
+                        EnvelopeKind::DecisionRequest(_) => "[decision request]",
+                        EnvelopeKind::Decisions(_) => "[decisions]",
+                        EnvelopeKind::Audio(_)
+                        | EnvelopeKind::Embedding(_)
+                        | EnvelopeKind::Image { .. }
+                        | EnvelopeKind::MultiPart(_) => "[non-text]",
                     };
                     let display_text = if verbose == 0 && text.len() > 100 {
                         format!("{}...", &text[..100])
@@ -1167,6 +1179,7 @@ fn execute_streaming(
         Ok(result) => {
             let elapsed = start.elapsed();
             println!();
+            super::utils::report_speculative_recovery(&result);
             maybe_warn_thinking_budget(result.envelope());
 
             if let Some(ref mut ctx) = conversation_context {
@@ -1295,6 +1308,13 @@ fn execute_batch(
                     EnvelopeKind::MultiPart(parts) => {
                         ui::ok(&format!("Multi-part output: {} parts", parts.len()));
                     }
+                    // Pipelines refuse choice kinds before and after every stage.
+                    EnvelopeKind::ChoiceRequest(_)
+                    | EnvelopeKind::ChoiceScores(_)
+                    | EnvelopeKind::DecisionRequest(_)
+                    | EnvelopeKind::Decisions(_) => {
+                        ui::err("Pipeline stages do not return choice requests or scores");
+                    }
                 }
             }
 
@@ -1310,6 +1330,12 @@ fn execute_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn init_test_cache() {
+        static CACHE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let cache = CACHE.get_or_init(|| tempfile::tempdir().expect("create CLI test cache"));
+        xybrid_sdk::init_sdk_cache_dir(cache.path().join("models"));
+    }
 
     fn test_tools_state(available: bool) -> ToolsState {
         ToolsState {
@@ -1415,6 +1441,7 @@ mod tests {
 
     #[test]
     fn direct_model_network_target_skips_registry_cache_lookup() {
+        init_test_cache();
         for target in [ExecutionTarget::Cloud, ExecutionTarget::Server] {
             let client = RegistryClient::with_url("http://127.0.0.1:9").unwrap();
 
@@ -1434,6 +1461,7 @@ mod tests {
 
     #[test]
     fn invalid_yaml_target_is_ignored_without_hard_failure() {
+        init_test_cache();
         let config = PipelineConfig::from_yaml(
             r#"
 name: test

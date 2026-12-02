@@ -136,11 +136,13 @@ GGUF 模型通过 llama.cpp 内部处理分词，无需预处理步骤。
       "type": "Tokenize",
       "vocab_file": "tokenizer.json",
       "tokenizer_type": "WordPiece",
-      "max_length": 512
+      "max_length": 512,
+      "add_special_tokens": true
     }
   ],
   "postprocessing": [
-    { "type": "MeanPool", "dim": 1 }
+    { "type": "MeanPool", "dim": 1 },
+    { "type": "L2Normalize" }
   ],
   "files": ["model.onnx", "tokenizer.json"],
   "metadata": {
@@ -150,6 +152,41 @@ GGUF 模型通过 llama.cpp 内部处理分词，无需预处理步骤。
 }
 ```
 
+以下两项设置让向量与 sentence-transformers 对同一模型的输出一致：
+
+- `"add_special_tokens": true` 会加上模型训练时使用的特殊 token，例如
+  `[CLS]`/`[SEP]` 或 `<bos>`/`<eos>`。不加时文本会被直接编码：对
+  all-MiniLM-L6-v2 而言，向量与参考结果的余弦相似度会降到 0.85–0.95。
+- `L2Normalize` 把每个向量缩放为单位长度。当模型的 `modules.json` 中包含
+  `Normalize` 模块时添加它；此时两个向量的点积就是它们的余弦相似度。
+
+两者都是可选项，不含这两项的元数据仍按原来的方式运行。
+
+### 多语言嵌入（EmbeddingGemma 2）
+
+[EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) 可将 100
+多种语言的文本以及代码嵌入为 768 维向量。它的 ONNX 导出包含三个文件；请把
+`model_q4.onnx_data` 放在 `model_q4.onnx` 旁边，因为计算图会从该文件加载权重：
+
+```bash
+mkdir -p embeddinggemma-2/
+BASE="https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/main"
+curl -L "$BASE/onnx/model_q4.onnx" -o embeddinggemma-2/model_q4.onnx
+curl -L "$BASE/onnx/model_q4.onnx_data" -o embeddinggemma-2/model_q4.onnx_data
+curl -L "$BASE/tokenizer.json" -o embeddinggemma-2/tokenizer.json
+```
+
+元数据与上面的句子嵌入示例相同，只需改为 `"tokenizer_type": "BPE"`、
+`"max_length": 8192`、`"model_file": "model_q4.onnx"`，并在 `files` 中列出全部三个文件；完整文件见
+[MODEL_METADATA.md](../sdk/MODEL_METADATA.md#onnx-text-embedding-embeddinggemma-2)。
+模型要求在文本前加提示词：查询前加 `task: search result | query: `，文档前加
+`title: none | text: `。请使用 `q4`、quantized 或全精度导出：`fp16` 和 `q4f16`
+导出会返回 NaN 或质量下降的向量。目前只支持文本，不支持图像、视频和音频输入。
+
+如需在一个小型多语言语料或你自己的文档上试用，请在仓库根目录运行 SDK 示例：
+`cargo run --release -p xybrid-sdk --example semantic_search`（使用自己的数据时追加
+`-- --docs my_docs.txt "你的问题"`）。
+
 完整字段参考见 [MODEL_METADATA.md](../sdk/MODEL_METADATA.md)。如需编辑器自动补全和验证，请使用 [JSON Schema](../sdk/model_metadata.schema.json)。
 
 ## 第三步：使用 fromDirectory() 加载
@@ -158,7 +195,7 @@ GGUF 模型通过 llama.cpp 内部处理分词，无需预处理步骤。
 
 ```rust
 use xybrid_sdk::ModelLoader;
-use xybrid_core::ir::{Envelope, EnvelopeKind};
+use xybrid_sdk::ir::{Envelope, EnvelopeKind};
 
 let loader = ModelLoader::from_directory("/path/to/my-custom-model")?;
 let model = loader.load()?;
@@ -167,7 +204,8 @@ let input = Envelope {
     kind: EnvelopeKind::Text("Hello, world!".into()),
     metadata: Default::default(),
 };
-let output = model.run(&input)?;
+// 第二个参数是可选的 `GenerationConfig`。
+let output = model.run(&input, None)?;
 ```
 
 ### Flutter (Dart)
@@ -178,32 +216,37 @@ import 'package:xybrid_flutter/xybrid_flutter.dart';
 final loader = XybridModelLoader.fromDirectory('/path/to/my-custom-model');
 final model = await loader.load();
 
-final result = await model.run(
-  envelope: XybridEnvelope.text(text: 'Hello, world!'),
-);
+final result = await model.run(XybridEnvelope.text('Hello, world!'));
 ```
+
+单个 llama.cpp GGUF 文件无需手写元数据：`XybridModelLoader.fromModelFile('/path/to/model.gguf')` 会在 `load()` 时（若文件旁尚无 `model_metadata.json`）在文件旁写入该文件。因此 GGUF 所在目录必须可写：Flutter assets 不是磁盘上的文件，iOS 应用 Bundle 是只读的，请先把 GGUF 复制到 `getApplicationSupportDirectory()` 下（见下文“Flutter — 打包资源”）。
 
 ### Kotlin (Android)
 
 ```kotlin
+import ai.xybrid.Envelope
 import ai.xybrid.ModelLoader
+import ai.xybrid.runAsync
 
+// 需在协程中调用：load() 与 runAsync() 都是挂起函数。
 val loader = ModelLoader.fromDirectory("/path/to/my-custom-model")
 val model = loader.load()
 
-val result = model.run(XybridEnvelope.text("Hello, world!"))
+val result = model.runAsync(Envelope.text("Hello, world!"))
 ```
 
-### Swift (iOS / macOS)
+### Swift (iOS)
 
 ```swift
 import Xybrid
 
-let loader = try ModelLoader.fromDirectory(path: "/path/to/my-custom-model")
-let model = try loader.load()
+let url = URL(fileURLWithPath: "/path/to/my-custom-model")
+let model = try await Xybrid.model(.directory(url)).load()
 
-let result = try model.run(envelope: .text("Hello, world!"))
+let result = try await model.runAsync(envelope: .text("Hello, world!"))
 ```
+
+单个 llama.cpp GGUF 文件无需手写元数据：Swift 的 `Xybrid.model(.modelFile(ggufURL))` 与 Kotlin 的 `fromModelFile`、React Native 的 `fromModelFile`、Unity 的 `FromModelFile` 一样，会在 `load()` 时（若文件旁尚无 `model_metadata.json`）在文件旁写入该文件。因此 GGUF 所在目录必须可写：iOS 应用 Bundle 是只读的，请先把 GGUF 复制到应用容器内，或在其旁边随附 `model_metadata.json`。
 
 ### Unity (C#)
 
@@ -279,17 +322,17 @@ if (!modelDir.exists()) {
 val loader = ModelLoader.fromDirectory(modelDir.absolutePath)
 ```
 
-### iOS / macOS — 应用包
+### iOS — 应用包
 
 将模型文件作为文件夹引用添加到 Xcode 项目：
 
 ```swift
 // 添加到 Xcode 项目的模型位于应用包中
-guard let modelPath = Bundle.main.path(forResource: "my-model", ofType: nil) else {
+guard let modelURL = Bundle.main.url(forResource: "my-model", withExtension: nil) else {
     fatalError("Model directory not found in bundle")
 }
 
-let loader = try ModelLoader.fromDirectory(path: modelPath)
+let model = try await Xybrid.model(.directory(modelURL)).load()
 ```
 
 ### Unity — StreamingAssets
@@ -372,11 +415,13 @@ cat > my-minilm/model_metadata.json << 'EOF'
       "type": "Tokenize",
       "vocab_file": "tokenizer.json",
       "tokenizer_type": "WordPiece",
-      "max_length": 256
+      "max_length": 256,
+      "add_special_tokens": true
     }
   ],
   "postprocessing": [
-    { "type": "MeanPool", "dim": 1 }
+    { "type": "MeanPool", "dim": 1 },
+    { "type": "L2Normalize" }
   ],
   "files": ["model.onnx", "tokenizer.json"],
   "metadata": {
@@ -387,11 +432,13 @@ cat > my-minilm/model_metadata.json << 'EOF'
 EOF
 ```
 
+`add_special_tokens` 和 `L2Normalize` 让输出与 sentence-transformers 一致（见[句子嵌入](#句子嵌入)）。
+
 ### 3. 运行推理
 
 ```rust
 use xybrid_sdk::ModelLoader;
-use xybrid_core::ir::{Envelope, EnvelopeKind};
+use xybrid_sdk::ir::{Envelope, EnvelopeKind};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let loader = ModelLoader::from_directory("my-minilm")?;
@@ -402,10 +449,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         metadata: Default::default(),
     };
 
-    let output = model.run(&input)?;
+    let output = model.run(&input, None)?;
 
-    // output.kind 为 EnvelopeKind::Embedding(Vec<f32>)，共 384 维
-    if let EnvelopeKind::Embedding(embedding) = &output.kind {
+    // embedding() 返回该向量，共 384 维，单位长度
+    if let Some(embedding) = output.embedding() {
         println!("Embedding dimensions: {}", embedding.len());
         println!("First 5 values: {:?}", &embedding[..5]);
     }
@@ -477,7 +524,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | **语音识别（Whisper）** | SafeTensors | `SafeTensors` | _(内置)_ | _(内置)_ |
 | **文字转语音** | ONNX | `Onnx` | `Phonemize` | `TTSAudioEncode` |
 | **文本生成（LLM）** | GGUF | `Gguf` | _(无)_ | _(无)_ |
-| **句子嵌入** | ONNX | `Onnx` | `Tokenize` | `MeanPool` |
+| **句子嵌入** | ONNX | `Onnx` | `Tokenize`（`add_special_tokens`） | `MeanPool` → `L2Normalize` |
 | **文本分类 / NER** | ONNX | `Onnx` | `Tokenize` | `ArgMax` |
 | **目标检测 / 视觉** | ONNX | `Onnx` | `Resize` → `Normalize` | `TopK` 或 `Threshold` |
 
@@ -530,7 +577,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 规则：
 - execution_template.type 必须为以下之一：Onnx、Gguf、SafeTensors、CoreMl、TfLite、ModelGraph
 - 可用的预处理步骤：AudioDecode、MelSpectrogram、Phonemize、Tokenize、Normalize、Resize、CenterCrop、Reshape
-- 可用的后处理步骤：CTCDecode、TTSAudioEncode、WhisperDecode、BPEDecode、ArgMax、Softmax、TopK、Threshold、TemperatureSample、MeanPool、Denormalize
+- 可用的后处理步骤：CTCDecode、TTSAudioEncode、WhisperDecode、BPEDecode、ArgMax、Softmax、TopK、Threshold、TemperatureSample、MeanPool、L2Normalize、Denormalize
 - 对于 GGUF 模型：预处理和后处理留为空数组（llama.cpp 内部处理分词）
 - 对于 SafeTensors Whisper 模型：预处理和后处理留空，将 architecture 设为 "whisper"
 - 所有引用的文件（vocab_file、tokens_file、tokenizer_file 等）必须列在 "files" 数组中
@@ -541,12 +588,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - 语音识别（Whisper）：SafeTensors 模板，architecture 为 "whisper"（无需步骤）
 - 文字转语音：Phonemize（backend: MisakiDictionary）→ 模型 → TTSAudioEncode
 - 图像分类：Reshape + Normalize → 模型 → Softmax 或 ArgMax
-- 句子嵌入：Tokenize → 模型 → MeanPool
+- 句子嵌入：Tokenize（add_special_tokens: true）→ 模型 → MeanPool → L2Normalize（当模型的 modules.json 含 Normalize 模块时）
 - 文本分类 / NER：Tokenize → 模型 → ArgMax
 - 文本生成（GGUF）：Gguf 模板，无步骤
 
-完整字段参考：https://github.com/xybrid-ai/xybrid/blob/main/docs/sdk/MODEL_METADATA.md
-JSON Schema：https://github.com/xybrid-ai/xybrid/blob/main/docs/sdk/model_metadata.schema.json
+完整字段参考：https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/MODEL_METADATA.md
+JSON Schema：https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/model_metadata.schema.json
 ````
 
 ### 实战示例：配置 BERT NER 模型

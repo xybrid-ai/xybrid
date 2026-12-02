@@ -75,6 +75,14 @@ void  llama_free_c(XYBRID_LLAMA_CONTEXT* ctx);
 void  llama_kv_cache_clear_c(XYBRID_LLAMA_CONTEXT* ctx);
 int   llama_kv_cache_seq_rm_c(XYBRID_LLAMA_CONTEXT* ctx, int seq_id, int p_keep);
 
+/* Per-sequence state snapshots (KV cache plus recurrent state). Each returns
+   a byte count; 0 means failure, including a seq_id outside
+   [0, n_seq_max). A failed set leaves the sequence empty. Only pass set
+   bytes from get_data on the same model: llama.cpp does not validate them. */
+size_t llama_state_seq_get_size_c(XYBRID_LLAMA_CONTEXT* ctx, int seq_id);
+size_t llama_state_seq_get_data_c(XYBRID_LLAMA_CONTEXT* ctx, uint8_t* dst, size_t size, int seq_id);
+size_t llama_state_seq_set_data_c(XYBRID_LLAMA_CONTEXT* ctx, const uint8_t* src, size_t size, int seq_id);
+
 /* Tokenization */
 int  llama_tokenize_c(
     const XYBRID_LLAMA_MODEL* model,
@@ -98,6 +106,7 @@ int32_t llama_token_bos_c(const XYBRID_LLAMA_MODEL* model);
 int32_t llama_token_eos_c(const XYBRID_LLAMA_MODEL* model);
 int32_t llama_token_nl_c(const XYBRID_LLAMA_MODEL* model);
 bool llama_vocab_is_eog_c(const XYBRID_LLAMA_MODEL* model, int32_t token);
+bool llama_vocab_get_add_bos_c(const XYBRID_LLAMA_MODEL* model);
 
 /* Model metadata */
 const char* llama_model_chat_template_c(const XYBRID_LLAMA_MODEL* model);
@@ -105,6 +114,35 @@ int  llama_n_vocab_c(const XYBRID_LLAMA_MODEL* model);
 int  llama_n_ctx_c(const XYBRID_LLAMA_CONTEXT* ctx);
 bool llama_model_is_recurrent_c(const XYBRID_LLAMA_MODEL* model);
 bool llama_model_has_recurrent_state_c(const XYBRID_LLAMA_MODEL* model);
+
+/* Decision-only primitives. All failures are content-free; C++ exceptions
+ * never cross these entry points. Vocab-only models must not create contexts. */
+XYBRID_LLAMA_MODEL* llama_load_decision_model_c(const char* path_model, bool vocab_only);
+int llama_model_metadata_c(const XYBRID_LLAMA_MODEL* model, const char* key, char* out, size_t capacity);
+int llama_model_metadata_count_c(const XYBRID_LLAMA_MODEL* model);
+int llama_model_metadata_key_c(const XYBRID_LLAMA_MODEL* model, int index, char* out, size_t capacity);
+int llama_model_named_template_c(const XYBRID_LLAMA_MODEL* model, const char* name, char* out, size_t capacity);
+int llama_vocab_text_c(const XYBRID_LLAMA_MODEL* model, int token, char* out, size_t capacity);
+bool llama_vocab_is_control_c(const XYBRID_LLAMA_MODEL* model, int token);
+XYBRID_LLAMA_CONTEXT* llama_decision_context_new_c(XYBRID_LLAMA_MODEL* model);
+bool llama_decision_context_valid_c(const XYBRID_LLAMA_CONTEXT* ctx);
+struct llama_decision_settings_c {
+    uint32_t n_ctx, n_ctx_seq, n_batch, n_ubatch, n_seq_max;
+    int32_t n_threads, n_threads_batch, n_devices;
+    bool causal_attn, has_memory;
+};
+bool llama_decision_context_settings_c(const XYBRID_LLAMA_CONTEXT* ctx,
+    struct llama_decision_settings_c* settings);
+typedef bool (*llama_decision_abort_c)(void* data);
+int llama_decision_evaluate_c(XYBRID_LLAMA_CONTEXT* ctx,
+    const int32_t* tokens, int n_tokens, const int32_t* labels, int n_labels,
+    float* selected, llama_decision_abort_c abort_callback, void* abort_data);
+void* llama_decision_renderer_new_c(const char* source, size_t source_len);
+void llama_decision_renderer_free_c(void* renderer);
+int llama_decision_renderer_render_c(void* renderer,
+    const char* json, size_t json_len, size_t max_output_bytes,
+    char** output, size_t* output_len);
+void llama_decision_rendered_free_c(char* output);
 
 /* Low-level generation primitives (carried in wrapper.cpp's exports
    even though xybrid-llama drives generation via the higher-level
@@ -133,6 +171,9 @@ int  llama_format_chat_with_model_c(
 llama_batch llama_batch_init_c(int n_tokens, int embd, int n_seq_max);
 void llama_batch_free_c(llama_batch batch);
 
+/* `banned_tokens` (NULL / 0 for none) are token ids the chain never picks:
+   their logits are set to -inf ahead of every other sampler. The generation
+   functions below take the same pair. */
 XYBRID_LLAMA_SAMPLER* llama_sampler_chain_create_c(
     const XYBRID_LLAMA_MODEL* model,
     float temperature,
@@ -143,7 +184,9 @@ XYBRID_LLAMA_SAMPLER* llama_sampler_chain_create_c(
     int penalty_last_n,
     uint32_t seed,
     const char* grammar,
-    const char* grammar_root);
+    const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens);
 void llama_sampler_free_c(XYBRID_LLAMA_SAMPLER* smpl);
 
 /* Streaming-callback token type (matches Rust's `TokenCallback`). */
@@ -165,6 +208,8 @@ int  llama_generate_c(
     uint32_t seed,
     const char* grammar,
     const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens,
     const int32_t* stop_seqs,
     const int* stop_lens,
     int n_stop_seqs);
@@ -185,6 +230,8 @@ int  llama_generate_streaming_c(
     uint32_t seed,
     const char* grammar,
     const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens,
     const int32_t* stop_seqs,
     const int* stop_lens,
     int n_stop_seqs,
@@ -207,6 +254,8 @@ int  llama_generate_from_current_logits_c(
     uint32_t seed,
     const char* grammar,
     const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens,
     const int32_t* stop_seqs,
     const int* stop_lens,
     int n_stop_seqs,
@@ -222,7 +271,8 @@ mtmd_context* mtmd_init_from_file_c(
     bool use_gpu,
     bool warmup,
     int n_threads,
-    bool flash_attn);
+    bool flash_attn,
+    int image_max_tokens);
 void mtmd_free_c(mtmd_context* ctx);
 
 /* mtmd bitmap helpers */

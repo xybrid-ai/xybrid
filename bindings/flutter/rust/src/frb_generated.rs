@@ -28,6 +28,7 @@
 use crate::api::context::*;
 use crate::api::device::*;
 use crate::api::envelope::*;
+use crate::api::manual_observation::*;
 use crate::api::model::*;
 use crate::api::pipeline::*;
 use crate::api::sdk_client::*;
@@ -44,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1010643771;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 829598959;
 
 // Section: executor
 
@@ -130,6 +131,54 @@ fn wire__crate__api__model__FfiCancellationToken_default_impl(
                     Ok(output_ok)
                 })())
             }
+        },
+    )
+}
+fn wire__crate__api__model__FfiCancellationToken_fork_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiCancellationToken_fork",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiCancellationToken>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Result::<_, ()>::Ok(
+                    crate::api::model::FfiCancellationToken::fork(&*api_that_guard),
+                )?;
+                Ok(output_ok)
+            })())
         },
     )
 }
@@ -759,6 +808,36 @@ fn wire__crate__api__envelope__FfiEnvelope_audio_impl(
         },
     )
 }
+fn wire__crate__api__envelope__FfiEnvelope_decision_request_json_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiEnvelope_decision_request_json",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_json = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok = crate::api::envelope::FfiEnvelope::decision_request_json(api_json)?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__envelope__FfiEnvelope_embedding_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -1149,6 +1228,1104 @@ fn wire__crate__api__envelope__FfiEnvelope_with_role_impl(
         },
     )
 }
+fn wire__crate__api__manual_observation__FfiInferenceObservation_cancel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_cancel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiInferenceObservation::cancel(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_complete_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_complete",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiInferenceObservation::complete(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_context_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_context",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiInferenceObservation::context(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_fail_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_fail",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_error_type = <String>::sse_decode(&mut deserializer);
+            let api_message = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiInferenceObservation::fail(
+                            &*api_that_guard,
+                            api_error_type,
+                            api_message,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_is_finished_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_is_finished",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiInferenceObservation::is_finished(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_new_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_new",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_request = <crate::api::manual_observation::FfiInferenceRequest>::sse_decode(
+                &mut deserializer,
+            );
+            let api_options =
+                <Option<crate::api::observability::FfiObservationOptions>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::manual_observation::FfiInferenceObservation::new(
+                        api_request,
+                        api_options,
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_observation_ref_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_observation_ref",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiInferenceObservation::observation_ref(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_chunk_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_record_chunk",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiInferenceObservation::record_chunk(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_finish_reasons_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "FfiInferenceObservation_record_finish_reasons", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>>::sse_decode(&mut deserializer);
+let api_reasons = <Vec<String>>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
+                    transform_result_sse::<_, ()>((move ||  {
+                        let mut api_that_guard = None;
+let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false)]);
+        for i in decode_indices_ {
+            match i {
+                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                _ => unreachable!(),
+            }
+        }
+        let api_that_guard = api_that_guard.unwrap();
+ let output_ok = Result::<_,()>::Ok({ crate::api::manual_observation::FfiInferenceObservation::record_finish_reasons(&*api_that_guard, api_reasons); })?;   Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_first_token_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "FfiInferenceObservation_record_first_token", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>>::sse_decode(&mut deserializer);
+let api_at_epoch_ms = <Option<u64>>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
+                    transform_result_sse::<_, String>((move ||  {
+                        let mut api_that_guard = None;
+let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false)]);
+        for i in decode_indices_ {
+            match i {
+                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                _ => unreachable!(),
+            }
+        }
+        let api_that_guard = api_that_guard.unwrap();
+ let output_ok = crate::api::manual_observation::FfiInferenceObservation::record_first_token(&*api_that_guard, api_at_epoch_ms)?;   Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_input_messages_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "FfiInferenceObservation_record_input_messages", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>>::sse_decode(&mut deserializer);
+let api_messages_json = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
+                    transform_result_sse::<_, String>((move ||  {
+                        let mut api_that_guard = None;
+let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false)]);
+        for i in decode_indices_ {
+            match i {
+                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                _ => unreachable!(),
+            }
+        }
+        let api_that_guard = api_that_guard.unwrap();
+ let output_ok = crate::api::manual_observation::FfiInferenceObservation::record_input_messages(&*api_that_guard, api_messages_json)?;   Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_output_messages_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "FfiInferenceObservation_record_output_messages", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>>::sse_decode(&mut deserializer);
+let api_messages_json = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
+                    transform_result_sse::<_, String>((move ||  {
+                        let mut api_that_guard = None;
+let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false)]);
+        for i in decode_indices_ {
+            match i {
+                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                _ => unreachable!(),
+            }
+        }
+        let api_that_guard = api_that_guard.unwrap();
+ let output_ok = crate::api::manual_observation::FfiInferenceObservation::record_output_messages(&*api_that_guard, api_messages_json)?;   Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_response_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_record_response",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_response_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_model = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiInferenceObservation::record_response(
+                            &*api_that_guard,
+                            api_response_id,
+                            api_model,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_system_instructions_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "FfiInferenceObservation_record_system_instructions", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>>::sse_decode(&mut deserializer);
+let api_parts_json = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
+                    transform_result_sse::<_, String>((move ||  {
+                        let mut api_that_guard = None;
+let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false)]);
+        for i in decode_indices_ {
+            match i {
+                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                _ => unreachable!(),
+            }
+        }
+        let api_that_guard = api_that_guard.unwrap();
+ let output_ok = crate::api::manual_observation::FfiInferenceObservation::record_system_instructions(&*api_that_guard, api_parts_json)?;   Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_tool_definitions_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "FfiInferenceObservation_record_tool_definitions", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>>::sse_decode(&mut deserializer);
+let api_definitions_json = <String>::sse_decode(&mut deserializer);deserializer.end(); move |context|  {
+                    transform_result_sse::<_, String>((move ||  {
+                        let mut api_that_guard = None;
+let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(&api_that, 0, false)]);
+        for i in decode_indices_ {
+            match i {
+                0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                _ => unreachable!(),
+            }
+        }
+        let api_that_guard = api_that_guard.unwrap();
+ let output_ok = crate::api::manual_observation::FfiInferenceObservation::record_tool_definitions(&*api_that_guard, api_definitions_json)?;   Ok(output_ok)
+                    })())
+                } })
+}
+fn wire__crate__api__manual_observation__FfiInferenceObservation_record_usage_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiInferenceObservation_record_usage",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_usage =
+                <crate::api::manual_observation::FfiUsage>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiInferenceObservation::record_usage(
+                            &*api_that_guard,
+                            api_usage,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_cancel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_cancel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiModelLoadObservation::cancel(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_complete_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_complete",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiModelLoadObservation::complete(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_context_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_context",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiModelLoadObservation::context(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_fail_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_fail",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_error_type = <String>::sse_decode(&mut deserializer);
+            let api_message = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiModelLoadObservation::fail(
+                            &*api_that_guard,
+                            api_error_type,
+                            api_message,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_is_finished_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_is_finished",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiModelLoadObservation::is_finished(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_new_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_new",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_info =
+                <crate::api::manual_observation::FfiModelLoadInfo>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::observability::FfiObservationOptions>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::manual_observation::FfiModelLoadObservation::new(
+                        api_info,
+                        api_options,
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_observation_ref_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_observation_ref",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiModelLoadObservation::observation_ref(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiModelLoadObservation_record_cache_hit_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoadObservation_record_cache_hit",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_hit = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiModelLoadObservation::record_cache_hit(
+                            &*api_that_guard,
+                            api_hit,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__model__FfiModelLoader_from_bundle_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -1235,6 +2412,38 @@ fn wire__crate__api__model__FfiModelLoader_from_huggingface_impl(
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Result::<_, ()>::Ok(
                     crate::api::model::FfiModelLoader::from_huggingface(api_repo),
+                )?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__model__FfiModelLoader_from_model_file_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoader_from_model_file",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Result::<_, ()>::Ok(
+                    crate::api::model::FfiModelLoader::from_model_file(api_path),
                 )?;
                 Ok(output_ok)
             })())
@@ -1467,6 +2676,57 @@ fn wire__crate__api__model__FfiModelLoader_will_speculate_impl(
         },
     )
 }
+fn wire__crate__api__model__FfiModelLoader_with_observation_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModelLoader_with_observation",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoader>,
+            >>::sse_decode(&mut deserializer);
+            let api_options =
+                <crate::api::observability::FfiObservationOptions>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = crate::api::model::FfiModelLoader::with_observation(
+                    &*api_that_guard,
+                    api_options,
+                )?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__model__FfiModel_download_progress_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1618,6 +2878,54 @@ fn wire__crate__api__model__FfiModel_is_cloud_serving_impl(
         },
     )
 }
+fn wire__crate__api__model__FfiModel_load_observation_ref_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiModel_load_observation_ref",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Result::<_, ()>::Ok(
+                    crate::api::model::FfiModel::load_observation_ref(&*api_that_guard),
+                )?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__model__FfiModel_run_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1646,6 +2954,10 @@ fn wire__crate__api__model__FfiModel_run_impl(
             let api_envelope = <FfiEnvelope>::sse_decode(&mut deserializer);
             let api_config =
                 <Option<crate::api::model::FfiGenerationConfig>>::sse_decode(&mut deserializer);
+            let api_cancellation_token =
+                <Option<FfiCancellationToken>>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::model::FfiRunOptions>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -1667,6 +2979,8 @@ fn wire__crate__api__model__FfiModel_run_impl(
                         &*api_that_guard,
                         api_envelope,
                         api_config,
+                        api_cancellation_token,
+                        api_options,
                     )?;
                     Ok(output_ok)
                 })())
@@ -1706,6 +3020,8 @@ fn wire__crate__api__model__FfiModel_run_stream_impl(
                 <Option<FfiCancellationToken>>::sse_decode(&mut deserializer);
             let api_preempt = <bool>::sse_decode(&mut deserializer);
             let api_frame_session_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::model::FfiRunOptions>>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::model::FfiStreamEvent,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -1735,6 +3051,7 @@ fn wire__crate__api__model__FfiModel_run_stream_impl(
                             api_cancellation_token,
                             api_preempt,
                             api_frame_session_id,
+                            api_options,
                             api_sink,
                         );
                     })?;
@@ -1779,6 +3096,8 @@ fn wire__crate__api__model__FfiModel_run_stream_with_context_impl(
                 <Option<FfiCancellationToken>>::sse_decode(&mut deserializer);
             let api_preempt = <bool>::sse_decode(&mut deserializer);
             let api_frame_session_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::model::FfiRunOptions>>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::model::FfiStreamEvent,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -1817,6 +3136,7 @@ fn wire__crate__api__model__FfiModel_run_stream_with_context_impl(
                             api_cancellation_token,
                             api_preempt,
                             api_frame_session_id,
+                            api_options,
                             api_sink,
                         );
                     })?;
@@ -1924,6 +3244,8 @@ fn wire__crate__api__model__FfiModel_run_tts_stream_impl(
                 <Option<crate::api::model::FfiGenerationConfig>>::sse_decode(&mut deserializer);
             let api_cancellation_token =
                 <Option<FfiCancellationToken>>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::model::FfiRunOptions>>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::model::FfiTtsStreamEvent,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -1951,6 +3273,7 @@ fn wire__crate__api__model__FfiModel_run_tts_stream_impl(
                             api_envelope,
                             api_config,
                             api_cancellation_token,
+                            api_options,
                             api_sink,
                         );
                     })?;
@@ -1991,6 +3314,8 @@ fn wire__crate__api__model__FfiModel_run_with_context_impl(
             >>::sse_decode(&mut deserializer);
             let api_config =
                 <Option<crate::api::model::FfiGenerationConfig>>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::model::FfiRunOptions>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -2021,6 +3346,7 @@ fn wire__crate__api__model__FfiModel_run_with_context_impl(
                         api_envelope,
                         &*api_context_guard,
                         api_config,
+                        api_options,
                     )?;
                     Ok(output_ok)
                 })())
@@ -2389,6 +3715,10 @@ fn wire__crate__api__pipeline__FfiPipeline_run_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiPipeline>,
             >>::sse_decode(&mut deserializer);
             let api_envelope = <FfiEnvelope>::sse_decode(&mut deserializer);
+            let api_observation =
+                <Option<crate::api::observability::FfiObservationOptions>>::sse_decode(
+                    &mut deserializer,
+                );
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -2406,8 +3736,11 @@ fn wire__crate__api__pipeline__FfiPipeline_run_impl(
                         }
                     }
                     let api_that_guard = api_that_guard.unwrap();
-                    let output_ok =
-                        crate::api::pipeline::FfiPipeline::run(&*api_that_guard, api_envelope)?;
+                    let output_ok = crate::api::pipeline::FfiPipeline::run(
+                        &*api_that_guard,
+                        api_envelope,
+                        api_observation,
+                    )?;
                     Ok(output_ok)
                 })())
             }
@@ -2730,6 +4063,785 @@ fn wire__crate__api__streaming__FfiStreamSession_subscribe_impl(
         },
     )
 }
+fn wire__crate__api__manual_observation__FfiToolObservation_cancel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_cancel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiToolObservation::cancel(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiToolObservation_complete_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_complete",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiToolObservation::complete(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiToolObservation_context_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_context",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiToolObservation::context(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiToolObservation_fail_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_fail",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_error_type = <String>::sse_decode(&mut deserializer);
+            let api_message = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiToolObservation::fail(
+                            &*api_that_guard,
+                            api_error_type,
+                            api_message,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiToolObservation_is_finished_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_is_finished",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiToolObservation::is_finished(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiToolObservation_new_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_new",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_call =
+                <crate::api::manual_observation::FfiToolCallInfo>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::observability::FfiObservationOptions>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::manual_observation::FfiToolObservation::new(
+                        api_call,
+                        api_options,
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiToolObservation_observation_ref_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_observation_ref",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiToolObservation::observation_ref(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiToolObservation_record_result_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiToolObservation_record_result",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_result_json = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::manual_observation::FfiToolObservation::record_result(
+                            &*api_that_guard,
+                            api_result_json,
+                        )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiWorkflowObservation_cancel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiWorkflowObservation_cancel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiWorkflowObservation::cancel(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiWorkflowObservation_complete_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiWorkflowObservation_complete",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiWorkflowObservation::complete(
+                            &*api_that_guard,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiWorkflowObservation_context_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiWorkflowObservation_context",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiWorkflowObservation::context(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiWorkflowObservation_fail_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiWorkflowObservation_fail",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+            >>::sse_decode(&mut deserializer);
+            let api_error_type = <String>::sse_decode(&mut deserializer);
+            let api_message = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::manual_observation::FfiWorkflowObservation::fail(
+                            &*api_that_guard,
+                            api_error_type,
+                            api_message,
+                        );
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiWorkflowObservation_is_finished_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiWorkflowObservation_is_finished",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiWorkflowObservation::is_finished(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiWorkflowObservation_new_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiWorkflowObservation_new",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            let api_options =
+                <Option<crate::api::observability::FfiObservationOptions>>::sse_decode(
+                    &mut deserializer,
+                );
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::manual_observation::FfiWorkflowObservation::new(
+                        api_name,
+                        api_options,
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__manual_observation__FfiWorkflowObservation_observation_ref_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FfiWorkflowObservation_observation_ref",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::manual_observation::FfiWorkflowObservation::observation_ref(
+                            &*api_that_guard,
+                        ),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__device__XybridDevice_apply_debug_memory_pressure_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2948,6 +5060,136 @@ fn wire__crate__api__device__XybridDevice_set_thermal_state_impl(
         },
     )
 }
+fn wire__crate__api__sdk_client__XybridSdkClient_cache_entries_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_cache_entries",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::sdk_client::XybridSdkClient::cache_entries()?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__sdk_client__XybridSdkClient_cache_status_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_cache_status",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::sdk_client::XybridSdkClient::cache_status()?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__sdk_client__XybridSdkClient_cached_model_path_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_cached_model_path",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_model_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::sdk_client::XybridSdkClient::cached_model_path(api_model_id)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__sdk_client__XybridSdkClient_clear_model_cache_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_clear_model_cache",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::sdk_client::XybridSdkClient::clear_model_cache()?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__sdk_client__XybridSdkClient_configure_platform_telemetry_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2973,14 +5215,46 @@ fn wire__crate__api__sdk_client__XybridSdkClient_configure_platform_telemetry_im
             let api_ingest_url = <Option<String>>::sse_decode(&mut deserializer);
             let api_resource_telemetry = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
-            transform_result_sse::<_, ()>((move || {
-                let output_ok = Result::<_, ()>::Ok({
+            transform_result_sse::<_, String>((move || {
+                let output_ok =
                     crate::api::sdk_client::XybridSdkClient::configure_platform_telemetry(
                         api_api_key,
                         api_ingest_url,
                         api_resource_telemetry,
-                    );
-                })?;
+                    )?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__sdk_client__XybridSdkClient_configure_resource_telemetry_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_configure_resource_telemetry",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_mode = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok =
+                    crate::api::sdk_client::XybridSdkClient::configure_resource_telemetry(
+                        api_mode,
+                    )?;
                 Ok(output_ok)
             })())
         },
@@ -3008,12 +5282,46 @@ fn wire__crate__api__sdk_client__XybridSdkClient_flush_platform_telemetry_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             deserializer.end();
-            transform_result_sse::<_, ()>((move || {
-                let output_ok = Result::<_, ()>::Ok({
-                    crate::api::sdk_client::XybridSdkClient::flush_platform_telemetry();
-                })?;
+            transform_result_sse::<_, String>((move || {
+                let output_ok =
+                    crate::api::sdk_client::XybridSdkClient::flush_platform_telemetry()?;
                 Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__sdk_client__XybridSdkClient_has_cached_model_data_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_has_cached_model_data",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_model_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::sdk_client::XybridSdkClient::has_cached_model_data(
+                        api_model_id,
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -3073,13 +5381,11 @@ fn wire__crate__api__sdk_client__XybridSdkClient_init_telemetry_impl(
             let api_endpoint = <String>::sse_decode(&mut deserializer);
             let api_api_key = <String>::sse_decode(&mut deserializer);
             deserializer.end();
-            transform_result_sse::<_, ()>((move || {
-                let output_ok = Result::<_, ()>::Ok({
-                    crate::api::sdk_client::XybridSdkClient::init_telemetry(
-                        api_endpoint,
-                        api_api_key,
-                    );
-                })?;
+            transform_result_sse::<_, String>((move || {
+                let output_ok = crate::api::sdk_client::XybridSdkClient::init_telemetry(
+                    api_endpoint,
+                    api_api_key,
+                )?;
                 Ok(output_ok)
             })())
         },
@@ -3210,6 +5516,39 @@ fn wire__crate__api__sdk_client__XybridSdkClient_is_telemetry_initialized_impl(
         },
     )
 }
+fn wire__crate__api__sdk_client__XybridSdkClient_list_extracted_model_ids_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_list_extracted_model_ids",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::sdk_client::XybridSdkClient::list_extracted_model_ids()?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__sdk_client__XybridSdkClient_release_memory_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -3237,6 +5576,40 @@ fn wire__crate__api__sdk_client__XybridSdkClient_release_memory_impl(
                     Result::<_, ()>::Ok(crate::api::sdk_client::XybridSdkClient::release_memory())?;
                 Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__sdk_client__XybridSdkClient_remove_cached_model_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_remove_cached_model",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_model_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::sdk_client::XybridSdkClient::remove_cached_model(api_model_id)?;
+                    Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -3431,6 +5804,37 @@ fn wire__crate__api__sdk_client__XybridSdkClient_set_speculative_cloud_impl(
         },
     )
 }
+fn wire__crate__api__sdk_client__XybridSdkClient_validate_resource_telemetry_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_validate_resource_telemetry",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_mode = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok =
+                    crate::api::sdk_client::XybridSdkClient::validate_resource_telemetry(api_mode)?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__model__ffi_generation_config_creative_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -3491,6 +5895,171 @@ fn wire__crate__api__model__ffi_generation_config_greedy_impl(
         },
     )
 }
+fn wire__crate__api__observability__ffi_observation_options_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ffi_observation_options_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Result::<_, ()>::Ok(
+                        crate::api::observability::FfiObservationOptions::default(),
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__model__ffi_run_options_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ffi_run_options_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Result::<_, ()>::Ok(crate::api::model::FfiRunOptions::default())?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__observability__flush_observability_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "flush_observability",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_timeout_ms = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::observability::flush_observability(api_timeout_ms)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__sdk_client__init_app_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "init_app",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Result::<_, ()>::Ok({
+                        crate::api::sdk_client::init_app();
+                    })?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__observability__init_observability_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "init_observability",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_config =
+                <crate::api::observability::FfiObservabilityConfig>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok = crate::api::observability::init_observability(api_config)?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__model__json_schema_to_gbnf_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -3521,6 +6090,150 @@ fn wire__crate__api__model__json_schema_to_gbnf_impl(
         },
     )
 }
+fn wire__crate__api__observability__observability_stats_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "observability_stats",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Result::<_, ()>::Ok(crate::api::observability::observability_stats())?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__observability__record_evaluation_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "record_evaluation",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_target =
+                <crate::api::observability::FfiObservationRef>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            let api_score_value = <Option<f64>>::sse_decode(&mut deserializer);
+            let api_score_label = <Option<String>>::sse_decode(&mut deserializer);
+            let api_explanation = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok = crate::api::observability::record_evaluation(
+                    api_target,
+                    api_name,
+                    api_score_value,
+                    api_score_label,
+                    api_explanation,
+                )?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__observability__record_feedback_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "record_feedback",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_target =
+                <crate::api::observability::FfiObservationRef>::sse_decode(&mut deserializer);
+            let api_score = <Option<f64>>::sse_decode(&mut deserializer);
+            let api_label = <Option<String>>::sse_decode(&mut deserializer);
+            let api_comment = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok = crate::api::observability::record_feedback(
+                    api_target,
+                    api_score,
+                    api_label,
+                    api_comment,
+                )?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__observability__shutdown_observability_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "shutdown_observability",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_timeout_ms = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok =
+                        crate::api::observability::shutdown_observability(api_timeout_ms)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 
 // Section: related_funcs
 
@@ -3534,7 +6247,13 @@ flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiEnvelope>
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>
+);
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>
+);
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoader>
@@ -3544,6 +6263,12 @@ flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiStreamSession>
+);
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>
+);
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<XybridDevice>
@@ -3592,11 +6317,31 @@ impl SseDecode for FfiEnvelope {
     }
 }
 
+impl SseDecode for FfiInferenceObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+        >>::sse_decode(deserializer);
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
+
 impl SseDecode for FfiModel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <RustOpaqueMoi<
             flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>,
+        >>::sse_decode(deserializer);
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
+
+impl SseDecode for FfiModelLoadObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
         >>::sse_decode(deserializer);
         return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
     }
@@ -3627,6 +6372,26 @@ impl SseDecode for FfiStreamSession {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <RustOpaqueMoi<
             flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiStreamSession>,
+        >>::sse_decode(deserializer);
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
+
+impl SseDecode for FfiToolObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>,
+        >>::sse_decode(deserializer);
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
+
+impl SseDecode for FfiWorkflowObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
         >>::sse_decode(deserializer);
         return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
     }
@@ -3685,7 +6450,31 @@ impl SseDecode
 }
 
 impl SseDecode
+    for RustOpaqueMoi<
+        flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+    >
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
+    }
+}
+
+impl SseDecode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
+    }
+}
+
+impl SseDecode
+    for RustOpaqueMoi<
+        flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+    >
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3716,6 +6505,28 @@ impl SseDecode
 
 impl SseDecode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiStreamSession>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
+    }
+}
+
+impl SseDecode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
+    }
+}
+
+impl SseDecode
+    for RustOpaqueMoi<
+        flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+    >
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3819,6 +6630,154 @@ impl SseDecode for f64 {
     }
 }
 
+impl SseDecode for crate::api::sdk_client::FfiCacheEntry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_modelId = <String>::sse_decode(deserializer);
+        let mut var_location =
+            <crate::api::sdk_client::FfiCacheEntryLocation>::sse_decode(deserializer);
+        let mut var_path = <String>::sse_decode(deserializer);
+        let mut var_sizeBytes = <u64>::sse_decode(deserializer);
+        return crate::api::sdk_client::FfiCacheEntry {
+            model_id: var_modelId,
+            location: var_location,
+            path: var_path,
+            size_bytes: var_sizeBytes,
+        };
+    }
+}
+
+impl SseDecode for crate::api::sdk_client::FfiCacheEntryLocation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::sdk_client::FfiCacheEntryLocation::Registry,
+            1 => crate::api::sdk_client::FfiCacheEntryLocation::Extracted,
+            2 => crate::api::sdk_client::FfiCacheEntryLocation::HuggingFace,
+            3 => crate::api::sdk_client::FfiCacheEntryLocation::HuggingFaceHub,
+            _ => unreachable!("Invalid variant for FfiCacheEntryLocation: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::sdk_client::FfiCacheStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_totalSizeBytes = <u64>::sse_decode(deserializer);
+        let mut var_entryCount = <u32>::sse_decode(deserializer);
+        let mut var_modelCount = <u32>::sse_decode(deserializer);
+        let mut var_extractedModelCount = <u32>::sse_decode(deserializer);
+        let mut var_cacheRoot = <String>::sse_decode(deserializer);
+        return crate::api::sdk_client::FfiCacheStatus {
+            total_size_bytes: var_totalSizeBytes,
+            entry_count: var_entryCount,
+            model_count: var_modelCount,
+            extracted_model_count: var_extractedModelCount,
+            cache_root: var_cacheRoot,
+        };
+    }
+}
+
+impl SseDecode for crate::api::result::FfiDecisionAnswer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_questionId = <String>::sse_decode(deserializer);
+        let mut var_distribution =
+            <Vec<crate::api::result::FfiDecisionScore>>::sse_decode(deserializer);
+        let mut var_value = <crate::api::result::FfiDecisionValue>::sse_decode(deserializer);
+        let mut var_confidence = <Option<f64>>::sse_decode(deserializer);
+        return crate::api::result::FfiDecisionAnswer {
+            question_id: var_questionId,
+            distribution: var_distribution,
+            value: var_value,
+            confidence: var_confidence,
+        };
+    }
+}
+
+impl SseDecode for crate::api::result::FfiDecisionOrigin {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::result::FfiDecisionOrigin::Caller,
+            1 => crate::api::result::FfiDecisionOrigin::Fixed,
+            _ => unreachable!("Invalid variant for FfiDecisionOrigin: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::result::FfiDecisionResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_answers =
+            <Vec<crate::api::result::FfiDecisionAnswer>>::sse_decode(deserializer);
+        let mut var_passes = <u32>::sse_decode(deserializer);
+        let mut var_inputTokens = <u64>::sse_decode(deserializer);
+        let mut var_latencyMs = <u32>::sse_decode(deserializer);
+        let mut var_executionTarget =
+            <crate::api::result::FfiExecutionTarget>::sse_decode(deserializer);
+        let mut var_metrics = <crate::api::result::FfiInferenceMetrics>::sse_decode(deserializer);
+        let mut var_observation =
+            <Option<crate::api::observability::FfiObservationRef>>::sse_decode(deserializer);
+        return crate::api::result::FfiDecisionResult {
+            answers: var_answers,
+            passes: var_passes,
+            input_tokens: var_inputTokens,
+            latency_ms: var_latencyMs,
+            execution_target: var_executionTarget,
+            metrics: var_metrics,
+            observation: var_observation,
+        };
+    }
+}
+
+impl SseDecode for crate::api::result::FfiDecisionScore {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_key = <String>::sse_decode(deserializer);
+        let mut var_rawScore = <f32>::sse_decode(deserializer);
+        let mut var_probability = <f64>::sse_decode(deserializer);
+        let mut var_origin = <crate::api::result::FfiDecisionOrigin>::sse_decode(deserializer);
+        return crate::api::result::FfiDecisionScore {
+            key: var_key,
+            raw_score: var_rawScore,
+            probability: var_probability,
+            origin: var_origin,
+        };
+    }
+}
+
+impl SseDecode for crate::api::result::FfiDecisionValue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_key = <String>::sse_decode(deserializer);
+                return crate::api::result::FfiDecisionValue::Choice { key: var_key };
+            }
+            1 => {
+                let mut var_pYes = <f64>::sse_decode(deserializer);
+                return crate::api::result::FfiDecisionValue::YesNo { p_yes: var_pYes };
+            }
+            2 => {
+                let mut var_value = <f64>::sse_decode(deserializer);
+                let mut var_statistic =
+                    <crate::api::result::FfiScoreStatistic>::sse_decode(deserializer);
+                return crate::api::result::FfiDecisionValue::Score {
+                    value: var_value,
+                    statistic: var_statistic,
+                };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseDecode for crate::api::model::FfiDownloadState {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3827,6 +6786,7 @@ impl SseDecode for crate::api::model::FfiDownloadState {
             0 => crate::api::model::FfiDownloadState::Downloading,
             1 => crate::api::model::FfiDownloadState::Ready,
             2 => crate::api::model::FfiDownloadState::Failed,
+            3 => crate::api::model::FfiDownloadState::Cancelled,
             _ => unreachable!("Invalid variant for FfiDownloadState: {}", inner),
         };
     }
@@ -3837,9 +6797,25 @@ impl SseDecode for crate::api::model::FfiDownloadStatus {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_state = <crate::api::model::FfiDownloadState>::sse_decode(deserializer);
         let mut var_progress = <f64>::sse_decode(deserializer);
+        let mut var_downloadedBytes = <u64>::sse_decode(deserializer);
+        let mut var_totalBytes = <Option<u64>>::sse_decode(deserializer);
         return crate::api::model::FfiDownloadStatus {
             state: var_state,
             progress: var_progress,
+            downloaded_bytes: var_downloadedBytes,
+            total_bytes: var_totalBytes,
+        };
+    }
+}
+
+impl SseDecode for crate::api::manual_observation::FfiExecutionLocation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::manual_observation::FfiExecutionLocation::Local,
+            1 => crate::api::manual_observation::FfiExecutionLocation::Remote,
+            _ => unreachable!("Invalid variant for FfiExecutionLocation: {}", inner),
         };
     }
 }
@@ -3926,13 +6902,47 @@ impl SseDecode for crate::api::result::FfiInferenceMetrics {
     }
 }
 
+impl SseDecode for crate::api::manual_observation::FfiInferenceRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_operation = <String>::sse_decode(deserializer);
+        let mut var_provider = <String>::sse_decode(deserializer);
+        let mut var_model = <Option<String>>::sse_decode(deserializer);
+        let mut var_location =
+            <crate::api::manual_observation::FfiExecutionLocation>::sse_decode(deserializer);
+        let mut var_runtime = <Option<String>>::sse_decode(deserializer);
+        let mut var_task = <Option<String>>::sse_decode(deserializer);
+        let mut var_stream = <bool>::sse_decode(deserializer);
+        let mut var_maxTokens = <Option<i64>>::sse_decode(deserializer);
+        let mut var_temperature = <Option<f64>>::sse_decode(deserializer);
+        let mut var_topP = <Option<f64>>::sse_decode(deserializer);
+        let mut var_serverAddress = <Option<String>>::sse_decode(deserializer);
+        let mut var_serverPort = <Option<i64>>::sse_decode(deserializer);
+        return crate::api::manual_observation::FfiInferenceRequest {
+            operation: var_operation,
+            provider: var_provider,
+            model: var_model,
+            location: var_location,
+            runtime: var_runtime,
+            task: var_task,
+            stream: var_stream,
+            max_tokens: var_maxTokens,
+            temperature: var_temperature,
+            top_p: var_topP,
+            server_address: var_serverAddress,
+            server_port: var_serverPort,
+        };
+    }
+}
+
 impl SseDecode for crate::api::model::FfiLoadEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut tag_ = <i32>::sse_decode(deserializer);
         match tag_ {
             0 => {
-                let mut var_field0 = <f64>::sse_decode(deserializer);
+                let mut var_field0 =
+                    <crate::api::model::FfiDownloadStatus>::sse_decode(deserializer);
                 return crate::api::model::FfiLoadEvent::Progress(var_field0);
             }
             1 => {
@@ -3976,6 +6986,117 @@ impl SseDecode for crate::api::context::FfiMessageRole {
     }
 }
 
+impl SseDecode for crate::api::manual_observation::FfiModelLoadInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_model = <String>::sse_decode(deserializer);
+        let mut var_provider = <Option<String>>::sse_decode(deserializer);
+        let mut var_runtime = <Option<String>>::sse_decode(deserializer);
+        let mut var_format = <Option<String>>::sse_decode(deserializer);
+        let mut var_sizeBytes = <Option<u64>>::sse_decode(deserializer);
+        return crate::api::manual_observation::FfiModelLoadInfo {
+            model: var_model,
+            provider: var_provider,
+            runtime: var_runtime,
+            format: var_format,
+            size_bytes: var_sizeBytes,
+        };
+    }
+}
+
+impl SseDecode for crate::api::observability::FfiObservabilityConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_apiKey = <Option<String>>::sse_decode(deserializer);
+        let mut var_endpoint = <Option<String>>::sse_decode(deserializer);
+        let mut var_tracesEndpoint = <Option<String>>::sse_decode(deserializer);
+        let mut var_headers = <Vec<(String, String)>>::sse_decode(deserializer);
+        let mut var_jsonProtocol = <bool>::sse_decode(deserializer);
+        let mut var_serviceName = <Option<String>>::sse_decode(deserializer);
+        let mut var_serviceVersion = <Option<String>>::sse_decode(deserializer);
+        let mut var_resourceAttributes = <Vec<(String, String)>>::sse_decode(deserializer);
+        let mut var_metadataOnly = <bool>::sse_decode(deserializer);
+        let mut var_maxContentBytes = <Option<u32>>::sse_decode(deserializer);
+        let mut var_liveTraceIntervalMs = <Option<u32>>::sse_decode(deserializer);
+        let mut var_deviceId = <Option<String>>::sse_decode(deserializer);
+        let mut var_redactionRules =
+            <Vec<crate::api::observability::FfiRedactionRule>>::sse_decode(deserializer);
+        let mut var_providerOrigins = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::observability::FfiObservabilityConfig {
+            api_key: var_apiKey,
+            endpoint: var_endpoint,
+            traces_endpoint: var_tracesEndpoint,
+            headers: var_headers,
+            json_protocol: var_jsonProtocol,
+            service_name: var_serviceName,
+            service_version: var_serviceVersion,
+            resource_attributes: var_resourceAttributes,
+            metadata_only: var_metadataOnly,
+            max_content_bytes: var_maxContentBytes,
+            live_trace_interval_ms: var_liveTraceIntervalMs,
+            device_id: var_deviceId,
+            redaction_rules: var_redactionRules,
+            provider_origins: var_providerOrigins,
+        };
+    }
+}
+
+impl SseDecode for crate::api::observability::FfiObservabilityStats {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_enabled = <bool>::sse_decode(deserializer);
+        let mut var_traces = <crate::api::observability::FfiSignalStats>::sse_decode(deserializer);
+        let mut var_logs = <crate::api::observability::FfiSignalStats>::sse_decode(deserializer);
+        let mut var_metrics = <crate::api::observability::FfiSignalStats>::sse_decode(deserializer);
+        return crate::api::observability::FfiObservabilityStats {
+            enabled: var_enabled,
+            traces: var_traces,
+            logs: var_logs,
+            metrics: var_metrics,
+        };
+    }
+}
+
+impl SseDecode for crate::api::manual_observation::FfiObservationContext {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_traceparent = <String>::sse_decode(deserializer);
+        let mut var_tracestate = <Option<String>>::sse_decode(deserializer);
+        return crate::api::manual_observation::FfiObservationContext {
+            traceparent: var_traceparent,
+            tracestate: var_tracestate,
+        };
+    }
+}
+
+impl SseDecode for crate::api::observability::FfiObservationOptions {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_traceparent = <Option<String>>::sse_decode(deserializer);
+        let mut var_tracestate = <Option<String>>::sse_decode(deserializer);
+        let mut var_conversationId = <Option<String>>::sse_decode(deserializer);
+        let mut var_suppressTrace = <bool>::sse_decode(deserializer);
+        return crate::api::observability::FfiObservationOptions {
+            traceparent: var_traceparent,
+            tracestate: var_tracestate,
+            conversation_id: var_conversationId,
+            suppress_trace: var_suppressTrace,
+        };
+    }
+}
+
+impl SseDecode for crate::api::observability::FfiObservationRef {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_traceId = <String>::sse_decode(deserializer);
+        let mut var_spanId = <String>::sse_decode(deserializer);
+        return crate::api::observability::FfiObservationRef {
+            trace_id: var_traceId,
+            span_id: var_spanId,
+        };
+    }
+}
+
 impl SseDecode for crate::api::streaming::FfiPartialResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3983,11 +7104,14 @@ impl SseDecode for crate::api::streaming::FfiPartialResult {
         let mut var_isStable = <bool>::sse_decode(deserializer);
         let mut var_chunkSequence = <u64>::sse_decode(deserializer);
         let mut var_audioDurationMs = <u64>::sse_decode(deserializer);
+        let mut var_decoderObservation =
+            <Option<crate::api::observability::FfiObservationRef>>::sse_decode(deserializer);
         return crate::api::streaming::FfiPartialResult {
             text: var_text,
             is_stable: var_isStable,
             chunk_sequence: var_chunkSequence,
             audio_duration_ms: var_audioDurationMs,
+            decoder_observation: var_decoderObservation,
         };
     }
 }
@@ -4005,6 +7129,30 @@ impl SseDecode for crate::api::envelope::FfiPixelFormat {
             5 => crate::api::envelope::FfiPixelFormat::I420,
             _ => unreachable!("Invalid variant for FfiPixelFormat: {}", inner),
         };
+    }
+}
+
+impl SseDecode for crate::api::observability::FfiRedactionRule {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_find = <String>::sse_decode(deserializer);
+                let mut var_replacement = <String>::sse_decode(deserializer);
+                return crate::api::observability::FfiRedactionRule::ReplaceLiteral {
+                    find: var_find,
+                    replacement: var_replacement,
+                };
+            }
+            1 => {
+                let mut var_key = <String>::sse_decode(deserializer);
+                return crate::api::observability::FfiRedactionRule::OmitAttribute { key: var_key };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -4036,6 +7184,8 @@ impl SseDecode for crate::api::device::FfiResourceSnapshot {
 impl SseDecode for crate::api::result::FfiResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_observation =
+            <Option<crate::api::observability::FfiObservationRef>>::sse_decode(deserializer);
         let mut var_success = <bool>::sse_decode(deserializer);
         let mut var_text = <Option<String>>::sse_decode(deserializer);
         let mut var_reasoningContent = <Option<String>>::sse_decode(deserializer);
@@ -4047,6 +7197,7 @@ impl SseDecode for crate::api::result::FfiResult {
         let mut var_metrics = <crate::api::result::FfiInferenceMetrics>::sse_decode(deserializer);
         let mut var_toolCalls = <Vec<crate::api::model::FfiToolCall>>::sse_decode(deserializer);
         return crate::api::result::FfiResult {
+            observation: var_observation,
             success: var_success,
             text: var_text,
             reasoning_content: var_reasoningContent,
@@ -4063,6 +7214,10 @@ impl SseDecode for crate::api::result::FfiResult {
 impl SseDecode for crate::api::model::FfiRunOptions {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_traceparent = <Option<String>>::sse_decode(deserializer);
+        let mut var_tracestate = <Option<String>>::sse_decode(deserializer);
+        let mut var_conversationId = <Option<String>>::sse_decode(deserializer);
+        let mut var_suppressTrace = <bool>::sse_decode(deserializer);
         let mut var_cloudProvider = <Option<String>>::sse_decode(deserializer);
         let mut var_cloudModel = <Option<String>>::sse_decode(deserializer);
         let mut var_cloudGatewayUrl = <Option<String>>::sse_decode(deserializer);
@@ -4073,6 +7228,10 @@ impl SseDecode for crate::api::model::FfiRunOptions {
         let mut var_maxGraceTokens = <Option<u32>>::sse_decode(deserializer);
         let mut var_frameSessionId = <Option<String>>::sse_decode(deserializer);
         return crate::api::model::FfiRunOptions {
+            traceparent: var_traceparent,
+            tracestate: var_tracestate,
+            conversation_id: var_conversationId,
+            suppress_trace: var_suppressTrace,
             cloud_provider: var_cloudProvider,
             cloud_model: var_cloudModel,
             cloud_gateway_url: var_cloudGatewayUrl,
@@ -4086,14 +7245,73 @@ impl SseDecode for crate::api::model::FfiRunOptions {
     }
 }
 
+impl SseDecode for crate::api::result::FfiRunResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_field0 = <crate::api::result::FfiResult>::sse_decode(deserializer);
+                return crate::api::result::FfiRunResult::Legacy(var_field0);
+            }
+            1 => {
+                let mut var_field0 =
+                    <crate::api::result::FfiDecisionResult>::sse_decode(deserializer);
+                return crate::api::result::FfiRunResult::Decision(var_field0);
+            }
+            2 => {
+                let mut var_field0 = <crate::api::result::FfiResult>::sse_decode(deserializer);
+                let mut var_field1 = <String>::sse_decode(deserializer);
+                return crate::api::result::FfiRunResult::Recovered(var_field0, var_field1);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for crate::api::result::FfiScoreStatistic {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::result::FfiScoreStatistic::Median,
+            1 => crate::api::result::FfiScoreStatistic::Expected,
+            _ => unreachable!("Invalid variant for FfiScoreStatistic: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::observability::FfiSignalStats {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_accepted = <u64>::sse_decode(deserializer);
+        let mut var_exported = <u64>::sse_decode(deserializer);
+        let mut var_dropped = <u64>::sse_decode(deserializer);
+        let mut var_failed = <u64>::sse_decode(deserializer);
+        let mut var_pending = <u64>::sse_decode(deserializer);
+        return crate::api::observability::FfiSignalStats {
+            accepted: var_accepted,
+            exported: var_exported,
+            dropped: var_dropped,
+            failed: var_failed,
+            pending: var_pending,
+        };
+    }
+}
+
 impl SseDecode for crate::api::result::FfiStageLatency {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_stageId = <String>::sse_decode(deserializer);
         let mut var_latencyMs = <u32>::sse_decode(deserializer);
+        let mut var_observation =
+            <Option<crate::api::observability::FfiObservationRef>>::sse_decode(deserializer);
         return crate::api::result::FfiStageLatency {
             stage_id: var_stageId,
             latency_ms: var_latencyMs,
+            observation: var_observation,
         };
     }
 }
@@ -4114,6 +7332,11 @@ impl SseDecode for crate::api::model::FfiStreamEvent {
             2 => {
                 let mut var_field0 = <String>::sse_decode(deserializer);
                 return crate::api::model::FfiStreamEvent::Error(var_field0);
+            }
+            3 => {
+                let mut var_field0 = <crate::api::result::FfiResult>::sse_decode(deserializer);
+                let mut var_field1 = <String>::sse_decode(deserializer);
+                return crate::api::model::FfiStreamEvent::Recovered(var_field0, var_field1);
             }
             _ => {
                 unimplemented!("");
@@ -4151,11 +7374,14 @@ impl SseDecode for crate::api::streaming::FfiStreamingConfig {
         let mut var_vad = <crate::api::streaming::FfiVadMode>::sse_decode(deserializer);
         let mut var_language = <Option<String>>::sse_decode(deserializer);
         let mut var_audioCtx = <Option<u32>>::sse_decode(deserializer);
+        let mut var_observation =
+            <Option<crate::api::observability::FfiObservationOptions>>::sse_decode(deserializer);
         return crate::api::streaming::FfiStreamingConfig {
             sample_rate: var_sampleRate,
             vad: var_vad,
             language: var_language,
             audio_ctx: var_audioCtx,
+            observation: var_observation,
         };
     }
 }
@@ -4183,6 +7409,24 @@ impl SseDecode for crate::api::model::FfiToolCall {
         return crate::api::model::FfiToolCall {
             id: var_id,
             name: var_name,
+            arguments_json: var_argumentsJson,
+        };
+    }
+}
+
+impl SseDecode for crate::api::manual_observation::FfiToolCallInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_callId = <Option<String>>::sse_decode(deserializer);
+        let mut var_toolType = <Option<String>>::sse_decode(deserializer);
+        let mut var_description = <Option<String>>::sse_decode(deserializer);
+        let mut var_argumentsJson = <Option<String>>::sse_decode(deserializer);
+        return crate::api::manual_observation::FfiToolCallInfo {
+            name: var_name,
+            call_id: var_callId,
+            tool_type: var_toolType,
+            description: var_description,
             arguments_json: var_argumentsJson,
         };
     }
@@ -4216,6 +7460,36 @@ impl SseDecode for crate::api::model::FfiToolResult {
     }
 }
 
+impl SseDecode for crate::api::streaming::FfiTranscriptionResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_durationMs = <u64>::sse_decode(deserializer);
+        let mut var_chunksProcessed = <u64>::sse_decode(deserializer);
+        let mut var_observation =
+            <Option<crate::api::observability::FfiObservationRef>>::sse_decode(deserializer);
+        return crate::api::streaming::FfiTranscriptionResult {
+            text: var_text,
+            duration_ms: var_durationMs,
+            chunks_processed: var_chunksProcessed,
+            observation: var_observation,
+        };
+    }
+}
+
+impl SseDecode for crate::api::model::FfiTtsStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::model::FfiTtsStatus::Completed,
+            1 => crate::api::model::FfiTtsStatus::Cancelled,
+            2 => crate::api::model::FfiTtsStatus::Limited,
+            _ => unreachable!("Invalid variant for FfiTtsStatus: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::model::FfiTtsStreamEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4230,7 +7504,9 @@ impl SseDecode for crate::api::model::FfiTtsStreamEvent {
                 };
             }
             1 => {
-                return crate::api::model::FfiTtsStreamEvent::Complete;
+                let mut var_field0 =
+                    <crate::api::model::FfiTtsStreamResult>::sse_decode(deserializer);
+                return crate::api::model::FfiTtsStreamEvent::Complete(var_field0);
             }
             2 => {
                 let mut var_field0 = <String>::sse_decode(deserializer);
@@ -4240,6 +7516,47 @@ impl SseDecode for crate::api::model::FfiTtsStreamEvent {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseDecode for crate::api::model::FfiTtsStreamResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_status = <crate::api::model::FfiTtsStatus>::sse_decode(deserializer);
+        let mut var_sampleRate = <u32>::sse_decode(deserializer);
+        let mut var_channels = <u32>::sse_decode(deserializer);
+        let mut var_samples = <u64>::sse_decode(deserializer);
+        let mut var_chunks = <u32>::sse_decode(deserializer);
+        let mut var_limitedChunks = <u32>::sse_decode(deserializer);
+        let mut var_observation =
+            <Option<crate::api::observability::FfiObservationRef>>::sse_decode(deserializer);
+        return crate::api::model::FfiTtsStreamResult {
+            status: var_status,
+            sample_rate: var_sampleRate,
+            channels: var_channels,
+            samples: var_samples,
+            chunks: var_chunks,
+            limited_chunks: var_limitedChunks,
+            observation: var_observation,
+        };
+    }
+}
+
+impl SseDecode for crate::api::manual_observation::FfiUsage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_inputTokens = <Option<u64>>::sse_decode(deserializer);
+        let mut var_outputTokens = <Option<u64>>::sse_decode(deserializer);
+        let mut var_cacheReadInputTokens = <Option<u64>>::sse_decode(deserializer);
+        let mut var_cacheWriteInputTokens = <Option<u64>>::sse_decode(deserializer);
+        let mut var_reasoningOutputTokens = <Option<u64>>::sse_decode(deserializer);
+        return crate::api::manual_observation::FfiUsage {
+            input_tokens: var_inputTokens,
+            output_tokens: var_outputTokens,
+            cache_read_input_tokens: var_cacheReadInputTokens,
+            cache_write_input_tokens: var_cacheWriteInputTokens,
+            reasoning_output_tokens: var_reasoningOutputTokens,
+        };
     }
 }
 
@@ -4342,6 +7659,48 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::sdk_client::FfiCacheEntry> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::sdk_client::FfiCacheEntry>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::result::FfiDecisionAnswer> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::result::FfiDecisionAnswer>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::result::FfiDecisionScore> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::result::FfiDecisionScore>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::envelope::FfiImagePlane> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4349,6 +7708,20 @@ impl SseDecode for Vec<crate::api::envelope::FfiImagePlane> {
         let mut ans_ = vec![];
         for idx_ in 0..len_ {
             ans_.push(<crate::api::envelope::FfiImagePlane>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::observability::FfiRedactionRule> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::observability::FfiRedactionRule>::sse_decode(
                 deserializer,
             ));
         }
@@ -4427,6 +7800,18 @@ impl SseDecode for Vec<u8> {
         let mut ans_ = vec![];
         for idx_ in 0..len_ {
             ans_.push(<u8>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<(String, String)>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -4513,6 +7898,56 @@ impl SseDecode for Option<crate::api::context::FfiMessageRole> {
     }
 }
 
+impl SseDecode for Option<crate::api::manual_observation::FfiObservationContext> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <crate::api::manual_observation::FfiObservationContext>::sse_decode(deserializer),
+            );
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::observability::FfiObservationOptions> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <crate::api::observability::FfiObservationOptions>::sse_decode(deserializer),
+            );
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::observability::FfiObservationRef> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::observability::FfiObservationRef>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::model::FfiRunOptions> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::model::FfiRunOptions>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::envelope::FfiYuvColorInfo> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4542,6 +7977,17 @@ impl SseDecode for Option<u32> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<u32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<u64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<u64>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -4605,6 +8051,15 @@ impl SseDecode for Option<Vec<u8>> {
     }
 }
 
+impl SseDecode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <String>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
 impl SseDecode for u32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4647,72 +8102,76 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => wire__crate__api__model__FfiCancellationToken_default_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        32 => wire__crate__api__model__FfiModelLoader_load_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__model__FfiModelLoader_load_with_progress_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        35 => wire__crate__api__model__FfiModel_download_progress_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        38 => wire__crate__api__model__FfiModel_run_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__model__FfiModel_run_stream_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__model__FfiModel_run_stream_with_context_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        41 => wire__crate__api__model__FfiModel_run_stream_with_fallback_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        42 => {
-            wire__crate__api__model__FfiModel_run_tts_stream_impl(port, ptr, rust_vec_len, data_len)
-        }
-        43 => wire__crate__api__model__FfiModel_run_with_context_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        44 => wire__crate__api__model__FfiModel_stream_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__model__FfiModel_unload_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__model__FfiModel_warmup_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__pipeline__FfiPipeline_run_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__streaming__FfiStreamSession_flush_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        57 => wire__crate__api__streaming__FfiStreamSession_reset_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        58 => wire__crate__api__streaming__FfiStreamSession_subscribe_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        _ => unreachable!(),
-    }
+                        2 => wire__crate__api__model__FfiCancellationToken_default_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__manual_observation__FfiInferenceObservation_cancel_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__manual_observation__FfiInferenceObservation_complete_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__manual_observation__FfiInferenceObservation_context_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__manual_observation__FfiInferenceObservation_fail_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__manual_observation__FfiInferenceObservation_is_finished_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__manual_observation__FfiInferenceObservation_new_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__manual_observation__FfiInferenceObservation_observation_ref_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__manual_observation__FfiInferenceObservation_record_chunk_impl(port, ptr, rust_vec_len, data_len),
+37 => wire__crate__api__manual_observation__FfiInferenceObservation_record_finish_reasons_impl(port, ptr, rust_vec_len, data_len),
+38 => wire__crate__api__manual_observation__FfiInferenceObservation_record_first_token_impl(port, ptr, rust_vec_len, data_len),
+39 => wire__crate__api__manual_observation__FfiInferenceObservation_record_input_messages_impl(port, ptr, rust_vec_len, data_len),
+40 => wire__crate__api__manual_observation__FfiInferenceObservation_record_output_messages_impl(port, ptr, rust_vec_len, data_len),
+41 => wire__crate__api__manual_observation__FfiInferenceObservation_record_response_impl(port, ptr, rust_vec_len, data_len),
+42 => wire__crate__api__manual_observation__FfiInferenceObservation_record_system_instructions_impl(port, ptr, rust_vec_len, data_len),
+43 => wire__crate__api__manual_observation__FfiInferenceObservation_record_tool_definitions_impl(port, ptr, rust_vec_len, data_len),
+44 => wire__crate__api__manual_observation__FfiInferenceObservation_record_usage_impl(port, ptr, rust_vec_len, data_len),
+45 => wire__crate__api__manual_observation__FfiModelLoadObservation_cancel_impl(port, ptr, rust_vec_len, data_len),
+46 => wire__crate__api__manual_observation__FfiModelLoadObservation_complete_impl(port, ptr, rust_vec_len, data_len),
+47 => wire__crate__api__manual_observation__FfiModelLoadObservation_context_impl(port, ptr, rust_vec_len, data_len),
+48 => wire__crate__api__manual_observation__FfiModelLoadObservation_fail_impl(port, ptr, rust_vec_len, data_len),
+49 => wire__crate__api__manual_observation__FfiModelLoadObservation_is_finished_impl(port, ptr, rust_vec_len, data_len),
+50 => wire__crate__api__manual_observation__FfiModelLoadObservation_new_impl(port, ptr, rust_vec_len, data_len),
+51 => wire__crate__api__manual_observation__FfiModelLoadObservation_observation_ref_impl(port, ptr, rust_vec_len, data_len),
+52 => wire__crate__api__manual_observation__FfiModelLoadObservation_record_cache_hit_impl(port, ptr, rust_vec_len, data_len),
+59 => wire__crate__api__model__FfiModelLoader_load_impl(port, ptr, rust_vec_len, data_len),
+60 => wire__crate__api__model__FfiModelLoader_load_with_progress_impl(port, ptr, rust_vec_len, data_len),
+63 => wire__crate__api__model__FfiModel_download_progress_impl(port, ptr, rust_vec_len, data_len),
+67 => wire__crate__api__model__FfiModel_run_impl(port, ptr, rust_vec_len, data_len),
+68 => wire__crate__api__model__FfiModel_run_stream_impl(port, ptr, rust_vec_len, data_len),
+69 => wire__crate__api__model__FfiModel_run_stream_with_context_impl(port, ptr, rust_vec_len, data_len),
+70 => wire__crate__api__model__FfiModel_run_stream_with_fallback_impl(port, ptr, rust_vec_len, data_len),
+71 => wire__crate__api__model__FfiModel_run_tts_stream_impl(port, ptr, rust_vec_len, data_len),
+72 => wire__crate__api__model__FfiModel_run_with_context_impl(port, ptr, rust_vec_len, data_len),
+73 => wire__crate__api__model__FfiModel_stream_impl(port, ptr, rust_vec_len, data_len),
+75 => wire__crate__api__model__FfiModel_unload_impl(port, ptr, rust_vec_len, data_len),
+76 => wire__crate__api__model__FfiModel_warmup_impl(port, ptr, rust_vec_len, data_len),
+81 => wire__crate__api__pipeline__FfiPipeline_run_impl(port, ptr, rust_vec_len, data_len),
+85 => wire__crate__api__streaming__FfiStreamSession_flush_impl(port, ptr, rust_vec_len, data_len),
+86 => wire__crate__api__streaming__FfiStreamSession_reset_impl(port, ptr, rust_vec_len, data_len),
+87 => wire__crate__api__streaming__FfiStreamSession_subscribe_impl(port, ptr, rust_vec_len, data_len),
+88 => wire__crate__api__manual_observation__FfiToolObservation_cancel_impl(port, ptr, rust_vec_len, data_len),
+89 => wire__crate__api__manual_observation__FfiToolObservation_complete_impl(port, ptr, rust_vec_len, data_len),
+90 => wire__crate__api__manual_observation__FfiToolObservation_context_impl(port, ptr, rust_vec_len, data_len),
+91 => wire__crate__api__manual_observation__FfiToolObservation_fail_impl(port, ptr, rust_vec_len, data_len),
+92 => wire__crate__api__manual_observation__FfiToolObservation_is_finished_impl(port, ptr, rust_vec_len, data_len),
+93 => wire__crate__api__manual_observation__FfiToolObservation_new_impl(port, ptr, rust_vec_len, data_len),
+94 => wire__crate__api__manual_observation__FfiToolObservation_observation_ref_impl(port, ptr, rust_vec_len, data_len),
+95 => wire__crate__api__manual_observation__FfiToolObservation_record_result_impl(port, ptr, rust_vec_len, data_len),
+96 => wire__crate__api__manual_observation__FfiWorkflowObservation_cancel_impl(port, ptr, rust_vec_len, data_len),
+97 => wire__crate__api__manual_observation__FfiWorkflowObservation_complete_impl(port, ptr, rust_vec_len, data_len),
+98 => wire__crate__api__manual_observation__FfiWorkflowObservation_context_impl(port, ptr, rust_vec_len, data_len),
+99 => wire__crate__api__manual_observation__FfiWorkflowObservation_fail_impl(port, ptr, rust_vec_len, data_len),
+100 => wire__crate__api__manual_observation__FfiWorkflowObservation_is_finished_impl(port, ptr, rust_vec_len, data_len),
+101 => wire__crate__api__manual_observation__FfiWorkflowObservation_new_impl(port, ptr, rust_vec_len, data_len),
+102 => wire__crate__api__manual_observation__FfiWorkflowObservation_observation_ref_impl(port, ptr, rust_vec_len, data_len),
+110 => wire__crate__api__sdk_client__XybridSdkClient_cache_entries_impl(port, ptr, rust_vec_len, data_len),
+111 => wire__crate__api__sdk_client__XybridSdkClient_cache_status_impl(port, ptr, rust_vec_len, data_len),
+112 => wire__crate__api__sdk_client__XybridSdkClient_cached_model_path_impl(port, ptr, rust_vec_len, data_len),
+113 => wire__crate__api__sdk_client__XybridSdkClient_clear_model_cache_impl(port, ptr, rust_vec_len, data_len),
+117 => wire__crate__api__sdk_client__XybridSdkClient_has_cached_model_data_impl(port, ptr, rust_vec_len, data_len),
+124 => wire__crate__api__sdk_client__XybridSdkClient_list_extracted_model_ids_impl(port, ptr, rust_vec_len, data_len),
+126 => wire__crate__api__sdk_client__XybridSdkClient_remove_cached_model_impl(port, ptr, rust_vec_len, data_len),
+136 => wire__crate__api__observability__ffi_observation_options_default_impl(port, ptr, rust_vec_len, data_len),
+137 => wire__crate__api__model__ffi_run_options_default_impl(port, ptr, rust_vec_len, data_len),
+138 => wire__crate__api__observability__flush_observability_impl(port, ptr, rust_vec_len, data_len),
+139 => wire__crate__api__sdk_client__init_app_impl(port, ptr, rust_vec_len, data_len),
+145 => wire__crate__api__observability__shutdown_observability_impl(port, ptr, rust_vec_len, data_len),
+                        _ => unreachable!(),
+                    }
 }
 
 fn pde_ffi_dispatcher_sync_impl(
@@ -4724,231 +8183,270 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__model__FfiCancellationToken_cancel_impl(ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__model__FfiCancellationToken_is_cancelled_impl(
+        3 => wire__crate__api__model__FfiCancellationToken_fork_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__model__FfiCancellationToken_is_cancelled_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        4 => wire__crate__api__model__FfiCancellationToken_new_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__context__FfiConversationContext_clear_impl(
+        5 => wire__crate__api__model__FfiCancellationToken_new_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__context__FfiConversationContext_clear_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        6 => wire__crate__api__context__FfiConversationContext_create_impl(
+        7 => wire__crate__api__context__FfiConversationContext_create_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        7 => wire__crate__api__context__FfiConversationContext_has_system_impl(
+        8 => wire__crate__api__context__FfiConversationContext_has_system_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        8 => wire__crate__api__context__FfiConversationContext_history_len_impl(
+        9 => wire__crate__api__context__FfiConversationContext_history_len_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        9 => wire__crate__api__context__FfiConversationContext_id_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__context__FfiConversationContext_max_history_len_impl(
+        10 => {
+            wire__crate__api__context__FfiConversationContext_id_impl(ptr, rust_vec_len, data_len)
+        }
+        11 => wire__crate__api__context__FfiConversationContext_max_history_len_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        11 => {
+        12 => {
             wire__crate__api__context__FfiConversationContext_push_impl(ptr, rust_vec_len, data_len)
         }
-        12 => wire__crate__api__context__FfiConversationContext_push_text_impl(
+        13 => wire__crate__api__context__FfiConversationContext_push_text_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => wire__crate__api__context__FfiConversationContext_set_max_history_len_impl(
+        14 => wire__crate__api__context__FfiConversationContext_set_max_history_len_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        14 => wire__crate__api__context__FfiConversationContext_set_system_impl(
+        15 => wire__crate__api__context__FfiConversationContext_set_system_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        15 => wire__crate__api__context__FfiConversationContext_with_id_impl(
+        16 => wire__crate__api__context__FfiConversationContext_with_id_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => wire__crate__api__envelope__FfiEnvelope_audio_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__envelope__FfiEnvelope_embedding_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__envelope__FfiEnvelope_image_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__envelope__FfiEnvelope_image_raw_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__envelope__FfiEnvelope_local_id_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__envelope__FfiEnvelope_role_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__envelope__FfiEnvelope_text_impl(ptr, rust_vec_len, data_len),
-        23 => {
+        17 => wire__crate__api__envelope__FfiEnvelope_audio_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__envelope__FfiEnvelope_decision_request_json_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        19 => wire__crate__api__envelope__FfiEnvelope_embedding_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__envelope__FfiEnvelope_image_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__envelope__FfiEnvelope_image_raw_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__envelope__FfiEnvelope_local_id_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__envelope__FfiEnvelope_role_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__envelope__FfiEnvelope_text_impl(ptr, rust_vec_len, data_len),
+        25 => {
             wire__crate__api__envelope__FfiEnvelope_text_with_role_impl(ptr, rust_vec_len, data_len)
         }
-        24 => {
+        26 => {
             wire__crate__api__envelope__FfiEnvelope_tool_results_impl(ptr, rust_vec_len, data_len)
         }
-        25 => {
+        27 => {
             wire__crate__api__envelope__FfiEnvelope_user_message_impl(ptr, rust_vec_len, data_len)
         }
-        26 => wire__crate__api__envelope__FfiEnvelope_with_role_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__model__FfiModelLoader_from_bundle_impl(ptr, rust_vec_len, data_len),
-        28 => {
+        28 => wire__crate__api__envelope__FfiEnvelope_with_role_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__model__FfiModelLoader_from_bundle_impl(ptr, rust_vec_len, data_len),
+        54 => {
             wire__crate__api__model__FfiModelLoader_from_directory_impl(ptr, rust_vec_len, data_len)
         }
-        29 => wire__crate__api__model__FfiModelLoader_from_huggingface_impl(
+        55 => wire__crate__api__model__FfiModelLoader_from_huggingface_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => {
+        56 => wire__crate__api__model__FfiModelLoader_from_model_file_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        57 => {
             wire__crate__api__model__FfiModelLoader_from_registry_impl(ptr, rust_vec_len, data_len)
         }
-        31 => wire__crate__api__model__FfiModelLoader_from_registry_speculative_impl(
+        58 => wire__crate__api__model__FfiModelLoader_from_registry_speculative_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => {
+        61 => {
             wire__crate__api__model__FfiModelLoader_will_speculate_impl(ptr, rust_vec_len, data_len)
         }
-        36 => wire__crate__api__model__FfiModel_download_status_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__model__FfiModel_is_cloud_serving_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__model__FfiModel_supports_tool_calling_impl(
+        62 => wire__crate__api__model__FfiModelLoader_with_observation_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__pipeline__FfiPipeline_from_bundle_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__pipeline__FfiPipeline_from_file_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__pipeline__FfiPipeline_from_yaml_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__pipeline__FfiPipeline_name_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__pipeline__FfiPipeline_stage_count_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__pipeline__FfiPipeline_stage_names_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__streaming__FfiStreamSession_feed_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__device__XybridDevice_apply_debug_memory_pressure_impl(
+        64 => wire__crate__api__model__FfiModel_download_status_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__model__FfiModel_is_cloud_serving_impl(ptr, rust_vec_len, data_len),
+        66 => {
+            wire__crate__api__model__FfiModel_load_observation_ref_impl(ptr, rust_vec_len, data_len)
+        }
+        74 => wire__crate__api__model__FfiModel_supports_tool_calling_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        60 => wire__crate__api__device__XybridDevice_clear_battery_level_impl(
+        77 => wire__crate__api__pipeline__FfiPipeline_from_bundle_impl(ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__pipeline__FfiPipeline_from_file_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__pipeline__FfiPipeline_from_yaml_impl(ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__pipeline__FfiPipeline_name_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__pipeline__FfiPipeline_stage_count_impl(ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__pipeline__FfiPipeline_stage_names_impl(ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__streaming__FfiStreamSession_feed_impl(ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__device__XybridDevice_apply_debug_memory_pressure_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        61 => wire__crate__api__device__XybridDevice_clear_debug_memory_pressure_impl(
+        104 => wire__crate__api__device__XybridDevice_clear_battery_level_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__device__XybridDevice_clear_thermal_state_impl(
+        105 => wire__crate__api__device__XybridDevice_clear_debug_memory_pressure_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => wire__crate__api__device__XybridDevice_current_snapshot_impl(
+        106 => wire__crate__api__device__XybridDevice_clear_thermal_state_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__device__XybridDevice_set_battery_level_impl(
+        107 => wire__crate__api__device__XybridDevice_current_snapshot_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        65 => wire__crate__api__device__XybridDevice_set_thermal_state_impl(
+        108 => wire__crate__api__device__XybridDevice_set_battery_level_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        66 => wire__crate__api__sdk_client__XybridSdkClient_configure_platform_telemetry_impl(
+        109 => wire__crate__api__device__XybridDevice_set_thermal_state_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => wire__crate__api__sdk_client__XybridSdkClient_flush_platform_telemetry_impl(
+        114 => wire__crate__api__sdk_client__XybridSdkClient_configure_platform_telemetry_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        68 => wire__crate__api__sdk_client__XybridSdkClient_init_sdk_cache_dir_impl(
+        115 => wire__crate__api__sdk_client__XybridSdkClient_configure_resource_telemetry_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__sdk_client__XybridSdkClient_init_telemetry_impl(
+        116 => wire__crate__api__sdk_client__XybridSdkClient_flush_platform_telemetry_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => wire__crate__api__sdk_client__XybridSdkClient_is_auto_release_enabled_impl(
+        118 => wire__crate__api__sdk_client__XybridSdkClient_init_sdk_cache_dir_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => wire__crate__api__sdk_client__XybridSdkClient_is_model_cached_impl(
+        119 => wire__crate__api__sdk_client__XybridSdkClient_init_telemetry_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => wire__crate__api__sdk_client__XybridSdkClient_is_speculative_cloud_enabled_impl(
+        120 => wire__crate__api__sdk_client__XybridSdkClient_is_auto_release_enabled_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => wire__crate__api__sdk_client__XybridSdkClient_is_telemetry_initialized_impl(
+        121 => wire__crate__api__sdk_client__XybridSdkClient_is_model_cached_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        74 => wire__crate__api__sdk_client__XybridSdkClient_release_memory_impl(
+        122 => wire__crate__api__sdk_client__XybridSdkClient_is_speculative_cloud_enabled_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => wire__crate__api__sdk_client__XybridSdkClient_runtime_features_impl(
+        123 => wire__crate__api__sdk_client__XybridSdkClient_is_telemetry_initialized_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        76 => wire__crate__api__sdk_client__XybridSdkClient_set_api_key_impl(
+        125 => wire__crate__api__sdk_client__XybridSdkClient_release_memory_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        77 => wire__crate__api__sdk_client__XybridSdkClient_set_auto_release_impl(
+        127 => wire__crate__api__sdk_client__XybridSdkClient_runtime_features_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        78 => wire__crate__api__sdk_client__XybridSdkClient_set_gateway_url_impl(
+        128 => wire__crate__api__sdk_client__XybridSdkClient_set_api_key_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__sdk_client__XybridSdkClient_set_platform_url_impl(
+        129 => wire__crate__api__sdk_client__XybridSdkClient_set_auto_release_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        80 => wire__crate__api__sdk_client__XybridSdkClient_set_speculative_cloud_impl(
+        130 => wire__crate__api__sdk_client__XybridSdkClient_set_gateway_url_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        81 => wire__crate__api__model__ffi_generation_config_creative_impl(
+        131 => wire__crate__api__sdk_client__XybridSdkClient_set_platform_url_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        82 => {
+        132 => wire__crate__api__sdk_client__XybridSdkClient_set_speculative_cloud_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        133 => wire__crate__api__sdk_client__XybridSdkClient_validate_resource_telemetry_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        134 => wire__crate__api__model__ffi_generation_config_creative_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        135 => {
             wire__crate__api__model__ffi_generation_config_greedy_impl(ptr, rust_vec_len, data_len)
         }
-        83 => wire__crate__api__model__json_schema_to_gbnf_impl(ptr, rust_vec_len, data_len),
+        140 => {
+            wire__crate__api__observability__init_observability_impl(ptr, rust_vec_len, data_len)
+        }
+        141 => wire__crate__api__model__json_schema_to_gbnf_impl(ptr, rust_vec_len, data_len),
+        142 => {
+            wire__crate__api__observability__observability_stats_impl(ptr, rust_vec_len, data_len)
+        }
+        143 => wire__crate__api__observability__record_evaluation_impl(ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__observability__record_feedback_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5009,6 +8507,26 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<FfiEnvelope>> for FfiEnvelope 
 }
 
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<FfiInferenceObservation> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<FfiInferenceObservation>
+{
+}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<FfiInferenceObservation>>
+    for FfiInferenceObservation
+{
+    fn into_into_dart(self) -> FrbWrapper<FfiInferenceObservation> {
+        self.into()
+    }
+}
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for FrbWrapper<FfiModel> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
@@ -5019,6 +8537,26 @@ impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<
 
 impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<FfiModel>> for FfiModel {
     fn into_into_dart(self) -> FrbWrapper<FfiModel> {
+        self.into()
+    }
+}
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<FfiModelLoadObservation> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<FfiModelLoadObservation>
+{
+}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<FfiModelLoadObservation>>
+    for FfiModelLoadObservation
+{
+    fn into_into_dart(self) -> FrbWrapper<FfiModelLoadObservation> {
         self.into()
     }
 }
@@ -5069,6 +8607,44 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<FfiStreamSession>> for FfiStre
 }
 
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<FfiToolObservation> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<FfiToolObservation>
+{
+}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<FfiToolObservation>> for FfiToolObservation {
+    fn into_into_dart(self) -> FrbWrapper<FfiToolObservation> {
+        self.into()
+    }
+}
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<FfiWorkflowObservation> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<FfiWorkflowObservation>
+{
+}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<FfiWorkflowObservation>>
+    for FfiWorkflowObservation
+{
+    fn into_into_dart(self) -> FrbWrapper<FfiWorkflowObservation> {
+        self.into()
+    }
+}
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for FrbWrapper<XybridDevice> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
@@ -5099,12 +8675,209 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<XybridSdkClient>> for XybridSd
 }
 
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::sdk_client::FfiCacheEntry {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.model_id.into_into_dart().into_dart(),
+            self.location.into_into_dart().into_dart(),
+            self.path.into_into_dart().into_dart(),
+            self.size_bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::sdk_client::FfiCacheEntry
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::sdk_client::FfiCacheEntry>
+    for crate::api::sdk_client::FfiCacheEntry
+{
+    fn into_into_dart(self) -> crate::api::sdk_client::FfiCacheEntry {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::sdk_client::FfiCacheEntryLocation {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Registry => 0.into_dart(),
+            Self::Extracted => 1.into_dart(),
+            Self::HuggingFace => 2.into_dart(),
+            Self::HuggingFaceHub => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::sdk_client::FfiCacheEntryLocation
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::sdk_client::FfiCacheEntryLocation>
+    for crate::api::sdk_client::FfiCacheEntryLocation
+{
+    fn into_into_dart(self) -> crate::api::sdk_client::FfiCacheEntryLocation {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::sdk_client::FfiCacheStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.total_size_bytes.into_into_dart().into_dart(),
+            self.entry_count.into_into_dart().into_dart(),
+            self.model_count.into_into_dart().into_dart(),
+            self.extracted_model_count.into_into_dart().into_dart(),
+            self.cache_root.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::sdk_client::FfiCacheStatus
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::sdk_client::FfiCacheStatus>
+    for crate::api::sdk_client::FfiCacheStatus
+{
+    fn into_into_dart(self) -> crate::api::sdk_client::FfiCacheStatus {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::result::FfiDecisionAnswer {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.question_id.into_into_dart().into_dart(),
+            self.distribution.into_into_dart().into_dart(),
+            self.value.into_into_dart().into_dart(),
+            self.confidence.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::result::FfiDecisionAnswer
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiDecisionAnswer>
+    for crate::api::result::FfiDecisionAnswer
+{
+    fn into_into_dart(self) -> crate::api::result::FfiDecisionAnswer {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::result::FfiDecisionOrigin {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Caller => 0.into_dart(),
+            Self::Fixed => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::result::FfiDecisionOrigin
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiDecisionOrigin>
+    for crate::api::result::FfiDecisionOrigin
+{
+    fn into_into_dart(self) -> crate::api::result::FfiDecisionOrigin {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::result::FfiDecisionResult {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.answers.into_into_dart().into_dart(),
+            self.passes.into_into_dart().into_dart(),
+            self.input_tokens.into_into_dart().into_dart(),
+            self.latency_ms.into_into_dart().into_dart(),
+            self.execution_target.into_into_dart().into_dart(),
+            self.metrics.into_into_dart().into_dart(),
+            self.observation.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::result::FfiDecisionResult
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiDecisionResult>
+    for crate::api::result::FfiDecisionResult
+{
+    fn into_into_dart(self) -> crate::api::result::FfiDecisionResult {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::result::FfiDecisionScore {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.key.into_into_dart().into_dart(),
+            self.raw_score.into_into_dart().into_dart(),
+            self.probability.into_into_dart().into_dart(),
+            self.origin.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::result::FfiDecisionScore
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiDecisionScore>
+    for crate::api::result::FfiDecisionScore
+{
+    fn into_into_dart(self) -> crate::api::result::FfiDecisionScore {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::result::FfiDecisionValue {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::result::FfiDecisionValue::Choice { key } => {
+                [0.into_dart(), key.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::result::FfiDecisionValue::YesNo { p_yes } => {
+                [1.into_dart(), p_yes.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::result::FfiDecisionValue::Score { value, statistic } => [
+                2.into_dart(),
+                value.into_into_dart().into_dart(),
+                statistic.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::result::FfiDecisionValue
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiDecisionValue>
+    for crate::api::result::FfiDecisionValue
+{
+    fn into_into_dart(self) -> crate::api::result::FfiDecisionValue {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::model::FfiDownloadState {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::Downloading => 0.into_dart(),
             Self::Ready => 1.into_dart(),
             Self::Failed => 2.into_dart(),
+            Self::Cancelled => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5126,6 +8899,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::model::FfiDownloadStatus {
         [
             self.state.into_into_dart().into_dart(),
             self.progress.into_into_dart().into_dart(),
+            self.downloaded_bytes.into_into_dart().into_dart(),
+            self.total_bytes.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5138,6 +8913,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::model::FfiDownloadStatus>
     for crate::api::model::FfiDownloadStatus
 {
     fn into_into_dart(self) -> crate::api::model::FfiDownloadStatus {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::manual_observation::FfiExecutionLocation {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Local => 0.into_dart(),
+            Self::Remote => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::manual_observation::FfiExecutionLocation
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::manual_observation::FfiExecutionLocation>
+    for crate::api::manual_observation::FfiExecutionLocation
+{
+    fn into_into_dart(self) -> crate::api::manual_observation::FfiExecutionLocation {
         self
     }
 }
@@ -5242,6 +9038,37 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiInferenceMetrics>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::manual_observation::FfiInferenceRequest {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.operation.into_into_dart().into_dart(),
+            self.provider.into_into_dart().into_dart(),
+            self.model.into_into_dart().into_dart(),
+            self.location.into_into_dart().into_dart(),
+            self.runtime.into_into_dart().into_dart(),
+            self.task.into_into_dart().into_dart(),
+            self.stream.into_into_dart().into_dart(),
+            self.max_tokens.into_into_dart().into_dart(),
+            self.temperature.into_into_dart().into_dart(),
+            self.top_p.into_into_dart().into_dart(),
+            self.server_address.into_into_dart().into_dart(),
+            self.server_port.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::manual_observation::FfiInferenceRequest
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::manual_observation::FfiInferenceRequest>
+    for crate::api::manual_observation::FfiInferenceRequest
+{
+    fn into_into_dart(self) -> crate::api::manual_observation::FfiInferenceRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::model::FfiLoadEvent {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -5315,6 +9142,151 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::context::FfiMessageRole>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::manual_observation::FfiModelLoadInfo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.model.into_into_dart().into_dart(),
+            self.provider.into_into_dart().into_dart(),
+            self.runtime.into_into_dart().into_dart(),
+            self.format.into_into_dart().into_dart(),
+            self.size_bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::manual_observation::FfiModelLoadInfo
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::manual_observation::FfiModelLoadInfo>
+    for crate::api::manual_observation::FfiModelLoadInfo
+{
+    fn into_into_dart(self) -> crate::api::manual_observation::FfiModelLoadInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::observability::FfiObservabilityConfig {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.api_key.into_into_dart().into_dart(),
+            self.endpoint.into_into_dart().into_dart(),
+            self.traces_endpoint.into_into_dart().into_dart(),
+            self.headers.into_into_dart().into_dart(),
+            self.json_protocol.into_into_dart().into_dart(),
+            self.service_name.into_into_dart().into_dart(),
+            self.service_version.into_into_dart().into_dart(),
+            self.resource_attributes.into_into_dart().into_dart(),
+            self.metadata_only.into_into_dart().into_dart(),
+            self.max_content_bytes.into_into_dart().into_dart(),
+            self.live_trace_interval_ms.into_into_dart().into_dart(),
+            self.device_id.into_into_dart().into_dart(),
+            self.redaction_rules.into_into_dart().into_dart(),
+            self.provider_origins.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::observability::FfiObservabilityConfig
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::observability::FfiObservabilityConfig>
+    for crate::api::observability::FfiObservabilityConfig
+{
+    fn into_into_dart(self) -> crate::api::observability::FfiObservabilityConfig {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::observability::FfiObservabilityStats {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.enabled.into_into_dart().into_dart(),
+            self.traces.into_into_dart().into_dart(),
+            self.logs.into_into_dart().into_dart(),
+            self.metrics.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::observability::FfiObservabilityStats
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::observability::FfiObservabilityStats>
+    for crate::api::observability::FfiObservabilityStats
+{
+    fn into_into_dart(self) -> crate::api::observability::FfiObservabilityStats {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::manual_observation::FfiObservationContext {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.traceparent.into_into_dart().into_dart(),
+            self.tracestate.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::manual_observation::FfiObservationContext
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::manual_observation::FfiObservationContext>
+    for crate::api::manual_observation::FfiObservationContext
+{
+    fn into_into_dart(self) -> crate::api::manual_observation::FfiObservationContext {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::observability::FfiObservationOptions {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.traceparent.into_into_dart().into_dart(),
+            self.tracestate.into_into_dart().into_dart(),
+            self.conversation_id.into_into_dart().into_dart(),
+            self.suppress_trace.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::observability::FfiObservationOptions
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::observability::FfiObservationOptions>
+    for crate::api::observability::FfiObservationOptions
+{
+    fn into_into_dart(self) -> crate::api::observability::FfiObservationOptions {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::observability::FfiObservationRef {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.trace_id.into_into_dart().into_dart(),
+            self.span_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::observability::FfiObservationRef
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::observability::FfiObservationRef>
+    for crate::api::observability::FfiObservationRef
+{
+    fn into_into_dart(self) -> crate::api::observability::FfiObservationRef {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::streaming::FfiPartialResult {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5322,6 +9294,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::streaming::FfiPartialResult {
             self.is_stable.into_into_dart().into_dart(),
             self.chunk_sequence.into_into_dart().into_dart(),
             self.audio_duration_ms.into_into_dart().into_dart(),
+            self.decoder_observation.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5363,6 +9336,36 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::envelope::FfiPixelFormat>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::observability::FfiRedactionRule {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::observability::FfiRedactionRule::ReplaceLiteral { find, replacement } => [
+                0.into_dart(),
+                find.into_into_dart().into_dart(),
+                replacement.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::observability::FfiRedactionRule::OmitAttribute { key } => {
+                [1.into_dart(), key.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::observability::FfiRedactionRule
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::observability::FfiRedactionRule>
+    for crate::api::observability::FfiRedactionRule
+{
+    fn into_into_dart(self) -> crate::api::observability::FfiRedactionRule {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::device::FfiResourceSnapshot {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5393,6 +9396,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::device::FfiResourceSnapshot>
 impl flutter_rust_bridge::IntoDart for crate::api::result::FfiResult {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.observation.into_into_dart().into_dart(),
             self.success.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
             self.reasoning_content.into_into_dart().into_dart(),
@@ -5418,6 +9422,10 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiResult>
 impl flutter_rust_bridge::IntoDart for crate::api::model::FfiRunOptions {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.traceparent.into_into_dart().into_dart(),
+            self.tracestate.into_into_dart().into_dart(),
+            self.conversation_id.into_into_dart().into_dart(),
+            self.suppress_trace.into_into_dart().into_dart(),
             self.cloud_provider.into_into_dart().into_dart(),
             self.cloud_model.into_into_dart().into_dart(),
             self.cloud_gateway_url.into_into_dart().into_dart(),
@@ -5445,11 +9453,90 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::model::FfiRunOptions>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::result::FfiRunResult {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::result::FfiRunResult::Legacy(field0) => {
+                [0.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::result::FfiRunResult::Decision(field0) => {
+                [1.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::result::FfiRunResult::Recovered(field0, field1) => [
+                2.into_dart(),
+                field0.into_into_dart().into_dart(),
+                field1.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::result::FfiRunResult
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiRunResult>
+    for crate::api::result::FfiRunResult
+{
+    fn into_into_dart(self) -> crate::api::result::FfiRunResult {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::result::FfiScoreStatistic {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Median => 0.into_dart(),
+            Self::Expected => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::result::FfiScoreStatistic
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::result::FfiScoreStatistic>
+    for crate::api::result::FfiScoreStatistic
+{
+    fn into_into_dart(self) -> crate::api::result::FfiScoreStatistic {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::observability::FfiSignalStats {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.accepted.into_into_dart().into_dart(),
+            self.exported.into_into_dart().into_dart(),
+            self.dropped.into_into_dart().into_dart(),
+            self.failed.into_into_dart().into_dart(),
+            self.pending.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::observability::FfiSignalStats
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::observability::FfiSignalStats>
+    for crate::api::observability::FfiSignalStats
+{
+    fn into_into_dart(self) -> crate::api::observability::FfiSignalStats {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::result::FfiStageLatency {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.stage_id.into_into_dart().into_dart(),
             self.latency_ms.into_into_dart().into_dart(),
+            self.observation.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5478,6 +9565,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::model::FfiStreamEvent {
             crate::api::model::FfiStreamEvent::Error(field0) => {
                 [2.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::model::FfiStreamEvent::Recovered(field0, field1) => [
+                3.into_dart(),
+                field0.into_into_dart().into_dart(),
+                field1.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -5529,6 +9622,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::streaming::FfiStreamingConfig
             self.vad.into_into_dart().into_dart(),
             self.language.into_into_dart().into_dart(),
             self.audio_ctx.into_into_dart().into_dart(),
+            self.observation.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5590,6 +9684,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::model::FfiToolCall>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::manual_observation::FfiToolCallInfo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.call_id.into_into_dart().into_dart(),
+            self.tool_type.into_into_dart().into_dart(),
+            self.description.into_into_dart().into_dart(),
+            self.arguments_json.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::manual_observation::FfiToolCallInfo
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::manual_observation::FfiToolCallInfo>
+    for crate::api::manual_observation::FfiToolCallInfo
+{
+    fn into_into_dart(self) -> crate::api::manual_observation::FfiToolCallInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::model::FfiToolDefinition {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5634,6 +9752,51 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::model::FfiToolResult>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::streaming::FfiTranscriptionResult {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.text.into_into_dart().into_dart(),
+            self.duration_ms.into_into_dart().into_dart(),
+            self.chunks_processed.into_into_dart().into_dart(),
+            self.observation.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::streaming::FfiTranscriptionResult
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::streaming::FfiTranscriptionResult>
+    for crate::api::streaming::FfiTranscriptionResult
+{
+    fn into_into_dart(self) -> crate::api::streaming::FfiTranscriptionResult {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::model::FfiTtsStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Completed => 0.into_dart(),
+            Self::Cancelled => 1.into_dart(),
+            Self::Limited => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::model::FfiTtsStatus
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::model::FfiTtsStatus>
+    for crate::api::model::FfiTtsStatus
+{
+    fn into_into_dart(self) -> crate::api::model::FfiTtsStatus {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::model::FfiTtsStreamEvent {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -5643,7 +9806,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::model::FfiTtsStreamEvent {
                 sample_rate.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::model::FfiTtsStreamEvent::Complete => [1.into_dart()].into_dart(),
+            crate::api::model::FfiTtsStreamEvent::Complete(field0) => {
+                [1.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::model::FfiTtsStreamEvent::Error(field0) => {
                 [2.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
@@ -5661,6 +9826,56 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::model::FfiTtsStreamEvent>
     for crate::api::model::FfiTtsStreamEvent
 {
     fn into_into_dart(self) -> crate::api::model::FfiTtsStreamEvent {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::model::FfiTtsStreamResult {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.status.into_into_dart().into_dart(),
+            self.sample_rate.into_into_dart().into_dart(),
+            self.channels.into_into_dart().into_dart(),
+            self.samples.into_into_dart().into_dart(),
+            self.chunks.into_into_dart().into_dart(),
+            self.limited_chunks.into_into_dart().into_dart(),
+            self.observation.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::model::FfiTtsStreamResult
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::model::FfiTtsStreamResult>
+    for crate::api::model::FfiTtsStreamResult
+{
+    fn into_into_dart(self) -> crate::api::model::FfiTtsStreamResult {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::manual_observation::FfiUsage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.input_tokens.into_into_dart().into_dart(),
+            self.output_tokens.into_into_dart().into_dart(),
+            self.cache_read_input_tokens.into_into_dart().into_dart(),
+            self.cache_write_input_tokens.into_into_dart().into_dart(),
+            self.reasoning_output_tokens.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::manual_observation::FfiUsage
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::manual_observation::FfiUsage>
+    for crate::api::manual_observation::FfiUsage
+{
+    fn into_into_dart(self) -> crate::api::manual_observation::FfiUsage {
         self
     }
 }
@@ -5793,10 +10008,34 @@ impl SseEncode for FfiEnvelope {
     }
 }
 
+impl SseEncode for FfiInferenceObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+        >>::sse_encode(
+            flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self),
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for FfiModel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>>>::sse_encode(flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self), serializer);
+    }
+}
+
+impl SseEncode for FfiModelLoadObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+        >>::sse_encode(
+            flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self),
+            serializer,
+        );
     }
 }
 
@@ -5818,6 +10057,25 @@ impl SseEncode for FfiStreamSession {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner< FfiStreamSession>>>::sse_encode(flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self), serializer);
+    }
+}
+
+impl SseEncode for FfiToolObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>>>::sse_encode(flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self), serializer);
+    }
+}
+
+impl SseEncode for FfiWorkflowObservation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+        >>::sse_encode(
+            flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self),
+            serializer,
+        );
     }
 }
 
@@ -5871,7 +10129,33 @@ impl SseEncode
 }
 
 impl SseEncode
+    for RustOpaqueMoi<
+        flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>,
+    >
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
+    }
+}
+
+impl SseEncode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
+    }
+}
+
+impl SseEncode
+    for RustOpaqueMoi<
+        flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>,
+    >
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5905,6 +10189,30 @@ impl SseEncode
 
 impl SseEncode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiStreamSession>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
+    }
+}
+
+impl SseEncode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
+    }
+}
+
+impl SseEncode
+    for RustOpaqueMoi<
+        flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>,
+    >
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6006,6 +10314,121 @@ impl SseEncode for f64 {
     }
 }
 
+impl SseEncode for crate::api::sdk_client::FfiCacheEntry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.model_id, serializer);
+        <crate::api::sdk_client::FfiCacheEntryLocation>::sse_encode(self.location, serializer);
+        <String>::sse_encode(self.path, serializer);
+        <u64>::sse_encode(self.size_bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::api::sdk_client::FfiCacheEntryLocation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::sdk_client::FfiCacheEntryLocation::Registry => 0,
+                crate::api::sdk_client::FfiCacheEntryLocation::Extracted => 1,
+                crate::api::sdk_client::FfiCacheEntryLocation::HuggingFace => 2,
+                crate::api::sdk_client::FfiCacheEntryLocation::HuggingFaceHub => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::sdk_client::FfiCacheStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.total_size_bytes, serializer);
+        <u32>::sse_encode(self.entry_count, serializer);
+        <u32>::sse_encode(self.model_count, serializer);
+        <u32>::sse_encode(self.extracted_model_count, serializer);
+        <String>::sse_encode(self.cache_root, serializer);
+    }
+}
+
+impl SseEncode for crate::api::result::FfiDecisionAnswer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.question_id, serializer);
+        <Vec<crate::api::result::FfiDecisionScore>>::sse_encode(self.distribution, serializer);
+        <crate::api::result::FfiDecisionValue>::sse_encode(self.value, serializer);
+        <Option<f64>>::sse_encode(self.confidence, serializer);
+    }
+}
+
+impl SseEncode for crate::api::result::FfiDecisionOrigin {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::result::FfiDecisionOrigin::Caller => 0,
+                crate::api::result::FfiDecisionOrigin::Fixed => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::result::FfiDecisionResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::result::FfiDecisionAnswer>>::sse_encode(self.answers, serializer);
+        <u32>::sse_encode(self.passes, serializer);
+        <u64>::sse_encode(self.input_tokens, serializer);
+        <u32>::sse_encode(self.latency_ms, serializer);
+        <crate::api::result::FfiExecutionTarget>::sse_encode(self.execution_target, serializer);
+        <crate::api::result::FfiInferenceMetrics>::sse_encode(self.metrics, serializer);
+        <Option<crate::api::observability::FfiObservationRef>>::sse_encode(
+            self.observation,
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::result::FfiDecisionScore {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.key, serializer);
+        <f32>::sse_encode(self.raw_score, serializer);
+        <f64>::sse_encode(self.probability, serializer);
+        <crate::api::result::FfiDecisionOrigin>::sse_encode(self.origin, serializer);
+    }
+}
+
+impl SseEncode for crate::api::result::FfiDecisionValue {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::result::FfiDecisionValue::Choice { key } => {
+                <i32>::sse_encode(0, serializer);
+                <String>::sse_encode(key, serializer);
+            }
+            crate::api::result::FfiDecisionValue::YesNo { p_yes } => {
+                <i32>::sse_encode(1, serializer);
+                <f64>::sse_encode(p_yes, serializer);
+            }
+            crate::api::result::FfiDecisionValue::Score { value, statistic } => {
+                <i32>::sse_encode(2, serializer);
+                <f64>::sse_encode(value, serializer);
+                <crate::api::result::FfiScoreStatistic>::sse_encode(statistic, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseEncode for crate::api::model::FfiDownloadState {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6014,6 +10437,7 @@ impl SseEncode for crate::api::model::FfiDownloadState {
                 crate::api::model::FfiDownloadState::Downloading => 0,
                 crate::api::model::FfiDownloadState::Ready => 1,
                 crate::api::model::FfiDownloadState::Failed => 2,
+                crate::api::model::FfiDownloadState::Cancelled => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -6028,6 +10452,24 @@ impl SseEncode for crate::api::model::FfiDownloadStatus {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::model::FfiDownloadState>::sse_encode(self.state, serializer);
         <f64>::sse_encode(self.progress, serializer);
+        <u64>::sse_encode(self.downloaded_bytes, serializer);
+        <Option<u64>>::sse_encode(self.total_bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::api::manual_observation::FfiExecutionLocation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::manual_observation::FfiExecutionLocation::Local => 0,
+                crate::api::manual_observation::FfiExecutionLocation::Remote => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -6087,13 +10529,34 @@ impl SseEncode for crate::api::result::FfiInferenceMetrics {
     }
 }
 
+impl SseEncode for crate::api::manual_observation::FfiInferenceRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.operation, serializer);
+        <String>::sse_encode(self.provider, serializer);
+        <Option<String>>::sse_encode(self.model, serializer);
+        <crate::api::manual_observation::FfiExecutionLocation>::sse_encode(
+            self.location,
+            serializer,
+        );
+        <Option<String>>::sse_encode(self.runtime, serializer);
+        <Option<String>>::sse_encode(self.task, serializer);
+        <bool>::sse_encode(self.stream, serializer);
+        <Option<i64>>::sse_encode(self.max_tokens, serializer);
+        <Option<f64>>::sse_encode(self.temperature, serializer);
+        <Option<f64>>::sse_encode(self.top_p, serializer);
+        <Option<String>>::sse_encode(self.server_address, serializer);
+        <Option<i64>>::sse_encode(self.server_port, serializer);
+    }
+}
+
 impl SseEncode for crate::api::model::FfiLoadEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         match self {
             crate::api::model::FfiLoadEvent::Progress(field0) => {
                 <i32>::sse_encode(0, serializer);
-                <f64>::sse_encode(field0, serializer);
+                <crate::api::model::FfiDownloadStatus>::sse_encode(field0, serializer);
             }
             crate::api::model::FfiLoadEvent::Complete => {
                 <i32>::sse_encode(1, serializer);
@@ -6144,6 +10607,76 @@ impl SseEncode for crate::api::context::FfiMessageRole {
     }
 }
 
+impl SseEncode for crate::api::manual_observation::FfiModelLoadInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.model, serializer);
+        <Option<String>>::sse_encode(self.provider, serializer);
+        <Option<String>>::sse_encode(self.runtime, serializer);
+        <Option<String>>::sse_encode(self.format, serializer);
+        <Option<u64>>::sse_encode(self.size_bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::api::observability::FfiObservabilityConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.api_key, serializer);
+        <Option<String>>::sse_encode(self.endpoint, serializer);
+        <Option<String>>::sse_encode(self.traces_endpoint, serializer);
+        <Vec<(String, String)>>::sse_encode(self.headers, serializer);
+        <bool>::sse_encode(self.json_protocol, serializer);
+        <Option<String>>::sse_encode(self.service_name, serializer);
+        <Option<String>>::sse_encode(self.service_version, serializer);
+        <Vec<(String, String)>>::sse_encode(self.resource_attributes, serializer);
+        <bool>::sse_encode(self.metadata_only, serializer);
+        <Option<u32>>::sse_encode(self.max_content_bytes, serializer);
+        <Option<u32>>::sse_encode(self.live_trace_interval_ms, serializer);
+        <Option<String>>::sse_encode(self.device_id, serializer);
+        <Vec<crate::api::observability::FfiRedactionRule>>::sse_encode(
+            self.redaction_rules,
+            serializer,
+        );
+        <Vec<String>>::sse_encode(self.provider_origins, serializer);
+    }
+}
+
+impl SseEncode for crate::api::observability::FfiObservabilityStats {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.enabled, serializer);
+        <crate::api::observability::FfiSignalStats>::sse_encode(self.traces, serializer);
+        <crate::api::observability::FfiSignalStats>::sse_encode(self.logs, serializer);
+        <crate::api::observability::FfiSignalStats>::sse_encode(self.metrics, serializer);
+    }
+}
+
+impl SseEncode for crate::api::manual_observation::FfiObservationContext {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.traceparent, serializer);
+        <Option<String>>::sse_encode(self.tracestate, serializer);
+    }
+}
+
+impl SseEncode for crate::api::observability::FfiObservationOptions {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.traceparent, serializer);
+        <Option<String>>::sse_encode(self.tracestate, serializer);
+        <Option<String>>::sse_encode(self.conversation_id, serializer);
+        <bool>::sse_encode(self.suppress_trace, serializer);
+    }
+}
+
+impl SseEncode for crate::api::observability::FfiObservationRef {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.trace_id, serializer);
+        <String>::sse_encode(self.span_id, serializer);
+    }
+}
+
 impl SseEncode for crate::api::streaming::FfiPartialResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6151,6 +10684,10 @@ impl SseEncode for crate::api::streaming::FfiPartialResult {
         <bool>::sse_encode(self.is_stable, serializer);
         <u64>::sse_encode(self.chunk_sequence, serializer);
         <u64>::sse_encode(self.audio_duration_ms, serializer);
+        <Option<crate::api::observability::FfiObservationRef>>::sse_encode(
+            self.decoder_observation,
+            serializer,
+        );
     }
 }
 
@@ -6174,6 +10711,26 @@ impl SseEncode for crate::api::envelope::FfiPixelFormat {
     }
 }
 
+impl SseEncode for crate::api::observability::FfiRedactionRule {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::observability::FfiRedactionRule::ReplaceLiteral { find, replacement } => {
+                <i32>::sse_encode(0, serializer);
+                <String>::sse_encode(find, serializer);
+                <String>::sse_encode(replacement, serializer);
+            }
+            crate::api::observability::FfiRedactionRule::OmitAttribute { key } => {
+                <i32>::sse_encode(1, serializer);
+                <String>::sse_encode(key, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseEncode for crate::api::device::FfiResourceSnapshot {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6191,6 +10748,10 @@ impl SseEncode for crate::api::device::FfiResourceSnapshot {
 impl SseEncode for crate::api::result::FfiResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::observability::FfiObservationRef>>::sse_encode(
+            self.observation,
+            serializer,
+        );
         <bool>::sse_encode(self.success, serializer);
         <Option<String>>::sse_encode(self.text, serializer);
         <Option<String>>::sse_encode(self.reasoning_content, serializer);
@@ -6206,6 +10767,10 @@ impl SseEncode for crate::api::result::FfiResult {
 impl SseEncode for crate::api::model::FfiRunOptions {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.traceparent, serializer);
+        <Option<String>>::sse_encode(self.tracestate, serializer);
+        <Option<String>>::sse_encode(self.conversation_id, serializer);
+        <bool>::sse_encode(self.suppress_trace, serializer);
         <Option<String>>::sse_encode(self.cloud_provider, serializer);
         <Option<String>>::sse_encode(self.cloud_model, serializer);
         <Option<String>>::sse_encode(self.cloud_gateway_url, serializer);
@@ -6218,11 +10783,66 @@ impl SseEncode for crate::api::model::FfiRunOptions {
     }
 }
 
+impl SseEncode for crate::api::result::FfiRunResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::result::FfiRunResult::Legacy(field0) => {
+                <i32>::sse_encode(0, serializer);
+                <crate::api::result::FfiResult>::sse_encode(field0, serializer);
+            }
+            crate::api::result::FfiRunResult::Decision(field0) => {
+                <i32>::sse_encode(1, serializer);
+                <crate::api::result::FfiDecisionResult>::sse_encode(field0, serializer);
+            }
+            crate::api::result::FfiRunResult::Recovered(field0, field1) => {
+                <i32>::sse_encode(2, serializer);
+                <crate::api::result::FfiResult>::sse_encode(field0, serializer);
+                <String>::sse_encode(field1, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::result::FfiScoreStatistic {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::result::FfiScoreStatistic::Median => 0,
+                crate::api::result::FfiScoreStatistic::Expected => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::observability::FfiSignalStats {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.accepted, serializer);
+        <u64>::sse_encode(self.exported, serializer);
+        <u64>::sse_encode(self.dropped, serializer);
+        <u64>::sse_encode(self.failed, serializer);
+        <u64>::sse_encode(self.pending, serializer);
+    }
+}
+
 impl SseEncode for crate::api::result::FfiStageLatency {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.stage_id, serializer);
         <u32>::sse_encode(self.latency_ms, serializer);
+        <Option<crate::api::observability::FfiObservationRef>>::sse_encode(
+            self.observation,
+            serializer,
+        );
     }
 }
 
@@ -6241,6 +10861,11 @@ impl SseEncode for crate::api::model::FfiStreamEvent {
             crate::api::model::FfiStreamEvent::Error(field0) => {
                 <i32>::sse_encode(2, serializer);
                 <String>::sse_encode(field0, serializer);
+            }
+            crate::api::model::FfiStreamEvent::Recovered(field0, field1) => {
+                <i32>::sse_encode(3, serializer);
+                <crate::api::result::FfiResult>::sse_encode(field0, serializer);
+                <String>::sse_encode(field1, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -6269,6 +10894,10 @@ impl SseEncode for crate::api::streaming::FfiStreamingConfig {
         <crate::api::streaming::FfiVadMode>::sse_encode(self.vad, serializer);
         <Option<String>>::sse_encode(self.language, serializer);
         <Option<u32>>::sse_encode(self.audio_ctx, serializer);
+        <Option<crate::api::observability::FfiObservationOptions>>::sse_encode(
+            self.observation,
+            serializer,
+        );
     }
 }
 
@@ -6299,6 +10928,17 @@ impl SseEncode for crate::api::model::FfiToolCall {
     }
 }
 
+impl SseEncode for crate::api::manual_observation::FfiToolCallInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <Option<String>>::sse_encode(self.call_id, serializer);
+        <Option<String>>::sse_encode(self.tool_type, serializer);
+        <Option<String>>::sse_encode(self.description, serializer);
+        <Option<String>>::sse_encode(self.arguments_json, serializer);
+    }
+}
+
 impl SseEncode for crate::api::model::FfiToolDefinition {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6317,6 +10957,36 @@ impl SseEncode for crate::api::model::FfiToolResult {
     }
 }
 
+impl SseEncode for crate::api::streaming::FfiTranscriptionResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.text, serializer);
+        <u64>::sse_encode(self.duration_ms, serializer);
+        <u64>::sse_encode(self.chunks_processed, serializer);
+        <Option<crate::api::observability::FfiObservationRef>>::sse_encode(
+            self.observation,
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::model::FfiTtsStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::model::FfiTtsStatus::Completed => 0,
+                crate::api::model::FfiTtsStatus::Cancelled => 1,
+                crate::api::model::FfiTtsStatus::Limited => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::model::FfiTtsStreamEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6326,8 +10996,9 @@ impl SseEncode for crate::api::model::FfiTtsStreamEvent {
                 <Vec<u8>>::sse_encode(pcm, serializer);
                 <u32>::sse_encode(sample_rate, serializer);
             }
-            crate::api::model::FfiTtsStreamEvent::Complete => {
+            crate::api::model::FfiTtsStreamEvent::Complete(field0) => {
                 <i32>::sse_encode(1, serializer);
+                <crate::api::model::FfiTtsStreamResult>::sse_encode(field0, serializer);
             }
             crate::api::model::FfiTtsStreamEvent::Error(field0) => {
                 <i32>::sse_encode(2, serializer);
@@ -6337,6 +11008,33 @@ impl SseEncode for crate::api::model::FfiTtsStreamEvent {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseEncode for crate::api::model::FfiTtsStreamResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::model::FfiTtsStatus>::sse_encode(self.status, serializer);
+        <u32>::sse_encode(self.sample_rate, serializer);
+        <u32>::sse_encode(self.channels, serializer);
+        <u64>::sse_encode(self.samples, serializer);
+        <u32>::sse_encode(self.chunks, serializer);
+        <u32>::sse_encode(self.limited_chunks, serializer);
+        <Option<crate::api::observability::FfiObservationRef>>::sse_encode(
+            self.observation,
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::manual_observation::FfiUsage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<u64>>::sse_encode(self.input_tokens, serializer);
+        <Option<u64>>::sse_encode(self.output_tokens, serializer);
+        <Option<u64>>::sse_encode(self.cache_read_input_tokens, serializer);
+        <Option<u64>>::sse_encode(self.cache_write_input_tokens, serializer);
+        <Option<u64>>::sse_encode(self.reasoning_output_tokens, serializer);
     }
 }
 
@@ -6436,12 +11134,52 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::sdk_client::FfiCacheEntry> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::sdk_client::FfiCacheEntry>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::result::FfiDecisionAnswer> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::result::FfiDecisionAnswer>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::result::FfiDecisionScore> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::result::FfiDecisionScore>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::envelope::FfiImagePlane> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::envelope::FfiImagePlane>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::observability::FfiRedactionRule> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::observability::FfiRedactionRule>::sse_encode(item, serializer);
         }
     }
 }
@@ -6502,6 +11240,16 @@ impl SseEncode for Vec<u8> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <u8>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, String)>::sse_encode(item, serializer);
         }
     }
 }
@@ -6576,6 +11324,46 @@ impl SseEncode for Option<crate::api::context::FfiMessageRole> {
     }
 }
 
+impl SseEncode for Option<crate::api::manual_observation::FfiObservationContext> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::manual_observation::FfiObservationContext>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::observability::FfiObservationOptions> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::observability::FfiObservationOptions>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::observability::FfiObservationRef> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::observability::FfiObservationRef>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::model::FfiRunOptions> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::model::FfiRunOptions>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::envelope::FfiYuvColorInfo> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6602,6 +11390,16 @@ impl SseEncode for Option<u32> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <u32>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<u64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <u64>::sse_encode(value, serializer);
         }
     }
 }
@@ -6656,6 +11454,14 @@ impl SseEncode for Option<Vec<u8>> {
     }
 }
 
+impl SseEncode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <String>::sse_encode(self.1, serializer);
+    }
+}
+
 impl SseEncode for u32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6703,6 +11509,7 @@ mod io {
     use crate::api::context::*;
     use crate::api::device::*;
     use crate::api::envelope::*;
+    use crate::api::manual_observation::*;
     use crate::api::model::*;
     use crate::api::pipeline::*;
     use crate::api::sdk_client::*;
@@ -6760,6 +11567,20 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiInferenceObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiInferenceObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>::decrement_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_xybrid_flutter_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiModel(
         ptr: *const std::ffi::c_void,
     ) {
@@ -6771,6 +11592,20 @@ mod io {
         ptr: *const std::ffi::c_void,
     ) {
         MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>>::decrement_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiModelLoadObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiModelLoadObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>>::decrement_strong_count(ptr as _);
     }
 
     #[unsafe(no_mangle)]
@@ -6816,6 +11651,34 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiToolObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiToolObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>>::decrement_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiWorkflowObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_xybrid_flutter_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiWorkflowObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>>::decrement_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_xybrid_flutter_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerXybridDevice(
         ptr: *const std::ffi::c_void,
     ) {
@@ -6858,6 +11721,7 @@ mod web {
     use crate::api::context::*;
     use crate::api::device::*;
     use crate::api::envelope::*;
+    use crate::api::manual_observation::*;
     use crate::api::model::*;
     use crate::api::pipeline::*;
     use crate::api::sdk_client::*;
@@ -6917,6 +11781,20 @@ mod web {
     }
 
     #[wasm_bindgen]
+    pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiInferenceObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiInferenceObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiInferenceObservation>>::decrement_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
     pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiModel(
         ptr: *const std::ffi::c_void,
     ) {
@@ -6928,6 +11806,20 @@ mod web {
         ptr: *const std::ffi::c_void,
     ) {
         MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModel>>::decrement_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiModelLoadObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiModelLoadObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiModelLoadObservation>>::decrement_strong_count(ptr as _);
     }
 
     #[wasm_bindgen]
@@ -6970,6 +11862,34 @@ mod web {
         ptr: *const std::ffi::c_void,
     ) {
         MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner< FfiStreamSession>>::decrement_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiToolObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiToolObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiToolObservation>>::decrement_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiWorkflowObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>>::increment_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFfiWorkflowObservation(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FfiWorkflowObservation>>::decrement_strong_count(ptr as _);
     }
 
     #[wasm_bindgen]

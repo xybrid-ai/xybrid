@@ -5,7 +5,7 @@
  * bindings in `XybridBolt.kt`. Both files live in the same `ai.xybrid`
  * package so consumers `import ai.xybrid.…` and see a single surface.
  *
- * For full API documentation, see https://docs.xybrid.dev/sdk/kotlin
+ * For full API documentation, see https://docs.xybrid.dev/docs/sdks/kotlin
  */
 @file:Suppress("unused")
 
@@ -16,7 +16,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.Build
 import android.os.PowerManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -36,19 +35,21 @@ import kotlinx.coroutines.withContext
  * Main entry point for the Xybrid SDK.
  *
  * Call [Xybrid.init] once before using any other Xybrid functionality.
- * Inference runs on-device whether or not you authenticate; pass an
- * `apiKey` to start the telemetry exporter and see your runs on the
- * dashboard. Get a free key at https://dashboard.xybrid.dev.
+ * Inference runs on-device whether or not you authenticate. The `apiKey`
+ * authenticates the cloud gateway; it does not export anything. Trace export
+ * is off until you start it with [Xybrid.Observability]. Get a key at
+ * https://console.xybrid.dev.
  *
  * ```kotlin
  * class MyApplication : Application() {
  *     override fun onCreate() {
  *         super.onCreate()
- *         // Anonymous — local inference, telemetry disabled
+ *         // Anonymous — local inference only
  *         Xybrid.init(this)
  *
- *         // Authenticated — telemetry flows to the dashboard
+ *         // Authenticated, with traces sent to the Xybrid dashboard
  *         Xybrid.init(this, apiKey = BuildConfig.XYBRID_API_KEY)
+ *         Xybrid.Observability.xybrid(BuildConfig.XYBRID_API_KEY).start()
  *     }
  * }
  * ```
@@ -66,13 +67,11 @@ object Xybrid {
      * Typically called from `Application.onCreate()` or `Activity.onCreate()`.
      *
      * All parameters except [context] are optional. Without an [apiKey], the
-     * SDK runs fully on-device and telemetry is disabled — the first
-     * inference logs a one-shot hint pointing at the dashboard (suppress
-     * with the `XYBRID_QUIET=1` environment variable). Pass [apiKey] to
-     * start the platform telemetry exporter; [ingestUrl] overrides the
-     * destination for a self-hosted dashboard, and [gatewayUrl] overrides
-     * the LLM gateway. Configuration is applied on the first call; because
-     * `init` is idempotent, a later call with different arguments is a no-op.
+     * SDK runs fully on-device. [apiKey] authenticates the cloud gateway and
+     * [gatewayUrl] overrides it. Neither starts trace export: build a config
+     * with [Observability] and call `start()` for that. Configuration is
+     * applied on the first call; because `init` is idempotent, a later call
+     * with different arguments is a no-op.
      *
      * Also subscribes to OS-level battery and thermal notifications and
      * forwards each value through the SDK's push-state surface so the
@@ -81,15 +80,13 @@ object Xybrid {
      * application context so they survive Activity rotation. Battery
      * monitoring uses the sticky `ACTION_BATTERY_CHANGED` broadcast,
      * which delivers the current value immediately on registration —
-     * no separate seed call is needed. Thermal monitoring requires
-     * API 29+ ([`PowerManager.OnThermalStatusChangedListener`]); on
-     * older devices the routing engine sees `thermal_state = None`
-     * (treated as "no signal" rather than an optimistic default).
+     * no separate seed call is needed. Thermal monitoring seeds the
+     * current status, then follows
+     * [`PowerManager.OnThermalStatusChangedListener`].
      *
      * @param context Android context (application or activity).
-     * @param apiKey Xybrid API key. When set, starts the telemetry exporter.
+     * @param apiKey Xybrid API key for the cloud gateway.
      * @param gatewayUrl Optional override for the LLM gateway URL.
-     * @param ingestUrl Optional override for the telemetry ingest URL.
      */
     @JvmStatic
     @JvmOverloads
@@ -97,7 +94,6 @@ object Xybrid {
         context: Context,
         apiKey: String? = null,
         gatewayUrl: String? = null,
-        ingestUrl: String? = null,
     ) {
         if (initialized) return
         synchronized(this) {
@@ -105,7 +101,7 @@ object Xybrid {
             setBinding("kotlin")
             val cacheDir = File(context.filesDir, "xybrid/models")
             initSdkCacheDir(cacheDir.absolutePath)
-            configureRuntime(apiKey = apiKey, gatewayUrl = gatewayUrl, ingestUrl = ingestUrl)
+            configureRuntime(apiKey = apiKey, gatewayUrl = gatewayUrl)
             registerPlatformObservers(context.applicationContext)
             initialized = true
         }
@@ -170,15 +166,17 @@ object Xybrid {
     /**
      * Set the process-wide default for speculative cloud serving.
      *
-     * Speculation answers from the cloud gateway while a registry model's
-     * weights download in the background, instead of blocking on the download.
+     * Speculation tries the registry id at the gateway while its weights
+     * download. Only ids also listed in the gateway catalog can be served
+     * remotely.
      *
      * This is the *default* for loads that do not opt in per-load;
      * [XybridModelLoader.fromRegistrySpeculative] opts in explicitly and is
      * unaffected by this toggle. Off by default. Either way, speculation also
      * needs a resolvable API key and a model that is not already cached —
-     * [XybridModelLoader.willSpeculate] reports the combined answer for a
-     * specific loader.
+     * [XybridModelLoader.willSpeculate] checks both for a specific loader —
+     * and the load asks the registry first, so only chat models are served
+     * this way.
      */
     @JvmStatic
     fun setSpeculativeCloud(enabled: Boolean) = ai.xybrid.setSpeculativeCloud(enabled)
@@ -191,8 +189,9 @@ object Xybrid {
      * Whether a Xybrid gateway API key is resolvable, from either [init] or
      * the environment.
      *
-     * Inference runs on-device without one; this reports whether the optional
-     * platform features (cloud routing, telemetry) can engage.
+     * Inference runs on-device without one; this reports whether cloud
+     * routing can engage. It says nothing about trace export, which only
+     * [Observability] starts.
      */
     @JvmStatic
     val hasApiKey: Boolean get() = ai.xybrid.hasApiKey()
@@ -206,6 +205,237 @@ object Xybrid {
     @JvmStatic
     fun setProviderApiKey(provider: String, apiKey: String) =
         ai.xybrid.setProviderApiKey(provider, apiKey)
+
+    /** Aggregate storage usage across all managed model-cache areas. */
+    @JvmStatic
+    fun modelCacheStatus(): XybridCacheStatus = ai.xybrid.cacheStatus()
+
+    /**
+     * List physical entries across registry, extraction, and Hugging Face caches.
+     * A model can appear more than once when several managed copies exist.
+     */
+    @JvmStatic
+    fun modelCacheEntries(): List<XybridCacheEntry> = ai.xybrid.cacheEntries()
+
+    /** Return whether [modelId] occupies any managed model-cache entry. */
+    @JvmStatic
+    fun hasCachedModelData(modelId: String): Boolean = ai.xybrid.cacheIsModelCached(modelId)
+
+    /**
+     * Return a preferred local path for [modelId], or `null` when absent.
+     * Presence does not necessarily mean the model is extracted and ready.
+     */
+    @JvmStatic
+    fun cachedModelPath(modelId: String): String? = ai.xybrid.cacheModelPath(modelId)
+
+    /** List model IDs extracted, validated, and ready to run offline. */
+    @JvmStatic
+    fun extractedModelIds(): List<String> = ai.xybrid.cacheListExtractedModelIds()
+
+    /**
+     * Remove every managed cache entry for [modelId].
+     * Do not call concurrently with a load of the same model.
+     */
+    @JvmStatic
+    fun removeCachedModel(modelId: String): Int = ai.xybrid.cacheRemoveModel(modelId).toInt()
+
+    /**
+     * Clear all managed model-cache storage.
+     * Do not call concurrently with any model load.
+     *
+     * Like [removeCachedModel], this returns `Int` rather than the generated
+     * `UInt` so the `@JvmStatic` name is not mangled for Java callers.
+     */
+    @JvmStatic
+    fun clearModelCache(): Int = ai.xybrid.cacheClear().toInt()
+
+    // Model storage, off the caller's thread. Every storage call walks or
+    // deletes the cache directory on disk, which is too slow for the main
+    // thread once a device holds a few models.
+
+    /** [modelCacheStatus] on [Dispatchers.IO]. */
+    suspend fun modelCacheStatusAsync(): XybridCacheStatus =
+        withContext(Dispatchers.IO) { modelCacheStatus() }
+
+    /** [modelCacheEntries] on [Dispatchers.IO]. */
+    suspend fun modelCacheEntriesAsync(): List<XybridCacheEntry> =
+        withContext(Dispatchers.IO) { modelCacheEntries() }
+
+    /** [hasCachedModelData] on [Dispatchers.IO]. */
+    suspend fun hasCachedModelDataAsync(modelId: String): Boolean =
+        withContext(Dispatchers.IO) { hasCachedModelData(modelId) }
+
+    /** [cachedModelPath] on [Dispatchers.IO]. */
+    suspend fun cachedModelPathAsync(modelId: String): String? =
+        withContext(Dispatchers.IO) { cachedModelPath(modelId) }
+
+    /** [extractedModelIds] on [Dispatchers.IO]. */
+    suspend fun extractedModelIdsAsync(): List<String> =
+        withContext(Dispatchers.IO) { extractedModelIds() }
+
+    /**
+     * [removeCachedModel] on [Dispatchers.IO].
+     * Do not call concurrently with a load of the same model.
+     */
+    suspend fun removeCachedModelAsync(modelId: String): Int =
+        withContext(Dispatchers.IO) { removeCachedModel(modelId) }
+
+    /**
+     * [clearModelCache] on [Dispatchers.IO].
+     * Do not call concurrently with any model load.
+     */
+    suspend fun clearModelCacheAsync(): Int = withContext(Dispatchers.IO) { clearModelCache() }
+
+    /**
+     * OpenTelemetry export of runs as traces (and, for OTLP, metrics and logs).
+     *
+     * Export is off until a config is started; an API key alone never enables
+     * it. Once started, prompts, outputs, and tool payloads are captured unless
+     * the config sets [metadataOnly].
+     *
+     * ```kotlin
+     * // Traces to the Xybrid dashboard
+     * Xybrid.Observability.xybrid(apiKey)
+     *     .service("MyApp", version = BuildConfig.VERSION_NAME)
+     *     .start()
+     *
+     * // Traces, metrics, and logs to an OpenTelemetry Collector
+     * Xybrid.Observability.otlp("http://collector:4318")
+     *     .metadataOnly()
+     *     .start()
+     * ```
+     *
+     * Each run's [XybridResult.observation] identifies its trace, for
+     * [recordFeedback] and [recordEvaluation].
+     */
+    object Observability {
+        /** Manual operations pin the original session; pass context() to each child. */
+        fun startWorkflow(name: String, options: XybridObservationOptions? = null): XybridWorkflowObservation =
+            XybridWorkflowObservation.new(name, options)
+        fun startTool(call: XybridToolCallInfo, options: XybridObservationOptions? = null): XybridToolObservation =
+            XybridToolObservation.new(call, options)
+        fun startInference(request: XybridInferenceRequest, options: XybridObservationOptions? = null): XybridInferenceObservation =
+            XybridInferenceObservation.new(request, options)
+        fun startModelLoad(info: XybridModelLoadInfo, options: XybridObservationOptions? = null): XybridModelLoadObservation =
+            XybridModelLoadObservation.new(info, options)
+
+        /** Complete on return; cancellation and exceptions preserve first-terminal-wins. */
+        inline fun <T> withWorkflow(name: String, options: XybridObservationOptions? = null,
+                                   block: (XybridWorkflowObservation) -> T): T =
+            startWorkflow(name, options).use { operation ->
+                try {
+                    val result = block(operation)
+                    operation.complete()
+                    result
+                } catch (cancelled: CancellationException) {
+                    operation.cancel()
+                    throw cancelled
+                } catch (error: Throwable) {
+                    operation.fail("application_error", null)
+                    throw error
+                }
+            }
+
+        /** The Xybrid dashboard's OTLP trace endpoint, used by [xybrid]. */
+        @JvmStatic
+        val defaultTracesEndpoint: String get() = ai.xybrid.observabilityDefaultTracesEndpoint()
+
+        /**
+         * A config that sends traces to the Xybrid dashboard, authenticated
+         * with [apiKey]. Nothing is exported until you call `start()`.
+         */
+        @JvmStatic
+        fun xybrid(apiKey: String): XybridObservabilityConfig = XybridObservabilityConfig.xybrid(apiKey)
+
+        /**
+         * A config that sends traces, metrics, and logs to an OTLP/HTTP
+         * endpoint such as an OpenTelemetry Collector (`http://host:4318`).
+         * Nothing is exported until you call `start()`.
+         */
+        @JvmStatic
+        fun otlp(endpoint: String): XybridObservabilityConfig = XybridObservabilityConfig.otlp(endpoint)
+
+        /**
+         * Delivery counters: live while export runs; after [shutdown], the final
+         * ones (what the shutdown failed or dropped included) until the next
+         * `start()`; all zero before any.
+         */
+        @JvmStatic
+        val stats: XybridObservabilityStats get() = ai.xybrid.observabilityStats()
+
+        /**
+         * Export everything queued, waiting at most [timeoutMs].
+         *
+         * Blocks the caller; prefer [flushAsync] on the main thread.
+         * @throws XybridError when the bound is exceeded.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun flush(timeoutMs: Int = DEFAULT_TIMEOUT_MS) =
+            ai.xybrid.observabilityFlush(timeoutMs.toTimeout())
+
+        /**
+         * Flush and stop exporting, waiting at most [timeoutMs]. Idempotent.
+         *
+         * Blocks the caller; prefer [shutdownAsync] on the main thread.
+         * @throws XybridError when the bound is exceeded.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun shutdown(timeoutMs: Int = DEFAULT_TIMEOUT_MS) =
+            ai.xybrid.observabilityShutdown(timeoutMs.toTimeout())
+
+        /** [flush] on [Dispatchers.IO]. */
+        suspend fun flushAsync(timeoutMs: Int = DEFAULT_TIMEOUT_MS) =
+            withContext(Dispatchers.IO) { flush(timeoutMs) }
+
+        /** [shutdown] on [Dispatchers.IO]. */
+        suspend fun shutdownAsync(timeoutMs: Int = DEFAULT_TIMEOUT_MS) =
+            withContext(Dispatchers.IO) { shutdown(timeoutMs) }
+
+        /**
+         * Record end-user feedback on a run, such as a thumbs up or down.
+         *
+         * @param target the run's [XybridResult.observation].
+         * @return `false` when no logs signal is configured — the [xybrid]
+         *   preset sends traces only.
+         * @throws XybridError when [target] is not a valid trace/span id pair.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun recordFeedback(
+            target: XybridObservationRef,
+            score: Double? = null,
+            label: String? = null,
+            comment: String? = null,
+        ): Boolean = ai.xybrid.observabilityRecordFeedback(target, score, label, comment)
+
+        /**
+         * Record an evaluation result, such as an LLM-as-judge score, on a run.
+         *
+         * @param target the run's [XybridResult.observation].
+         * @return `false` when no logs signal is configured.
+         * @throws XybridError when [target] is not a valid trace/span id pair.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun recordEvaluation(
+            target: XybridObservationRef,
+            name: String,
+            score: Double? = null,
+            label: String? = null,
+            explanation: String? = null,
+        ): Boolean = ai.xybrid.observabilityRecordEvaluation(target, name, score, label, explanation)
+
+        private const val DEFAULT_TIMEOUT_MS = 5_000
+
+        // `Int` rather than the generated `UInt` keeps the `@JvmStatic` names
+        // unmangled for Java callers.
+        private fun Int.toTimeout(): UInt {
+            require(this >= 0) { "timeoutMs must be non-negative, was $this" }
+            return toUInt()
+        }
+    }
 
     private fun registerPlatformObservers(appContext: Context) {
         val batteryReceiver = object : BroadcastReceiver() {
@@ -222,12 +452,11 @@ object Xybrid {
         }
         appContext.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
-            setThermalState(thermalStatusToXybrid(pm.currentThermalStatus))
-            pm.addThermalStatusListener { status ->
-                setThermalState(thermalStatusToXybrid(status))
-            }
+        // The thermal APIs are API 29, the SDK's minSdk, so no version check.
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        setThermalState(thermalStatusToXybrid(pm.currentThermalStatus))
+        pm.addThermalStatusListener { status ->
+            setThermalState(thermalStatusToXybrid(status))
         }
     }
 
@@ -246,6 +475,92 @@ object Xybrid {
         else -> XybridThermalState.CRITICAL
     }
 }
+
+// -- Observability config --
+//
+// Chainable setters over the generated `setX` methods, ending in `start()`.
+// Java callers can use the generated setters and `init()` directly.
+
+/** Override the full trace endpoint URL (staging, self-hosted). */
+fun XybridObservabilityConfig.tracesEndpoint(endpoint: String) = apply { setTracesEndpoint(endpoint) }
+
+/** Add an HTTP header sent with every export request. */
+fun XybridObservabilityConfig.header(name: String, value: String) = apply { setHeader(name, value) }
+
+/** Send OTLP JSON instead of protobuf. */
+fun XybridObservabilityConfig.jsonProtocol(json: Boolean = true) = apply { setJsonProtocol(json) }
+
+/** Set the reported service (app) name and version. */
+fun XybridObservabilityConfig.service(name: String, version: String? = null) =
+    apply { setService(name, version) }
+
+/** Attach a resource attribute, for example `deployment.environment`. */
+fun XybridObservabilityConfig.resourceAttribute(key: String, value: String) =
+    apply { setResourceAttribute(key, value) }
+
+/** Record metadata only: no prompts, outputs, or tool payloads. */
+fun XybridObservabilityConfig.metadataOnly(enabled: Boolean = true) = apply { setMetadataOnly(enabled) }
+
+/** Maximum bytes kept per captured content attribute. */
+fun XybridObservabilityConfig.maxContentBytes(bytes: UInt) = apply { setMaxContentBytes(bytes) }
+
+/** Minimum interval between traced frames of one live session. */
+fun XybridObservabilityConfig.liveTraceIntervalMs(ms: UInt) = apply { setLiveTraceIntervalMs(ms) }
+
+/**
+ * Start exporting with this config, replacing any previously started one, and
+ * release the config's native handle.
+ *
+ * The config is single-use: calling a setter or [start] on it afterwards throws
+ * [IllegalStateException].
+ *
+ * @throws XybridError if the config is rejected.
+ */
+fun XybridObservabilityConfig.start() {
+    try {
+        `init`()
+    } finally {
+        close()
+    }
+}
+
+/**
+ * Build run options, defaulting every field you don't set.
+ *
+ * @param traceparent W3C `traceparent` of your own span; the run's trace
+ *   becomes its child. Invalid values start a new trace.
+ * @param tracestate W3C `tracestate` accompanying [traceparent].
+ * @param conversationId your conversation id, recorded on the run's trace.
+ * @param suppressTrace skip the detailed trace for this run; metrics are still
+ *   recorded.
+ * @param frameSessionId your id for one continuous live-capture session (a
+ *   camera or microphone loop). Every run of the session is counted in
+ *   metrics, and detailed traces are kept for roughly one run per live trace
+ *   interval per session (`setLiveTraceIntervalMs`).
+ */
+fun runOptions(
+    generationConfig: XybridGenerationConfig? = null,
+    abortOn: List<XybridAbortSignal> = emptyList(),
+    fallbackToCloud: Boolean = false,
+    maxGraceTokens: UInt = 0u,
+    correlationId: String? = null,
+    traceparent: String? = null,
+    tracestate: String? = null,
+    conversationId: String? = null,
+    suppressTrace: Boolean = false,
+    frameSessionId: String? = null,
+): XybridRunOptions = XybridRunOptions(
+    generationConfig = generationConfig,
+    abortOn = abortOn,
+    fallbackToCloud = fallbackToCloud,
+    maxGraceTokens = maxGraceTokens,
+    correlationId = correlationId,
+    traceparent = traceparent,
+    tracestate = tracestate,
+    conversationId = conversationId,
+    suppressTrace = suppressTrace,
+    frameSessionId = frameSessionId,
+)
 
 // -- Model loading --
 
@@ -269,8 +584,14 @@ sealed interface ModelSource {
     data class HuggingFace(val repo: String) : ModelSource
 
     /**
-     * A registry model served from the cloud gateway while its weights
-     * download in the background. See
+     * A raw llama.cpp GGUF file on disk, for text generation only. See
+     * [XybridModelLoader.fromModelFile] for the generated metadata, the 4,096-token
+     * context cap and the error for a missing file.
+     */
+    data class ModelFile(val path: String) : ModelSource
+
+    /**
+     * Try the registry id at the gateway while its weights download. See
      * [XybridModelLoader.fromRegistrySpeculative].
      */
     data class RegistrySpeculative(val id: String) : ModelSource
@@ -292,7 +613,11 @@ sealed interface ModelSource {
         @JvmStatic
         fun huggingFace(repo: String): ModelSource = HuggingFace(repo)
 
-        /** Describe a registry model to be served from the cloud while it downloads. */
+        /** Describe a raw GGUF file. */
+        @JvmStatic
+        fun modelFile(path: String): ModelSource = ModelFile(path)
+
+        /** Try the registry model at the gateway while it downloads. */
         @JvmStatic
         fun registrySpeculative(id: String): ModelSource = RegistrySpeculative(id)
     }
@@ -322,15 +647,53 @@ class XybridModelLoader private constructor(
         is ModelSource.Bundle -> XybridModel.fromBundle(current.path)
         is ModelSource.Directory -> XybridModel.fromDirectory(current.path)
         is ModelSource.HuggingFace -> XybridModel.fromHuggingface(current.repo)
+        is ModelSource.ModelFile -> XybridModel.fromModelFile(current.path)
         is ModelSource.RegistrySpeculative ->
             XybridModel.fromRegistrySpeculative(current.id)
     }
 
     /**
-     * Whether [load] would actually speculate: speculation is possible for this
-     * source, an API key resolves, and the model is not already cached.
+     * Start downloading this model's weights in the background, without
+     * loading them.
      *
-     * Always `false` for non-speculative sources. Never touches the network.
+     * This is how you get a progress bar: [load] blocks, so there is no object
+     * to poll while it runs — this is that object. The download fills the SDK
+     * cache, so the [load] afterwards returns immediately.
+     *
+     * ```kotlin
+     * val loader = Xybrid.model("qwen3-0.6b")
+     * val download = loader.download()!!
+     * download.progress().collect { status ->
+     *     bar.progress = (status.progress * 100).toInt()
+     *     label.text = "${status.downloadedBytes} / ${status.totalBytes ?: 0}"
+     * }
+     * val model = loader.load()
+     * ```
+     *
+     * Returns `null` for a source with nothing to fetch — a local bundle,
+     * directory, model file, or Hugging Face repo — where [load] is the whole
+     * story.
+     * Cancelling the collecting scope unsubscribes from updates; call
+     * [XybridDownload.cancel] to stop the transfer itself.
+     */
+    fun download(): XybridDownload? = when (val current = source) {
+        is ModelSource.Registry -> XybridDownload(current.id)
+        is ModelSource.RegistrySpeculative -> XybridDownload(current.id)
+        is ModelSource.Bundle,
+        is ModelSource.Directory,
+        is ModelSource.HuggingFace,
+        is ModelSource.ModelFile,
+        -> null
+    }
+
+    /**
+     * Whether [load] may speculate: speculation is possible for this source,
+     * an API key resolves, and the model is not already cached.
+     *
+     * Always `false` for non-speculative sources. Never touches the network,
+     * so it cannot know the model type: [load] asks the registry and
+     * speculates only for a chat model. [XybridModel.isCloudServing] reports
+     * the outcome.
      */
     val willSpeculate: Boolean
         get() = when (val current = source) {
@@ -348,15 +711,15 @@ class XybridModelLoader private constructor(
         fun fromRegistry(id: String): XybridModelLoader = from(ModelSource.registry(id))
 
         /**
-         * Create a loader that answers from the cloud gateway while the
-         * registry weights download in the background, instead of blocking on
-         * the download.
+         * Try the registry id at the cloud gateway while the weights download.
+         * Only ids also listed in the gateway catalog can be served remotely.
          *
          * [load] returns almost immediately with a cloud-backed model that
          * switches to on-device by itself once the download lands. Requires an
-         * API key and an uncached model — otherwise it behaves exactly like
-         * [fromRegistry], which [willSpeculate] reports up front. LLM/chat
-         * models only.
+         * API key, an uncached model, and a chat model the registry serves as a
+         * direct download (GGUF or vision-language, not a `.xyb` bundle) —
+         * otherwise it behaves exactly like [fromRegistry]. [willSpeculate]
+         * checks the first two up front.
          */
         @JvmStatic
         fun fromRegistrySpeculative(id: String): XybridModelLoader =
@@ -375,6 +738,33 @@ class XybridModelLoader private constructor(
         fun fromHuggingFace(repo: String): XybridModelLoader =
             from(ModelSource.huggingFace(repo))
 
+        /**
+         * Create a loader for a raw llama.cpp GGUF file, such as one the app
+         * downloaded.
+         *
+         * No `model_metadata.json` is needed. [load] generates it from the GGUF
+         * header and writes it next to the file, unless one is already there,
+         * then loads the file's directory. Put each GGUF in its own directory in
+         * app-private storage (`Context.filesDir`, for example): the directory
+         * must be writable, and an existing `model_metadata.json` is used as
+         * is, so a second GGUF in the same directory would load the first one's
+         * model. Copy a file the user picks into app storage first: an APK
+         * `assets/` entry and a `content://` URI are not file paths.
+         *
+         * The generated context is capped at 4,096 tokens, so llama.cpp does not
+         * allocate a KV cache for the model's full native context. Raise
+         * `context_length` in the sidecar for longer chats.
+         *
+         * This is for text generation only: the generated metadata uses the text
+         * GGUF template, without a vision projector. A vision GGUF with an mmproj
+         * still needs [ModelSource.directory].
+         *
+         * `load()` and `loadBlocking()` throw [XybridError.ConfigError] ("GGUF file
+         * not found: <path>") when the file does not exist.
+         */
+        @JvmStatic
+        fun fromModelFile(path: String): XybridModelLoader = from(ModelSource.modelFile(path))
+
         /** Compatibility spelling retained for existing Kotlin callers. */
         @JvmStatic
         fun fromHuggingface(repo: String): XybridModelLoader = fromHuggingFace(repo)
@@ -388,6 +778,84 @@ typealias ModelLoader = XybridModelLoader
 
 /** A loaded model ready for inference. */
 typealias Model = XybridModel
+
+/** A loaded multi-stage inference pipeline. */
+typealias Pipeline = XybridPipeline
+
+/**
+ * Open a live ASR session: feed microphone PCM in, read partial transcripts
+ * out.
+ *
+ * This is the live-capture surface. [XybridModel.run] transcribes a finished
+ * buffer; this transcribes speech as it arrives, which is what dictation and
+ * live captioning need.
+ *
+ * Audio must be PCM **float, mono, 16 kHz** — converting from the recorder's
+ * format is the caller's job.
+ *
+ * ```kotlin
+ * val session = model.stream()
+ * scope.launch {
+ *     session.partials().collect { partial -> textView.text = partial.text }
+ * }
+ * // from the audio callback:
+ * session.feed(pcm)
+ * // when the user stops talking:
+ * val transcript = session.flush().text   // .observation references the session
+ * ```
+ *
+ * @param config chunking options; defaults to fixed-window chunking at
+ *   16 kHz. Use [streamingConfigWithVad] to chunk on speech boundaries.
+ * @throws XybridError.StreamingNotSupported if this is not an ASR model, or
+ *   [XybridError.ConfigError] for a sample rate other than 16 kHz.
+ */
+fun XybridModel.stream(
+    config: XybridStreamingConfig = defaultStreamingConfig(),
+): XybridStreamingSession = XybridStreamingSession(this, config)
+
+/**
+ * Fixed time-window chunking at the required 16 kHz, using the model's own
+ * language. The starting point for dictation.
+ */
+fun defaultStreamingConfig(): XybridStreamingConfig = XybridStreamingConfig(
+    sampleRate = 16_000u,
+    vad = XybridVadMode.Off,
+    vadThreshold = 0.5f,
+    language = null,
+    audioCtx = null,
+    observation = null,
+)
+
+/**
+ * Chunk on speech boundaries using voice-activity detection, rather than on a
+ * fixed clock.
+ *
+ * Better transcripts for natural speech — a window cut mid-word is what makes
+ * fixed chunking stutter — at the cost of loading a small VAD model alongside
+ * the ASR one.
+ *
+ * @param modelDir directory holding a Silero VAD model, containing a
+ *   `model.onnx`. Required: no VAD model ships with the SDK, and the engine
+ *   falls back to fixed windows without one.
+ * @param language language hint such as `"en"`; null uses the model default.
+ * @param threshold VAD sensitivity, 0.0–1.0. Lower catches quieter speech,
+ *   and more background noise with it.
+ * @param observation parent trace context, conversation id and trace
+ *   suppression for the session's workflow; null for none.
+ */
+fun streamingConfigWithVad(
+    modelDir: String,
+    language: String? = null,
+    threshold: Float = 0.5f,
+    observation: XybridObservationOptions? = null,
+): XybridStreamingConfig = XybridStreamingConfig(
+    sampleRate = 16_000u,
+    vad = XybridVadMode.Enabled(modelDir),
+    vadThreshold = threshold,
+    language = language,
+    audioCtx = null,
+    observation = observation,
+)
 
 /**
  * Run inference with the model's default options.
@@ -448,6 +916,77 @@ fun XybridModel.runStream(
     options: XybridRunOptions?,
 ): ULong = XybridCancellationToken().use { this.runStream(envelope, options, it) }
 
+// -- Pipelines --
+//
+// A pipeline run returns every stage's output, not only the last one, so a
+// voice assistant can show what it heard and what it answered while it plays
+// the audio:
+//
+//     val result = pipeline.runAsync(Envelope.audio(pcm))
+//     transcript.text = result.stage("asr")?.text
+//     reply.text = result.stage("llm")?.text
+//     player.play(result.audioBytes)
+
+/** Parse and load a pipeline off the caller's thread. */
+suspend fun XybridPipeline.Companion.fromYamlAsync(yaml: String): XybridPipeline =
+    withContext(Dispatchers.IO) { fromYaml(yaml) }
+
+/** Read, parse, and load a pipeline file off the caller's thread. */
+suspend fun XybridPipeline.Companion.fromFileAsync(path: String): XybridPipeline =
+    withContext(Dispatchers.IO) { fromFile(path) }
+
+/** Load a pipeline bundle off the caller's thread. */
+suspend fun XybridPipeline.Companion.fromBundleAsync(path: String): XybridPipeline =
+    withContext(Dispatchers.IO) { fromBundle(path) }
+
+/**
+ * Run every stage with default options.
+ *
+ * Convenience over the generated `run(envelope, options)`. The first run
+ * downloads any model the pipeline still needs, so prefer [runAsync] on the
+ * main thread.
+ */
+fun XybridPipeline.run(envelope: XybridEnvelope): XybridPipelineResult = this.run(envelope, null)
+
+/**
+ * Run every pipeline stage off the caller's thread.
+ *
+ * Of [options], `correlationId` and the observation controls (`traceparent`,
+ * `tracestate`, `conversationId`, `suppressTrace`) apply to a pipeline run:
+ * [XybridPipelineResult.observation] references its workflow and each
+ * [XybridStageResult.observation] its stage. Setting `generationConfig` or
+ * `abortOn` throws [XybridError.ConfigError].
+ */
+suspend fun XybridPipeline.runAsync(
+    envelope: XybridEnvelope,
+    options: XybridRunOptions? = null,
+): XybridPipelineResult = withContext(Dispatchers.IO) { this@runAsync.run(envelope, options) }
+
+/** The stage with this identifier — the YAML `id:` — if it ran. */
+fun XybridPipelineResult.stage(id: String): XybridStageResult? = stages.firstOrNull { it.stageId == id }
+
+/** Final text payload, if the last stage produced text. `null` otherwise. */
+val XybridPipelineResult.text: String?
+    get() = (envelope.kind as? XybridEnvelopeKind.Text)?.text
+
+/** Final audio bytes, if the last stage produced audio. `null` otherwise. */
+val XybridPipelineResult.audioBytes: ByteArray?
+    get() = (envelope.kind as? XybridEnvelopeKind.Audio)?.bytes
+
+/** The whole run's latency in seconds as a Double. */
+val XybridPipelineResult.latencySeconds: Double get() = latencyMs.toDouble() / 1000.0
+
+/** This stage's text output — an ASR transcript, an LLM reply. `null` otherwise. */
+val XybridStageResult.text: String?
+    get() = (envelope.kind as? XybridEnvelopeKind.Text)?.text
+
+/** This stage's audio output, if it produced audio. `null` otherwise. */
+val XybridStageResult.audioBytes: ByteArray?
+    get() = (envelope.kind as? XybridEnvelopeKind.Audio)?.bytes
+
+/** This stage's latency in seconds as a Double. */
+val XybridStageResult.latencySeconds: Double get() = latencyMs.toDouble() / 1000.0
+
 // -- Async (suspend) conveniences --
 //
 // bolt's load/run are synchronous + blocking. These suspend wrappers restore the
@@ -499,10 +1038,9 @@ suspend fun XybridModel.Companion.fromHuggingfaceAsync(repo: String): XybridMode
  * alone cannot do that — the run is a blocking native call, so cancellation has
  * to be forwarded, which is what the `await()` catch below does.
  *
- * Cancellation is checked at token boundaries **while streaming**. A batch run
- * is only cancellable before generation starts: once the backend is producing,
- * there is no token-aware batch path to stop it, so the call finishes normally.
- * Use [streamTokens] when a mid-flight stop button matters.
+ * Decision runs check cancellation before preparation, between passes and
+ * during native decoding. Other batch runs check it before generation;
+ * streaming generation checks it at token boundaries.
  */
 suspend fun XybridModel.runAsync(
     envelope: XybridEnvelope,
@@ -571,6 +1109,9 @@ fun XybridModel.streamTokens(
                 when (event.kind) {
                     XybridStreamEventKind.TOKEN -> event.token?.let { emit(it) }
                     XybridStreamEventKind.COMPLETE -> break
+                    XybridStreamEventKind.AUDIO -> throw XybridError.InferenceError(
+                        "Token streams cannot deliver audio; use runAsync for batch speech"
+                    )
                 }
             }
         } finally {
@@ -659,6 +1200,18 @@ val XybridResult.success: Boolean get() = true
 /** `true` if the result carries no output (`OutputType.UNKNOWN`). */
 val XybridResult.isFailure: Boolean get() = outputType == XybridOutputType.UNKNOWN
 
+/** Ordered decisions, with Double probabilities and zero generated tokens. */
+val XybridResult.decisions: XybridDecisions?
+    get() = (envelope.kind as? XybridEnvelopeKind.Decisions)?.decisions
+
+/** Total tokens evaluated across decision passes. */
+val XybridResult.tokensIn: ULong?
+    get() = envelope.metadata.firstOrNull { it.key == "tokens_in" }?.value?.toULongOrNull()
+
+/** Generated output tokens, always zero for decisions. */
+val XybridResult.tokensOut: ULong?
+    get() = envelope.metadata.firstOrNull { it.key == "tokens_out" }?.value?.toULongOrNull()
+
 /** Text payload, if the result is `.Text`. `null` otherwise. */
 val XybridResult.text: String?
     get() = (envelope.kind as? XybridEnvelopeKind.Text)?.text
@@ -696,6 +1249,14 @@ val XybridStreamToken.hasToolCalls: Boolean get() = toolCalls.isNotEmpty()
 
 /** Factory methods for creating [XybridEnvelope] instances. */
 object Envelope {
+    /** Ordered typed decision input, validated by the shared Rust contract. */
+    @JvmStatic
+    fun decisionRequest(request: XybridDecisionRequest): XybridEnvelope = decisionRequestEnvelope(request)
+
+    /** Raw Liquid SystemOne JSON; do not round-trip structured content through a map. */
+    @JvmStatic
+    fun decisionRequestJson(json: String): XybridEnvelope = decisionRequestJsonEnvelope(json)
+
     /**
      * Creates an audio envelope from raw PCM data.
      * @param bytes Raw PCM audio bytes.
@@ -856,4 +1417,17 @@ val XybridError.displayMessage: String
         is XybridError.UnsupportedModelCapability -> message
         is XybridError.UnsupportedBackendCapability -> message
         is XybridError.InvalidImage -> message
+        is XybridError.Cancelled -> message
+        is XybridError.TelemetryDelivery -> "Telemetry delivery failed: $message"
     }
+
+/** Explicit W3C parent controls, captured before crossing execution threads. */
+fun observationOptions(traceparent: String? = null, tracestate: String? = null,
+                       conversationId: String? = null, suppressTrace: Boolean = false) =
+    XybridObservationOptions(traceparent, tracestate, conversationId, suppressTrace)
+val XybridObservationContext.childOptions: XybridObservationOptions
+    get() = observationOptions(traceparent, tracestate)
+fun XybridObservabilityConfig.deviceId(id: String) = apply { setDeviceId(id) }
+fun XybridObservabilityConfig.propagateContextTo(origin: String) = apply { allowProviderContext(origin) }
+fun XybridObservabilityConfig.redactLiteral(find: String, replacement: String) = apply { addLiteralRedaction(find, replacement) }
+fun XybridObservabilityConfig.omitContent(key: String) = apply { omitContentAttribute(key) }

@@ -31,6 +31,8 @@
 //! let deserialized = Envelope::from_bytes(&bytes).unwrap();
 //! ```
 
+use super::choice::{Choice, ChoiceRequest, ChoiceScores};
+use super::decision::{DecisionRequest, Decisions};
 use std::sync::Arc;
 use std::{collections::HashMap, fmt};
 use thiserror::Error;
@@ -1039,7 +1041,8 @@ fn webp_declares_animation(bytes: &[u8]) -> bool {
 /// Typed payload variants for envelope data.
 ///
 /// Each variant represents a different data type that can flow through
-/// the pipeline stages.
+/// the pipeline stages. New variants are appended, so the binary encoding of
+/// existing ones never changes.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum EnvelopeKind {
     /// Raw audio data (PCM samples, WAV bytes, etc.)
@@ -1052,6 +1055,18 @@ pub enum EnvelopeKind {
     Image { source: ImageSource },
     /// Ordered envelope fragments that represent one logical message.
     MultiPart(Vec<Envelope>),
+    /// A context and the candidates a choice scorer should score.
+    ///
+    /// Only a `ChoiceScorer` model accepts it, and only through a batch run:
+    /// streaming, conversation history and pipelines refuse it, and every
+    /// other model refuses it wherever it appears in an envelope tree.
+    ChoiceRequest(ChoiceRequest),
+    /// The scores a choice scorer returned, one per candidate.
+    ChoiceScores(ChoiceScores),
+    /// Ordered questions for a local versioned decision model.
+    DecisionRequest(DecisionRequest),
+    /// Ordered typed answers returned without text generation.
+    Decisions(Decisions),
 }
 
 impl fmt::Debug for EnvelopeKind {
@@ -1094,6 +1109,15 @@ impl fmt::Debug for EnvelopeKind {
                 }
             },
             EnvelopeKind::MultiPart(parts) => f.debug_tuple("MultiPart").field(parts).finish(),
+            // Both print counts and sizes only: ids, texts and the context
+            // are caller content.
+            EnvelopeKind::ChoiceRequest(request) => request.fmt(f),
+            EnvelopeKind::ChoiceScores(scores) => scores.fmt(f),
+            EnvelopeKind::DecisionRequest(request) => request.fmt(f),
+            EnvelopeKind::Decisions(decisions) => f
+                .debug_struct("Decisions")
+                .field("answers", &decisions.answers().len())
+                .finish(),
         }
     }
 }
@@ -1111,6 +1135,10 @@ impl EnvelopeKind {
             EnvelopeKind::Embedding(_) => "Embedding",
             EnvelopeKind::Image { .. } => "Image",
             EnvelopeKind::MultiPart(_) => "MultiPart",
+            EnvelopeKind::ChoiceRequest(_) => "ChoiceRequest",
+            EnvelopeKind::ChoiceScores(_) => "ChoiceScores",
+            EnvelopeKind::DecisionRequest(_) => "DecisionRequest",
+            EnvelopeKind::Decisions(_) => "Decisions",
         }
     }
 
@@ -1119,13 +1147,62 @@ impl EnvelopeKind {
     /// For Audio, returns the length of the byte vector.
     /// For Text, returns the byte length of the string.
     /// For Embedding, returns the byte length of the float vector.
+    /// For a choice request, the context plus every choice's id and text; for
+    /// choice scores, every id plus its logit and score.
     pub fn payload_size(&self) -> usize {
         match self {
+            EnvelopeKind::DecisionRequest(value) => {
+                bincode::serialized_size(value).unwrap_or(0) as usize
+            }
+            EnvelopeKind::Decisions(value) => bincode::serialized_size(value).unwrap_or(0) as usize,
             EnvelopeKind::Audio(data) => data.len(),
             EnvelopeKind::Text(data) => data.len(),
             EnvelopeKind::Embedding(data) => data.len() * std::mem::size_of::<f32>(),
             EnvelopeKind::Image { source } => source.byte_len(),
             EnvelopeKind::MultiPart(parts) => parts.iter().map(Envelope::payload_size).sum(),
+            EnvelopeKind::ChoiceRequest(request) => {
+                request.context().payload_size()
+                    + request
+                        .choices()
+                        .iter()
+                        .map(|choice| choice.id.len() + choice.text.len())
+                        .sum::<usize>()
+            }
+            EnvelopeKind::ChoiceScores(scores) => scores
+                .entries
+                .iter()
+                .map(|entry| entry.id.len() + 2 * std::mem::size_of::<f32>())
+                .sum(),
+        }
+    }
+
+    /// Whether a decision kind appears in this tree, including legacy contexts.
+    pub fn contains_decision_kind(&self) -> bool {
+        match self {
+            Self::DecisionRequest(_) | Self::Decisions(_) => true,
+            Self::MultiPart(parts) => parts.iter().any(|part| part.kind.contains_decision_kind()),
+            Self::ChoiceRequest(request) => request.context().kind.contains_decision_kind(),
+            _ => false,
+        }
+    }
+
+    /// Whether a choice request or choice scores appear anywhere in this
+    /// payload, including inside multi-part fragments.
+    ///
+    /// Models other than choice scorers refuse such input wherever it sits,
+    /// so no path can turn a request into text.
+    pub fn contains_choice_kind(&self) -> bool {
+        match self {
+            EnvelopeKind::ChoiceRequest(_) | EnvelopeKind::ChoiceScores(_) => true,
+            EnvelopeKind::MultiPart(parts) => {
+                parts.iter().any(|part| part.kind.contains_choice_kind())
+            }
+            EnvelopeKind::Audio(_)
+            | EnvelopeKind::Text(_)
+            | EnvelopeKind::Embedding(_)
+            | EnvelopeKind::Image { .. }
+            | EnvelopeKind::DecisionRequest(_)
+            | EnvelopeKind::Decisions(_) => false,
         }
     }
 }
@@ -1160,6 +1237,55 @@ pub struct ToolCallResult {
     pub content: serde_json::Value,
 }
 
+/// Finest time alignment a speech recognizer returned for an input clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimestampGranularity {
+    /// Timing per segment.
+    Segment,
+    /// Timing per word.
+    Word,
+    /// Timing per model token.
+    Token,
+}
+
+/// Recognized text and its source interval in milliseconds from the start of the audio.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TranscriptSpan {
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+/// Time alignment accompanying the transcript in a text envelope.
+/// Each list contains the timed rows the model emitted at that level.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TranscriptTimestamps {
+    pub granularity: TimestampGranularity,
+    pub segments: Vec<TranscriptSpan>,
+    pub words: Vec<TranscriptSpan>,
+    pub tokens: Vec<TranscriptSpan>,
+}
+
+/// When one phoneme is spoken in a synthesized TTS clip.
+///
+/// A TTS result carries a JSON array of these under
+/// [`Envelope::PHONEME_TIMINGS_METADATA_KEY`] when the model reports how long
+/// each input token lasts. Times are seconds from the first PCM sample of the
+/// returned audio, after silence trimming and chunk crossfades, so they line
+/// up with the bytes the caller plays. Spans are in order, never overlap, and
+/// stay within the clip; padding and silence tokens are left out.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PhonemeTiming {
+    /// The phoneme symbol, as the model's tokens file spells it (one IPA or
+    /// Misaki character, a stress mark, a space or a punctuation mark).
+    pub phoneme: String,
+    /// Start of the phoneme, in seconds from the start of the audio.
+    pub start: f32,
+    /// End of the phoneme, in seconds from the start of the audio.
+    pub end: f32,
+}
+
 impl Envelope {
     /// Metadata key for storing the local unique ID.
     pub const LOCAL_ID_METADATA_KEY: &'static str = "xybrid.local_id";
@@ -1172,6 +1298,15 @@ impl Envelope {
     /// Metadata key carrying the parsed tool calls (JSON array of gateway
     /// `ToolCall`) on an LLM response envelope whose request offered tools.
     pub const TOOL_CALLS_METADATA_KEY: &'static str = "tool_calls";
+    /// Metadata key carrying per-phoneme timings (JSON array of
+    /// [`PhonemeTiming`]) on a TTS audio envelope. Present only when the model
+    /// reports token durations and at least one phoneme was timed.
+    pub const PHONEME_TIMINGS_METADATA_KEY: &'static str = "phoneme_timings";
+    /// JSON-encoded [`TranscriptTimestamps`] when an ASR model returned alignment.
+    pub const TRANSCRIPT_TIMESTAMPS_METADATA_KEY: &'static str = "transcript_timestamps";
+    /// Failure to read alignment from an otherwise successful ASR run.
+    pub const TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY: &'static str =
+        "transcript_timestamps_error";
     /// Metadata key carrying an ASR runtime's auto-detected language code.
     pub const DETECTED_LANGUAGE_METADATA_KEY: &'static str = "detected_language";
 
@@ -1297,6 +1432,30 @@ impl Envelope {
         parts.extend(images);
 
         Ok(Self::new(EnvelopeKind::MultiPart(parts)).with_role(super::MessageRole::User))
+    }
+
+    /// Creates a choice-scoring request: score `choices` against `context`.
+    ///
+    /// Send it to a `ChoiceScorer` model through a batch run. The scorer
+    /// appends its fixed choices after `choices` and returns
+    /// [`EnvelopeKind::ChoiceScores`] in that order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use xybrid_core::ir::{Choice, Envelope, EnvelopeKind};
+    ///
+    /// let context = Envelope::new(EnvelopeKind::Text("FORM Intake".into()));
+    /// let request = Envelope::choice_request(
+    ///     context,
+    ///     vec![Choice::new("tel", "fill Tel: (503) 555-0142")],
+    /// );
+    /// assert_eq!(request.as_choice_request().unwrap().choices().len(), 1);
+    /// ```
+    pub fn choice_request(context: Envelope, choices: Vec<Choice>) -> Self {
+        Self::new(EnvelopeKind::ChoiceRequest(ChoiceRequest::new(
+            context, choices,
+        )))
     }
 
     /// Creates a tool-continuation envelope: the follow-up turn after the
@@ -1613,7 +1772,15 @@ impl Envelope {
                     part.collect_image_summaries(summaries);
                 }
             }
-            EnvelopeKind::Audio(_) | EnvelopeKind::Text(_) | EnvelopeKind::Embedding(_) => {}
+            EnvelopeKind::ChoiceRequest(request) => {
+                request.context().collect_image_summaries(summaries);
+            }
+            EnvelopeKind::Audio(_)
+            | EnvelopeKind::Text(_)
+            | EnvelopeKind::Embedding(_)
+            | EnvelopeKind::ChoiceScores(_)
+            | EnvelopeKind::DecisionRequest(_)
+            | EnvelopeKind::Decisions(_) => {}
         }
     }
 
@@ -1648,7 +1815,15 @@ impl Envelope {
                 }
                 Ok(())
             }
-            EnvelopeKind::Audio(_) | EnvelopeKind::Text(_) | EnvelopeKind::Embedding(_) => Ok(()),
+            EnvelopeKind::ChoiceRequest(request) => {
+                request.context().validate_image_tree_with_limits(limits)
+            }
+            EnvelopeKind::Audio(_)
+            | EnvelopeKind::Text(_)
+            | EnvelopeKind::Embedding(_)
+            | EnvelopeKind::ChoiceScores(_)
+            | EnvelopeKind::DecisionRequest(_)
+            | EnvelopeKind::Decisions(_) => Ok(()),
         }
     }
 
@@ -1656,6 +1831,62 @@ impl Envelope {
     pub fn as_multipart(&self) -> Option<&[Envelope]> {
         match &self.kind {
             EnvelopeKind::MultiPart(parts) => Some(parts),
+            _ => None,
+        }
+    }
+
+    /// Wraps an ordered decision request for the existing run API.
+    pub fn decision_request(request: DecisionRequest) -> Self {
+        Self::new(EnvelopeKind::DecisionRequest(request))
+    }
+
+    /// Wraps typed decision results.
+    pub fn decisions(decisions: Decisions) -> Self {
+        Self::new(EnvelopeKind::Decisions(decisions))
+    }
+
+    /// Returns a typed decision request.
+    pub fn as_decision_request(&self) -> Option<&DecisionRequest> {
+        match &self.kind {
+            EnvelopeKind::DecisionRequest(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Returns typed decision answers.
+    pub fn as_decisions(&self) -> Option<&Decisions> {
+        match &self.kind {
+            EnvelopeKind::Decisions(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Returns evaluated input tokens recorded by the runtime.
+    pub fn tokens_in(&self) -> Option<u64> {
+        self.metadata
+            .get("tokens_in")
+            .and_then(|value| value.parse().ok())
+    }
+
+    /// Returns generated output tokens (zero for decisions).
+    pub fn tokens_out(&self) -> Option<u64> {
+        self.metadata
+            .get("tokens_out")
+            .and_then(|value| value.parse().ok())
+    }
+
+    /// Returns the request if this is a choice-scoring request.
+    pub fn as_choice_request(&self) -> Option<&ChoiceRequest> {
+        match &self.kind {
+            EnvelopeKind::ChoiceRequest(request) => Some(request),
+            _ => None,
+        }
+    }
+
+    /// Returns the scores if this envelope carries a choice scorer's result.
+    pub fn as_choice_scores(&self) -> Option<&ChoiceScores> {
+        match &self.kind {
+            EnvelopeKind::ChoiceScores(scores) => Some(scores),
             _ => None,
         }
     }
@@ -1681,8 +1912,21 @@ impl Envelope {
     ///
     /// A `Result` containing the deserialized envelope or an error
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, EnvelopeError> {
-        bincode::deserialize(bytes).map_err(|e| {
-            EnvelopeError::DeserializationError(format!("Failed to deserialize envelope: {}", e))
+        // The decoder's own message can quote the payload. Name the kind of
+        // failure only.
+        bincode::deserialize(bytes).map_err(|error| {
+            let cause = match *error {
+                bincode::ErrorKind::Io(_) => "truncated or unreadable input",
+                bincode::ErrorKind::InvalidUtf8Encoding(_) => "invalid UTF-8",
+                bincode::ErrorKind::InvalidBoolEncoding(_) => "invalid boolean",
+                bincode::ErrorKind::InvalidCharEncoding => "invalid character",
+                bincode::ErrorKind::InvalidTagEncoding(_) => "unknown variant",
+                bincode::ErrorKind::SizeLimit => "size limit exceeded",
+                bincode::ErrorKind::DeserializeAnyNotSupported
+                | bincode::ErrorKind::SequenceMustHaveLength
+                | bincode::ErrorKind::Custom(_) => "invalid data",
+            };
+            EnvelopeError::DeserializationError(format!("Failed to deserialize envelope: {cause}"))
         })
     }
 
@@ -1710,10 +1954,20 @@ impl Envelope {
     ///
     /// A `Result` containing the deserialized envelope or an error
     pub fn from_json(json: &str) -> Result<Self, EnvelopeError> {
-        serde_json::from_str(json).map_err(|e| {
+        // Deserializer errors can quote caller text (unknown keys/variants).
+        // Envelopes are a public boundary: keep the class of failure and
+        // where it is, which is enough to find it, and drop the message.
+        serde_json::from_str(json).map_err(|error| {
+            let class = match error.classify() {
+                serde_json::error::Category::Io => "unreadable input",
+                serde_json::error::Category::Syntax => "invalid JSON",
+                serde_json::error::Category::Data => "unexpected value",
+                serde_json::error::Category::Eof => "truncated JSON",
+            };
             EnvelopeError::DeserializationError(format!(
-                "Failed to deserialize envelope from JSON: {}",
-                e
+                "Failed to deserialize envelope JSON: {class} at line {} column {}",
+                error.line(),
+                error.column()
             ))
         })
     }
@@ -2214,6 +2468,221 @@ mod tests {
             envelope.get_metadata(Envelope::ROLE_METADATA_KEY),
             Some(&"user".to_string())
         );
+    }
+
+    // =========================================================================
+    // Choice kinds
+    // =========================================================================
+
+    fn choice_request_envelope() -> Envelope {
+        Envelope::choice_request(
+            Envelope::new(EnvelopeKind::Text("FORM Intake".to_string())),
+            vec![
+                Choice::new("tel", "fill Tel: (503) 555-0142"),
+                Choice::new("name", "fill Name: Jane Doe"),
+            ],
+        )
+    }
+
+    fn choice_scores_kind() -> EnvelopeKind {
+        EnvelopeKind::ChoiceScores(ChoiceScores {
+            entries: vec![
+                crate::ir::ChoiceScore {
+                    id: "tel".to_string(),
+                    logit: 2.0,
+                    score: 0.88,
+                    fixed: false,
+                },
+                crate::ir::ChoiceScore {
+                    id: "skip".to_string(),
+                    logit: 0.0,
+                    score: 0.12,
+                    fixed: true,
+                },
+            ],
+            label_mass: None,
+        })
+    }
+
+    /// A 1×1 RGB raw image.
+    fn raw_pixel() -> Envelope {
+        Envelope::image_raw(
+            vec![7, 7, 7],
+            PixelFormat::Rgb8,
+            1,
+            1,
+            vec![ImagePlane {
+                offset: 0,
+                row_stride: 3,
+                pixel_stride: 3,
+                width: 1,
+                height: 1,
+            }],
+            None,
+        )
+        .expect("a 1x1 RGB image is valid")
+    }
+
+    /// The bincode variant index of a kind: bincode 1 writes it as a
+    /// little-endian `u32` before the payload.
+    fn bincode_ordinal(kind: &EnvelopeKind) -> u32 {
+        let bytes = bincode::serialize(kind).unwrap();
+        u32::from_le_bytes(bytes[..4].try_into().unwrap())
+    }
+
+    #[test]
+    fn existing_kinds_keep_their_bincode_ordinals() {
+        assert_eq!(bincode_ordinal(&EnvelopeKind::Audio(vec![1])), 0);
+        assert_eq!(bincode_ordinal(&EnvelopeKind::Text("t".into())), 1);
+        assert_eq!(bincode_ordinal(&EnvelopeKind::Embedding(vec![1.0])), 2);
+        assert_eq!(bincode_ordinal(&raw_pixel().kind), 3);
+        assert_eq!(bincode_ordinal(&EnvelopeKind::MultiPart(vec![])), 4);
+        assert_eq!(bincode_ordinal(&choice_request_envelope().kind), 5);
+        assert_eq!(bincode_ordinal(&choice_scores_kind()), 6);
+    }
+
+    fn decision_request_envelope() -> Envelope {
+        use crate::ir::{DecisionContent, DecisionQuestion, DecisionQuestionKind, DecisionState};
+        Envelope::decision_request(DecisionRequest::new(
+            DecisionState::text("private-state"),
+            vec![DecisionQuestion::new(
+                "private-id",
+                Some(DecisionContent::text("choose").into()),
+                DecisionQuestionKind::yes_no(None, None),
+            )],
+        ))
+    }
+
+    #[test]
+    fn decision_envelopes_append_ordinals_and_preserve_wire_data() {
+        let request = decision_request_envelope();
+        let result =
+            Envelope::decisions(Decisions::new(vec![], crate::ir::DecisionUsage::new(0, 0)));
+        assert_eq!(bincode_ordinal(&request.kind), 7);
+        assert_eq!(bincode_ordinal(&result.kind), 8);
+        for envelope in [request, result] {
+            assert_eq!(
+                Envelope::from_bytes(&envelope.to_bytes().unwrap()).unwrap(),
+                envelope
+            );
+            assert_eq!(
+                Envelope::from_json(&envelope.to_json().unwrap()).unwrap(),
+                envelope
+            );
+            assert!(!format!("{envelope:?}").contains("private-"));
+        }
+    }
+
+    #[test]
+    fn decisions_are_found_inside_legacy_contexts_and_multipart() {
+        let nested = Envelope::choice_request(
+            Envelope::new(EnvelopeKind::MultiPart(vec![decision_request_envelope()])),
+            vec![],
+        );
+        assert!(nested.kind.contains_decision_kind());
+        assert!(nested.as_decision_request().is_none());
+        assert!(decision_request_envelope().as_decision_request().is_some());
+    }
+
+    #[test]
+    fn choice_kinds_round_trip_through_bincode_and_json() -> Result<(), EnvelopeError> {
+        for envelope in [
+            choice_request_envelope(),
+            Envelope::new(choice_scores_kind()),
+        ] {
+            assert_eq!(Envelope::from_bytes(&envelope.to_bytes()?)?, envelope);
+            assert_eq!(Envelope::from_json(&envelope.to_json()?)?, envelope);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn choice_kinds_name_and_size_themselves() {
+        let request = choice_request_envelope();
+        assert_eq!(request.kind_str(), "ChoiceRequest");
+        let expected = "FORM Intake".len()
+            + "tel".len()
+            + "fill Tel: (503) 555-0142".len()
+            + "name".len()
+            + "fill Name: Jane Doe".len();
+        assert_eq!(request.payload_size(), expected);
+
+        let scores = choice_scores_kind();
+        assert_eq!(scores.as_str(), "ChoiceScores");
+        assert_eq!(scores.payload_size(), "tel".len() + "skip".len() + 16);
+    }
+
+    #[test]
+    fn choice_accessors_match_their_kind_only() {
+        let request = choice_request_envelope();
+        assert_eq!(request.as_choice_request().unwrap().choices().len(), 2);
+        assert!(request.as_choice_scores().is_none());
+
+        let scores = Envelope::new(choice_scores_kind());
+        assert_eq!(scores.as_choice_scores().unwrap().entries.len(), 2);
+        assert!(scores.as_choice_request().is_none());
+        assert!(Envelope::new(EnvelopeKind::Text("t".into()))
+            .as_choice_request()
+            .is_none());
+    }
+
+    #[test]
+    fn contains_choice_kind_searches_multipart_trees() {
+        assert!(choice_request_envelope().kind.contains_choice_kind());
+        assert!(choice_scores_kind().contains_choice_kind());
+        assert!(!EnvelopeKind::Text("t".into()).contains_choice_kind());
+        assert!(!raw_pixel().kind.contains_choice_kind());
+
+        let nested = EnvelopeKind::MultiPart(vec![
+            Envelope::new(EnvelopeKind::Text("t".into())),
+            Envelope::new(EnvelopeKind::MultiPart(vec![choice_request_envelope()])),
+        ]);
+        assert!(nested.contains_choice_kind());
+        let plain = EnvelopeKind::MultiPart(vec![
+            Envelope::new(EnvelopeKind::Text("t".into())),
+            raw_pixel(),
+        ]);
+        assert!(!plain.contains_choice_kind());
+    }
+
+    #[test]
+    fn image_tree_checks_reach_into_a_request_context() {
+        let request = Envelope::choice_request(raw_pixel(), vec![Choice::new("a", "a")]);
+        assert_eq!(request.image_summaries().len(), 1);
+        assert!(request.validate_image_tree().is_ok());
+
+        // A forged image (as a deserializer could produce) inside the context
+        // must fail validation just as it would at the top level.
+        let mut forged = raw_pixel();
+        if let EnvelopeKind::Image {
+            source: ImageSource::Raw { planes, .. },
+        } = &mut forged.kind
+        {
+            planes[0].row_stride = 1;
+        }
+        assert!(forged.validate_image_tree().is_err());
+        let request = Envelope::choice_request(forged, vec![Choice::new("a", "a")]);
+        assert!(request.validate_image_tree().is_err());
+    }
+
+    #[test]
+    fn choice_kind_debug_prints_no_caller_content() {
+        const CANARY: &str = "canary-41b7e2";
+        let request = Envelope::choice_request(
+            Envelope::new(EnvelopeKind::Text(format!("ctx {CANARY}"))),
+            vec![Choice::new(CANARY, CANARY)],
+        );
+        let scores = EnvelopeKind::ChoiceScores(ChoiceScores {
+            entries: vec![crate::ir::ChoiceScore {
+                id: CANARY.to_string(),
+                logit: 1.0,
+                score: 1.0,
+                fixed: false,
+            }],
+            label_mass: None,
+        });
+        let rendered = format!("{:?} {scores:?}", request.kind);
+        assert!(!rendered.contains(CANARY), "{rendered}");
     }
 
     #[test]

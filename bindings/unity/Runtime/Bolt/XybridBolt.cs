@@ -387,9 +387,203 @@ namespace XybridBolt
     {
         internal int code;
     }
-
-    public static class XybridBolt
+    internal static class XybridDownloadProgressStreamRuntime
     {
+        internal static async global::System.Collections.Generic.IAsyncEnumerable<XybridDownloadStatus> ReadAll(ulong receiver, [global::System.Runtime.CompilerServices.EnumeratorCancellation] global::System.Threading.CancellationToken cancellationToken = default)
+        {
+            ulong subscription = NativeMethods.NativeXybridDownloadProgressSubscribe(receiver);
+            if (subscription == 0) yield break;
+            try
+            {
+                while (true)
+                {
+                    XybridDownloadStatus[] items = ReadBatch(subscription, 16);
+                    foreach (XybridDownloadStatus item in items) yield return item;
+                    if (items.Length != 0) continue;
+                    int wait = await global::System.Threading.Tasks.Task.Run(() => NativeMethods.NativeXybridDownloadProgressWait(subscription, 100), cancellationToken).ConfigureAwait(false);
+                    if (wait < 0) yield break;
+                }
+            }
+            finally
+            {
+                NativeMethods.NativeXybridDownloadProgressUnsubscribe(subscription);
+                NativeMethods.NativeXybridDownloadProgressFree(subscription);
+            }
+        }
+
+        internal static XybridDownloadStatus[] ReadBatch(ulong subscription, nuint maxCount)
+        {
+            FfiBuf buffer = NativeMethods.NativeXybridDownloadProgressPopBatch(subscription, maxCount);
+            try
+            {
+                if (buffer.ptr == 0 || buffer.len == 0) return global::System.Array.Empty<XybridDownloadStatus>();
+                WireReader boltffiReader = new WireReader(buffer);
+                int count = checked((int)boltffiReader.ReadU32());
+                XybridDownloadStatus[] items = new XybridDownloadStatus[count];
+                for (int index = 0; index < count; index++) items[index] = XybridDownloadStatus.Decode(boltffiReader);
+                return items;
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(buffer);
+            }
+        }
+    }
+    internal static class XybridModelDownloadProgressStreamRuntime
+    {
+        internal static async global::System.Collections.Generic.IAsyncEnumerable<XybridDownloadStatus> ReadAll(ulong receiver, [global::System.Runtime.CompilerServices.EnumeratorCancellation] global::System.Threading.CancellationToken cancellationToken = default)
+        {
+            ulong subscription = NativeMethods.NativeXybridModelDownloadProgressSubscribe(receiver);
+            if (subscription == 0) yield break;
+            try
+            {
+                while (true)
+                {
+                    XybridDownloadStatus[] items = ReadBatch(subscription, 16);
+                    foreach (XybridDownloadStatus item in items) yield return item;
+                    if (items.Length != 0) continue;
+                    int wait = await global::System.Threading.Tasks.Task.Run(() => NativeMethods.NativeXybridModelDownloadProgressWait(subscription, 100), cancellationToken).ConfigureAwait(false);
+                    if (wait < 0) yield break;
+                }
+            }
+            finally
+            {
+                NativeMethods.NativeXybridModelDownloadProgressUnsubscribe(subscription);
+                NativeMethods.NativeXybridModelDownloadProgressFree(subscription);
+            }
+        }
+
+        internal static XybridDownloadStatus[] ReadBatch(ulong subscription, nuint maxCount)
+        {
+            FfiBuf buffer = NativeMethods.NativeXybridModelDownloadProgressPopBatch(subscription, maxCount);
+            try
+            {
+                if (buffer.ptr == 0 || buffer.len == 0) return global::System.Array.Empty<XybridDownloadStatus>();
+                WireReader boltffiReader = new WireReader(buffer);
+                int count = checked((int)boltffiReader.ReadU32());
+                XybridDownloadStatus[] items = new XybridDownloadStatus[count];
+                for (int index = 0; index < count; index++) items[index] = XybridDownloadStatus.Decode(boltffiReader);
+                return items;
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(buffer);
+            }
+        }
+    }
+    internal static class XybridStreamingSessionPartialsStreamRuntime
+    {
+        internal static async global::System.Collections.Generic.IAsyncEnumerable<XybridPartialResult> ReadAll(ulong receiver, [global::System.Runtime.CompilerServices.EnumeratorCancellation] global::System.Threading.CancellationToken cancellationToken = default)
+        {
+            ulong subscription = NativeMethods.NativeXybridStreamingSessionPartialsSubscribe(receiver);
+            if (subscription == 0) yield break;
+            try
+            {
+                while (true)
+                {
+                    XybridPartialResult[] items = ReadBatch(subscription, 16);
+                    foreach (XybridPartialResult item in items) yield return item;
+                    if (items.Length != 0) continue;
+                    int wait = await global::System.Threading.Tasks.Task.Run(() => NativeMethods.NativeXybridStreamingSessionPartialsWait(subscription, 100), cancellationToken).ConfigureAwait(false);
+                    if (wait < 0) yield break;
+                }
+            }
+            finally
+            {
+                NativeMethods.NativeXybridStreamingSessionPartialsUnsubscribe(subscription);
+                NativeMethods.NativeXybridStreamingSessionPartialsFree(subscription);
+            }
+        }
+
+        internal static XybridPartialResult[] ReadBatch(ulong subscription, nuint maxCount)
+        {
+            FfiBuf buffer = NativeMethods.NativeXybridStreamingSessionPartialsPopBatch(subscription, maxCount);
+            try
+            {
+                if (buffer.ptr == 0 || buffer.len == 0) return global::System.Array.Empty<XybridPartialResult>();
+                WireReader boltffiReader = new WireReader(buffer);
+                int count = checked((int)boltffiReader.ReadU32());
+                XybridPartialResult[] items = new XybridPartialResult[count];
+                for (int index = 0; index < count; index++) items[index] = XybridPartialResult.Decode(boltffiReader);
+                return items;
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(buffer);
+            }
+        }
+    }
+
+    public static partial class XybridBolt
+    {
+        /// <summary>
+        /// Validate ordered typed decision data and build input for the existing run API.
+        /// </summary>
+        public static global::XybridBolt.XybridEnvelope DecisionRequestEnvelope(global::XybridBolt.XybridDecisionRequest request)
+        {
+            WireWriter requestWriter = new WireWriter();
+            {
+                request.Encode(requestWriter);
+            }
+            byte[] requestBytes = requestWriter.ToArray();
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeDecisionRequestEnvelope(requestBytes, (nuint)requestBytes.Length, out FfiBuf boltffiResultBuffer);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            try
+            {
+                WireReader resultReader = new WireReader(boltffiResultBuffer);
+                return global::XybridBolt.XybridEnvelope.Decode(resultReader);
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(boltffiResultBuffer);
+            }
+        }
+
+        /// <summary>
+        /// Decode bounded Liquid SystemOne JSON without foreign dictionary conversion.
+        /// </summary>
+        public static global::XybridBolt.XybridEnvelope DecisionRequestJsonEnvelope(string json)
+        {
+            WireWriter jsonWriter = new WireWriter();
+            {
+                jsonWriter.WriteString(json);
+            }
+            byte[] jsonBytes = jsonWriter.ToArray();
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeDecisionRequestJsonEnvelope(jsonBytes, (nuint)jsonBytes.Length, out FfiBuf boltffiResultBuffer);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            try
+            {
+                WireReader resultReader = new WireReader(boltffiResultBuffer);
+                return global::XybridBolt.XybridEnvelope.Decode(resultReader);
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(boltffiResultBuffer);
+            }
+        }
+
         /// <summary>
         /// Build the continuation envelope for the turn after the model asked for
         /// tools.
@@ -509,13 +703,14 @@ namespace XybridBolt
             => NativeMethods.NativeClearBatteryLevel();
 
         /// <summary>
-        /// One-stop SDK initialization: API key + gateway/ingest URL overrides in
-        /// one call. Delegates to [`facade::configure_runtime`]; blank strings are
-        /// treated as absent. This is the canonical init the Swift
-        /// `Xybrid.initialize(apiKey:gatewayUrl:ingestUrl:)` and Kotlin
-        /// `Xybrid.init(context, apiKey, gatewayUrl, ingestUrl)` wrappers call.
+        /// One-stop SDK initialization: API key + gateway URL override in one call.
+        /// Delegates to [`facade::configure_runtime`]; blank strings are treated as
+        /// absent. This is the canonical init the Swift
+        /// `Xybrid.initialize(apiKey:gatewayUrl:)` and Kotlin
+        /// `Xybrid.init(context, apiKey, gatewayUrl)` wrappers call. Observability
+        /// export is configured separately with [`XybridObservabilityConfig`].
         /// </summary>
-        public static void ConfigureRuntime(string? apiKey, string? gatewayUrl, string? ingestUrl)
+        public static void ConfigureRuntime(string? apiKey, string? gatewayUrl)
         {
             WireWriter apiKeyWriter = new WireWriter();
             {
@@ -543,20 +738,7 @@ namespace XybridBolt
                 }
             }
             byte[] gatewayUrlBytes = gatewayUrlWriter.ToArray();
-            WireWriter ingestUrlWriter = new WireWriter();
-            {
-                if (ingestUrl is { } boltffiValue0)
-                {
-                    ingestUrlWriter.WriteU8(1);
-                    ingestUrlWriter.WriteString(boltffiValue0);
-                }
-                else
-                {
-                    ingestUrlWriter.WriteU8(0);
-                }
-            }
-            byte[] ingestUrlBytes = ingestUrlWriter.ToArray();
-            FfiStatus status = NativeMethods.NativeConfigureRuntime(apiKeyBytes, (nuint)apiKeyBytes.Length, gatewayUrlBytes, (nuint)gatewayUrlBytes.Length, ingestUrlBytes, (nuint)ingestUrlBytes.Length);
+            FfiStatus status = NativeMethods.NativeConfigureRuntime(apiKeyBytes, (nuint)apiKeyBytes.Length, gatewayUrlBytes, (nuint)gatewayUrlBytes.Length);
             if (status.code != 0)
             {
                 throw new global::System.InvalidOperationException($"BoltFFI call failed with status code {status.code}");
@@ -575,6 +757,204 @@ namespace XybridBolt
             {
                 throw new global::System.InvalidOperationException($"BoltFFI call failed with status code {status.code}");
             }
+        }
+
+        /// <summary>
+        /// Returns aggregate storage usage across every managed model-cache location.
+        /// </summary>
+        public static global::XybridBolt.XybridCacheStatus CacheStatus()
+        {
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeCacheStatus(out FfiBuf boltffiResultBuffer);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            try
+            {
+                WireReader resultReader = new WireReader(boltffiResultBuffer);
+                return global::XybridBolt.XybridCacheStatus.Decode(resultReader);
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(boltffiResultBuffer);
+            }
+        }
+
+        /// <summary>
+        /// Lists every physical model entry occupying managed cache storage.
+        /// </summary>
+        public static global::XybridBolt.XybridCacheEntry[] CacheEntries()
+        {
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeCacheEntries(out FfiBuf boltffiResultBuffer);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            try
+            {
+                WireReader resultReader = new WireReader(boltffiResultBuffer);
+                return resultReader.ReadArray(reader => global::XybridBolt.XybridCacheEntry.Decode(resultReader));
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(boltffiResultBuffer);
+            }
+        }
+
+        /// <summary>
+        /// Returns whether a model occupies any managed cache entry.
+        /// </summary>
+        public static bool CacheIsModelCached(string modelId)
+        {
+            WireWriter modelIdWriter = new WireWriter();
+            {
+                modelIdWriter.WriteString(modelId);
+            }
+            byte[] modelIdBytes = modelIdWriter.ToArray();
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeCacheIsModelCached(modelIdBytes, (nuint)modelIdBytes.Length, out bool boltffiResult);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            return boltffiResult;
+        }
+
+        /// <summary>
+        /// Resolves the preferred local cache path for a model, if present.
+        /// </summary>
+        public static string? CacheModelPath(string modelId)
+        {
+            WireWriter modelIdWriter = new WireWriter();
+            {
+                modelIdWriter.WriteString(modelId);
+            }
+            byte[] modelIdBytes = modelIdWriter.ToArray();
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeCacheModelPath(modelIdBytes, (nuint)modelIdBytes.Length, out FfiBuf boltffiResultBuffer);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            try
+            {
+                WireReader resultReader = new WireReader(boltffiResultBuffer);
+                return resultReader.ReadU8() == 0 ? default(string?) : resultReader.ReadString();
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(boltffiResultBuffer);
+            }
+        }
+
+        /// <summary>
+        /// Lists model IDs extracted, validated, and ready to run offline.
+        /// </summary>
+        public static string[] CacheListExtractedModelIds()
+        {
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeCacheListExtractedModelIds(out FfiBuf boltffiResultBuffer);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            try
+            {
+                WireReader resultReader = new WireReader(boltffiResultBuffer);
+                return resultReader.ReadArray(reader => resultReader.ReadString());
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(boltffiResultBuffer);
+            }
+        }
+
+        /// <summary>
+        /// Removes every managed cache entry for one model.
+        ///
+        /// Do not call concurrently with a load of the same model.
+        /// </summary>
+        public static uint CacheRemoveModel(string modelId)
+        {
+            WireWriter modelIdWriter = new WireWriter();
+            {
+                modelIdWriter.WriteString(modelId);
+            }
+            byte[] modelIdBytes = modelIdWriter.ToArray();
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeCacheRemoveModel(modelIdBytes, (nuint)modelIdBytes.Length, out uint boltffiResult);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            return boltffiResult;
+        }
+
+        /// <summary>
+        /// Clears all managed model-cache storage.
+        ///
+        /// Do not call concurrently with any model load.
+        /// </summary>
+        public static uint CacheClear()
+        {
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeCacheClear(out uint boltffiResult);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            return boltffiResult;
         }
 
         public static void SetBinding(string binding)
@@ -643,11 +1023,12 @@ namespace XybridBolt
         }
 
         /// <summary>
-        /// Enable speculative cloud fallback globally: a registry model that isn't
-        /// downloaded yet is served from the gateway while the weights download.
+        /// Try the registry chat model's id at the gateway while its weights download.
+        /// Only ids also listed in the gateway catalog can be served remotely.
         ///
-        /// LLM/chat only — prefer `XybridModel.fromRegistrySpeculative` when the app
-        /// also loads ASR/TTS models, which cannot be served this way.
+        /// An uncached load asks the registry first, so other models (ASR, TTS,
+        /// `.xyb` bundles) download and load as usual.
+        /// `XybridModel.fromRegistrySpeculative` opts a single load in instead.
         /// </summary>
         public static void SetSpeculativeCloud(bool enabled)
         {
@@ -671,11 +1052,13 @@ namespace XybridBolt
             => NativeMethods.NativeIsSpeculativeCloudEnabled();
 
         /// <summary>
-        /// Whether `XybridModel::from_registry_speculative(model_id)` would actually
-        /// speculate: an API key resolves and the model is not already cached.
+        /// Whether `XybridModel::from_registry_speculative(model_id)` may speculate:
+        /// an API key resolves and the model is not already cached.
         ///
-        /// Lets the hand-written Swift/Kotlin loader facades answer "will this
-        /// speculate?" before loading. Never touches the network.
+        /// Lets the hand-written Swift/Kotlin loader facades answer "can this
+        /// speculate?" before loading. Never touches the network, so it cannot know
+        /// the model type: the load asks the registry and speculates only for a chat
+        /// model.
         /// </summary>
         public static bool WillSpeculateForModel(string modelId)
         {
@@ -738,11 +1121,11 @@ namespace XybridBolt
             => NativeMethods.NativeIsAutoReleaseEnabled();
 
         /// <summary>
-        /// The SDK's default telemetry ingest endpoint (for display alongside a config).
+        /// The default Xybrid OTLP trace endpoint.
         /// </summary>
-        public static string TelemetryDefaultEndpoint()
+        public static string ObservabilityDefaultTracesEndpoint()
         {
-            FfiBuf boltffiResultBuffer = NativeMethods.NativeTelemetryDefaultEndpoint();
+            FfiBuf boltffiResultBuffer = NativeMethods.NativeObservabilityDefaultTracesEndpoint();
             try
             {
                 WireReader resultReader = new WireReader(boltffiResultBuffer);
@@ -755,22 +1138,256 @@ namespace XybridBolt
         }
 
         /// <summary>
-        /// Flush pending telemetry events. Safe before init / after shutdown.
+        /// Delivery counters: live while export runs, the final ones after shutdown until the next init.
         /// </summary>
-        public static void TelemetryFlush()
-            => NativeMethods.NativeTelemetryFlush();
+        public static global::XybridBolt.XybridObservabilityStats ObservabilityStats()
+        {
+            FfiBuf boltffiResultBuffer = NativeMethods.NativeObservabilityStats();
+            try
+            {
+                WireReader resultReader = new WireReader(boltffiResultBuffer);
+                return global::XybridBolt.XybridObservabilityStats.Decode(resultReader);
+            }
+            finally
+            {
+                NativeMethods.FreeBuf(boltffiResultBuffer);
+            }
+        }
 
         /// <summary>
-        /// Shut down the telemetry exporter. Idempotent.
+        /// Export queued telemetry, waiting at most `timeout_ms`.
+        ///
+        /// # Errors
+        /// When the bound is exceeded.
         /// </summary>
-        public static void TelemetryShutdown()
-            => NativeMethods.NativeTelemetryShutdown();
+        public static void ObservabilityFlush(uint timeoutMs)
+        {
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeObservabilityFlush(timeoutMs);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Flush and stop exporting, waiting at most `timeout_ms`. Idempotent.
+        ///
+        /// # Errors
+        /// When the bound is exceeded.
+        /// </summary>
+        public static void ObservabilityShutdown(uint timeoutMs)
+        {
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeObservabilityShutdown(timeoutMs);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Record end-user feedback on a run (`XybridResult::observation`). Returns
+        /// `false` when no logs signal is configured (the Xybrid preset sends traces
+        /// only).
+        ///
+        /// # Errors
+        /// When `target` is not a valid trace/span id pair.
+        /// </summary>
+        public static bool ObservabilityRecordFeedback(global::XybridBolt.XybridObservationRef target, double? score, string? label, string? comment)
+        {
+            WireWriter targetWriter = new WireWriter();
+            {
+                target.Encode(targetWriter);
+            }
+            byte[] targetBytes = targetWriter.ToArray();
+            WireWriter scoreWriter = new WireWriter();
+            if (score.HasValue)
+            {
+                scoreWriter.WriteU8(1);
+                scoreWriter.WriteF64(score.Value);
+            }
+            else
+            {
+                scoreWriter.WriteU8(0);
+            }
+            byte[] scoreBytes = scoreWriter.ToArray();
+            WireWriter labelWriter = new WireWriter();
+            {
+                if (label is { } boltffiValue0)
+                {
+                    labelWriter.WriteU8(1);
+                    labelWriter.WriteString(boltffiValue0);
+                }
+                else
+                {
+                    labelWriter.WriteU8(0);
+                }
+            }
+            byte[] labelBytes = labelWriter.ToArray();
+            WireWriter commentWriter = new WireWriter();
+            {
+                if (comment is { } boltffiValue0)
+                {
+                    commentWriter.WriteU8(1);
+                    commentWriter.WriteString(boltffiValue0);
+                }
+                else
+                {
+                    commentWriter.WriteU8(0);
+                }
+            }
+            byte[] commentBytes = commentWriter.ToArray();
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeObservabilityRecordFeedback(targetBytes, (nuint)targetBytes.Length, scoreBytes, (nuint)scoreBytes.Length, labelBytes, (nuint)labelBytes.Length, commentBytes, (nuint)commentBytes.Length, out bool boltffiResult);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            return boltffiResult;
+        }
+
+        /// <summary>
+        /// Record an evaluation result on a run. Returns `false` when no logs signal
+        /// is configured.
+        ///
+        /// # Errors
+        /// When `target` is not a valid trace/span id pair.
+        /// </summary>
+        public static bool ObservabilityRecordEvaluation(global::XybridBolt.XybridObservationRef target, string name, double? scoreValue, string? scoreLabel, string? explanation)
+        {
+            WireWriter targetWriter = new WireWriter();
+            {
+                target.Encode(targetWriter);
+            }
+            byte[] targetBytes = targetWriter.ToArray();
+            WireWriter nameWriter = new WireWriter();
+            {
+                nameWriter.WriteString(name);
+            }
+            byte[] nameBytes = nameWriter.ToArray();
+            WireWriter scoreValueWriter = new WireWriter();
+            if (scoreValue.HasValue)
+            {
+                scoreValueWriter.WriteU8(1);
+                scoreValueWriter.WriteF64(scoreValue.Value);
+            }
+            else
+            {
+                scoreValueWriter.WriteU8(0);
+            }
+            byte[] scoreValueBytes = scoreValueWriter.ToArray();
+            WireWriter scoreLabelWriter = new WireWriter();
+            {
+                if (scoreLabel is { } boltffiValue0)
+                {
+                    scoreLabelWriter.WriteU8(1);
+                    scoreLabelWriter.WriteString(boltffiValue0);
+                }
+                else
+                {
+                    scoreLabelWriter.WriteU8(0);
+                }
+            }
+            byte[] scoreLabelBytes = scoreLabelWriter.ToArray();
+            WireWriter explanationWriter = new WireWriter();
+            {
+                if (explanation is { } boltffiValue0)
+                {
+                    explanationWriter.WriteU8(1);
+                    explanationWriter.WriteString(boltffiValue0);
+                }
+                else
+                {
+                    explanationWriter.WriteU8(0);
+                }
+            }
+            byte[] explanationBytes = explanationWriter.ToArray();
+            FfiBuf boltffiErrorBuffer = NativeMethods.NativeObservabilityRecordEvaluation(targetBytes, (nuint)targetBytes.Length, nameBytes, (nuint)nameBytes.Length, scoreValueBytes, (nuint)scoreValueBytes.Length, scoreLabelBytes, (nuint)scoreLabelBytes.Length, explanationBytes, (nuint)explanationBytes.Length, out bool boltffiResult);
+            if (boltffiErrorBuffer.ptr != 0)
+            {
+                try
+                {
+                    WireReader boltffiErrorReader = new WireReader(boltffiErrorBuffer);
+                    throw new global::XybridBolt.XybridErrorException(global::XybridBolt.XybridError.Decode(boltffiErrorReader));
+                }
+                finally
+                {
+                    NativeMethods.FreeBuf(boltffiErrorBuffer);
+                }
+            }
+            return boltffiResult;
+        }
+
+        /// <summary>
+        /// Pushed progress updates, closing once the download is terminal.
+        ///
+        /// Generated as an `AsyncStream` in Swift, a `Flow` in Kotlin, an
+        /// `IAsyncEnumerable` in C# and a subscription object in Python.
+        /// Cancelling the consuming task / scope / token unsubscribes; it does
+        /// **not** cancel the download itself — call [`Self::cancel`] for that.
+        ///
+        /// The current snapshot is delivered first, so subscribing late still
+        /// yields a frame, and a download that already finished closes at once
+        /// instead of hanging.
+        /// </summary>
+        public static global::System.Collections.Generic.IAsyncEnumerable<XybridDownloadStatus> Progress(this XybridDownload self, global::System.Threading.CancellationToken cancellationToken = default)
+            => XybridDownloadProgressStreamRuntime.ReadAll(self.Handle, cancellationToken);
+
+        /// <summary>
+        /// Pushed partial transcripts, closing once the session ends.
+        ///
+        /// Generated as an `AsyncStream` in Swift, a `Flow` in Kotlin, an
+        /// `IAsyncEnumerable` in C# and an iterable subscription in Python.
+        ///
+        /// A partial produced before subscribing is delivered immediately, so
+        /// audio fed before the stream is attached is never silently lost, and
+        /// subscribing to a finished session closes at once instead of hanging.
+        /// </summary>
+        public static global::System.Collections.Generic.IAsyncEnumerable<XybridPartialResult> Partials(this XybridStreamingSession self, global::System.Threading.CancellationToken cancellationToken = default)
+            => XybridStreamingSessionPartialsStreamRuntime.ReadAll(self.Handle, cancellationToken);
+
+        /// <summary>
+        /// Pushed download updates for a speculatively-loaded model — the stream
+        /// counterpart of [`Self::await_download`], and what issue #504 asks for.
+        ///
+        /// Emits the current snapshot first, then every update, then closes on
+        /// the terminal state. An ordinary local model is already `Ready`, so its
+        /// stream yields one frame and ends.
+        /// </summary>
+        public static global::System.Collections.Generic.IAsyncEnumerable<XybridDownloadStatus> DownloadProgress(this XybridModel self, global::System.Threading.CancellationToken cancellationToken = default)
+            => XybridModelDownloadProgressStreamRuntime.ReadAll(self.Handle, cancellationToken);
 
     }
 
     internal static class NativeMethods
     {
+#if UNITY_IOS && !UNITY_EDITOR
+        internal const string LibName = "__Internal";
+#else
         internal const string LibName = "xybrid_bolt";
+#endif
 
         [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_bundle_open")]
         internal static extern FfiBuf NativeXybridBundleOpen([In] byte[] pathBytes, nuint pathLength, out ulong boltffiHandle);
@@ -783,6 +1400,15 @@ namespace XybridBolt
 
         [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_conversation_context_with_id")]
         internal static extern ulong NativeXybridConversationContextWithId([In] byte[] idBytes, nuint idLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_download_from_registry")]
+        internal static extern ulong NativeXybridDownloadFromRegistry([In] byte[] idBytes, nuint idLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_download_from_registry_with_platform")]
+        internal static extern ulong NativeXybridDownloadFromRegistryWithPlatform([In] byte[] idBytes, nuint idLength, [In] byte[] platformBytes, nuint platformLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_inference_observation_new")]
+        internal static extern FfiBuf NativeXybridInferenceObservationNew([In] byte[] requestBytes, nuint requestLength, [In] byte[] optionsBytes, nuint optionsLength, out ulong boltffiHandle);
 
         [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_model_from_bundle")]
         internal static extern FfiBuf NativeXybridModelFromBundle([In] byte[] pathBytes, nuint pathLength, out ulong boltffiHandle);
@@ -805,8 +1431,35 @@ namespace XybridBolt
         [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_model_from_registry_speculative")]
         internal static extern FfiBuf NativeXybridModelFromRegistrySpeculative([In] byte[] idBytes, nuint idLength, out ulong boltffiHandle);
 
-        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_telemetry_config_new")]
-        internal static extern ulong NativeXybridTelemetryConfigNew([In] byte[] apiKeyBytes, nuint apiKeyLength);
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_model_load")]
+        internal static extern FfiBuf NativeXybridModelLoad([In] byte[] sourceBytes, nuint sourceLength, [In] byte[] observationBytes, nuint observationLength, out ulong boltffiHandle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_model_load_observation_new")]
+        internal static extern FfiBuf NativeXybridModelLoadObservationNew([In] byte[] infoBytes, nuint infoLength, [In] byte[] optionsBytes, nuint optionsLength, out ulong boltffiHandle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_observability_config_otlp")]
+        internal static extern ulong NativeXybridObservabilityConfigOtlp([In] byte[] endpointBytes, nuint endpointLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_observability_config_xybrid")]
+        internal static extern ulong NativeXybridObservabilityConfigXybrid([In] byte[] apiKeyBytes, nuint apiKeyLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_pipeline_from_bundle")]
+        internal static extern FfiBuf NativeXybridPipelineFromBundle([In] byte[] pathBytes, nuint pathLength, out ulong boltffiHandle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_pipeline_from_file")]
+        internal static extern FfiBuf NativeXybridPipelineFromFile([In] byte[] pathBytes, nuint pathLength, out ulong boltffiHandle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_pipeline_from_yaml")]
+        internal static extern FfiBuf NativeXybridPipelineFromYaml([In] byte[] yamlBytes, nuint yamlLength, out ulong boltffiHandle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_streaming_session_for_model")]
+        internal static extern FfiBuf NativeXybridStreamingSessionForModel(ulong model, [In] byte[] configBytes, nuint configLength, out ulong boltffiHandle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_tool_observation_new")]
+        internal static extern FfiBuf NativeXybridToolObservationNew([In] byte[] callBytes, nuint callLength, [In] byte[] optionsBytes, nuint optionsLength, out ulong boltffiHandle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_init_class_xybrid_bolt_xybrid_workflow_observation_new")]
+        internal static extern FfiBuf NativeXybridWorkflowObservationNew([In] byte[] nameBytes, nuint nameLength, [In] byte[] optionsBytes, nuint optionsLength, out ulong boltffiHandle);
 
         [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_bundle_extract")]
         internal static extern FfiBuf NativeXybridBundleExtract(ulong receiver, [In] byte[] outputDirBytes, nuint outputDirLength);
@@ -871,6 +1524,65 @@ namespace XybridBolt
         [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_conversation_context_set_system")]
         internal static extern FfiBuf NativeXybridConversationContextSetSystem(ulong receiver, [In] byte[] envelopeBytes, nuint envelopeLength);
 
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_download_cancel")]
+        internal static extern FfiStatus NativeXybridDownloadCancel(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_download_error")]
+        internal static extern FfiBuf NativeXybridDownloadError(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_download_is_finished")]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool NativeXybridDownloadIsFinished(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_download_status")]
+        internal static extern FfiBuf NativeXybridDownloadStatus(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_cancel")]
+        internal static extern FfiStatus NativeXybridInferenceObservationCancel(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_complete")]
+        internal static extern FfiStatus NativeXybridInferenceObservationComplete(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_context")]
+        internal static extern FfiBuf NativeXybridInferenceObservationContext(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_fail")]
+        internal static extern FfiStatus NativeXybridInferenceObservationFail(ulong receiver, [In] byte[] errorTypeBytes, nuint errorTypeLength, [In] byte[] messageBytes, nuint messageLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_is_finished")]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool NativeXybridInferenceObservationIsFinished(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_observation_ref")]
+        internal static extern FfiBuf NativeXybridInferenceObservationObservationRef(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_chunk")]
+        internal static extern FfiStatus NativeXybridInferenceObservationRecordChunk(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_finish_reasons")]
+        internal static extern FfiStatus NativeXybridInferenceObservationRecordFinishReasons(ulong receiver, [In] byte[] reasonsBytes, nuint reasonsLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_first_token")]
+        internal static extern FfiBuf NativeXybridInferenceObservationRecordFirstToken(ulong receiver, [In] byte[] atEpochMsBytes, nuint atEpochMsLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_input_messages")]
+        internal static extern FfiBuf NativeXybridInferenceObservationRecordInputMessages(ulong receiver, [In] byte[] messagesJsonBytes, nuint messagesJsonLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_output_messages")]
+        internal static extern FfiBuf NativeXybridInferenceObservationRecordOutputMessages(ulong receiver, [In] byte[] messagesJsonBytes, nuint messagesJsonLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_response")]
+        internal static extern FfiStatus NativeXybridInferenceObservationRecordResponse(ulong receiver, [In] byte[] responseIdBytes, nuint responseIdLength, [In] byte[] modelBytes, nuint modelLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_system_instructions")]
+        internal static extern FfiBuf NativeXybridInferenceObservationRecordSystemInstructions(ulong receiver, [In] byte[] partsJsonBytes, nuint partsJsonLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_tool_definitions")]
+        internal static extern FfiBuf NativeXybridInferenceObservationRecordToolDefinitions(ulong receiver, [In] byte[] definitionsJsonBytes, nuint definitionsJsonLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_usage")]
+        internal static extern FfiStatus NativeXybridInferenceObservationRecordUsage(ulong receiver, [In] byte[] usageBytes, nuint usageLength);
+
         [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_await_download")]
         internal static extern FfiBuf NativeXybridModelAwaitDownload(ulong receiver, ulong timeoutMs);
 
@@ -898,6 +1610,31 @@ namespace XybridBolt
         [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_is_loaded")]
         [return: MarshalAs(UnmanagedType.I1)]
         internal static extern bool NativeXybridModelIsLoaded(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_cancel")]
+        internal static extern FfiStatus NativeXybridModelLoadObservationCancel(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_complete")]
+        internal static extern FfiStatus NativeXybridModelLoadObservationComplete(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_context")]
+        internal static extern FfiBuf NativeXybridModelLoadObservationContext(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_fail")]
+        internal static extern FfiStatus NativeXybridModelLoadObservationFail(ulong receiver, [In] byte[] errorTypeBytes, nuint errorTypeLength, [In] byte[] messageBytes, nuint messageLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_is_finished")]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool NativeXybridModelLoadObservationIsFinished(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_observation_ref")]
+        internal static extern FfiBuf NativeXybridModelLoadObservationObservationRef(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_record_cache_hit")]
+        internal static extern FfiStatus NativeXybridModelLoadObservationRecordCacheHit(ulong receiver, [MarshalAs(UnmanagedType.I1)] bool hit);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_ref")]
+        internal static extern FfiBuf NativeXybridModelLoadObservationRef(ulong receiver);
 
         [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_model_id")]
         internal static extern FfiBuf NativeXybridModelModelId(ulong receiver);
@@ -952,26 +1689,113 @@ namespace XybridBolt
         [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_model_warmup")]
         internal static extern FfiBuf NativeXybridModelWarmup(ulong receiver);
 
-        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_init")]
-        internal static extern FfiBuf NativeXybridTelemetryConfigInit(ulong receiver);
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_add_literal_redaction")]
+        internal static extern FfiBuf NativeXybridObservabilityConfigAddLiteralRedaction(ulong receiver, [In] byte[] findBytes, nuint findLength, [In] byte[] replacementBytes, nuint replacementLength);
 
-        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_app_version")]
-        internal static extern FfiStatus NativeXybridTelemetryConfigSetAppVersion(ulong receiver, [In] byte[] versionBytes, nuint versionLength);
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_allow_provider_context")]
+        internal static extern FfiBuf NativeXybridObservabilityConfigAllowProviderContext(ulong receiver, [In] byte[] originBytes, nuint originLength);
 
-        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_batch_size")]
-        internal static extern FfiStatus NativeXybridTelemetryConfigSetBatchSize(ulong receiver, uint batchSize);
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_init")]
+        internal static extern FfiBuf NativeXybridObservabilityConfigInit(ulong receiver);
 
-        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_device_attribute")]
-        internal static extern FfiStatus NativeXybridTelemetryConfigSetDeviceAttribute(ulong receiver, [In] byte[] keyBytes, nuint keyLength, [In] byte[] valueBytes, nuint valueLength);
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_omit_content_attribute")]
+        internal static extern FfiBuf NativeXybridObservabilityConfigOmitContentAttribute(ulong receiver, [In] byte[] keyBytes, nuint keyLength);
 
-        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_device_label")]
-        internal static extern FfiStatus NativeXybridTelemetryConfigSetDeviceLabel(ulong receiver, [In] byte[] labelBytes, nuint labelLength);
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_device_id")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetDeviceId(ulong receiver, [In] byte[] idBytes, nuint idLength);
 
-        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_endpoint")]
-        internal static extern FfiStatus NativeXybridTelemetryConfigSetEndpoint(ulong receiver, [In] byte[] endpointBytes, nuint endpointLength);
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_header")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetHeader(ulong receiver, [In] byte[] nameBytes, nuint nameLength, [In] byte[] valueBytes, nuint valueLength);
 
-        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_flush_interval_secs")]
-        internal static extern FfiStatus NativeXybridTelemetryConfigSetFlushIntervalSecs(ulong receiver, uint secs);
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_json_protocol")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetJsonProtocol(ulong receiver, [MarshalAs(UnmanagedType.I1)] bool json);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_live_trace_interval_ms")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetLiveTraceIntervalMs(ulong receiver, uint ms);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_max_content_bytes")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetMaxContentBytes(ulong receiver, uint bytes);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_metadata_only")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetMetadataOnly(ulong receiver, [MarshalAs(UnmanagedType.I1)] bool metadataOnly);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_resource_attribute")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetResourceAttribute(ulong receiver, [In] byte[] keyBytes, nuint keyLength, [In] byte[] valueBytes, nuint valueLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_service")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetService(ulong receiver, [In] byte[] nameBytes, nuint nameLength, [In] byte[] versionBytes, nuint versionLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_traces_endpoint")]
+        internal static extern FfiStatus NativeXybridObservabilityConfigSetTracesEndpoint(ulong receiver, [In] byte[] endpointBytes, nuint endpointLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_pipeline_name")]
+        internal static extern FfiBuf NativeXybridPipelineName(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_pipeline_run")]
+        internal static extern FfiBuf NativeXybridPipelineRun(ulong receiver, [In] byte[] envelopeBytes, nuint envelopeLength, [In] byte[] optionsBytes, nuint optionsLength, out FfiBuf boltffiResultBuffer);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_pipeline_stage_count")]
+        internal static extern uint NativeXybridPipelineStageCount(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_pipeline_stage_names")]
+        internal static extern FfiBuf NativeXybridPipelineStageNames(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_streaming_session_cancel")]
+        internal static extern FfiStatus NativeXybridStreamingSessionCancel(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_streaming_session_feed")]
+        internal static extern FfiBuf NativeXybridStreamingSessionFeed(ulong receiver, [In] float[] samples, nuint samplesLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_streaming_session_flush")]
+        internal static extern FfiBuf NativeXybridStreamingSessionFlush(ulong receiver, out FfiBuf boltffiResultBuffer);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_streaming_session_is_running")]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool NativeXybridStreamingSessionIsRunning(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_streaming_session_reset")]
+        internal static extern FfiBuf NativeXybridStreamingSessionReset(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_tool_observation_cancel")]
+        internal static extern FfiStatus NativeXybridToolObservationCancel(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_tool_observation_complete")]
+        internal static extern FfiStatus NativeXybridToolObservationComplete(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_tool_observation_context")]
+        internal static extern FfiBuf NativeXybridToolObservationContext(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_tool_observation_fail")]
+        internal static extern FfiStatus NativeXybridToolObservationFail(ulong receiver, [In] byte[] errorTypeBytes, nuint errorTypeLength, [In] byte[] messageBytes, nuint messageLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_tool_observation_is_finished")]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool NativeXybridToolObservationIsFinished(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_tool_observation_observation_ref")]
+        internal static extern FfiBuf NativeXybridToolObservationObservationRef(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_tool_observation_record_result")]
+        internal static extern FfiBuf NativeXybridToolObservationRecordResult(ulong receiver, [In] byte[] resultJsonBytes, nuint resultJsonLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_cancel")]
+        internal static extern FfiStatus NativeXybridWorkflowObservationCancel(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_complete")]
+        internal static extern FfiStatus NativeXybridWorkflowObservationComplete(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_context")]
+        internal static extern FfiBuf NativeXybridWorkflowObservationContext(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_fail")]
+        internal static extern FfiStatus NativeXybridWorkflowObservationFail(ulong receiver, [In] byte[] errorTypeBytes, nuint errorTypeLength, [In] byte[] messageBytes, nuint messageLength);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_is_finished")]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool NativeXybridWorkflowObservationIsFinished(ulong receiver);
+
+        [DllImport(LibName, EntryPoint = "boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_observation_ref")]
+        internal static extern FfiBuf NativeXybridWorkflowObservationObservationRef(ulong receiver);
 
         [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_bundle")]
         internal static extern void NativeXybridBundleRelease(ulong handle);
@@ -982,11 +1806,53 @@ namespace XybridBolt
         [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_conversation_context")]
         internal static extern void NativeXybridConversationContextRelease(ulong handle);
 
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_download")]
+        internal static extern void NativeXybridDownloadRelease(ulong handle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_inference_observation")]
+        internal static extern void NativeXybridInferenceObservationRelease(ulong handle);
+
         [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_model")]
         internal static extern void NativeXybridModelRelease(ulong handle);
 
-        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_telemetry_config")]
-        internal static extern void NativeXybridTelemetryConfigRelease(ulong handle);
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_model_load_observation")]
+        internal static extern void NativeXybridModelLoadObservationRelease(ulong handle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_observability_config")]
+        internal static extern void NativeXybridObservabilityConfigRelease(ulong handle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_pipeline")]
+        internal static extern void NativeXybridPipelineRelease(ulong handle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_streaming_session")]
+        internal static extern void NativeXybridStreamingSessionRelease(ulong handle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_tool_observation")]
+        internal static extern void NativeXybridToolObservationRelease(ulong handle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_release_class_xybrid_bolt_xybrid_workflow_observation")]
+        internal static extern void NativeXybridWorkflowObservationRelease(ulong handle);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_cache_clear")]
+        internal static extern FfiBuf NativeCacheClear(out uint boltffiResult);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_cache_entries")]
+        internal static extern FfiBuf NativeCacheEntries(out FfiBuf boltffiResultBuffer);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_cache_is_model_cached")]
+        internal static extern FfiBuf NativeCacheIsModelCached([In] byte[] modelIdBytes, nuint modelIdLength, [MarshalAs(UnmanagedType.I1)] out bool boltffiResult);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_cache_list_extracted_model_ids")]
+        internal static extern FfiBuf NativeCacheListExtractedModelIds(out FfiBuf boltffiResultBuffer);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_cache_model_path")]
+        internal static extern FfiBuf NativeCacheModelPath([In] byte[] modelIdBytes, nuint modelIdLength, out FfiBuf boltffiResultBuffer);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_cache_remove_model")]
+        internal static extern FfiBuf NativeCacheRemoveModel([In] byte[] modelIdBytes, nuint modelIdLength, out uint boltffiResult);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_cache_status")]
+        internal static extern FfiBuf NativeCacheStatus(out FfiBuf boltffiResultBuffer);
 
         [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_clear_battery_level")]
         internal static extern void NativeClearBatteryLevel();
@@ -995,13 +1861,64 @@ namespace XybridBolt
         internal static extern void NativeClearThermalState();
 
         [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_configure_runtime")]
-        internal static extern FfiStatus NativeConfigureRuntime([In] byte[] apiKeyBytes, nuint apiKeyLength, [In] byte[] gatewayUrlBytes, nuint gatewayUrlLength, [In] byte[] ingestUrlBytes, nuint ingestUrlLength);
+        internal static extern FfiStatus NativeConfigureRuntime([In] byte[] apiKeyBytes, nuint apiKeyLength, [In] byte[] gatewayUrlBytes, nuint gatewayUrlLength);
 
         [DllImport(LibName, EntryPoint = "boltffi_buf_from_bytes")]
         internal static extern FfiBuf BufFromBytes([In] byte[] bytes, nuint length);
 
         [DllImport(LibName, EntryPoint = "boltffi_free_buf")]
         internal static extern void FreeBuf(FfiBuf buffer);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_download_progress_subscribe")]
+        internal static extern ulong NativeXybridDownloadProgressSubscribe(ulong receiver);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_download_progress_pop_batch")]
+        internal static extern FfiBuf NativeXybridDownloadProgressPopBatch(ulong subscription, nuint maxCount);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_download_progress_wait")]
+        internal static extern int NativeXybridDownloadProgressWait(ulong subscription, uint timeoutMilliseconds);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_download_progress_unsubscribe")]
+        internal static extern void NativeXybridDownloadProgressUnsubscribe(ulong subscription);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_download_progress_free")]
+        internal static extern void NativeXybridDownloadProgressFree(ulong subscription);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_model_download_progress_subscribe")]
+        internal static extern ulong NativeXybridModelDownloadProgressSubscribe(ulong receiver);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_model_download_progress_pop_batch")]
+        internal static extern FfiBuf NativeXybridModelDownloadProgressPopBatch(ulong subscription, nuint maxCount);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_model_download_progress_wait")]
+        internal static extern int NativeXybridModelDownloadProgressWait(ulong subscription, uint timeoutMilliseconds);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_model_download_progress_unsubscribe")]
+        internal static extern void NativeXybridModelDownloadProgressUnsubscribe(ulong subscription);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_model_download_progress_free")]
+        internal static extern void NativeXybridModelDownloadProgressFree(ulong subscription);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_subscribe")]
+        internal static extern ulong NativeXybridStreamingSessionPartialsSubscribe(ulong receiver);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_pop_batch")]
+        internal static extern FfiBuf NativeXybridStreamingSessionPartialsPopBatch(ulong subscription, nuint maxCount);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_wait")]
+        internal static extern int NativeXybridStreamingSessionPartialsWait(ulong subscription, uint timeoutMilliseconds);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_unsubscribe")]
+        internal static extern void NativeXybridStreamingSessionPartialsUnsubscribe(ulong subscription);
+
+        [global::System.Runtime.InteropServices.DllImport(LibName, EntryPoint = "boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_free")]
+        internal static extern void NativeXybridStreamingSessionPartialsFree(ulong subscription);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_decision_request_envelope")]
+        internal static extern FfiBuf NativeDecisionRequestEnvelope([In] byte[] requestBytes, nuint requestLength, out FfiBuf boltffiResultBuffer);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_decision_request_json_envelope")]
+        internal static extern FfiBuf NativeDecisionRequestJsonEnvelope([In] byte[] jsonBytes, nuint jsonLength, out FfiBuf boltffiResultBuffer);
 
         [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_has_api_key")]
         [return: MarshalAs(UnmanagedType.I1)]
@@ -1020,6 +1937,24 @@ namespace XybridBolt
 
         [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_json_schema_to_gbnf")]
         internal static extern FfiBuf NativeJsonSchemaToGbnf([In] byte[] schemaJsonBytes, nuint schemaJsonLength, out FfiBuf boltffiResultBuffer);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_observability_default_traces_endpoint")]
+        internal static extern FfiBuf NativeObservabilityDefaultTracesEndpoint();
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_observability_flush")]
+        internal static extern FfiBuf NativeObservabilityFlush(uint timeoutMs);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_observability_record_evaluation")]
+        internal static extern FfiBuf NativeObservabilityRecordEvaluation([In] byte[] targetBytes, nuint targetLength, [In] byte[] nameBytes, nuint nameLength, [In] byte[] scoreValueBytes, nuint scoreValueLength, [In] byte[] scoreLabelBytes, nuint scoreLabelLength, [In] byte[] explanationBytes, nuint explanationLength, [MarshalAs(UnmanagedType.I1)] out bool boltffiResult);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_observability_record_feedback")]
+        internal static extern FfiBuf NativeObservabilityRecordFeedback([In] byte[] targetBytes, nuint targetLength, [In] byte[] scoreBytes, nuint scoreLength, [In] byte[] labelBytes, nuint labelLength, [In] byte[] commentBytes, nuint commentLength, [MarshalAs(UnmanagedType.I1)] out bool boltffiResult);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_observability_shutdown")]
+        internal static extern FfiBuf NativeObservabilityShutdown(uint timeoutMs);
+
+        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_observability_stats")]
+        internal static extern FfiBuf NativeObservabilityStats();
 
         [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_release_memory")]
         internal static extern uint NativeReleaseMemory();
@@ -1047,15 +1982,6 @@ namespace XybridBolt
 
         [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_set_thermal_state")]
         internal static extern FfiStatus NativeSetThermalState(global::XybridBolt.XybridThermalState state);
-
-        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_telemetry_default_endpoint")]
-        internal static extern FfiBuf NativeTelemetryDefaultEndpoint();
-
-        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_telemetry_flush")]
-        internal static extern void NativeTelemetryFlush();
-
-        [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_telemetry_shutdown")]
-        internal static extern void NativeTelemetryShutdown();
 
         [DllImport(LibName, EntryPoint = "boltffi_function_xybrid_bolt_tool_results_envelope")]
         internal static extern FfiBuf NativeToolResultsEnvelope([In] byte[] userTextBytes, nuint userTextLength, [In] byte[] priorAssistantTextBytes, nuint priorAssistantTextLength, [In] byte[] resultsBytes, nuint resultsLength, out FfiBuf boltffiResultBuffer);

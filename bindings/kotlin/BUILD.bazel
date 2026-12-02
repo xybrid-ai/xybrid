@@ -15,12 +15,19 @@
 #                         NDK that linked the .so; no vendored drift)
 #   libonnxruntime.so   — vendored, arm64-v8a + x86_64 only (armv7 ships no ORT,
 #                         matching today's AAR)
+#
+# With --//:tts_zzz=true the arm64-v8a libxybrid_bolt.so also links the zzz
+# speech engine (Phonon, Kitten TTS 2) statically; armeabi-v7a and x86_64 build
+# without it (//bazel/zzz:android_without_slice), and the engine's notices ride
+# along under assets/xybrid/zzz/ (:aar_zzz_notices).
 load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import")
 load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
 load("@rules_pkg//pkg:zip.bzl", "pkg_zip")
+load("//bazel/ggml:android.bzl", "ANDROID_ARM64_CPU_VARIANTS", "ANDROID_ARM64_GGML_LIBS")
+load("//bazel/zzz:notices.bzl", "zzz_notice_files")
 
 # Consumer-compatibility toolchain (registered in MODULE.bazel): rules_kotlin
 # 2.4's bundled kotlinc emits Kotlin 2.1 METADATA by default, which the shipped
@@ -36,7 +43,9 @@ define_kt_toolchain(
 
 # (abi dir, rules_rs platform, NDK target_system_name, vendored-ORT label or None)
 ANDROID_ABIS = [
-    ("arm64-v8a", "@rules_rs//rs/platforms:aarch64-linux-android", "aarch64-linux-android", "//:ort_android_arm64"),
+    # arm64 builds for a child of rules_rs' arm64 Android platform that turns on
+    # llama.cpp's runtime CPU-variant selection (//bazel/ggml, //:llama_android_dl).
+    ("arm64-v8a", "//bazel/ggml:android_arm64_cpu_variants", "aarch64-linux-android", "//:ort_android_arm64"),
     ("armeabi-v7a", "@rules_rs//rs/platforms:armv7-linux-androideabi", "arm-linux-androideabi", None),
     ("x86_64", "@rules_rs//rs/platforms:x86_64-linux-android", "x86_64-linux-android", "//:ort_android_x86_64"),
 ]
@@ -64,12 +73,21 @@ cc_binary(
     srcs = [
         "bazel/jni/jni_glue.c",
         "bazel/jni/xybrid_bolt.h",
-    ],
+    ] + select({
+        # arm64 ships llama.cpp's CPU variants as modules; this registers the
+        # best one when the library loads (see the file's header).
+        "//bazel/ggml:cpu_variants_enabled": ["bazel/jni/ggml_cpu_backend.cpp"],
+        "//conditions:default": [],
+    }),
     additional_linker_inputs = ["bazel/jni/exports.map"],
     deps = [
         ":android_cxx_shared",
         "//crates/xybrid-bolt:xybrid_bolt_staticlib",
-    ],
+    ] + select({
+        # ggml-backend.h and libggml.so for the loader above.
+        "//bazel/ggml:cpu_variants_enabled": ["//:llama_android_dl"],
+        "//conditions:default": [],
+    }),
     linkopts = [
         "-Wl,--version-script,$(location bazel/jni/exports.map)",
         "-Wl,--gc-sections",
@@ -124,6 +142,33 @@ cc_binary(
     if ort_target
 ]
 
+# arm64 only: llama.cpp's shared libraries (libxybrid_bolt.so's DT_NEEDED) and
+# the CPU-variant modules ggml_cpu_backend.cpp loads at runtime — see
+# //:llama_android_dl.
+# Each is one output group of the cmake target.
+_ARM64_GGML_FILES = ANDROID_ARM64_GGML_LIBS + ANDROID_ARM64_CPU_VARIANTS
+
+[
+    filegroup(
+        name = "ggml_" + lib,
+        srcs = ["//:llama_android_dl"],
+        output_group = lib,
+    )
+    for lib in _ARM64_GGML_FILES
+]
+
+platform_transition_filegroup(
+    name = "ggml_so_arm64-v8a",
+    srcs = [":ggml_" + lib for lib in _ARM64_GGML_FILES],
+    target_platform = "//bazel/ggml:android_arm64_cpu_variants",
+)
+
+pkg_files(
+    name = "jni_ggml_arm64-v8a",
+    srcs = [":ggml_so_arm64-v8a"],
+    prefix = "jni/arm64-v8a",
+)
+
 # classes.jar: the committed Kotlin sources (hand Xybrid.kt + bolt-generated
 # XybridBolt.kt) compiled by hermetic kotlinc against the bazelified android.jar
 # (neverlink) + the pinned coroutines jar.
@@ -156,15 +201,44 @@ pkg_files(
     renames = {"bazel/R.txt": "R.txt"},
 )
 
+# Android's asset merge carries the complete native licenses into consumer APKs.
+pkg_files(
+    name = "aar_llama_notices",
+    srcs = ["src/main/assets/xybrid/llama/NOTICE"],
+    renames = {"src/main/assets/xybrid/llama/NOTICE": "assets/xybrid/llama/NOTICE"},
+)
+
+# The speech engine's fourteen notices (runtime terms and upstream licenses),
+# packaged only by a --//:tts_zzz=true build, whose arm64-v8a slice links the
+# engine: the exact files the verified arm64 Android slice exports, at
+# assets/xybrid/zzz/<path>. Android merges library assets into the APK, so an
+# app that ships the SDK carries them. Analysis fails unless all fourteen
+# canonical paths, and nothing else, are present (//bazel/zzz:notices.bzl).
+# Manual: wildcard analysis must not reach @zzz_android, which fails without a
+# staged slice; only the AAR's flag-on select below names this target.
+zzz_notice_files(
+    name = "aar_zzz_notices",
+    notices = "@zzz_android//:notices",
+    prefix = "assets/xybrid/zzz",
+    tags = ["manual"],
+)
+
 pkg_zip(
     name = "xybrid_kotlin_aar",
     srcs = [
         ":aar_classes",
         ":aar_manifest",
         ":aar_rtxt",
+        ":aar_llama_notices",
     ] + [":jni_bolt_" + abi for abi, _, _, _ in ANDROID_ABIS] +
         [":jni_cxx_" + abi for abi, _, _, _ in ANDROID_ABIS] +
-        [":jni_ort_" + abi for abi, _, _, ort_target in ANDROID_ABIS if ort_target],
+        [":jni_ort_" + abi for abi, _, _, ort_target in ANDROID_ABIS if ort_target] +
+        [":jni_ggml_arm64-v8a"] +
+        select({
+            # Top-level configuration: this zip is not transitioned per ABI.
+            "//:tts_zzz_enabled": [":aar_zzz_notices"],
+            "//conditions:default": [],
+        }),
     out = "xybrid-kotlin.aar",
     visibility = ["//visibility:public"],
 )

@@ -10,18 +10,31 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `initialize_telemetry_once`, `parse_resource_telemetry_mode`, `resolve_ingest_endpoint`
+// These functions are ignored because they are not marked as `pub`: `init_legacy_trace_exporter`, `parse_resource_telemetry_mode`, `resolve_ingest_endpoint`, `validated_resource_telemetry_mode`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<XybridSdkClient>>
 abstract class XybridSdkClient implements RustOpaqueInterface {
-  /// Start the platform telemetry exporter from the bundled
-  /// `Xybrid.init(apiKey: ...)` path.
+  /// Lists every physical model entry occupying managed cache storage.
+  static Future<List<FfiCacheEntry>> cacheEntries() =>
+      XybridRustLib.instance.api.crateApiSdkClientXybridSdkClientCacheEntries();
+
+  /// Returns aggregate storage usage across every managed model-cache area.
+  static Future<FfiCacheStatus> cacheStatus() =>
+      XybridRustLib.instance.api.crateApiSdkClientXybridSdkClientCacheStatus();
+
+  /// Resolves the preferred local cache path for a model, if present.
+  static Future<String?> cachedModelPath({required String modelId}) =>
+      XybridRustLib.instance.api
+          .crateApiSdkClientXybridSdkClientCachedModelPath(modelId: modelId);
+
+  /// Clears all managed model-cache storage.
   ///
-  /// When `ingest_url` is absent or blank the exporter targets
-  /// [`xybrid_sdk::telemetry::DEFAULT_INGEST_URL`], so providing only an
-  /// API key is enough to light up the dashboard — the caller does not
-  /// need to know the ingest endpoint. Shares the process-wide once-guard
-  /// with [`Self::init_telemetry`]; whichever path runs first wins.
+  /// Do not call concurrently with any model load.
+  static Future<int> clearModelCache() => XybridRustLib.instance.api
+      .crateApiSdkClientXybridSdkClientClearModelCache();
+
+  /// Compatibility path for explicit legacy telemetry configuration.
   static void configurePlatformTelemetry(
           {required String apiKey,
           String? ingestUrl,
@@ -32,31 +45,28 @@ abstract class XybridSdkClient implements RustOpaqueInterface {
               ingestUrl: ingestUrl,
               resourceTelemetry: resourceTelemetry);
 
+  /// Configure resource sampling independently of authentication/export.
+  static void configureResourceTelemetry({String? mode}) => XybridRustLib
+      .instance.api
+      .crateApiSdkClientXybridSdkClientConfigureResourceTelemetry(mode: mode);
+
   static void flushPlatformTelemetry() => XybridRustLib.instance.api
       .crateApiSdkClientXybridSdkClientFlushPlatformTelemetry();
+
+  /// Returns whether a model occupies any managed model-cache entry.
+  static Future<bool> hasCachedModelData({required String modelId}) =>
+      XybridRustLib.instance.api
+          .crateApiSdkClientXybridSdkClientHasCachedModelData(modelId: modelId);
 
   static void initSdkCacheDir({required String cacheDir}) =>
       XybridRustLib.instance.api
           .crateApiSdkClientXybridSdkClientInitSdkCacheDir(cacheDir: cacheDir);
 
-  /// Initialize the platform telemetry exporter for this process.
-  ///
-  /// Starts the HTTP telemetry sender targeting `endpoint`, authenticated
-  /// with `api_key`. Once initialized, the normal inference paths
-  /// (`Xybrid.model().run()`, `Xybrid.pipeline().run()`, conversation
-  /// turns, etc.) automatically emit `ExecutionStarted` /
-  /// `ExecutionCompleted` / `ExecutionFailed` events through it — no
-  /// per-call wiring required.
-  ///
-  /// Process-wide idempotent via [`TELEMETRY_INITIALIZED`]: only the
-  /// first successful call enters `init_platform_telemetry`; subsequent
-  /// calls (duplicate caller, second Dart isolate, Flutter hot-restart
-  /// inside a surviving process) observe the guard and return without
-  /// spawning a second exporter. No reconfigure path — restart the
-  /// process to change endpoint/key.
-  ///
-  /// Sync because `init_platform_telemetry` is sync; the HTTP exporter
-  /// spins up its own background thread for batched sends.
+  /// Compatibility entry point: start the OTLP trace exporter. A base URL
+  /// is mapped to `/v1/traces`; a full trace endpoint is used as supplied.
+  /// Export stays metadata-only, matching the legacy telemetry payload.
+  /// The export key does not change cloud authentication.
+  /// Replaces a previous configuration and reports initialization errors.
   static void initTelemetry(
           {required String endpoint, required String apiKey}) =>
       XybridRustLib.instance.api.crateApiSdkClientXybridSdkClientInitTelemetry(
@@ -79,11 +89,14 @@ abstract class XybridSdkClient implements RustOpaqueInterface {
   static bool isSpeculativeCloudEnabled() => XybridRustLib.instance.api
       .crateApiSdkClientXybridSdkClientIsSpeculativeCloudEnabled();
 
-  /// Whether [`Self::init_telemetry`] has run at least once in this
-  /// process. Reflects the authoritative process-wide state, not any
-  /// Dart-side flag — survives hot-restart, multiple isolates, etc.
+  /// Authoritative native exporter state, including shutdown/reconfigure.
   static bool isTelemetryInitialized() => XybridRustLib.instance.api
       .crateApiSdkClientXybridSdkClientIsTelemetryInitialized();
+
+  /// Lists model IDs extracted, validated, and ready to run offline.
+  static Future<List<String>> listExtractedModelIds() =>
+      XybridRustLib.instance.api
+          .crateApiSdkClientXybridSdkClientListExtractedModelIds();
 
   /// Release every idle loaded model's memory; returns how many were released.
   ///
@@ -93,6 +106,13 @@ abstract class XybridSdkClient implements RustOpaqueInterface {
   /// it is used — Dart callers get no new error to handle.
   static int releaseMemory() => XybridRustLib.instance.api
       .crateApiSdkClientXybridSdkClientReleaseMemory();
+
+  /// Removes every managed cache entry for one model.
+  ///
+  /// Do not call concurrently with a load of the same model.
+  static Future<int> removeCachedModel({required String modelId}) =>
+      XybridRustLib.instance.api
+          .crateApiSdkClientXybridSdkClientRemoveCachedModel(modelId: modelId);
 
   /// Return the xybrid runtime features compiled into this native library.
   ///
@@ -127,13 +147,94 @@ abstract class XybridSdkClient implements RustOpaqueInterface {
       XybridRustLib.instance.api
           .crateApiSdkClientXybridSdkClientSetPlatformUrl(url: url);
 
-  /// Enable speculative cloud fallback globally: a registry model that isn't
-  /// downloaded yet is served from the gateway while the weights download.
+  /// Try the registry chat model's id at the gateway while its weights
+  /// download. Only ids also listed in the gateway catalog can be served
+  /// remotely.
   ///
-  /// Only takes effect when an API key resolves. Speculation is LLM/chat
-  /// only — prefer `FfiModelLoader.fromRegistrySpeculative` when the app also
-  /// loads ASR/TTS models, which cannot be served this way.
+  /// Only takes effect when an API key resolves. An uncached load asks the
+  /// registry first, so other models (ASR, TTS, `.xyb` bundles) download and
+  /// load as usual. `FfiModelLoader.fromRegistrySpeculative` opts a single
+  /// load in instead.
   static void setSpeculativeCloud({required bool enabled}) => XybridRustLib
       .instance.api
       .crateApiSdkClientXybridSdkClientSetSpeculativeCloud(enabled: enabled);
+
+  /// Validate resource sampling without changing native state.
+  static void validateResourceTelemetry({String? mode}) => XybridRustLib
+      .instance.api
+      .crateApiSdkClientXybridSdkClientValidateResourceTelemetry(mode: mode);
+}
+
+/// One physical model entry occupying managed cache storage.
+class FfiCacheEntry {
+  final String modelId;
+  final FfiCacheEntryLocation location;
+  final String path;
+  final BigInt sizeBytes;
+
+  const FfiCacheEntry({
+    required this.modelId,
+    required this.location,
+    required this.path,
+    required this.sizeBytes,
+  });
+
+  @override
+  int get hashCode =>
+      modelId.hashCode ^ location.hashCode ^ path.hashCode ^ sizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FfiCacheEntry &&
+          runtimeType == other.runtimeType &&
+          modelId == other.modelId &&
+          location == other.location &&
+          path == other.path &&
+          sizeBytes == other.sizeBytes;
+}
+
+/// Logical storage area containing a cached model entry.
+enum FfiCacheEntryLocation {
+  registry,
+  extracted,
+  huggingFace,
+  huggingFaceHub,
+  ;
+}
+
+/// Aggregate model-cache storage status.
+class FfiCacheStatus {
+  final BigInt totalSizeBytes;
+  final int entryCount;
+  final int modelCount;
+  final int extractedModelCount;
+  final String cacheRoot;
+
+  const FfiCacheStatus({
+    required this.totalSizeBytes,
+    required this.entryCount,
+    required this.modelCount,
+    required this.extractedModelCount,
+    required this.cacheRoot,
+  });
+
+  @override
+  int get hashCode =>
+      totalSizeBytes.hashCode ^
+      entryCount.hashCode ^
+      modelCount.hashCode ^
+      extractedModelCount.hashCode ^
+      cacheRoot.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FfiCacheStatus &&
+          runtimeType == other.runtimeType &&
+          totalSizeBytes == other.totalSizeBytes &&
+          entryCount == other.entryCount &&
+          modelCount == other.modelCount &&
+          extractedModelCount == other.extractedModelCount &&
+          cacheRoot == other.cacheRoot;
 }

@@ -27,21 +27,27 @@
 //!
 //! - **ASR streaming.** [`xybrid_sdk::stream::XybridStream`] is wrapped
 //!   separately in the same follow-up.
-//! - **Pipelines.** `xybrid-sdk` already exports POD-friendly
-//!   [`FfiPipelineExecutionResult`] / [`FfiStageExecutionResult`]; the
-//!   binding crates can re-export those directly. A dedicated facade for
-//!   pipelines is a separate concern.
 //!
 //! [`xybrid-bolt`]: https://docs.rs/xybrid-bolt
 //! [`xybrid-ffi`]: https://docs.rs/xybrid-ffi
-//! [`FfiPipelineExecutionResult`]: xybrid_sdk::FfiPipelineExecutionResult
-//! [`FfiStageExecutionResult`]: xybrid_sdk::FfiStageExecutionResult
 
-use std::collections::HashMap;
+mod observability_operations;
+pub use observability_operations::*;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use xybrid_sdk as sdk;
+
+mod decision;
+pub use decision::{
+    DecisionAnswer, DecisionContent, DecisionLevel, DecisionOption, DecisionOrigin,
+    DecisionQuestion, DecisionQuestionKind, DecisionRequest, DecisionScore, DecisionValue,
+    Decisions, ScoreStatistic,
+};
 
 // ============================================================================
 // Error
@@ -123,6 +129,14 @@ pub enum Error {
     InvalidImage {
         message: String,
     },
+    /// The caller stopped the operation — today, a cancelled model download.
+    Cancelled {
+        message: String,
+    },
+    /// Telemetry delivery is incomplete or unknown; do not rerun inference.
+    TelemetryDelivery {
+        message: String,
+    },
 }
 
 impl Error {
@@ -154,6 +168,8 @@ impl Error {
             Error::UnsupportedModelCapability { .. } => 20,
             Error::UnsupportedBackendCapability { .. } => 21,
             Error::InvalidImage { .. } => 22,
+            Error::Cancelled { .. } => 23,
+            Error::TelemetryDelivery { .. } => 24,
         }
     }
 
@@ -207,6 +223,10 @@ impl std::fmt::Display for Error {
                 write!(f, "Unsupported backend capability: {message}")
             }
             Error::InvalidImage { message } => write!(f, "Invalid image input: {message}"),
+            Error::Cancelled { message } => write!(f, "Cancelled: {message}"),
+            Error::TelemetryDelivery { message } => {
+                write!(f, "Telemetry delivery failed: {message}")
+            }
         }
     }
 }
@@ -226,11 +246,16 @@ impl From<sdk::SdkError> for Error {
         let with_cause =
             |message: String, source: Option<Box<dyn std::error::Error + Send + Sync>>| match source
             {
-                Some(cause) => format!("{message}: {cause}"),
+                Some(cause) => format!("{message}: {}", error_chain(cause.as_ref())),
                 None => message,
             };
         match err {
             sdk::SdkError::ModelNotFound(id) => Error::ModelNotFound { id },
+            // Keep the existing foreign error surface while preserving the
+            // registry code, runtime version and required floor in the message.
+            err @ sdk::SdkError::OsVersionUnsupported { .. } => Error::ConfigError {
+                message: err.to_string(),
+            },
             sdk::SdkError::DirectoryNotFound(path) => Error::DirectoryNotFound { path },
             sdk::SdkError::MetadataNotFound(path) => Error::MetadataNotFound { path },
             sdk::SdkError::MetadataInvalid(message) => Error::MetadataInvalid { message },
@@ -246,6 +271,7 @@ impl From<sdk::SdkError> for Error {
             sdk::SdkError::StreamingNotSupported => Error::StreamingNotSupported,
             sdk::SdkError::NotLoaded => Error::NotLoaded,
             sdk::SdkError::ConfigError(message) => Error::ConfigError { message },
+            sdk::SdkError::TelemetryDelivery(message) => Error::TelemetryDelivery { message },
             sdk::SdkError::NetworkError { message, source } => Error::NetworkError {
                 message: with_cause(message, source),
             },
@@ -266,6 +292,7 @@ impl From<sdk::SdkError> for Error {
                 Error::RateLimited { retry_after_secs }
             }
             sdk::SdkError::Timeout { timeout_ms } => Error::Timeout { timeout_ms },
+            sdk::SdkError::Cancelled { message } => Error::Cancelled { message },
             // Capability / artifact errors (vision-era). First-class typed
             // variants so foreign consumers can branch on them; the structured
             // SDK fields are flattened into the diagnostic message.
@@ -333,6 +360,14 @@ pub enum EnvelopeKind {
     MultiPart {
         parts: Vec<Envelope>,
     },
+    /// Ordered text/JSON decision input, appended for wire compatibility.
+    DecisionRequest {
+        request: DecisionRequest,
+    },
+    /// Typed atomic decision output, appended for wire compatibility.
+    Decisions {
+        decisions: Decisions,
+    },
 }
 
 /// Owned envelope carrying a typed payload plus string metadata.
@@ -347,6 +382,22 @@ pub struct Envelope {
 }
 
 impl Envelope {
+    /// Build an envelope from typed decision data after structural validation.
+    pub fn decision_request(request: DecisionRequest) -> Result<Self> {
+        let core = request.into_sdk()?;
+        Self::try_from_sdk(sdk::ir::Envelope::new(
+            sdk::ir::EnvelopeKind::DecisionRequest(core),
+        ))
+    }
+
+    /// Decode the bounded Liquid SystemOne JSON protocol without map round trips.
+    pub fn decision_request_json(json: String) -> Result<Self> {
+        let request = sdk::decode_decision_request(&json).map_err(Error::from)?;
+        Self::try_from_sdk(sdk::ir::Envelope::new(
+            sdk::ir::EnvelopeKind::DecisionRequest(request),
+        ))
+    }
+
     pub fn text(text: String) -> Self {
         Self {
             kind: EnvelopeKind::Text { text },
@@ -442,11 +493,11 @@ impl Envelope {
         // Built through the SDK constructor rather than by re-deriving the
         // metadata keys here, so the continuation wire format has exactly one
         // definition and this can't silently drift from the executor.
-        Ok(Self::from_sdk(sdk::ir::Envelope::tool_results(
+        Self::try_from_sdk(sdk::ir::Envelope::tool_results(
             user_text,
             prior_assistant_text,
             &sdk_results,
-        )))
+        ))
     }
 
     /// Set the LLM message role on this envelope. Stored under
@@ -484,6 +535,12 @@ impl Envelope {
     pub fn into_sdk(self) -> Result<sdk::ir::Envelope> {
         let Envelope { kind, metadata } = self;
         let sdk_kind = match kind {
+            EnvelopeKind::DecisionRequest { request } => {
+                sdk::ir::EnvelopeKind::DecisionRequest(request.into_sdk()?)
+            }
+            EnvelopeKind::Decisions { decisions } => {
+                sdk::ir::EnvelopeKind::Decisions(decisions.into_sdk()?)
+            }
             EnvelopeKind::Text { text } => sdk::ir::EnvelopeKind::Text(text),
             EnvelopeKind::Audio { bytes } => sdk::ir::EnvelopeKind::Audio(bytes),
             EnvelopeKind::Embedding { values } => sdk::ir::EnvelopeKind::Embedding(values),
@@ -506,8 +563,24 @@ impl Envelope {
         Ok(sdk::ir::Envelope::with_metadata(sdk_kind, metadata))
     }
 
-    pub fn from_sdk(env: sdk::ir::Envelope) -> Self {
+    /// Consuming conversion from the SDK type. `pub` so binding crates with
+    /// their own Ffi envelope POD can convert through the facade.
+    ///
+    /// # Errors
+    /// Returns [`Error::UnsupportedModelCapability`] if the envelope, or a part
+    /// nested in a [`MultiPart`], carries a payload no facade type can hold:
+    /// today a raw pixel image, a choice request or choice scores. Failing
+    /// beats returning the result with that payload dropped or replaced.
+    ///
+    /// [`MultiPart`]: EnvelopeKind::MultiPart
+    pub fn try_from_sdk(env: sdk::ir::Envelope) -> Result<Self> {
         let kind = match env.kind {
+            sdk::ir::EnvelopeKind::DecisionRequest(request) => EnvelopeKind::DecisionRequest {
+                request: DecisionRequest::try_from_sdk(&request)?,
+            },
+            sdk::ir::EnvelopeKind::Decisions(decisions) => EnvelopeKind::Decisions {
+                decisions: Decisions::try_from_sdk(&decisions)?,
+            },
             sdk::ir::EnvelopeKind::Text(text) => EnvelopeKind::Text { text },
             sdk::ir::EnvelopeKind::Audio(bytes) => EnvelopeKind::Audio { bytes },
             sdk::ir::EnvelopeKind::Embedding(values) => EnvelopeKind::Embedding { values },
@@ -516,22 +589,66 @@ impl Envelope {
                     bytes: bytes.to_vec(),
                     format: format.as_str().to_string(),
                 },
-                // Raw (camera) images aren't representable on the facade
-                // surface yet; outputs are never raw images, so this is a
-                // defensive marker rather than a real path.
-                None => EnvelopeKind::Text {
-                    text: "[raw image]".to_string(),
-                },
+                // Raw (camera) images have no facade form. No model outputs
+                // one today and `into_sdk` never builds one.
+                None => return Err(unrepresentable("a raw pixel image")),
             },
+            // No binding carries choice scoring yet; `ensure_ffi_supported`
+            // refuses scorers at load, so no result here holds either kind.
+            sdk::ir::EnvelopeKind::ChoiceRequest(_) => {
+                return Err(unrepresentable("a choice request"))
+            }
+            sdk::ir::EnvelopeKind::ChoiceScores(_) => return Err(unrepresentable("choice scores")),
             sdk::ir::EnvelopeKind::MultiPart(parts) => EnvelopeKind::MultiPart {
-                parts: parts.into_iter().map(Envelope::from_sdk).collect(),
+                parts: parts
+                    .into_iter()
+                    .map(Envelope::try_from_sdk)
+                    .collect::<Result<Vec<_>>>()?,
             },
         };
-        Self {
+        Ok(Self {
             kind,
             metadata: env.metadata,
-        }
+        })
     }
+
+    /// Convert an envelope that [`ConversationContextHandle`] stored.
+    ///
+    /// Cannot fail: the handle stores only what [`Self::into_sdk`] built, and
+    /// [`Self::try_from_sdk`] accepts every kind `into_sdk` produces. Keeping
+    /// it infallible keeps the foreign `history()` signature unchanged.
+    fn from_stored_history(env: sdk::ir::Envelope) -> Self {
+        Self::try_from_sdk(env)
+            .expect("conversation history holds only envelopes built by Envelope::into_sdk")
+    }
+}
+
+/// The error for an SDK payload that no facade type can carry.
+///
+/// Conversions return it rather than a success with the payload dropped.
+fn unrepresentable(payload: &str) -> Error {
+    Error::UnsupportedModelCapability {
+        message: format!("{payload} cannot be returned through the FFI bindings yet"),
+    }
+}
+
+/// Refuses a model the FFI bindings cannot run yet: today a choice scorer,
+/// whose request type no binding carries. Every facade load path calls this,
+/// and so does Flutter's, which loads through the SDK directly.
+///
+/// # Errors
+/// [`Error::UnsupportedModelCapability`] for a choice scorer.
+pub fn ensure_ffi_supported(model: &sdk::XybridModel) -> Result<()> {
+    if model.is_choice_scorer() {
+        return Err(Error::UnsupportedModelCapability {
+            message: format!(
+                "model '{}' is a choice scorer; choice scoring is not available through the \
+                 FFI bindings yet",
+                model.model_id()
+            ),
+        });
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -587,6 +704,10 @@ impl MessageRole {
 /// shared `&self` — FFI handle methods only ever receive a shared
 /// reference. The mutex is uncontended in normal usage — a conversation
 /// handle is held by one host thread.
+///
+/// Every envelope it holds came through [`Envelope::into_sdk`] (`push`,
+/// `set_system`); the other methods only drop, reorder or copy them. That is
+/// why [`Self::history`] can convert back without failing.
 pub struct ConversationContextHandle {
     inner: std::sync::Mutex<sdk::ConversationContext>,
 }
@@ -611,6 +732,9 @@ impl ConversationContextHandle {
     /// decode/validation (so multimodal history can't store a bad image).
     pub fn push(&self, envelope: Envelope) -> Result<()> {
         let sdk_env = envelope.into_sdk()?;
+        if sdk_env.kind.contains_decision_kind() {
+            return Err(unrepresentable("decisions in conversation history"));
+        }
         self.lock().push(sdk_env);
         Ok(())
     }
@@ -622,6 +746,9 @@ impl ConversationContextHandle {
     /// decode/validation.
     pub fn set_system(&self, envelope: Envelope) -> Result<()> {
         let sdk_env = envelope.into_sdk()?;
+        if sdk_env.kind.contains_decision_kind() {
+            return Err(unrepresentable("decisions in conversation history"));
+        }
         let mut guard = self.lock();
         let new_ctx = std::mem::take(&mut *guard).with_system(sdk_env);
         *guard = new_ctx;
@@ -676,7 +803,7 @@ impl ConversationContextHandle {
             .history()
             .iter()
             .cloned()
-            .map(Envelope::from_sdk)
+            .map(Envelope::from_stored_history)
             .collect()
     }
 
@@ -996,9 +1123,77 @@ pub struct RunOptions {
     pub max_grace_tokens: u32,
 
     pub correlation_id: Option<String>,
+
+    // Observation, flattened:
+    /// W3C `traceparent` of the caller's span; the run becomes its child.
+    /// Invalid values are rejected before execution.
+    pub traceparent: Option<String>,
+    /// W3C `tracestate` accompanying `traceparent`.
+    pub tracestate: Option<String>,
+    /// Caller-owned conversation id recorded on the run.
+    pub conversation_id: Option<String>,
+    /// Skip the detailed trace for this run (metrics are still recorded).
+    pub suppress_trace: bool,
+
+    /// Caller-supplied id of one continuous live-capture session (a camera
+    /// or microphone loop), opaque to the SDK. Every run of the session is
+    /// counted in metrics, while detailed traces are kept for roughly one
+    /// run per live trace interval per session (see
+    /// [`ObservabilityConfigHandle::set_live_trace_interval_ms`]). A blank
+    /// value is ignored. `None` for one-shot runs. Applies to model runs: a
+    /// pipeline run ignores it and traces every run.
+    pub frame_session_id: Option<String>,
+}
+
+/// Observation controls shared by load, pipeline, inference and ASR entry points.
+#[derive(Debug, Clone, Default)]
+pub struct ObservationControls {
+    pub traceparent: Option<String>,
+    pub tracestate: Option<String>,
+    pub conversation_id: Option<String>,
+    pub suppress_trace: bool,
+}
+
+impl ObservationControls {
+    /// Validate explicit context before starting any work.
+    pub fn to_sdk(&self) -> Result<Option<sdk::ObservationOptions>> {
+        let parent =
+            self.traceparent
+                .as_deref()
+                .map(|tp| {
+                    sdk::ObservationContext::from_traceparent(tp, self.tracestate.as_deref())
+                        .map_err(|e| Error::ConfigError {
+                            message: e.to_string(),
+                        })
+                })
+                .transpose()?;
+        if parent.is_none() && self.conversation_id.is_none() && !self.suppress_trace {
+            return Ok(None);
+        }
+        Ok(Some(sdk::ObservationOptions {
+            parent,
+            conversation_id: self.conversation_id.clone(),
+            trace: if self.suppress_trace {
+                sdk::observability::TraceMode::Suppress
+            } else {
+                sdk::observability::TraceMode::Default
+            },
+            ..sdk::ObservationOptions::default()
+        }))
+    }
 }
 
 impl RunOptions {
+    fn observation(&self) -> Result<Option<sdk::ObservationOptions>> {
+        ObservationControls {
+            traceparent: self.traceparent.clone(),
+            tracestate: self.tracestate.clone(),
+            conversation_id: self.conversation_id.clone(),
+            suppress_trace: self.suppress_trace,
+        }
+        .to_sdk()
+    }
+
     /// Materialize the SDK type over global defaults.
     ///
     /// Run paths with a model in scope should prefer [`Self::to_sdk_over`].
@@ -1044,6 +1239,19 @@ impl RunOptions {
         if let Some(cid) = &self.correlation_id {
             opts = opts.with_correlation_id(cid.clone());
         }
+        if let Some(observation) = self.observation()? {
+            opts = opts.with_observation(observation);
+        }
+        // A frame session marks the run as live capture: every frame is
+        // counted, and traces are sampled per session.
+        if let Some(id) = self
+            .frame_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            opts = opts.with_frame_session(id);
+        }
         if let Some(tok) = cancel {
             opts = opts.with_cancellation_token(tok.inner.clone());
         }
@@ -1087,6 +1295,7 @@ pub enum OutputType {
     Audio,
     Embedding,
     Unknown,
+    Decisions,
 }
 
 impl OutputType {
@@ -1095,7 +1304,23 @@ impl OutputType {
             sdk::OutputType::Text => OutputType::Text,
             sdk::OutputType::Audio => OutputType::Audio,
             sdk::OutputType::Embedding => OutputType::Embedding,
-            sdk::OutputType::Unknown => OutputType::Unknown,
+            sdk::OutputType::Decisions => OutputType::Decisions,
+            // A scorer never loads through the facade (`ensure_ffi_supported`).
+            sdk::OutputType::Unknown | sdk::OutputType::ChoiceScores => OutputType::Unknown,
+        }
+    }
+
+    /// The output type an envelope's payload reports as, mirroring the SDK's
+    /// classification of a model result.
+    fn of_envelope(kind: &EnvelopeKind) -> Self {
+        match kind {
+            EnvelopeKind::Text { .. } => OutputType::Text,
+            EnvelopeKind::Audio { .. } => OutputType::Audio,
+            EnvelopeKind::Embedding { .. } => OutputType::Embedding,
+            EnvelopeKind::Decisions { .. } => OutputType::Decisions,
+            EnvelopeKind::Image { .. }
+            | EnvelopeKind::MultiPart { .. }
+            | EnvelopeKind::DecisionRequest { .. } => OutputType::Unknown,
         }
     }
 }
@@ -1151,8 +1376,7 @@ pub struct InferenceResult {
     pub output_type: OutputType,
     pub model_id: String,
     pub latency_ms: u32,
-    /// Where this result actually came from. Cloud fallback keeps `model_id`
-    /// identical on both legs, so this is the only way to tell them apart.
+    /// Where this result actually came from, even when both legs requested the same model id.
     pub execution_target: ExecutionTarget,
     pub metrics: InferenceMetrics,
     /// Tool calls the model emitted this turn.
@@ -1165,6 +1389,33 @@ pub struct InferenceResult {
     /// The raw tool-call block stays in [`text`](Self::text) untouched, and
     /// malformed model output yields an empty vec rather than an error.
     pub tool_calls: Vec<ToolCall>,
+    /// Trace and span ids (lowercase hex) of the run's inference span, for
+    /// linking feedback and evaluations. `None` when the run was not traced.
+    pub observation: Option<ObservationRef>,
+}
+
+/// Trace and span ids of a recorded operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservationRef {
+    /// 32 lowercase hex digits.
+    pub trace_id: String,
+    /// 16 lowercase hex digits.
+    pub span_id: String,
+}
+
+impl ObservationRef {
+    fn from_sdk(r: &sdk::ObservationRef) -> Self {
+        Self {
+            trace_id: r.trace_id.clone(),
+            span_id: r.span_id.clone(),
+        }
+    }
+
+    fn to_sdk(&self) -> Result<sdk::ObservationRef> {
+        sdk::ObservationRef::new(&self.trace_id, &self.span_id).map_err(|e| Error::ConfigError {
+            message: format!("invalid observation reference: {e}"),
+        })
+    }
 }
 
 /// Where a result was produced — the observed fact, not a routing preference.
@@ -1183,20 +1434,31 @@ impl ExecutionTarget {
     }
 }
 
-/// Lifecycle of the background download behind a speculative load.
+/// Lifecycle of a model download — either a standalone [`ModelDownload`] or
+/// the background download behind a speculative load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadState {
     Downloading,
     Ready,
     Failed,
+    /// The host called `cancel`.
+    Cancelled,
 }
 
-/// One consistent read of download progress + state.
+/// One consistent read of download progress, bytes and state.
+///
+/// `progress` is aggregated across every artifact the model needs, never
+/// moves backwards, and reaches 1.0 only alongside [`DownloadState::Ready`].
+/// `total_bytes` is `None` when the source declares no size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DownloadStatus {
     pub state: DownloadState,
     /// 0.0..=1.0.
     pub progress: f32,
+    /// Bytes written so far, across every artifact.
+    pub downloaded_bytes: u64,
+    /// Declared total across every artifact, or `None` when unknown.
+    pub total_bytes: Option<u64>,
 }
 
 impl DownloadStatus {
@@ -1205,10 +1467,13 @@ impl DownloadStatus {
             sdk::DownloadState::Downloading => DownloadState::Downloading,
             sdk::DownloadState::Ready => DownloadState::Ready,
             sdk::DownloadState::Failed => DownloadState::Failed,
+            sdk::DownloadState::Cancelled => DownloadState::Cancelled,
         };
         Self {
             state,
             progress: status.progress,
+            downloaded_bytes: status.downloaded_bytes,
+            total_bytes: status.total_bytes,
         }
     }
 }
@@ -1259,12 +1524,46 @@ impl StreamToken {
     }
 }
 
+/// Owned PCM16 LE delivery, copied before the native callback returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TtsAudioChunk {
+    pub pcm: Vec<u8>,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub first_sample: u64,
+}
+impl From<xybrid_core::execution::TtsAudioChunk> for TtsAudioChunk {
+    fn from(packet: xybrid_core::execution::TtsAudioChunk) -> Self {
+        Self {
+            pcm: packet.pcm,
+            sample_rate: packet.sample_rate,
+            channels: packet.channels,
+            first_sample: packet.first_sample,
+        }
+    }
+}
+
 /// An item returned by [`StreamingSession::next`].
 #[derive(Debug, Clone)]
 pub enum StreamEvent {
     Token(StreamToken),
+    Audio(TtsAudioChunk),
     Complete(InferenceResult),
     Error(Error),
+}
+
+impl StreamEvent {
+    /// The event that ends a stream: `Complete` only when the result converts,
+    /// so a stream never completes with its output dropped.
+    fn terminal(result: sdk::SdkResult<sdk::InferenceResult>) -> Self {
+        match result
+            .map_err(Error::from)
+            .and_then(InferenceResult::try_from_sdk)
+        {
+            Ok(result) => StreamEvent::Complete(result),
+            Err(error) => StreamEvent::Error(error),
+        }
+    }
 }
 
 const STREAM_CHANNEL_CAPACITY: usize = 32;
@@ -1276,6 +1575,7 @@ const STREAM_CHANNEL_CAPACITY: usize = 32;
 /// references on their respective sides of the FFI boundary.
 pub struct StreamingSession {
     receiver: Mutex<Receiver<StreamEvent>>,
+    audio_cancel: Option<sdk::CancellationToken>,
 }
 
 impl StreamingSession {
@@ -1283,11 +1583,16 @@ impl StreamingSession {
         produce: impl FnOnce(SyncSender<StreamEvent>) + Send + 'static,
     ) -> std::io::Result<Arc<Self>> {
         let (sender, receiver) = mpsc::sync_channel(STREAM_CHANNEL_CAPACITY);
+        let context = sdk::observability::CapturedContext::capture();
         std::thread::Builder::new()
             .name("xybrid-stream".into())
-            .spawn(move || produce(sender))?;
+            .spawn(move || {
+                let _context = context.enter();
+                produce(sender)
+            })?;
         Ok(Arc::new(Self {
             receiver: Mutex::new(receiver),
+            audio_cancel: None,
         }))
     }
 
@@ -1297,11 +1602,57 @@ impl StreamingSession {
     /// sends exactly one [`StreamEvent::Complete`] or [`StreamEvent::Error`]
     /// before disconnecting.
     pub fn next(&self) -> Option<StreamEvent> {
-        self.receiver
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .recv()
-            .ok()
+        let receiver = self.receiver.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            let event = receiver.recv().ok()?;
+            if matches!(event, StreamEvent::Audio(_))
+                && self
+                    .audio_cancel
+                    .as_ref()
+                    .is_some_and(sdk::CancellationToken::is_cancelled)
+            {
+                continue;
+            }
+            return Some(event);
+        }
+    }
+
+    /// Runs `run` on the worker as a token stream: each token it hands to the
+    /// callback goes to [`Self::next`], then the run's terminal event.
+    ///
+    /// Dropping the session before the terminal event is the caller's
+    /// cancellation. The next token finds no receiver and the callback
+    /// returns [`sdk::AbortReason::UserCancelled`], so the run stops at that
+    /// token and the SDK ends it `cancelled` (span, duration metric, no
+    /// exception), as if the caller had cancelled its token.
+    fn spawn_tokens(
+        run: impl FnOnce(&mut TokenCallback) -> sdk::SdkResult<sdk::InferenceResult> + Send + 'static,
+    ) -> std::io::Result<Arc<Self>> {
+        Self::spawn(move |sender| {
+            let tokens = sender.clone();
+            let mut on_token = move |token: sdk::PartialToken| {
+                tokens
+                    .send(StreamEvent::Token(StreamToken::from_sdk(token)))
+                    // The receiver is gone: the caller dropped the session.
+                    .map_err(|_| Box::new(sdk::AbortReason::UserCancelled) as sdk::StreamingError)
+            };
+            let result = run(&mut on_token);
+            let _ = sender.send(StreamEvent::terminal(result));
+        })
+    }
+
+    /// [`Self::spawn_tokens`] for tests of the crates that wrap the facade:
+    /// `run` stands in for the SDK run, so a test can pace its tokens and see
+    /// how the run stops (M-TEST-UTIL).
+    ///
+    /// # Panics
+    ///
+    /// When the worker thread cannot be spawned.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn spawn_tokens_for_test(
+        run: impl FnOnce(&mut TokenCallback) -> sdk::SdkResult<sdk::InferenceResult> + Send + 'static,
+    ) -> Arc<Self> {
+        Self::spawn_tokens(run).expect("test streaming worker should spawn")
     }
 
     #[cfg(test)]
@@ -1310,8 +1661,75 @@ impl StreamingSession {
     }
 }
 
+/// The token callback a streaming worker hands to the SDK run.
+type TokenCallback =
+    dyn FnMut(sdk::PartialToken) -> std::result::Result<(), sdk::StreamingError> + Send;
+
+impl Drop for StreamingSession {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.audio_cancel {
+            cancel.cancel();
+        }
+    }
+}
+
+// A full playback queue must remain interruptible while native's callback
+// is blocked. Terminal delivery waits only until the receiver drains or drops.
+fn send_audio_event(
+    sender: &SyncSender<StreamEvent>,
+    mut event: StreamEvent,
+    cancel: &sdk::CancellationToken,
+    terminal: bool,
+) -> bool {
+    loop {
+        if !terminal && cancel.is_cancelled() {
+            return false;
+        }
+        match sender.try_send(event) {
+            Ok(()) => return true,
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                cancel.cancel();
+                return false;
+            }
+            Err(mpsc::TrySendError::Full(pending)) => {
+                event = pending;
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+}
+
 impl InferenceResult {
-    pub fn from_sdk(result: sdk::InferenceResult) -> Self {
+    /// Typed decisions, without adding fields to the frozen result record.
+    pub fn decisions(&self) -> Option<&Decisions> {
+        match &self.envelope.kind {
+            EnvelopeKind::Decisions { decisions } => Some(decisions),
+            _ => None,
+        }
+    }
+
+    /// Total input token usage across decision passes, or ordinary model input.
+    pub fn tokens_in(&self) -> Option<u64> {
+        self.envelope
+            .metadata
+            .get("tokens_in")
+            .and_then(|value| value.parse().ok())
+    }
+
+    /// Generated output token usage (zero for decisions).
+    pub fn tokens_out(&self) -> Option<u64> {
+        self.envelope
+            .metadata
+            .get("tokens_out")
+            .and_then(|value| value.parse().ok())
+    }
+
+    /// Convert an SDK result.
+    ///
+    /// # Errors
+    /// Returns [`Error::UnsupportedModelCapability`] when the output envelope
+    /// cannot be converted (see [`Envelope::try_from_sdk`]).
+    pub fn try_from_sdk(result: sdk::InferenceResult) -> Result<Self> {
         let output_type = OutputType::from_sdk(result.output_type());
         let model_id = result.model_id().to_string();
         let latency_ms = result.latency_ms();
@@ -1322,8 +1740,9 @@ impl InferenceResult {
             .into_iter()
             .map(ToolCall::from_sdk)
             .collect();
-        let envelope = Envelope::from_sdk(result.into_envelope());
-        Self {
+        let observation = result.observation_ref().map(ObservationRef::from_sdk);
+        let envelope = Envelope::try_from_sdk(result.into_envelope())?;
+        Ok(Self {
             envelope,
             output_type,
             model_id,
@@ -1331,7 +1750,8 @@ impl InferenceResult {
             execution_target,
             metrics,
             tool_calls,
-        }
+            observation,
+        })
     }
 
     /// Convenience: text payload, if the result is `OutputType::Text`.
@@ -1374,6 +1794,217 @@ impl InferenceResult {
             _ => None,
         }
     }
+}
+
+impl ExecutionTarget {
+    /// Map a pipeline stage's routing target to coarse provenance.
+    ///
+    /// The orchestrator records `local`, `cloud` or `fallback:<id>` (a
+    /// xybrid-hosted server). `device` is accepted as a local spelling too.
+    /// Anything else is reported as cloud, so a spelling added later can never
+    /// claim that remote work ran on-device.
+    fn from_pipeline_target(target: &str) -> Self {
+        match target {
+            "local" | "device" => Self::Local,
+            _ => Self::Cloud,
+        }
+    }
+}
+
+// ============================================================================
+// Pipeline handle
+// ============================================================================
+
+/// What one stage of a pipeline run produced.
+#[derive(Debug, Clone)]
+pub struct StageResult {
+    /// Stage identifier from the pipeline YAML (`id:`), or the model ID when
+    /// the stage declares none. Matches [`Pipeline::stage_names`].
+    pub stage_id: String,
+    /// This stage's output, which is also the next stage's input — the
+    /// transcript of an ASR stage, the reply of an LLM stage.
+    pub envelope: Envelope,
+    pub output_type: OutputType,
+    pub latency_ms: u32,
+    /// Where this stage ran. Stages of one pipeline can run in different
+    /// places.
+    pub execution_target: ExecutionTarget,
+    /// Generation figures (TTFT, tokens per second) when this stage is a
+    /// language model; `total_ms` is the stage latency and
+    /// `stage_latencies_ms` is empty.
+    pub metrics: InferenceMetrics,
+    pub observation: Option<ObservationRef>,
+}
+
+impl StageResult {
+    fn try_from_sdk(stage: sdk::PipelineStageTiming) -> Result<Self> {
+        let metrics =
+            sdk::InferenceMetrics::from_metadata(&stage.output.metadata, stage.latency_ms);
+        let envelope = Envelope::try_from_sdk(stage.output)?;
+        Ok(Self {
+            observation: stage.observation_ref.as_ref().map(ObservationRef::from_sdk),
+            execution_target: ExecutionTarget::from_pipeline_target(&stage.target),
+            output_type: OutputType::of_envelope(&envelope.kind),
+            envelope,
+            stage_id: stage.name,
+            latency_ms: stage.latency_ms,
+            metrics: InferenceMetrics::from_sdk(&metrics),
+        })
+    }
+
+    /// Convenience: text payload, if this stage produced text.
+    pub fn text(&self) -> Option<&str> {
+        match &self.envelope.kind {
+            EnvelopeKind::Text { text } => Some(text.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// Result of a pipeline run: the final output plus every stage's own output.
+#[derive(Debug, Clone)]
+pub struct PipelineResult {
+    /// The final stage's output — the same envelope as the last entry of
+    /// [`stages`](Self::stages).
+    pub envelope: Envelope,
+    pub output_type: OutputType,
+    /// Wall-clock time of the whole run.
+    pub latency_ms: u32,
+    /// Every executed stage, in order.
+    pub stages: Vec<StageResult>,
+    pub observation: Option<ObservationRef>,
+}
+
+impl PipelineResult {
+    /// Fails if the final output or any stage's output cannot be converted
+    /// (see [`Envelope::try_from_sdk`]): a run never reports success with one
+    /// of its outputs missing.
+    fn try_from_sdk(result: sdk::PipelineExecutionResult) -> Result<Self> {
+        Ok(Self {
+            observation: result
+                .observation_ref
+                .as_ref()
+                .map(ObservationRef::from_sdk),
+            envelope: Envelope::try_from_sdk(result.output)?,
+            output_type: OutputType::from_sdk(result.output_type),
+            latency_ms: result.total_latency_ms,
+            stages: result
+                .stages
+                .into_iter()
+                .map(StageResult::try_from_sdk)
+                .collect::<Result<_>>()?,
+        })
+    }
+
+    /// The stage with this identifier, if it ran.
+    pub fn stage(&self, stage_id: &str) -> Option<&StageResult> {
+        self.stages.iter().find(|stage| stage.stage_id == stage_id)
+    }
+
+    /// Convenience: final text payload, if the last stage produced text.
+    pub fn text(&self) -> Option<&str> {
+        match &self.envelope.kind {
+            EnvelopeKind::Text { text } => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Convenience: final audio bytes, if the last stage produced audio.
+    pub fn audio_bytes(&self) -> Option<&[u8]> {
+        match &self.envelope.kind {
+            EnvelopeKind::Audio { bytes } => Some(bytes.as_slice()),
+            _ => None,
+        }
+    }
+}
+
+/// FFI-friendly handle around a loaded multi-stage pipeline.
+///
+/// Construction intentionally collapses the SDK's `PipelineRef -> Pipeline`
+/// sequence into one fallible operation. Foreign callers receive one opaque
+/// handle with constructors, introspection, and execution methods.
+pub struct Pipeline {
+    inner: sdk::Pipeline,
+}
+
+impl Pipeline {
+    /// Parse and load a pipeline from YAML content.
+    pub fn from_yaml(yaml: String) -> Result<Arc<Self>> {
+        let pipeline = sdk::PipelineRef::from_yaml(&yaml)?.load()?;
+        Ok(Arc::new(Self { inner: pipeline }))
+    }
+
+    /// Read, parse, and load a pipeline from a YAML file.
+    pub fn from_file(path: String) -> Result<Arc<Self>> {
+        let pipeline = sdk::PipelineRef::from_file(path)?.load()?;
+        Ok(Arc::new(Self { inner: pipeline }))
+    }
+
+    /// Load a pipeline bundle.
+    ///
+    /// Pipeline bundles are YAML files today. Keeping a distinct constructor
+    /// preserves the foreign API when richer bundle formats are introduced.
+    pub fn from_bundle(path: String) -> Result<Arc<Self>> {
+        Self::from_file(path)
+    }
+
+    /// Execute every stage, downloading any missing models first.
+    ///
+    /// Observation controls apply to the workflow and every stage;
+    /// `correlation_id` is copied onto the run's telemetry.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ConfigError`] when `options` sets `generation_config` or
+    /// `abort_on` — a pipeline run cannot honour either, and ignoring them
+    /// would look like success. Per-stage generation settings belong in the
+    /// pipeline YAML. Otherwise any load or stage failure.
+    pub fn run(&self, envelope: Envelope, options: RunOptions) -> Result<PipelineResult> {
+        let sdk_options = pipeline_run_options(options)?;
+        let envelope = envelope.into_sdk()?;
+        let result = self.inner.run_with_options(&envelope, &sdk_options)?;
+        PipelineResult::try_from_sdk(result)
+    }
+
+    /// Pipeline name from the YAML definition, if present.
+    pub fn name(&self) -> Option<String> {
+        self.inner.name().map(str::to_string)
+    }
+
+    /// Stage identifiers in execution order.
+    pub fn stage_names(&self) -> Vec<String> {
+        self.inner.stage_names()
+    }
+
+    /// Number of stages in the pipeline.
+    pub fn stage_count(&self) -> u32 {
+        u32::try_from(self.inner.stage_count()).unwrap_or(u32::MAX)
+    }
+}
+
+/// Keep the [`RunOptions`] fields a pipeline run honours and reject those
+/// that would change what it generates (`generation_config`, `abort_on`).
+/// The remaining fields are inert here and accepted: the cloud-fallback
+/// knobs, and `frame_session_id`, which samples model runs only.
+fn pipeline_run_options(options: RunOptions) -> Result<sdk::RunOptions> {
+    if options.generation_config.is_some() {
+        return Err(Error::ConfigError {
+            message: "generation_config is not supported on pipeline runs; set per-stage \
+                      options in the pipeline YAML"
+                .into(),
+        });
+    }
+    if !options.abort_on.is_empty() {
+        return Err(Error::ConfigError {
+            message: "abort_on is not supported on pipeline runs".into(),
+        });
+    }
+    let mut sdk_options = sdk::RunOptions::new();
+    sdk_options.observation = options.observation()?;
+    if let Some(correlation_id) = options.correlation_id {
+        sdk_options = sdk_options.with_correlation_id(correlation_id);
+    }
+    Ok(sdk_options)
 }
 
 // ============================================================================
@@ -1458,6 +2089,126 @@ impl VoiceInfo {
 // Model loader + model handle
 // ============================================================================
 
+/// Prepares a raw GGUF file for a directory load and returns that directory.
+///
+/// Generates `model_metadata.json` from the GGUF header and writes it beside
+/// the file unless one is already there, so a second call writes nothing and
+/// a hand-written metadata file is never replaced. The sidecar appears whole
+/// or not at all, so concurrent calls for one file are safe. A bare file name
+/// (`model.gguf`) resolves to the current directory, `.`. The returned
+/// directory is what `xybrid_sdk::ModelLoader::from_directory` expects.
+///
+/// This reads the GGUF header and may write the sidecar, so call it off a UI
+/// thread. [`ModelLoader::from_model_file`] is this step plus a directory
+/// loader.
+///
+/// # Errors
+///
+/// [`Error::ConfigError`] when `path` is empty or names no file, or when the
+/// metadata cannot be generated; [`Error::IoError`] when the sidecar cannot be
+/// written, for example into a read-only app bundle or on a filesystem that
+/// does not support hard links. An existing sidecar does not need a hard link.
+pub fn prepare_model_file(path: &str) -> Result<std::path::PathBuf> {
+    if path.is_empty() {
+        return Err(Error::ConfigError {
+            message: "path is empty".to_string(),
+        });
+    }
+    let gguf_path = std::path::Path::new(path);
+    if !gguf_path.exists() {
+        return Err(Error::ConfigError {
+            message: format!("GGUF file not found: {path}"),
+        });
+    }
+
+    let metadata = sdk::metadata_gen::generate_metadata_for_gguf_file(gguf_path).map_err(|e| {
+        Error::ConfigError {
+            message: format!("failed to generate metadata for GGUF file: {e}"),
+        }
+    })?;
+
+    let parent_dir = model_file_directory(gguf_path).ok_or_else(|| Error::ConfigError {
+        message: "cannot determine parent directory of GGUF file".to_string(),
+    })?;
+
+    // Write the sidecar only if absent, so re-loading the same file is
+    // idempotent and never clobbers a user-authored metadata file. It is
+    // published whole, so a concurrent first load never reads half of it.
+    let metadata_path = parent_dir.join("model_metadata.json");
+    if !metadata_path.exists() {
+        let json = serde_json::to_string_pretty(&metadata).map_err(|e| Error::ConfigError {
+            message: format!("failed to serialize metadata: {e}"),
+        })?;
+        publish_if_absent(&metadata_path, json.as_bytes()).map_err(|e| Error::IoError {
+            message: format!("failed to write model_metadata.json: {e}"),
+        })?;
+    }
+
+    Ok(parent_dir.to_path_buf())
+}
+
+/// Publishes `contents` as `path` unless a file is already there, without
+/// ever exposing a partial file. The bytes go to a uniquely named temporary
+/// file in the same directory, which is then hard-linked into place; a link
+/// never replaces an existing file. Losing that race to a concurrent call is
+/// success. If the filesystem cannot publish without replacement, this fails
+/// without modifying the destination.
+fn publish_if_absent(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    publish_if_absent_with_link(path, contents, |source, destination| {
+        std::fs::hard_link(source, destination)
+    })
+}
+
+fn publish_if_absent_with_link(
+    path: &std::path::Path,
+    contents: &[u8],
+    link: impl FnOnce(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::hash::{Hash, Hasher};
+    use std::io::{ErrorKind, Write};
+
+    // Process, thread and time keep concurrent writers on separate names;
+    // `create_new` refuses to share one if they ever collide.
+    let mut thread = std::collections::hash_map::DefaultHasher::new();
+    std::thread::current().id().hash(&mut thread);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temporary = path.with_file_name(format!(
+        ".{name}.{}.{:x}.{nanos}.tmp",
+        std::process::id(),
+        thread.finish()
+    ));
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    let written = file.write_all(contents);
+    drop(file);
+    let published = written.and_then(|()| match link(&temporary, path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    });
+    let _ = std::fs::remove_file(&temporary);
+    published
+}
+
+/// The directory a GGUF's sidecar belongs in: its parent, or `.` for a bare
+/// file name, whose parent is the empty path that no directory load accepts.
+fn model_file_directory(gguf_path: &std::path::Path) -> Option<&std::path::Path> {
+    match gguf_path.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Some(std::path::Path::new(".")),
+        parent => parent,
+    }
+}
+
 /// FFI-friendly model loader. Constructors return `Arc<Self>` so the same
 /// loader can be passed across threads or held by the host while the
 /// `load` future runs.
@@ -1480,12 +2231,15 @@ impl ModelLoader {
         })
     }
 
-    /// Registry load that serves from the cloud gateway while the weights
-    /// download in the background, instead of blocking on the download.
+    /// Try the registry id at the cloud gateway while the weights download.
+    /// Only ids also listed in the gateway catalog can be served remotely.
     ///
-    /// Requires a resolvable API key and an uncached model; otherwise this
-    /// behaves exactly like [`Self::from_registry`]. Check
-    /// [`Self::will_speculate`] to know which you got. LLM/chat models only.
+    /// Requires a resolvable API key, an uncached model, and a chat model the
+    /// registry serves as a direct download (a GGUF or vision-language
+    /// variant, not a `.xyb` bundle); otherwise this behaves exactly like
+    /// [`Self::from_registry`]. [`Self::will_speculate`] checks the first two
+    /// before loading; `is_cloud_serving` on the loaded model reports the
+    /// outcome.
     pub fn from_registry_speculative(id: String) -> Arc<Self> {
         Arc::new(Self {
             inner: sdk::ModelLoader::from_registry(&id).with_speculative_cloud(true),
@@ -1500,9 +2254,10 @@ impl ModelLoader {
         })
     }
 
-    /// Whether [`Self::load`] would actually speculate: speculation enabled, an
-    /// API key resolves, and the model is not already cached. Never touches the
-    /// network.
+    /// Whether [`Self::load`] may speculate: speculation enabled, an API key
+    /// resolves, and the model is not already cached. Never touches the
+    /// network, so it cannot know the model type: the load asks the registry
+    /// and speculates only for a chat model.
     pub fn will_speculate(&self) -> bool {
         self.inner.will_speculate()
     }
@@ -1535,49 +2290,15 @@ impl ModelLoader {
 
     /// Load from a raw GGUF file: auto-generate `model_metadata.json` from the
     /// GGUF header (writing it next to the file if absent), then load the parent
-    /// directory. Mirrors the pre-bolt C ABI's `from_model_file`.
+    /// directory. Mirrors the pre-bolt C ABI's `from_model_file`; the sidecar
+    /// step is [`prepare_model_file`], which runs here, at construction.
     ///
     /// # Errors
     /// [`Error::ConfigError`] on an empty/missing path or metadata-generation
     /// failure; [`Error::IoError`] if the metadata sidecar can't be written.
     pub fn from_model_file(path: String) -> Result<Arc<Self>> {
-        if path.is_empty() {
-            return Err(Error::ConfigError {
-                message: "path is empty".to_string(),
-            });
-        }
-        let gguf_path = std::path::Path::new(&path);
-        if !gguf_path.exists() {
-            return Err(Error::ConfigError {
-                message: format!("GGUF file not found: {path}"),
-            });
-        }
-
-        let metadata =
-            sdk::metadata_gen::generate_metadata_for_gguf_file(gguf_path).map_err(|e| {
-                Error::ConfigError {
-                    message: format!("failed to generate metadata for GGUF file: {e}"),
-                }
-            })?;
-
-        let parent_dir = gguf_path.parent().ok_or_else(|| Error::ConfigError {
-            message: "cannot determine parent directory of GGUF file".to_string(),
-        })?;
-
-        // Write the sidecar only if absent, so re-loading the same file is
-        // idempotent and never clobbers a user-authored metadata file.
-        let metadata_path = parent_dir.join("model_metadata.json");
-        if !metadata_path.exists() {
-            let json = serde_json::to_string_pretty(&metadata).map_err(|e| Error::ConfigError {
-                message: format!("failed to serialize metadata: {e}"),
-            })?;
-            std::fs::write(&metadata_path, json).map_err(|e| Error::IoError {
-                message: format!("failed to write model_metadata.json: {e}"),
-            })?;
-        }
-
-        let inner = sdk::ModelLoader::from_directory(parent_dir.to_string_lossy().to_string())
-            .map_err(Error::from)?;
+        let directory = prepare_model_file(&path)?;
+        let inner = sdk::ModelLoader::from_directory(directory).map_err(Error::from)?;
         Ok(Arc::new(Self { inner }))
     }
 
@@ -1593,9 +2314,20 @@ impl ModelLoader {
         self.inner.source_type().to_string()
     }
 
+    /// A loader with validated controls for its next load operation.
+    pub fn with_observation(&self, controls: ObservationControls) -> Result<Arc<Self>> {
+        let observation = controls.to_sdk()?;
+        let mut inner = self.inner.clone();
+        if let Some(observation) = observation {
+            inner = inner.observation(observation);
+        }
+        Ok(Arc::new(Self { inner }))
+    }
+
     /// Synchronous load. For UI hosts use [`load_async`](Self::load_async).
     pub fn load(&self) -> Result<Arc<XybridModel>> {
         let model = self.inner.load().map_err(Error::from)?;
+        ensure_ffi_supported(&model)?;
         Ok(Arc::new(XybridModel { inner: model }))
     }
 
@@ -1603,7 +2335,96 @@ impl ModelLoader {
     /// is safe to `await` from UI runtimes.
     pub async fn load_async(&self) -> Result<Arc<XybridModel>> {
         let model = self.inner.load_async().await.map_err(Error::from)?;
+        ensure_ffi_supported(&model)?;
         Ok(Arc::new(XybridModel { inner: model }))
+    }
+
+    /// Start the download in the background and return a handle to watch.
+    ///
+    /// This is what gives a blocking host a progress bar: `load` has no
+    /// object to poll while it runs, this does. The download fills the normal
+    /// SDK cache, so the later `load` hits it and returns at once. Returns
+    /// immediately; a source with nothing to fetch comes back `Ready`.
+    pub fn start_download(&self) -> Arc<ModelDownload> {
+        Arc::new(ModelDownload {
+            inner: self.inner.start_download(),
+        })
+    }
+}
+
+/// FFI-friendly handle over a background model download.
+///
+/// Three ways to read it, all fed by the same aggregated source:
+/// [`Self::status`] for a snapshot, [`Self::next_status`] to block until it
+/// changes, and [`Self::watch`] for pushed updates. `watch` takes a Rust
+/// closure that never crosses the FFI boundary — binding crates use it to
+/// feed their own transport (a BoltFFI stream, a flutter_rust_bridge sink).
+pub struct ModelDownload {
+    inner: Arc<sdk::ModelDownload>,
+}
+
+impl ModelDownload {
+    /// Start downloading a registry model without loading it.
+    pub fn from_registry(id: String) -> Arc<Self> {
+        Arc::new(Self {
+            inner: sdk::ModelLoader::from_registry(&id).start_download(),
+        })
+    }
+
+    /// Registry download forced to a specific platform string.
+    pub fn from_registry_with_platform(id: String, platform: String) -> Arc<Self> {
+        Arc::new(Self {
+            inner: sdk::ModelLoader::from_registry_with_platform(&id, &platform).start_download(),
+        })
+    }
+
+    /// Current snapshot. Never blocks — safe from a UI thread or a render loop.
+    pub fn status(&self) -> DownloadStatus {
+        DownloadStatus::from_sdk(self.inner.status())
+    }
+
+    /// Whether the download reached a terminal state.
+    pub fn is_finished(&self) -> bool {
+        self.inner.is_finished()
+    }
+
+    /// The failure message once the download ended in `Failed` or `Cancelled`.
+    pub fn error(&self) -> Option<String> {
+        self.inner.error()
+    }
+
+    /// Block until the status changes, `timeout_ms` elapses, or the download
+    /// finishes, then report the snapshot.
+    ///
+    /// Terminal states return immediately, so a host loop driven by this
+    /// cannot hang. Call it off the UI thread. A `timeout_ms` of 0 makes it a
+    /// non-blocking read, identical to [`Self::status`].
+    pub fn next_status(&self, timeout_ms: u64) -> DownloadStatus {
+        DownloadStatus::from_sdk(
+            self.inner
+                .next_status_snapshot(Duration::from_millis(timeout_ms)),
+        )
+    }
+
+    /// Block until the download reaches a terminal state or `timeout_ms`
+    /// elapses.
+    pub fn wait(&self, timeout_ms: u64) -> DownloadStatus {
+        DownloadStatus::from_sdk(self.inner.wait(Duration::from_millis(timeout_ms)))
+    }
+
+    /// Ask the download to stop. Idempotent; a no-op once terminal.
+    pub fn cancel(&self) {
+        self.inner.cancel();
+    }
+
+    /// Register a Rust-side observer for pushed updates. The current snapshot
+    /// arrives synchronously, so a late subscriber still gets a first frame.
+    pub fn watch<F>(&self, observer: F)
+    where
+        F: Fn(DownloadStatus) + Send + Sync + 'static,
+    {
+        self.inner
+            .watch(move |status| observer(DownloadStatus::from_sdk(status)));
     }
 }
 
@@ -1617,6 +2438,13 @@ pub struct XybridModel {
 }
 
 impl XybridModel {
+    /// The immutable observation of the operation that originally loaded this model.
+    pub fn load_observation_ref(&self) -> Option<ObservationRef> {
+        self.inner
+            .load_observation_ref()
+            .map(ObservationRef::from_sdk)
+    }
+
     // -- Identity / capability accessors ------------------------------------
 
     pub fn model_id(&self) -> String {
@@ -1635,8 +2463,7 @@ impl XybridModel {
         self.inner.is_loaded()
     }
 
-    /// Whether runs are currently answered by the cloud because the local
-    /// weights are not ready yet. `false` for ordinary local models.
+    /// Whether a run would try the gateway because the local weights are not ready.
     pub fn is_cloud_serving(&self) -> bool {
         self.inner.is_cloud_serving()
     }
@@ -1662,6 +2489,21 @@ impl XybridModel {
     /// [`Self::download_status`].
     pub fn await_download(&self, timeout_ms: u64) -> DownloadStatus {
         DownloadStatus::from_sdk(self.inner.await_download(timeout_ms))
+    }
+
+    /// Register a Rust-side observer for pushed download updates on a
+    /// speculatively-loaded model — the push counterpart of
+    /// [`Self::await_download`].
+    ///
+    /// The current snapshot arrives synchronously and the observer is dropped
+    /// once the download is terminal. The closure never crosses the FFI
+    /// boundary; binding crates forward it into their own transport.
+    pub fn watch_download<F>(&self, observer: F)
+    where
+        F: Fn(DownloadStatus) + Send + Sync + 'static,
+    {
+        self.inner
+            .watch_download(move |status| observer(DownloadStatus::from_sdk(status)));
     }
 
     pub fn supports_streaming(&self) -> bool {
@@ -1715,11 +2557,20 @@ impl XybridModel {
 
     // -- Inference ----------------------------------------------------------
 
+    fn refuse_decision_surface(&self, envelope: &sdk::ir::Envelope, surface: &str) -> Result<()> {
+        if self.inner.is_decision_model() || envelope.kind.contains_decision_kind() {
+            return Err(Error::UnsupportedModelCapability {
+                message: format!("decision models do not support {surface}"),
+            });
+        }
+        Ok(())
+    }
+
     /// Run inference with no overrides.
     pub fn run(&self, envelope: Envelope) -> Result<InferenceResult> {
         let env = envelope.into_sdk()?;
         let result = self.inner.run(&env, None).map_err(Error::from)?;
-        Ok(InferenceResult::from_sdk(result))
+        InferenceResult::try_from_sdk(result)
     }
 
     /// Run inference with explicit [`RunOptions`] and an optional
@@ -1730,14 +2581,29 @@ impl XybridModel {
         options: RunOptions,
         cancel: Option<Arc<CancellationToken>>,
     ) -> Result<InferenceResult> {
+        // A decision run ends a cancelled token with `Cancelled`. Other models
+        // keep reporting it through the abort policy, as before decisions.
+        if self.inner.is_decision_model()
+            && cancel.as_ref().is_some_and(|token| token.is_cancelled())
+        {
+            return Err(Error::Cancelled {
+                message: "decision cancelled".into(),
+            });
+        }
         let env = envelope.into_sdk()?;
+        if options.generation_config.is_some() {
+            self.refuse_decision_surface(&env, "generation settings")?;
+        }
+        if options.fallback_to_cloud {
+            self.refuse_decision_surface(&env, "cloud fallback")?;
+        }
         let opts =
             options.to_sdk_over(cancel.as_deref(), self.inner.default_generation_config())?;
         let result = self
             .inner
             .run_with_options(&env, &opts)
             .map_err(Error::from)?;
-        Ok(InferenceResult::from_sdk(result))
+        InferenceResult::try_from_sdk(result)
     }
 
     /// Run inference with conversation history (LLM chat).
@@ -1752,6 +2618,7 @@ impl XybridModel {
         generation_config: Option<GenerationConfig>,
     ) -> Result<InferenceResult> {
         let env = envelope.into_sdk()?;
+        self.refuse_decision_surface(&env, "conversation history")?;
         let ctx = context.snapshot();
         let gc = generation_config
             .as_ref()
@@ -1761,7 +2628,7 @@ impl XybridModel {
             .inner
             .run_with_context(&env, &ctx, gc.as_ref())
             .map_err(Error::from)?;
-        Ok(InferenceResult::from_sdk(result))
+        InferenceResult::try_from_sdk(result)
     }
 
     /// Run inference with conversation history, explicit [`RunOptions`] and an
@@ -1780,6 +2647,7 @@ impl XybridModel {
         cancel: Option<Arc<CancellationToken>>,
     ) -> Result<InferenceResult> {
         let env = envelope.into_sdk()?;
+        self.refuse_decision_surface(&env, "conversation history")?;
         let ctx = context.snapshot();
         let opts =
             options.to_sdk_over(cancel.as_deref(), self.inner.default_generation_config())?;
@@ -1787,10 +2655,18 @@ impl XybridModel {
             .inner
             .run_with_context_options(&env, &ctx, &opts)
             .map_err(Error::from)?;
-        Ok(InferenceResult::from_sdk(result))
+        InferenceResult::try_from_sdk(result)
     }
 
     /// Async inference. The SDK offloads to `spawn_blocking` internally.
+    ///
+    /// Takes no [`RunOptions`]: the run has no explicit parent, conversation
+    /// id or trace suppression, and takes its parent only from the ambient
+    /// OpenTelemetry context where the future first runs (a context the host
+    /// attached on another thread is not seen; poll the future under that
+    /// context or wrap it with `FutureExt::with_context`). Hosts that pass a
+    /// `traceparent` use [`Self::run_with_options`] or [`Self::run_stream`],
+    /// which take [`RunOptions`].
     pub async fn run_async(&self, envelope: Envelope) -> Result<InferenceResult> {
         let env = envelope.into_sdk()?;
         let result = self
@@ -1798,14 +2674,16 @@ impl XybridModel {
             .run_async(&env, None)
             .await
             .map_err(Error::from)?;
-        Ok(InferenceResult::from_sdk(result))
+        InferenceResult::try_from_sdk(result)
     }
 
     /// Start inference and return a pull-based token stream.
     ///
     /// The returned session owns a bounded channel and the inference worker
     /// owns a clone of the model, so both remain alive until inference ends.
-    /// Dropping the session disconnects the producer at its next token.
+    /// Dropping the session before its terminal event cancels the run: it
+    /// stops at its next token and is recorded as a user cancellation
+    /// (`error.type` `cancelled`), not as an error.
     ///
     /// # Errors
     ///
@@ -1818,27 +2696,65 @@ impl XybridModel {
         cancel: Option<Arc<CancellationToken>>,
     ) -> Result<Arc<StreamingSession>> {
         let envelope = envelope.into_sdk()?;
+        self.refuse_decision_surface(&envelope, "streaming")?;
         let options =
             options.to_sdk_over(cancel.as_deref(), self.inner.default_generation_config())?;
         let model = self.inner.clone();
+        let context = sdk::observability::CapturedContext::capture();
 
-        StreamingSession::spawn(move |sender| {
-            let result = model.run_streaming_with_options(&envelope, &options, |token| {
-                sender
-                    .send(StreamEvent::Token(StreamToken::from_sdk(token)))
-                    .map_err(|_| {
-                        Box::new(std::io::Error::new(
-                            std::io::ErrorKind::BrokenPipe,
-                            "stream receiver dropped",
-                        )) as Box<dyn std::error::Error + Send + Sync>
-                    })
-            });
+        if model.output_type() == sdk::OutputType::Audio {
+            let token = options.cancellation_token.clone().unwrap_or_default();
+            let mut options = options;
+            options.cancellation_token = Some(token.clone());
+            let worker_cancel = token.clone();
+            let (sender, receiver) = mpsc::sync_channel(STREAM_CHANNEL_CAPACITY);
+            std::thread::Builder::new()
+                .name("xybrid-tts-stream".into())
+                .spawn(move || {
+                    let _context = context.enter();
+                    let started = std::time::Instant::now();
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        model.run_tts_streaming(&envelope, &options, |packet| {
+                            send_audio_event(
+                                &sender,
+                                StreamEvent::Audio(packet.into()),
+                                &worker_cancel,
+                                false,
+                            )
+                        })
+                    }));
+                    let terminal = match result {
+                        Ok(result) => match result.map_err(Error::from).and_then(|summary| {
+                            let mut result =
+                                InferenceResult::try_from_sdk(sdk::InferenceResult::new(
+                                    summary.summary.into_envelope(),
+                                    model.model_id(),
+                                    started.elapsed().as_millis() as u32,
+                                ))?;
+                            result.observation =
+                                summary.observation.as_ref().map(ObservationRef::from_sdk);
+                            Ok(result)
+                        }) {
+                            Ok(result) => StreamEvent::Complete(result),
+                            Err(error) => StreamEvent::Error(error),
+                        },
+                        Err(_) => StreamEvent::Error(Error::InferenceError {
+                            message: "TTS worker panicked".into(),
+                        }),
+                    };
+                    send_audio_event(&sender, terminal, &worker_cancel, true);
+                })
+                .map_err(|e| Error::InferenceError {
+                    message: format!("failed to start TTS worker: {e}"),
+                })?;
+            return Ok(Arc::new(StreamingSession {
+                receiver: Mutex::new(receiver),
+                audio_cancel: Some(token),
+            }));
+        }
 
-            let terminal = match result {
-                Ok(result) => StreamEvent::Complete(InferenceResult::from_sdk(result)),
-                Err(error) => StreamEvent::Error(Error::from(error)),
-            };
-            let _ = sender.send(terminal);
+        StreamingSession::spawn_tokens(move |on_token| {
+            model.run_streaming_with_options(&envelope, &options, on_token)
         })
         .map_err(|error| Error::InferenceError {
             message: format!("failed to start streaming worker: {error}"),
@@ -1862,30 +2778,14 @@ impl XybridModel {
         cancel: Option<Arc<CancellationToken>>,
     ) -> Result<Arc<StreamingSession>> {
         let envelope = envelope.into_sdk()?;
+        self.refuse_decision_surface(&envelope, "streaming")?;
         let ctx = context.snapshot();
         let options =
             options.to_sdk_over(cancel.as_deref(), self.inner.default_generation_config())?;
         let model = self.inner.clone();
 
-        StreamingSession::spawn(move |sender| {
-            let result =
-                model.run_streaming_with_context_options(&envelope, &ctx, &options, |token| {
-                    sender
-                        .send(StreamEvent::Token(StreamToken::from_sdk(token)))
-                        .map_err(|_| {
-                            Box::new(std::io::Error::new(
-                                std::io::ErrorKind::BrokenPipe,
-                                "stream receiver dropped",
-                            ))
-                                as Box<dyn std::error::Error + Send + Sync>
-                        })
-                });
-
-            let terminal = match result {
-                Ok(result) => StreamEvent::Complete(InferenceResult::from_sdk(result)),
-                Err(error) => StreamEvent::Error(Error::from(error)),
-            };
-            let _ = sender.send(terminal);
+        StreamingSession::spawn_tokens(move |on_token| {
+            model.run_streaming_with_context_options(&envelope, &ctx, &options, on_token)
         })
         .map_err(|error| Error::InferenceError {
             message: format!("failed to start streaming worker: {error}"),
@@ -1905,6 +2805,649 @@ impl XybridModel {
     pub fn unload(&self) -> Result<()> {
         self.inner.unload().map_err(Error::from)
     }
+
+    /// Open a live ASR session on this model: feed microphone PCM in, read
+    /// partial transcripts out.
+    ///
+    /// This is the live-capture surface, distinct from one-shot transcription
+    /// of a finished buffer (`run`). The model is already loaded, so opening a
+    /// session starts a worker and warms the weights — it does not reload.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::StreamingNotSupported`] if the model is not an ASR model,
+    /// [`Error::ConfigError`] if the sample rate is not 16 kHz, and
+    /// [`Error::LoadError`] if the worker thread cannot be spawned.
+    pub fn stream(&self, config: StreamingConfig) -> Result<Arc<AsrSession>> {
+        let sdk_config = config.to_sdk()?;
+        let stream = self.inner.stream(sdk_config).map_err(Error::from)?;
+        AsrSession::spawn(stream)
+    }
+}
+
+// ============================================================================
+// Live ASR session
+// ============================================================================
+
+/// 16 kHz mono — the only sample rate the ASR backends accept.
+pub const REQUIRED_SAMPLE_RATE: u32 = 16_000;
+
+/// How voice-activity detection (VAD) chunking is resolved for a session.
+///
+/// One decision in one type, rather than a `bool` + `Option<String>` pair
+/// where "disabled, yet a model directory is set" is representable.
+///
+/// There is deliberately no "on, with the default model" variant: nothing
+/// ships a bundled Silero model, and the core handles VAD-enabled-without-a-
+/// directory by printing a warning and silently falling back to fixed-window
+/// chunking. A variant whose only possible meaning is "quietly did nothing"
+/// is worse than no variant, so enabling VAD requires naming a directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VadMode {
+    /// Fixed time-window chunking; no voice-activity detection.
+    Off,
+    /// VAD on, using the Silero model in this directory, which must contain a
+    /// `model.onnx`.
+    Enabled { model_dir: String },
+}
+
+/// Configuration for a live ASR session.
+///
+/// The model is not named here — it comes from the loaded [`XybridModel`] the
+/// session is opened on. This only configures *how* the audio is chunked.
+#[derive(Debug, Clone)]
+pub struct StreamingConfig {
+    /// Sample rate of the audio you will feed. Must be
+    /// [`REQUIRED_SAMPLE_RATE`]; validated rather than forwarded, because the
+    /// backends are fixed at 16 kHz.
+    pub sample_rate: u32,
+    /// Voice-activity-detection mode.
+    pub vad: VadMode,
+    /// VAD sensitivity, 0.0–1.0. Ignored when `vad` is [`VadMode::Off`].
+    pub vad_threshold: f32,
+    /// Language hint (e.g. `"en"`); `None` uses the model default.
+    pub language: Option<String>,
+    /// Whisper encoder context in mel frames; `None` uses the model default.
+    pub audio_ctx: Option<u32>,
+    pub observation: Option<ObservationControls>,
+}
+
+impl Default for StreamingConfig {
+    fn default() -> Self {
+        Self {
+            sample_rate: REQUIRED_SAMPLE_RATE,
+            vad: VadMode::Off,
+            vad_threshold: 0.5,
+            language: None,
+            audio_ctx: None,
+            observation: None,
+        }
+    }
+}
+
+impl StreamingConfig {
+    /// Validate and convert to the SDK's `StreamConfig`.
+    fn to_sdk(&self) -> Result<sdk::StreamConfig> {
+        if self.sample_rate != REQUIRED_SAMPLE_RATE {
+            return Err(Error::ConfigError {
+                message: format!(
+                    "sample_rate must be {REQUIRED_SAMPLE_RATE} Hz, got {}",
+                    self.sample_rate
+                ),
+            });
+        }
+        let (enable_vad, vad_model_dir) = match &self.vad {
+            VadMode::Off => (false, None),
+            VadMode::Enabled { model_dir } => (true, Some(model_dir.clone())),
+        };
+        Ok(sdk::StreamConfig {
+            enable_vad,
+            vad_threshold: self.vad_threshold,
+            vad_model_dir,
+            language: self.language.clone(),
+            audio_ctx: self.audio_ctx,
+            observation: self
+                .observation
+                .as_ref()
+                .map(ObservationControls::to_sdk)
+                .transpose()?
+                .flatten(),
+        })
+    }
+}
+
+/// A partial transcript emitted while audio is streaming.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartialResult {
+    /// Best-effort transcript so far. Cumulative, not a delta.
+    pub text: String,
+    /// `true` once this span is committed and will not change.
+    pub is_stable: bool,
+    /// Monotonic chunk sequence number this result corresponds to.
+    pub chunk_sequence: u64,
+    /// Audio covered so far, in milliseconds.
+    pub audio_duration_ms: u64,
+    pub decoder_observation: Option<ObservationRef>,
+}
+
+impl From<sdk::PartialResult> for PartialResult {
+    fn from(p: sdk::PartialResult) -> Self {
+        Self {
+            text: p.text,
+            is_stable: p.is_stable,
+            chunk_sequence: p.chunk_index,
+            audio_duration_ms: p.audio_duration_ms,
+            decoder_observation: p.decoder_observation.as_ref().map(ObservationRef::from_sdk),
+        }
+    }
+}
+
+/// Final transcription and the workflow that produced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptionResult {
+    pub text: String,
+    pub duration_ms: u64,
+    pub chunks_processed: u64,
+    pub observation: Option<ObservationRef>,
+}
+impl From<sdk::TranscriptionResult> for TranscriptionResult {
+    fn from(result: sdk::TranscriptionResult) -> Self {
+        Self {
+            text: result.text,
+            duration_ms: result.duration_ms,
+            chunks_processed: result.chunks_processed,
+            observation: result.observation.as_ref().map(ObservationRef::from_sdk),
+        }
+    }
+}
+
+/// What a live ASR session reports to its observers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AsrEvent {
+    /// A rolling-window chunk produced a transcript.
+    Partial(PartialResult),
+    /// The session is over — flushed, closed, or its worker died. No further
+    /// events follow, so a binding closes its stream here.
+    Finished,
+}
+
+/// An in-process observer of a live ASR session. Never crosses an FFI
+/// boundary; bindings forward events into their own transport from inside one.
+pub(crate) type AsrObserver = Box<dyn Fn(AsrEvent) + Send + Sync>;
+
+/// Observer bookkeeping for one session.
+///
+/// Everything lives under a single mutex on purpose. The observers, the
+/// pending partial and the finished flag are read and written together, and
+/// splitting them across locks is exactly how a terminal event gets delivered
+/// to an empty list and then dropped.
+#[derive(Default)]
+struct AsrFanout {
+    observers: Vec<AsrObserver>,
+    /// Latest partial produced before any observer attached. Partial text is
+    /// cumulative, so keeping only the most recent loses nothing, and it is
+    /// delivered the instant someone subscribes.
+    pending: Option<PartialResult>,
+    finished: bool,
+}
+
+impl AsrFanout {
+    fn emit(&mut self, partial: PartialResult) {
+        if self.observers.is_empty() {
+            self.pending = Some(partial);
+            return;
+        }
+        for observer in &self.observers {
+            observer(AsrEvent::Partial(partial.clone()));
+        }
+    }
+
+    fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        for observer in &self.observers {
+            observer(AsrEvent::Finished);
+        }
+        // Nothing more will be emitted, so release the host closures rather
+        // than holding them for the session's lifetime.
+        self.observers.clear();
+    }
+
+    fn watch(&mut self, observer: AsrObserver) {
+        if let Some(partial) = self.pending.take() {
+            observer(AsrEvent::Partial(partial));
+        }
+        if self.finished {
+            observer(AsrEvent::Finished);
+            return;
+        }
+        self.observers.push(observer);
+    }
+}
+
+/// Commands applied, in order, by the session's worker thread.
+enum AsrCommand {
+    Feed(Vec<f32>),
+    Flush(SyncSender<Result<TranscriptionResult>>),
+    Reset(SyncSender<Result<()>>),
+}
+
+/// A live ASR session: feed microphone PCM in, read partial transcripts out.
+///
+/// The session owns a worker thread that holds the SDK stream for its whole
+/// lifetime. Commands reach it over a channel, so they apply in submission
+/// order — audio fed in order is transcribed in order — and the heavy
+/// inference never runs on the caller's thread.
+///
+/// Audio is PCM **f32, mono, 16 kHz**. Converting from the platform's
+/// microphone format is the caller's job, deliberately kept out of the FFI
+/// layer.
+pub struct AsrSession {
+    commands: Mutex<Option<SyncSender<AsrCommand>>>,
+    fanout: Arc<Mutex<AsrFanout>>,
+    /// Set by [`AsrSession::cancel`]. The worker checks it before each
+    /// command, so a cancel abandons the queued backlog instead of waiting
+    /// for it to transcribe.
+    cancelled: Arc<AtomicBool>,
+    /// First per-chunk failure, if any. The core removes a chunk from its
+    /// buffer *before* transcribing it, so a failed chunk's audio is gone —
+    /// never retried, never in the transcript. Remembering it here is what
+    /// stops [`AsrSession::flush`] returning a silently holed transcript as
+    /// success.
+    failure: Arc<Mutex<Option<String>>>,
+}
+
+impl AsrSession {
+    /// Spawn the worker that owns `stream` and start accepting commands.
+    fn spawn(stream: sdk::XybridStream) -> Result<Arc<Self>> {
+        let (sender, receiver) = mpsc::sync_channel::<AsrCommand>(ASR_COMMAND_CAPACITY);
+        let fanout = Arc::new(Mutex::new(AsrFanout::default()));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let failure = Arc::new(Mutex::new(None));
+        let worker = AsrWorkerState {
+            fanout: Arc::clone(&fanout),
+            cancelled: Arc::clone(&cancelled),
+            failure: Arc::clone(&failure),
+        };
+        std::thread::Builder::new()
+            .name("xybrid-asr".into())
+            .spawn(move || asr_worker(stream, receiver, worker))
+            .map_err(|e| Error::LoadError {
+                message: format!("failed to spawn ASR worker thread: {e}"),
+            })?;
+        Ok(Arc::new(Self {
+            commands: Mutex::new(Some(sender)),
+            fanout,
+            cancelled,
+            failure,
+        }))
+    }
+
+    /// Subscribe to partial transcripts and the terminal event.
+    ///
+    /// A partial produced before this call is delivered immediately, so audio
+    /// fed before subscribing is never silently lost. Subscribing to an
+    /// already-finished session yields [`AsrEvent::Finished`] at once rather
+    /// than hanging.
+    ///
+    /// Rust-side only: the closure never crosses an FFI boundary.
+    pub fn watch<F>(&self, observer: F)
+    where
+        F: Fn(AsrEvent) + Send + Sync + 'static,
+    {
+        self.fanout
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .watch(Box::new(observer));
+    }
+
+    /// Feed PCM f32 mono 16 kHz samples.
+    ///
+    /// Hands the buffer to the worker and returns; inference happens there.
+    /// Blocks only if the command queue is full, which back-pressures a
+    /// producer feeding faster than the model can transcribe.
+    ///
+    /// # Errors
+    ///
+    /// If the session has been flushed or closed, so the worker is no longer
+    /// accepting audio.
+    pub fn feed(&self, samples: Vec<f32>) -> Result<()> {
+        self.send(AsrCommand::Feed(samples))
+    }
+
+    /// Finalize: drain buffered audio and return the complete transcript.
+    ///
+    /// The session is over afterwards — further [`Self::feed`] calls fail and
+    /// observers have seen [`AsrEvent::Finished`]. Blocks until the worker
+    /// finishes the last chunk, so call it off a UI thread.
+    pub fn flush(&self) -> Result<TranscriptionResult> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        self.send(AsrCommand::Flush(reply))?;
+        // The worker always replies before exiting; a receive error means it
+        // died mid-flush, which is a worker-gone condition either way.
+        let transcript = answer.recv().unwrap_or_else(|_| Err(asr_worker_gone()))?;
+        match self.take_failure() {
+            Some(message) => Err(Error::InferenceError { message }),
+            None => Ok(transcript),
+        }
+    }
+
+    /// Reset to transcribe fresh audio without reloading the model.
+    pub fn reset(&self) -> Result<()> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        self.send(AsrCommand::Reset(reply))?;
+        answer.recv().unwrap_or_else(|_| Err(asr_worker_gone()))
+    }
+
+    /// Stop the session and release the model, discarding any buffered audio.
+    ///
+    /// Idempotent. Use [`Self::flush`] instead when you want the transcript;
+    /// this is the "user walked away" path. Named `cancel` rather than
+    /// `close` so the bolt mirror does not collide with the `close()` BoltFFI
+    /// generates on every handle for the host's disposal idiom.
+    pub fn cancel(&self) {
+        // Flag first, *then* drop the sender. Dropping alone is not enough:
+        // `Receiver::recv` yields every already-queued command before it
+        // reports disconnection, so the worker would transcribe the whole
+        // backlog — holding the model and the CPU — after the caller believed
+        // it had stopped. The worker checks this flag before each command.
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+
+    /// Whether the session is still accepting audio.
+    ///
+    /// Goes false the moment [`Self::cancel`] is called, not when the worker
+    /// notices — a stop button must read as stopped immediately.
+    pub fn is_running(&self) -> bool {
+        !self.cancelled.load(Ordering::Relaxed)
+            && !self
+                .fanout
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .finished
+    }
+
+    /// Take the recorded per-chunk failure, if one happened.
+    fn take_failure(&self) -> Option<String> {
+        self.failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    fn send(&self, command: AsrCommand) -> Result<()> {
+        // Clone the sender out and release the lock before sending. `feed`
+        // blocks when the queue is full, and holding the lock across that
+        // would make a concurrent `cancel` — the stop button — wait for the
+        // backlog it is trying to abandon.
+        let sender = {
+            let guard = self.commands.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().ok_or_else(asr_worker_gone)?.clone()
+        };
+        sender.send(command).map_err(|_| asr_worker_gone())
+    }
+}
+
+/// How many commands may queue before `feed` back-pressures the producer.
+///
+/// Microphone capture hands over ~10–100 ms of audio per call, so this is
+/// seconds of slack. An unbounded queue would instead let a fast producer
+/// grow memory without limit while the model falls behind.
+const ASR_COMMAND_CAPACITY: usize = 64;
+
+fn asr_worker_gone() -> Error {
+    Error::ConfigError {
+        message: "ASR session is no longer running; open a new session".into(),
+    }
+}
+
+/// Render an error with its full `source()` chain.
+///
+/// SDK errors carry the root cause as `#[source]`, which `Display` alone drops
+/// — "Feed failed" instead of "Feed failed: Inference error: dtype mismatch".
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        let message = cause.to_string();
+        // `thiserror` wrappers such as XybridError::Inference already render
+        // their source at the end of Display. Keep traversing for deeper SDK
+        // causes, but don't append that same diagnostic a second time.
+        if !out.ends_with(&message) {
+            out.push_str(": ");
+            out.push_str(&message);
+        }
+        source = cause.source();
+    }
+    out
+}
+
+/// The shared state an ASR worker reports through.
+struct AsrWorkerState {
+    fanout: Arc<Mutex<AsrFanout>>,
+    cancelled: Arc<AtomicBool>,
+    failure: Arc<Mutex<Option<String>>>,
+}
+
+/// Owns the SDK stream and applies commands in order until the channel closes,
+/// a flush finalizes the session, or the caller cancels.
+fn asr_worker(stream: sdk::XybridStream, commands: Receiver<AsrCommand>, state: AsrWorkerState) {
+    let AsrWorkerState {
+        fanout,
+        cancelled,
+        failure,
+    } = state;
+    // Pay the model's cold-start cost while the host is still opening the
+    // microphone, instead of on top of the first visible partial. Feeds that
+    // arrive meanwhile queue on the command channel and drain against a warm
+    // model. Non-fatal: a real failure resurfaces on the first chunk.
+    if let Err(e) = stream.warmup() {
+        log::warn!("ASR warm-up failed (continuing cold): {}", error_chain(&e));
+    }
+
+    // The SDK returns its cached latest partial from *every* feed, and feeds
+    // queued behind one inference all drain at once when it finishes — without
+    // this, one chunk's transcript would be delivered once per queued feed.
+    let mut last_sent_sequence: Option<u64> = None;
+
+    while let Ok(command) = commands.recv() {
+        // Checked before every command, not just between feeds: a cancel has
+        // to abandon whatever is already queued, or it would sit transcribing
+        // the backlog long after the caller stopped listening.
+        if cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        match command {
+            AsrCommand::Feed(samples) => match stream.feed(&samples) {
+                Ok(Some(partial)) => {
+                    let partial = PartialResult::from(partial);
+                    if last_sent_sequence == Some(partial.chunk_sequence) {
+                        continue;
+                    }
+                    last_sent_sequence = Some(partial.chunk_sequence);
+                    fanout
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .emit(partial);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    // Keep transcribing — a transient failure should not end a
+                    // live session — but remember it. The core extracts a
+                    // chunk from its buffer before transcribing, so this
+                    // chunk's audio is already gone and will never reach the
+                    // transcript. `flush` reports this instead of handing back
+                    // a holed transcript that looks complete.
+                    let message = format!("ASR chunk failed: {}", error_chain(&e));
+                    log::warn!("{message}");
+                    let mut recorded = failure.lock().unwrap_or_else(|e| e.into_inner());
+                    recorded.get_or_insert(message);
+                }
+            },
+            AsrCommand::Flush(reply) => {
+                let outcome = stream.flush().map(TranscriptionResult::from).map_err(|e| {
+                    Error::InferenceError {
+                        message: format!("ASR flush failed: {}", error_chain(&e)),
+                    }
+                });
+                let _ = reply.send(outcome);
+                break; // session finalized
+            }
+            AsrCommand::Reset(reply) => {
+                let outcome = stream.reset().map_err(|e| Error::InferenceError {
+                    message: format!("ASR reset failed: {}", error_chain(&e)),
+                });
+                // A fresh utterance starts clean — including any failure
+                // recorded against the audio that is being discarded.
+                last_sent_sequence = None;
+                *failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                let mut guard = fanout.lock().unwrap_or_else(|e| e.into_inner());
+                guard.pending = None;
+                drop(guard);
+                let _ = reply.send(outcome);
+            }
+        }
+    }
+
+    // Reached on flush, on `close`, and on the handle being dropped — every
+    // way a session can end, so observers always get their terminal event.
+    fanout.lock().unwrap_or_else(|e| e.into_inner()).finish();
+}
+
+// ============================================================================
+// Model cache management
+// ============================================================================
+
+/// Logical storage area containing a cached model entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheEntryLocation {
+    Registry,
+    Extracted,
+    HuggingFace,
+    HuggingFaceHub,
+}
+
+impl From<sdk::CacheEntryLocation> for CacheEntryLocation {
+    fn from(location: sdk::CacheEntryLocation) -> Self {
+        match location {
+            sdk::CacheEntryLocation::Registry => Self::Registry,
+            sdk::CacheEntryLocation::Extracted => Self::Extracted,
+            sdk::CacheEntryLocation::HuggingFace => Self::HuggingFace,
+            sdk::CacheEntryLocation::HuggingFaceHub => Self::HuggingFaceHub,
+        }
+    }
+}
+
+/// One model entry occupying managed cache storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheEntry {
+    pub model_id: String,
+    pub location: CacheEntryLocation,
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+impl From<sdk::CacheEntryInfo> for CacheEntry {
+    fn from(entry: sdk::CacheEntryInfo) -> Self {
+        Self {
+            model_id: entry.model_id,
+            location: entry.location.into(),
+            path: entry.path.to_string_lossy().into_owned(),
+            size_bytes: entry.size_bytes,
+        }
+    }
+}
+
+/// Aggregate model-cache storage status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheStatus {
+    pub total_size_bytes: u64,
+    /// Number of physical entries across all managed cache locations.
+    pub entry_count: u32,
+    /// Number of distinct model identifiers represented by those entries.
+    pub model_count: u32,
+    /// Number of models ready in the runtime extraction cache.
+    pub extracted_model_count: u32,
+    pub cache_root: String,
+}
+
+fn open_cache() -> Result<sdk::CacheManager> {
+    sdk::CacheManager::new().map_err(Error::from)
+}
+
+fn cache_entries_from(manager: &sdk::CacheManager) -> Result<Vec<CacheEntry>> {
+    manager
+        .cache_entries()
+        .map(|entries| entries.into_iter().map(Into::into).collect())
+        .map_err(Error::from)
+}
+
+fn cache_status_from(manager: &sdk::CacheManager) -> Result<CacheStatus> {
+    let entries = cache_entries_from(manager)?;
+    let model_count = entries
+        .iter()
+        .map(|entry| entry.model_id.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    let extracted_model_count = manager.list_extracted_model_ids().len();
+
+    Ok(CacheStatus {
+        total_size_bytes: entries.iter().map(|entry| entry.size_bytes).sum(),
+        entry_count: u32::try_from(entries.len()).unwrap_or(u32::MAX),
+        model_count: u32::try_from(model_count).unwrap_or(u32::MAX),
+        extracted_model_count: u32::try_from(extracted_model_count).unwrap_or(u32::MAX),
+        cache_root: manager.cache_root().to_string_lossy().into_owned(),
+    })
+}
+
+/// Returns aggregate storage usage across every managed model-cache location.
+pub fn cache_status() -> Result<CacheStatus> {
+    cache_status_from(&open_cache()?)
+}
+
+/// Lists every physical model entry occupying managed cache storage.
+pub fn cache_entries() -> Result<Vec<CacheEntry>> {
+    cache_entries_from(&open_cache()?)
+}
+
+/// Returns whether a model occupies any managed cache entry.
+pub fn cache_is_model_cached(model_id: String) -> Result<bool> {
+    open_cache()?
+        .is_model_cached(&model_id)
+        .map_err(Error::from)
+}
+
+/// Resolves the preferred local cache path for a model, if present.
+pub fn cache_model_path(model_id: String) -> Result<Option<String>> {
+    open_cache()?
+        .cached_model_path(&model_id)
+        .map(|path| path.map(|value| value.to_string_lossy().into_owned()))
+        .map_err(Error::from)
+}
+
+/// Lists model IDs that are extracted, validated, and ready to run offline.
+pub fn cache_list_extracted_model_ids() -> Result<Vec<String>> {
+    Ok(open_cache()?.list_extracted_model_ids())
+}
+
+/// Removes every managed cache entry for one model.
+///
+/// Do not call concurrently with a load of the same model.
+pub fn cache_remove_model(model_id: String) -> Result<u32> {
+    open_cache()?.clear_model(&model_id).map_err(Error::from)
+}
+
+/// Clears all managed model-cache storage.
+///
+/// Do not call concurrently with any model load.
+pub fn cache_clear() -> Result<u32> {
+    open_cache()?.clear().map_err(Error::from)
 }
 
 // ============================================================================
@@ -1914,21 +3457,18 @@ impl XybridModel {
 /// One-stop SDK initialization for platform bindings.
 ///
 /// Wraps [`sdk::init()`]'s builder so every foreign-language SDK gets the
-/// same unified setup: pass an API key to start the telemetry exporter,
-/// override the LLM gateway and/or telemetry ingest URL, and `.run()` the
-/// configuration. Omitting `api_key` runs anonymously (local inference,
-/// no exporter) — the same semantics as the Rust builder.
+/// same unified setup: pass an API key for cloud routing, override the LLM
+/// gateway URL, and `.run()` the configuration. Omitting `api_key` runs
+/// anonymously (local inference) — the same semantics as the Rust builder.
+/// Observability export is configured separately with
+/// [`ObservabilityConfigHandle`]; an API key alone never starts it.
 ///
 /// Blank strings are treated as absent so hosts can forward empty
 /// `String.fromEnvironment` / `BuildConfig` values without accidentally
 /// configuring anything. This is the canonical init path the Swift
-/// `Xybrid.initialize(apiKey:gatewayUrl:ingestUrl:)` and Kotlin
-/// `Xybrid.init(context, apiKey, gatewayUrl, ingestUrl)` wrappers call.
-pub fn configure_runtime(
-    api_key: Option<String>,
-    gateway_url: Option<String>,
-    ingest_url: Option<String>,
-) {
+/// `Xybrid.initialize(apiKey:gatewayUrl:)` and Kotlin
+/// `Xybrid.init(context, apiKey, gatewayUrl)` wrappers call.
+pub fn configure_runtime(api_key: Option<String>, gateway_url: Option<String>) {
     let non_blank = |value: Option<String>| {
         value
             .map(|v| v.trim().to_string())
@@ -1941,9 +3481,6 @@ pub fn configure_runtime(
     }
     if let Some(gateway) = non_blank(gateway_url) {
         builder = builder.gateway_url(gateway);
-    }
-    if let Some(ingest) = non_blank(ingest_url) {
-        builder = builder.ingest_url(ingest);
     }
     builder.run();
 }
@@ -1965,21 +3502,37 @@ pub fn is_sdk_cache_configured() -> bool {
     sdk::is_sdk_cache_configured()
 }
 
-/// Register the binding identifier (`"flutter"`, `"kotlin"`, `"swift"`,
-/// `"unity"`) reported in the `X-Xybrid-Client` registry header.
+/// Register the binding identifier (`"flutter"`, `"kotlin"`, `"python"`,
+/// `"react-native"`, `"swift"`, `"unity"`) reported in the `X-Xybrid-Client`
+/// registry header and on telemetry events.
 ///
-/// Each generator crate calls this once at SDK init with its hard-coded
-/// constant. Unknown strings fall back to [`sdk::DEFAULT_BINDING`] to
-/// bound cardinality on the registry side. First call wins.
+/// Each binding calls this once at SDK init with its hard-coded constant.
+/// React Native wraps the Swift and Kotlin SDKs and calls it before them.
+/// Unknown strings fall back to [`sdk::DEFAULT_BINDING`] to bound cardinality
+/// on the registry side. First call wins.
 pub fn set_binding(binding: String) {
-    let resolved: &'static str = match binding.as_str() {
+    sdk::set_binding(resolve_binding(&binding));
+}
+
+/// Set the binding reported until one is registered with [`set_binding`],
+/// which it never blocks. Native libraries name the SDK that usually ships
+/// them this way. Names outside the accepted set fall back to
+/// [`sdk::DEFAULT_BINDING`]. First call wins.
+pub fn set_fallback_binding(binding: String) {
+    sdk::set_fallback_binding(resolve_binding(&binding));
+}
+
+/// Map a binding name onto the accepted set, or [`sdk::DEFAULT_BINDING`].
+fn resolve_binding(binding: &str) -> &'static str {
+    match binding {
         "flutter" => "flutter",
         "kotlin" => "kotlin",
+        "python" => "python",
+        "react-native" => "react-native",
         "swift" => "swift",
         "unity" => "unity",
         _ => sdk::DEFAULT_BINDING,
-    };
-    sdk::set_binding(resolved);
+    }
 }
 
 pub fn get_binding() -> String {
@@ -2006,12 +3559,13 @@ pub fn set_platform_url(url: String) {
     sdk::set_platform_url(&url);
 }
 
-/// Enable speculative cloud fallback globally: a registry model that isn't
-/// downloaded yet is served from the gateway while the weights download.
+/// Try the registry chat model's id at the gateway while its weights download.
+/// Only ids also listed in the gateway catalog can be served remotely.
 ///
-/// Only takes effect when an API key resolves. Speculation is LLM/chat-only —
-/// prefer the per-load [`ModelLoader::from_registry_speculative`] when the app
-/// also loads ASR/TTS models, which cannot be served this way.
+/// Only takes effect when an API key resolves. An uncached load asks the
+/// registry first, so other models (ASR, TTS, `.xyb` bundles) download and
+/// load as usual. [`ModelLoader::from_registry_speculative`] opts a single
+/// load in instead.
 pub fn set_speculative_cloud(enabled: bool) {
     sdk::set_speculative_cloud(enabled);
 }
@@ -2021,12 +3575,13 @@ pub fn is_speculative_cloud_enabled() -> bool {
     sdk::is_speculative_cloud_enabled()
 }
 
-/// Whether a speculative load of `model_id` would actually speculate right now:
-/// an API key resolves and the model is not already cached.
+/// Whether a speculative load of `model_id` may speculate right now: an API
+/// key resolves and the model is not already cached.
 ///
 /// A free function rather than a method because the foreign bindings collapse
 /// the loader into `XybridModel::from_*` constructors, leaving nowhere to hang
-/// a pre-load query. Never touches the network.
+/// a pre-load query. Never touches the network, so it cannot know the model
+/// type: the load asks the registry and speculates only for a chat model.
 pub fn will_speculate_for_model(model_id: String) -> bool {
     sdk::ModelLoader::from_registry(&model_id)
         .with_speculative_cloud(true)
@@ -2062,184 +3617,391 @@ pub fn is_auto_release_enabled() -> bool {
 }
 
 // ============================================================================
-// Telemetry (advanced config + lifecycle)
+// Observability (OpenTelemetry export config + lifecycle)
 // ============================================================================
 //
-// The apiKey-only fast path runs through [`configure_runtime`]
-// (`sdk::init().api_key().run()`). This handle exposes the *advanced* knobs —
-// batch size, flush interval, device label/attributes — that the platform SDKs
-// surface via a fluent `TelemetryConfig` builder, plus the process-global
-// init/flush/shutdown lifecycle. It mirrors the pre-bolt C ABI's telemetry
-// surface so the Unity/C# binding can move onto bolt without losing capability.
-//
-// Telemetry *events* never cross the FFI boundary — they are exported
-// Rust→network. Only this config/lifecycle control plane does.
-
-/// Tracks whether [`telemetry_init`] has run without a matching
-/// [`telemetry_shutdown`], so a second init is rejected instead of silently
-/// leaking the prior sender. Mirrors the pre-bolt C ABI's gate.
-static TELEMETRY_INITIALIZED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// The SDK's default telemetry ingest endpoint.
-///
-/// Bindings display this alongside a freshly created config so callers can read
-/// the resolved endpoint back without a round-trip setter.
-pub fn telemetry_default_endpoint() -> String {
-    sdk::telemetry::DEFAULT_INGEST_URL.to_string()
-}
+// Export is off until a host builds an [`ObservabilityConfigHandle`] and calls
+// [`ObservabilityConfigHandle::init`]. Spans, metrics, and logs never cross the
+// FFI boundary — they are exported Rust→network. Only this control plane, run
+// options' trace context, result references, and feedback do.
 
 /// The SDK version string, sourced from `CARGO_PKG_VERSION` at compile time.
 pub fn version() -> String {
     sdk::SDK_VERSION.to_string()
 }
 
-/// Interior-mutable holder for a telemetry configuration under construction.
-///
-/// Generator crates wrap this in `Arc<Self>` for opaque-handle semantics. The
-/// [`sdk::telemetry::TelemetryConfig`] is held behind a `Mutex<Option<_>>` so
-/// foreign callers can mutate it through a shared `&self` (FFI handle methods
-/// only ever receive a shared reference), and so [`telemetry_init`] can `take`
-/// it — leaving the handle empty — matching the pre-bolt consume-on-init
-/// contract. The mutex is uncontended in normal usage: a config is built by one
-/// host thread.
-pub struct TelemetryConfigHandle {
-    inner: Mutex<Option<sdk::telemetry::TelemetryConfig>>,
+/// The default Xybrid OTLP trace endpoint.
+pub fn observability_default_traces_endpoint() -> String {
+    sdk::observability::XYBRID_TRACES_ENDPOINT.to_string()
 }
 
-impl TelemetryConfigHandle {
-    /// A new config bound to the default ingest endpoint and the given API key.
-    pub fn new(api_key: String) -> Arc<Self> {
-        Arc::new(Self {
-            inner: Mutex::new(Some(sdk::telemetry::TelemetryConfig::new(
-                sdk::telemetry::DEFAULT_INGEST_URL,
-                api_key,
-            ))),
-        })
-    }
+#[derive(Debug, Clone)]
+enum ExportTarget {
+    Xybrid { api_key: String },
+    Otlp { endpoint: String },
+}
 
-    /// Override the ingest endpoint (self-hosted collector / non-prod).
-    pub fn set_endpoint(&self, endpoint: String) {
-        self.with_config(|config| config.endpoint = endpoint);
-    }
+#[derive(Debug, Clone)]
+struct ObservabilityDraft {
+    target: ExportTarget,
+    traces_endpoint: Option<String>,
+    headers: Vec<(String, String)>,
+    json: bool,
+    service_name: Option<String>,
+    service_version: Option<String>,
+    resource_attributes: Vec<(String, String)>,
+    metadata_only: bool,
+    max_content_bytes: Option<u32>,
+    live_trace_interval_ms: Option<u32>,
+    device_id: Option<String>,
+    redaction_rules: Vec<sdk::observability::RedactionRule>,
+    provider_origins: Vec<String>,
+}
 
-    /// Set the app version reported with every event.
-    pub fn set_app_version(&self, version: String) {
-        self.with_config(|config| config.app_version = Some(version));
-    }
-
-    /// Set the human-friendly device label reported with every event.
-    pub fn set_device_label(&self, label: String) {
-        self.with_config(|config| config.device_label = Some(label));
-    }
-
-    /// Attach an app-provided device attribute (stored under `device.custom`).
-    pub fn set_device_attribute(&self, key: String, value: String) {
-        self.with_config(|config| {
-            config.device_profile_patch.custom.insert(key, value);
-        });
-    }
-
-    /// Set the number of events buffered before a flush.
-    pub fn set_batch_size(&self, batch_size: u32) {
-        self.with_config(|config| config.batch_size = batch_size as usize);
-    }
-
-    /// Set the background flush interval, in seconds.
-    pub fn set_flush_interval_secs(&self, secs: u32) {
-        self.with_config(|config| config.flush_interval_secs = secs as u64);
-    }
-
-    /// Apply `f` to the in-progress config. A no-op after the config has been
-    /// consumed by [`telemetry_init`] — mirroring the pre-bolt setters, which
-    /// no-op once the handle is gone.
-    fn with_config(&self, f: impl FnOnce(&mut sdk::telemetry::TelemetryConfig)) {
-        if let Some(config) = self.lock().as_mut() {
-            f(config);
+impl ObservabilityDraft {
+    fn new(target: ExportTarget) -> Self {
+        Self {
+            target,
+            traces_endpoint: None,
+            headers: Vec::new(),
+            json: false,
+            service_name: None,
+            service_version: None,
+            resource_attributes: Vec::new(),
+            metadata_only: false,
+            max_content_bytes: None,
+            live_trace_interval_ms: None,
+            device_id: None,
+            redaction_rules: Vec::new(),
+            provider_origins: Vec::new(),
         }
     }
 
-    /// Take the built config out, leaving the handle empty.
-    fn take(&self) -> Option<sdk::telemetry::TelemetryConfig> {
-        self.lock().take()
+    fn build(self) -> sdk::ObservabilityConfig {
+        use sdk::observability::{ContentPolicy, KeyValue, OtlpConfig, Protocol};
+        let mut otlp = match &self.target {
+            ExportTarget::Xybrid { api_key } => match &self.traces_endpoint {
+                Some(endpoint) => OtlpConfig::xybrid_traces_to(endpoint, api_key),
+                None => OtlpConfig::xybrid_traces(api_key),
+            },
+            ExportTarget::Otlp { endpoint } => {
+                let mut config = OtlpConfig::collector(endpoint);
+                if let (Some(endpoint), Some(traces)) =
+                    (&self.traces_endpoint, config.traces.as_mut())
+                {
+                    traces.endpoint = endpoint.clone();
+                }
+                config
+            }
+        };
+        for signal in [&mut otlp.traces, &mut otlp.metrics, &mut otlp.logs]
+            .into_iter()
+            .flatten()
+        {
+            signal.headers.extend(self.headers.iter().cloned());
+            if self.json {
+                signal.protocol = Protocol::HttpJson;
+            }
+        }
+        if let Some(name) = self.service_name {
+            otlp = otlp.with_service(name, self.service_version);
+        }
+        for (key, value) in self.resource_attributes {
+            otlp = otlp.with_resource_attribute(KeyValue::new(key, value));
+        }
+        let mut content = if self.metadata_only {
+            ContentPolicy::metadata_only()
+        } else {
+            ContentPolicy::from_env()
+        };
+        if let Some(bytes) = self.max_content_bytes {
+            content = content.with_max_attribute_bytes(bytes as usize);
+        }
+        let mut config =
+            sdk::ObservabilityConfig::otlp(otlp).content(content.with_rules(self.redaction_rules));
+        for origin in self.provider_origins {
+            config = config
+                .propagate_context_to(&origin)
+                .expect("draft origins were validated by allow_provider_context");
+        }
+        if let Some(id) = self.device_id {
+            config = config.device_id(id);
+        }
+        if let Some(ms) = self.live_trace_interval_ms {
+            config = config.live_trace_interval(std::time::Duration::from_millis(u64::from(ms)));
+        }
+        config
+    }
+}
+
+/// Interior-mutable observability configuration under construction.
+///
+/// Generator crates wrap this in `Arc<Self>` for opaque-handle semantics; FFI
+/// handle methods only receive `&self`, hence the mutex. [`Self::init`] takes
+/// the draft, leaving the handle empty (setters then no-op).
+pub struct ObservabilityConfigHandle {
+    inner: Mutex<Option<ObservabilityDraft>>,
+}
+
+impl ObservabilityConfigHandle {
+    /// Traces to the Xybrid dashboard, authenticated with `api_key`. Metrics
+    /// and logs are not sent (route them through a Collector with
+    /// [`Self::otlp`]).
+    pub fn xybrid(api_key: String) -> Arc<Self> {
+        Self::with(ExportTarget::Xybrid { api_key })
     }
 
-    /// Lock the inner slot, recovering the guard if the mutex is poisoned (a
-    /// panic at the FFI boundary would abort the host app over a recoverable
-    /// condition — matches the codebase-wide poison-recovery convention).
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<sdk::telemetry::TelemetryConfig>> {
+    /// Traces, metrics, and logs to an OTLP/HTTP endpoint such as an
+    /// OpenTelemetry Collector (`http://host:4318`).
+    pub fn otlp(endpoint: String) -> Arc<Self> {
+        Self::with(ExportTarget::Otlp { endpoint })
+    }
+
+    fn with(target: ExportTarget) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(Some(ObservabilityDraft::new(target))),
+        })
+    }
+
+    /// Override the full trace endpoint URL (staging, self-hosted).
+    pub fn set_traces_endpoint(&self, endpoint: String) {
+        self.with_draft(|d| d.traces_endpoint = Some(endpoint));
+    }
+
+    /// Add an HTTP header sent with every export request.
+    pub fn set_header(&self, name: String, value: String) {
+        self.with_draft(|d| d.headers.push((name, value)));
+    }
+
+    /// Send OTLP JSON instead of protobuf.
+    pub fn set_json_protocol(&self, json: bool) {
+        self.with_draft(|d| d.json = json);
+    }
+
+    /// Set the reported service (app) name and version.
+    pub fn set_service(&self, name: String, version: Option<String>) {
+        self.with_draft(|d| {
+            d.service_name = Some(name);
+            d.service_version = version;
+        });
+    }
+
+    /// Attach a resource attribute (for example `deployment.environment`).
+    pub fn set_resource_attribute(&self, key: String, value: String) {
+        self.with_draft(|d| d.resource_attributes.push((key, value)));
+    }
+
+    /// Record metadata only: no prompts, outputs, or tool payloads.
+    pub fn set_metadata_only(&self, metadata_only: bool) {
+        self.with_draft(|d| d.metadata_only = metadata_only);
+    }
+
+    /// Maximum bytes per captured content attribute (longer content is
+    /// truncated with a marker). The value is clamped, never rejected, to the
+    /// retained-operation budget: at most 416 KiB (208 KiB with
+    /// [`Self::set_json_protocol`], because OTLP/JSON can double content),
+    /// which keeps a span's content within the 480 KiB export request with
+    /// 64 KiB left for its other data.
+    pub fn set_max_content_bytes(&self, bytes: u32) {
+        self.with_draft(|d| d.max_content_bytes = Some(bytes));
+    }
+
+    /// Allows trace context to one exact third-party HTTP(S) origin.
+    pub fn allow_provider_context(&self, origin: String) -> Result<()> {
+        let _ = sdk::observability::ObservabilityConfig::with_observer(
+            sdk::observability::Observer::disabled(),
+        )
+        .propagate_context_to(&origin)?;
+        self.with_draft(|d| d.provider_origins.push(origin));
+        Ok(())
+    }
+
+    /// Sets a caller-owned device identifier.
+    pub fn set_device_id(&self, id: String) {
+        self.with_draft(|d| d.device_id = Some(id));
+    }
+
+    /// Appends a literal replacement. Rules apply in insertion order to string values.
+    ///
+    /// # Errors
+    /// [`Error::ConfigError`] for an empty search string.
+    pub fn add_literal_redaction(&self, find: String, replacement: String) -> Result<()> {
+        let rule =
+            sdk::observability::RedactionRule::replace_literal(find, replacement).map_err(|e| {
+                Error::ConfigError {
+                    message: e.to_string(),
+                }
+            })?;
+        self.with_draft(|d| d.redaction_rules.push(rule));
+        Ok(())
+    }
+
+    /// Omits exactly one governed content attribute key.
+    ///
+    /// # Errors
+    /// [`Error::ConfigError`] for an empty key.
+    pub fn omit_content_attribute(&self, key: String) -> Result<()> {
+        let rule = sdk::observability::RedactionRule::omit_attribute(key).map_err(|e| {
+            Error::ConfigError {
+                message: e.to_string(),
+            }
+        })?;
+        self.with_draft(|d| d.redaction_rules.push(rule));
+        Ok(())
+    }
+
+    /// Minimum interval between traced frames of one live session.
+    pub fn set_live_trace_interval_ms(&self, ms: u32) {
+        self.with_draft(|d| d.live_trace_interval_ms = Some(ms));
+    }
+
+    /// Start exporting with this configuration, replacing any previous one.
+    ///
+    /// # Errors
+    /// [`Error::ConfigError`] if the handle was already consumed or the
+    /// configuration is rejected.
+    pub fn init(&self) -> Result<()> {
+        let draft = self.lock().take().ok_or_else(|| Error::ConfigError {
+            message: "observability config already consumed".to_string(),
+        })?;
+        sdk::observability::init_observability(draft.build()).map_err(Error::from)
+    }
+
+    fn with_draft(&self, f: impl FnOnce(&mut ObservabilityDraft)) {
+        if let Some(draft) = self.lock().as_mut() {
+            f(draft);
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<ObservabilityDraft>> {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
-/// Start the process-global telemetry exporter from a built config.
+/// Delivery counts for a single signal. Pending includes queued and in-flight items.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SignalStats {
+    pub accepted: u64,
+    pub exported: u64,
+    pub dropped: u64,
+    pub failed: u64,
+    pub pending: u64,
+}
+
+impl From<sdk::observability::SignalStats> for SignalStats {
+    fn from(s: sdk::observability::SignalStats) -> Self {
+        Self {
+            accepted: s.accepted,
+            exported: s.exported,
+            dropped: s.dropped,
+            failed: s.failed,
+            pending: s.pending,
+        }
+    }
+}
+
+/// Delivery counters of the observability pipeline.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ObservabilityStats {
+    pub enabled: bool,
+    pub traces: SignalStats,
+    pub logs: SignalStats,
+    pub metrics: SignalStats,
+}
+
+/// Delivery counters of the observability pipeline.
 ///
-/// Consumes the config held by `handle`: subsequent setter calls become no-ops
-/// and a second `telemetry_init` on the same handle errors. This is the
-/// advanced entry point; the apiKey-only path is [`configure_runtime`].
+/// While export is on, the live counters. After [`observability_shutdown`],
+/// `enabled` is `false` and the counters are the shut-down session's final
+/// ones, settled by the shutdown (what it failed in flight or dropped from
+/// the queue included, nothing pending), until the next
+/// [`ObservabilityConfigHandle::init`] starts a new session's. All zero
+/// before any init. An init that replaces a running session starts the new
+/// session's counters at once: shut down first to read the old one's.
+pub fn observability_stats() -> ObservabilityStats {
+    let enabled = sdk::observability::is_enabled();
+    sdk::observability::stats().map_or(
+        ObservabilityStats {
+            enabled,
+            ..ObservabilityStats::default()
+        },
+        |s| ObservabilityStats {
+            enabled,
+            traces: s.traces.into(),
+            logs: s.logs.into(),
+            metrics: s.metrics.into(),
+        },
+    )
+}
+
+/// Export queued telemetry, waiting at most `timeout_ms`.
 ///
 /// # Errors
-/// [`Error::ConfigError`] if the handle was already consumed, or if telemetry
-/// is already initialized without an intervening [`telemetry_shutdown`].
-pub fn telemetry_init(handle: &TelemetryConfigHandle) -> Result<()> {
-    // Reclaim the built config first — the pre-bolt C ABI always consumes the
-    // handle on init, success or failure.
-    let config = handle.take().ok_or_else(|| Error::ConfigError {
-        message: "telemetry config already consumed".to_string(),
-    })?;
-
-    // Gate against double-init: only the false→true transition wins. On
-    // contention, drop `config` (freeing the second sender's resources) and
-    // error without touching the live exporter.
-    if TELEMETRY_INITIALIZED
-        .compare_exchange(
-            false,
-            true,
-            std::sync::atomic::Ordering::AcqRel,
-            std::sync::atomic::Ordering::Acquire,
-        )
-        .is_err()
-    {
-        return Err(Error::ConfigError {
-            message: "telemetry already initialized; call shutdown before reinitializing"
-                .to_string(),
-        });
-    }
-
-    // Roll the gate back if init panics so a later init can retry — mirrors the
-    // pre-bolt C ABI. Without this, a panicked init wedges the gate at `true`
-    // with no live exporter: every later `telemetry_init` reports "already
-    // initialized" until the process restarts, and `telemetry_shutdown` has no
-    // real sender to stop. Catching here also keeps a recoverable
-    // telemetry-setup failure from unwinding across the FFI boundary and
-    // aborting the host app.
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sdk::telemetry::init_platform_telemetry(config);
-    }));
-    if outcome.is_err() {
-        TELEMETRY_INITIALIZED.store(false, std::sync::atomic::Ordering::Release);
-        return Err(Error::ConfigError {
-            message: "telemetry init panicked".to_string(),
-        });
-    }
-
-    Ok(())
+/// [`Error::Timeout`]-style error when the bound is exceeded.
+pub fn observability_flush(timeout_ms: u32) -> Result<()> {
+    sdk::flush_observability(std::time::Duration::from_millis(u64::from(timeout_ms)))
+        .map_err(Error::from)
 }
 
-/// Flush pending telemetry events. Safe before init / after shutdown — the SDK
-/// no-ops when the exporter is absent.
-pub fn telemetry_flush() {
-    sdk::telemetry::flush_platform_telemetry();
+/// Flush and stop exporting, waiting at most `timeout_ms`. Idempotent.
+///
+/// The session's final counters stay readable through
+/// [`observability_stats`] until the next init.
+///
+/// # Errors
+/// When the bound is exceeded.
+pub fn observability_shutdown(timeout_ms: u32) -> Result<()> {
+    sdk::shutdown_observability(std::time::Duration::from_millis(u64::from(timeout_ms)))
+        .map_err(Error::from)
 }
 
-/// Shut down the telemetry exporter. Idempotent: a call before init, or a
-/// second call, no-ops without touching the SDK.
-pub fn telemetry_shutdown() {
-    if TELEMETRY_INITIALIZED.swap(false, std::sync::atomic::Ordering::AcqRel) {
-        sdk::telemetry::shutdown_platform_telemetry();
-    }
+/// Record end-user feedback on a run (see [`InferenceResult::observation`]).
+/// Returns `false` when no logs signal is configured.
+///
+/// # Errors
+/// When `target` is not a valid trace/span id pair.
+pub fn observability_record_feedback(
+    target: &ObservationRef,
+    score: Option<f64>,
+    label: Option<String>,
+    comment: Option<String>,
+) -> Result<bool> {
+    let feedback = sdk::observability::Feedback {
+        score,
+        label,
+        comment,
+    };
+    Ok(sdk::observability::record_feedback(
+        &target.to_sdk()?,
+        &feedback,
+    ))
+}
+
+/// Record an evaluation result on a run. Returns `false` when no logs signal
+/// is configured.
+///
+/// # Errors
+/// When `target` is not a valid trace/span id pair.
+pub fn observability_record_evaluation(
+    target: &ObservationRef,
+    name: String,
+    score_value: Option<f64>,
+    score_label: Option<String>,
+    explanation: Option<String>,
+) -> Result<bool> {
+    let evaluation = sdk::observability::Evaluation {
+        name,
+        score_value,
+        score_label,
+        explanation,
+        response_id: None,
+    };
+    Ok(sdk::observability::record_evaluation(
+        &target.to_sdk()?,
+        &evaluation,
+    ))
 }
 
 // ============================================================================
@@ -2365,7 +4127,97 @@ mod tests {
             fallback_to_cloud: false,
             max_grace_tokens: 0,
             correlation_id: None,
+            traceparent: None,
+            tracestate: None,
+            conversation_id: None,
+            suppress_trace: false,
+            frame_session_id: None,
         }
+    }
+
+    #[test]
+    fn a_frame_session_marks_the_run_as_live_capture() {
+        // Every binding that goes through this conversion gets live frame
+        // sessions: the id reaches the SDK run and flips live mode, which is
+        // what `live_trace_interval` samples by.
+        let live = RunOptions {
+            frame_session_id: Some(" camera-7 ".into()),
+            ..bare_run_options()
+        }
+        .to_sdk(None)
+        .unwrap();
+        assert!(live.live_mode);
+        assert_eq!(live.frame_session_id.as_deref(), Some("camera-7"));
+
+        // One-shot runs, and blank ids, are untouched.
+        for blank in [None, Some(String::new()), Some("  ".into())] {
+            let one_shot = RunOptions {
+                frame_session_id: blank.clone(),
+                ..bare_run_options()
+            }
+            .to_sdk(None)
+            .unwrap();
+            assert!(!one_shot.live_mode, "{blank:?}");
+            assert_eq!(one_shot.frame_session_id, None, "{blank:?}");
+        }
+    }
+
+    fn test_audio_event() -> StreamEvent {
+        StreamEvent::Audio(TtsAudioChunk {
+            pcm: vec![1, 0],
+            sample_rate: 24000,
+            channels: 1,
+            first_sample: 0,
+        })
+    }
+
+    #[test]
+    fn audio_backpressure_can_be_cancelled_without_draining() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send(test_audio_event()).unwrap();
+        let cancel = sdk::CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let (done, wait) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            done.send(send_audio_event(
+                &sender,
+                test_audio_event(),
+                &worker_cancel,
+                false,
+            ))
+            .unwrap();
+        });
+        cancel.cancel();
+        assert!(!wait
+            .recv_timeout(Duration::from_secs(2))
+            .expect("cancel must unblock full queue"));
+        worker.join().unwrap();
+        drop(receiver);
+    }
+
+    #[test]
+    fn audio_cancel_discards_queued_packets_but_preserves_terminal_failure() {
+        let (sender, receiver) = mpsc::sync_channel(2);
+        sender.send(test_audio_event()).unwrap();
+        sender
+            .send(StreamEvent::Error(Error::InferenceError {
+                message: "test failure".into(),
+            }))
+            .unwrap();
+        let cancel = sdk::CancellationToken::new();
+        let session = StreamingSession {
+            receiver: Mutex::new(receiver),
+            audio_cancel: Some(cancel.clone()),
+        };
+        cancel.cancel();
+        assert!(matches!(session.next(), Some(StreamEvent::Error(_))));
+        drop(session);
+        assert!(!send_audio_event(
+            &sender,
+            test_audio_event(),
+            &cancel,
+            true
+        ));
     }
 
     #[test]
@@ -2392,10 +4244,99 @@ mod tests {
     }
 
     #[test]
+    fn cache_status_counts_physical_entries_and_distinct_models() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cache_root = temp.path().join("cache");
+        let models = cache_root.join("models");
+        let registry_entry = models.join("model-a");
+        let extracted_entry = cache_root.join("extracted").join("model-a");
+        std::fs::create_dir_all(&registry_entry).unwrap();
+        std::fs::create_dir_all(&extracted_entry).unwrap();
+        std::fs::write(registry_entry.join("bundle.xyb"), b"abc").unwrap();
+        std::fs::write(extracted_entry.join("model.bin"), b"12345").unwrap();
+        let manager = sdk::CacheManager::with_dir(models).unwrap();
+
+        let status = cache_status_from(&manager).unwrap();
+
+        assert_eq!(status.total_size_bytes, 8);
+        assert_eq!(status.entry_count, 2);
+        assert_eq!(status.model_count, 1);
+        assert_eq!(status.extracted_model_count, 0);
+        assert_eq!(status.cache_root, cache_root.to_string_lossy());
+    }
+
+    #[test]
+    fn cache_ready_count_tracks_validation_not_physical_directories() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().join("cache");
+        let extracted = root.join("extracted/ready");
+        std::fs::create_dir_all(&extracted).unwrap();
+        std::fs::write(
+            extracted.join("model_metadata.json"),
+            r#"{
+            "model_id":"ready", "version":"1.0",
+            "execution_template":{"type":"Onnx","model_file":"model.onnx"},
+            "preprocessing":[],"postprocessing":[],"files":["model.onnx"],"metadata":{}
+        }"#,
+        )
+        .unwrap();
+        let manager = sdk::CacheManager::with_dir(root.join("models")).unwrap();
+        assert_eq!(
+            cache_status_from(&manager).unwrap().extracted_model_count,
+            0
+        );
+
+        std::fs::write(extracted.join("model.onnx"), b"model").unwrap();
+        assert_eq!(manager.list_extracted_model_ids(), vec!["ready"]);
+        assert_eq!(
+            cache_status_from(&manager).unwrap().extracted_model_count,
+            1
+        );
+
+        std::fs::remove_file(extracted.join("model.onnx")).unwrap();
+        let status = cache_status_from(&manager).unwrap();
+        assert_eq!(status.extracted_model_count, 0);
+        assert_eq!(status.entry_count, 1);
+        assert!(status.total_size_bytes > 0);
+    }
+
+    #[test]
+    fn cache_entry_conversion_preserves_location_and_path() {
+        let entry = sdk::CacheEntryInfo {
+            model_id: "owner/repo".into(),
+            location: sdk::CacheEntryLocation::HuggingFace,
+            path: std::path::PathBuf::from("cache/hf/repo"),
+            size_bytes: 42,
+        };
+
+        assert_eq!(
+            CacheEntry::from(entry),
+            CacheEntry {
+                model_id: "owner/repo".into(),
+                location: CacheEntryLocation::HuggingFace,
+                path: "cache/hf/repo".into(),
+                size_bytes: 42,
+            }
+        );
+    }
+
+    #[test]
     fn error_code_is_stable() {
         assert_eq!(Error::ModelNotFound { id: "x".into() }.code(), 1);
         assert_eq!(Error::NotLoaded.code(), 9);
         assert_eq!(Error::Timeout { timeout_ms: 0 }.code(), 18);
+    }
+
+    #[test]
+    fn telemetry_delivery_preserves_message_and_appended_code() {
+        let error = Error::from(sdk::SdkError::TelemetryDelivery(
+            "acknowledgement lost".into(),
+        ));
+        assert_eq!(error.code(), 24);
+        assert!(!error.is_retryable());
+        assert!(
+            matches!(error, Error::TelemetryDelivery { message } if message == "acknowledgement lost")
+        );
     }
 
     #[test]
@@ -2423,6 +4364,206 @@ mod tests {
     }
 
     #[test]
+    fn pipeline_construction_collapses_ref_and_exposes_stage_ids() {
+        static CACHE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let cache = CACHE.get_or_init(|| tempfile::tempdir().expect("create facade test cache"));
+        sdk::init_sdk_cache_dir(cache.path());
+        let pipeline = Pipeline::from_yaml(
+            r#"
+name: assistant
+stages:
+  - id: answer
+    model: gpt-4o-mini
+    target: cloud
+    provider: openai
+"#
+            .into(),
+        )
+        .expect("cloud-only pipeline should resolve without model downloads");
+
+        assert_eq!(pipeline.name().as_deref(), Some("assistant"));
+        assert_eq!(pipeline.stage_names(), vec!["answer"]);
+        assert_eq!(pipeline.stage_count(), 1);
+    }
+
+    fn sdk_stage(
+        name: &str,
+        target: &str,
+        kind: sdk::ir::EnvelopeKind,
+        metadata: HashMap<String, String>,
+    ) -> sdk::PipelineStageTiming {
+        sdk::PipelineStageTiming {
+            observation_ref: None,
+            name: name.into(),
+            latency_ms: 40,
+            target: target.into(),
+            reason: "test".into(),
+            output: sdk::ir::Envelope::with_metadata(kind, metadata),
+        }
+    }
+
+    /// A voice-assistant run: the transcript and the reply must survive next
+    /// to the final audio, each stage with its own provenance and metrics.
+    #[test]
+    fn pipeline_result_keeps_every_stage_output() {
+        let mut llm_metadata = HashMap::new();
+        llm_metadata.insert("ttft_ms".into(), "12".into());
+        let tts_audio = sdk::ir::EnvelopeKind::Audio(vec![1, 2, 3]);
+        let sdk_result = sdk::PipelineExecutionResult {
+            observation_ref: None,
+            name: Some("assistant".into()),
+            stages: vec![
+                sdk_stage(
+                    "asr",
+                    "local",
+                    sdk::ir::EnvelopeKind::Text("what time is it".into()),
+                    HashMap::new(),
+                ),
+                sdk_stage(
+                    "llm",
+                    "cloud",
+                    sdk::ir::EnvelopeKind::Text("It is noon.".into()),
+                    llm_metadata,
+                ),
+                sdk_stage("tts", "local", tts_audio.clone(), HashMap::new()),
+            ],
+            total_latency_ms: 125,
+            output_type: sdk::OutputType::Audio,
+            output: sdk::ir::Envelope::new(tts_audio),
+        };
+
+        let result = PipelineResult::try_from_sdk(sdk_result).expect("every stage output converts");
+
+        assert_eq!(result.output_type, OutputType::Audio);
+        assert_eq!(result.audio_bytes(), Some([1u8, 2, 3].as_slice()));
+        assert_eq!(result.latency_ms, 125);
+        let ids: Vec<&str> = result.stages.iter().map(|s| s.stage_id.as_str()).collect();
+        assert_eq!(ids, ["asr", "llm", "tts"]);
+
+        let asr = result.stage("asr").expect("asr stage");
+        assert_eq!(asr.text(), Some("what time is it"));
+        assert_eq!(asr.output_type, OutputType::Text);
+        assert_eq!(asr.execution_target, ExecutionTarget::Local);
+
+        let llm = result.stage("llm").expect("llm stage");
+        assert_eq!(llm.text(), Some("It is noon."));
+        assert_eq!(llm.execution_target, ExecutionTarget::Cloud);
+        assert_eq!(llm.metrics.ttft_ms, Some(12));
+        assert_eq!(llm.metrics.total_ms, 40);
+        assert!(llm.metrics.stage_latencies_ms.is_empty());
+
+        assert_eq!(result.stages[2].output_type, OutputType::Audio);
+        assert_eq!(result.stages[2].envelope.kind, result.envelope.kind);
+        assert!(result.stage("missing").is_none());
+    }
+
+    #[test]
+    fn pipeline_and_asr_conversions_keep_their_own_references() {
+        let workflow = sdk::ObservationRef {
+            trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
+            span_id: "00f067aa0ba902b7".into(),
+        };
+        let inference = sdk::ObservationRef {
+            span_id: "11f067aa0ba902b7".into(),
+            ..workflow.clone()
+        };
+        let mut stage = sdk_stage(
+            "draft",
+            "cloud",
+            sdk::ir::EnvelopeKind::Text("answer".into()),
+            HashMap::new(),
+        );
+        stage.observation_ref = Some(inference.clone());
+        let result = PipelineResult::try_from_sdk(sdk::PipelineExecutionResult {
+            observation_ref: Some(workflow.clone()),
+            name: None,
+            total_latency_ms: 40,
+            output_type: sdk::OutputType::Text,
+            output: stage.output.clone(),
+            stages: vec![stage],
+        })
+        .unwrap();
+        let reference = result.observation.unwrap();
+        assert_eq!(reference.trace_id, workflow.trace_id);
+        assert_eq!(reference.span_id, workflow.span_id);
+        let reference = result.stages[0].observation.as_ref().unwrap();
+        assert_eq!(reference.span_id, inference.span_id);
+        let transcription = TranscriptionResult::from(sdk::TranscriptionResult {
+            text: "transcript".into(),
+            duration_ms: 125,
+            chunks_processed: 2,
+            observation: Some(workflow.clone()),
+        });
+        assert_eq!(transcription.text, "transcript");
+        assert_eq!(transcription.observation.unwrap().span_id, workflow.span_id);
+    }
+
+    #[test]
+    fn pipeline_run_options_keep_correlation_id() {
+        let options = RunOptions {
+            correlation_id: Some("turn-7".into()),
+            fallback_to_cloud: true,
+            max_grace_tokens: 8,
+            ..RunOptions::default()
+        };
+
+        let sdk_options = pipeline_run_options(options).expect("inert fields are accepted");
+
+        assert_eq!(sdk_options.correlation_id.as_deref(), Some("turn-7"));
+
+        // A frame session samples model runs only: a pipeline run accepts the
+        // option and is not marked live.
+        let live = RunOptions {
+            frame_session_id: Some("camera-7".into()),
+            ..RunOptions::default()
+        };
+        let sdk_options = pipeline_run_options(live).expect("a frame session is inert here");
+        assert!(!sdk_options.live_mode);
+        assert_eq!(sdk_options.frame_session_id, None);
+    }
+
+    #[test]
+    fn pipeline_run_options_reject_what_a_pipeline_cannot_honour() {
+        let generation = RunOptions {
+            generation_config: Some(GenerationConfig::default()),
+            ..RunOptions::default()
+        };
+        let abort = RunOptions {
+            abort_on: vec![AbortSignal::ThermalHot],
+            ..RunOptions::default()
+        };
+
+        for options in [generation, abort] {
+            let err = pipeline_run_options(options).expect_err("must not be silently ignored");
+            assert!(matches!(err, Error::ConfigError { .. }), "got {err:?}");
+        }
+    }
+
+    #[test]
+    fn pipeline_target_mapping_never_reports_remote_work_as_local() {
+        assert_eq!(
+            ExecutionTarget::from_pipeline_target("device"),
+            ExecutionTarget::Local
+        );
+        assert_eq!(
+            ExecutionTarget::from_pipeline_target("local"),
+            ExecutionTarget::Local
+        );
+        assert_eq!(
+            ExecutionTarget::from_pipeline_target("cloud"),
+            ExecutionTarget::Cloud
+        );
+        assert_eq!(
+            ExecutionTarget::from_pipeline_target("fallback:xybrid-edge"),
+            ExecutionTarget::Cloud
+        );
+        assert_eq!(
+            ExecutionTarget::from_pipeline_target("unexpected-remote-target"),
+            ExecutionTarget::Cloud
+        );
+    }
+
+    #[test]
     fn error_from_sdk_io_flattens_message() {
         let io = std::io::Error::other("disk on fire");
         let sdk_err = sdk::SdkError::IoError(io);
@@ -2433,10 +4574,93 @@ mod tests {
     }
 
     #[test]
+    fn os_compatibility_refusal_keeps_its_diagnostic_at_the_foreign_boundary() {
+        let error = Error::from(sdk::SdkError::OsVersionUnsupported {
+            model_id: "phonon-31m-en".into(),
+            platform: "ios-arm64".into(),
+            os: "ios-15.7".into(),
+            min_os: vec!["ios-16.0".into()],
+            message: "This model needs iOS 16 or later".into(),
+        });
+        assert!(matches!(error, Error::ConfigError { .. }));
+        assert_eq!(error.code(), 10);
+        for detail in [
+            "OS_VERSION_UNSUPPORTED",
+            "phonon-31m-en",
+            "ios-15.7",
+            "ios-16.0",
+            "This model needs iOS 16 or later",
+        ] {
+            assert!(error.to_string().contains(detail));
+        }
+    }
+
+    #[test]
+    fn error_from_sdk_preserves_nested_causes() {
+        let constructors: [fn(String, sdk::SdkError) -> sdk::SdkError; 6] = [
+            |message, cause| sdk::SdkError::LoadError {
+                message,
+                source: Some(Box::new(cause)),
+            },
+            |message, cause| sdk::SdkError::InferenceError {
+                message,
+                source: Some(Box::new(cause)),
+            },
+            |message, cause| sdk::SdkError::NetworkError {
+                message,
+                source: Some(Box::new(cause)),
+            },
+            |message, cause| sdk::SdkError::Offline {
+                message,
+                source: Some(Box::new(cause)),
+            },
+            |message, cause| sdk::SdkError::CacheError {
+                message,
+                source: Some(Box::new(cause)),
+            },
+            |message, cause| sdk::SdkError::PipelineError {
+                message,
+                source: Some(Box::new(cause)),
+            },
+        ];
+        for wrap in constructors {
+            let inner = sdk::SdkError::LoadError {
+                message: "read metadata".into(),
+                source: Some(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "access denied",
+                ))),
+            };
+            let error = Error::from(wrap("operation failed".into(), inner));
+            assert!(error
+                .to_string()
+                .ends_with("operation failed: Failed to load model: read metadata: access denied"));
+        }
+    }
+
+    #[test]
+    fn error_from_sdk_does_not_repeat_displayed_core_causes() {
+        let causes = [
+            xybrid_core::error::XybridError::Inference(
+                xybrid_core::error::InferenceError::Backend("dtype mismatch".into()),
+            ),
+            xybrid_core::error::XybridError::Io(std::io::Error::other("disk unreadable")),
+        ];
+        for cause in causes {
+            let expected = format!("Inference failed: Execution failed: {cause}");
+            let error = sdk::SdkError::InferenceError {
+                message: "Execution failed".into(),
+                source: Some(Box::new(cause)),
+            };
+            assert_eq!(Error::from(error).to_string(), expected);
+        }
+    }
+
+    #[test]
     fn envelope_roundtrip_preserves_text_and_metadata() {
         let env = Envelope::text("hello".into()).with_role(MessageRole::User);
         let sdk_env = env.clone().into_sdk().unwrap();
-        let back = Envelope::from_sdk(sdk_env);
+        let back = Envelope::try_from_sdk(sdk_env).unwrap();
 
         assert_eq!(
             back.kind,
@@ -2477,7 +4701,7 @@ mod tests {
     #[test]
     fn envelope_roundtrip_audio() {
         let env = Envelope::audio(vec![1, 2, 3, 4]);
-        let back = Envelope::from_sdk(env.into_sdk().unwrap());
+        let back = Envelope::try_from_sdk(env.into_sdk().unwrap()).unwrap();
         assert_eq!(
             back.kind,
             EnvelopeKind::Audio {
@@ -2489,7 +4713,7 @@ mod tests {
     #[test]
     fn envelope_roundtrip_embedding() {
         let env = Envelope::embedding(vec![0.1, 0.2, 0.3]);
-        let back = Envelope::from_sdk(env.into_sdk().unwrap());
+        let back = Envelope::try_from_sdk(env.into_sdk().unwrap()).unwrap();
         assert_eq!(
             back.kind,
             EnvelopeKind::Embedding {
@@ -2512,6 +4736,7 @@ mod tests {
             execution_target: ExecutionTarget::Local,
             metrics: InferenceMetrics::default(),
             tool_calls: Vec::new(),
+            observation: None,
         }
     }
 
@@ -2695,6 +4920,7 @@ mod tests {
             fallback_to_cloud: true,
             max_grace_tokens: 16,
             correlation_id: Some("trace-1".into()),
+            ..bare_run_options()
         };
         let sdk_opts = opts
             .to_sdk(Some(&cancel))
@@ -2873,7 +5099,7 @@ mod tests {
             0,
         );
 
-        let result = InferenceResult::from_sdk(sdk_result);
+        let result = InferenceResult::try_from_sdk(sdk_result).expect("a text result converts");
 
         assert_eq!(
             result.tool_calls,
@@ -2994,6 +5220,73 @@ mod tests {
         assert!(session.next().is_none());
     }
 
+    /// A token run the test paces: token `i` is handed to the callback once
+    /// the test sends its permit. Reports how many callbacks it made and the
+    /// error that stopped it.
+    fn paced_tokens(
+        permits: mpsc::Receiver<()>,
+        report: mpsc::Sender<(usize, Option<sdk::StreamingError>)>,
+    ) -> impl FnOnce(&mut TokenCallback) -> sdk::SdkResult<sdk::InferenceResult> + Send + 'static
+    {
+        move |on_token| {
+            let mut callbacks = 0;
+            let mut stopped = None;
+            for index in 0..5 {
+                permits
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("the test paces every token");
+                callbacks += 1;
+                let token = sdk::PartialToken {
+                    token: format!("t{index}"),
+                    token_id: None,
+                    index,
+                    cumulative_text: String::new(),
+                    finish_reason: None,
+                    tool_calls: Vec::new(),
+                    raw_text: None,
+                };
+                if let Err(error) = on_token(token) {
+                    stopped = Some(error);
+                    break;
+                }
+            }
+            report.send((callbacks, stopped)).unwrap();
+            Err(sdk::SdkError::InferenceError {
+                message: "stopped".into(),
+                source: None,
+            })
+        }
+    }
+
+    #[test]
+    fn dropping_a_token_stream_stops_its_run_at_the_next_token_as_a_user_cancellation() {
+        let (permit, permits) = mpsc::channel();
+        let (report, reported) = mpsc::channel();
+        let session = StreamingSession::spawn_tokens_for_test(paced_tokens(permits, report));
+        for index in 0..2 {
+            permit.send(()).unwrap();
+            assert!(
+                matches!(session.next(), Some(StreamEvent::Token(StreamToken { index: i, .. })) if i as usize == index)
+            );
+        }
+
+        drop(session);
+        // The next token finds no receiver.
+        permit.send(()).unwrap();
+        let (callbacks, stopped) = reported
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the run returns");
+
+        assert_eq!(callbacks, 3, "it stops at the token after the drop");
+        let stopped = stopped.expect("the callback stopped the run");
+        // The SDK records this error as the caller's cancellation.
+        assert_eq!(
+            stopped.downcast_ref::<sdk::AbortReason>(),
+            Some(&sdk::AbortReason::UserCancelled),
+            "{stopped}"
+        );
+    }
+
     #[test]
     fn streaming_session_delivers_typed_terminal_error() {
         let session = StreamingSession::spawn_for_test(|sender| {
@@ -3025,6 +5318,597 @@ mod tests {
         assert!(ctx.history().is_empty());
     }
 
+    /// A 1×1 RGB PNG: small enough to inline, valid enough to decode.
+    const ONE_PIXEL_PNG: [u8; 69] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x10,
+        0x54, 0x32, 0x06, 0x00, 0x00, 0xae, 0x00, 0x67, 0x2b, 0xe3, 0x72, 0xf3, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    /// A raw camera frame: valid in the SDK, with no facade form.
+    fn raw_pixel_image() -> sdk::ir::Envelope {
+        sdk::ir::Envelope::image_raw(
+            vec![17, 34, 51],
+            sdk::ir::PixelFormat::Rgb8,
+            1,
+            1,
+            vec![sdk::ir::ImagePlane {
+                offset: 0,
+                row_stride: 3,
+                pixel_stride: 3,
+                width: 1,
+                height: 1,
+            }],
+            None,
+        )
+        .expect("a 1x1 RGB frame is valid")
+    }
+
+    fn sdk_text(text: &str) -> sdk::ir::Envelope {
+        sdk::ir::Envelope::new(sdk::ir::EnvelopeKind::Text(text.into()))
+    }
+
+    fn assert_unconvertible<T: std::fmt::Debug>(outcome: Result<T>) {
+        match outcome {
+            Err(Error::UnsupportedModelCapability { message }) => {
+                assert!(message.contains("raw pixel image"), "{message}")
+            }
+            other => panic!("expected UnsupportedModelCapability, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_raw_image_anywhere_in_an_envelope_fails_the_conversion() {
+        assert_unconvertible(Envelope::try_from_sdk(raw_pixel_image()));
+
+        let nested = sdk::ir::Envelope::new(sdk::ir::EnvelopeKind::MultiPart(vec![
+            sdk_text("look at this"),
+            raw_pixel_image(),
+        ]));
+        assert_unconvertible(Envelope::try_from_sdk(nested));
+    }
+
+    fn sdk_choice_request() -> sdk::ir::Envelope {
+        sdk::ir::Envelope::choice_request(
+            sdk_text("FORM Intake"),
+            vec![
+                sdk::Choice::new("tel", "fill Tel"),
+                sdk::Choice::new("name", "fill Name"),
+            ],
+        )
+    }
+
+    fn sdk_choice_scores() -> sdk::ir::Envelope {
+        sdk::ir::Envelope::new(sdk::ir::EnvelopeKind::ChoiceScores(sdk::ChoiceScores {
+            entries: vec![sdk::ChoiceScore {
+                id: "tel".into(),
+                logit: 1.0,
+                score: 1.0,
+                fixed: false,
+            }],
+            label_mass: None,
+        }))
+    }
+
+    #[test]
+    fn choice_kinds_anywhere_in_an_envelope_fail_the_conversion() {
+        let nested = sdk::ir::Envelope::new(sdk::ir::EnvelopeKind::MultiPart(vec![
+            sdk_text("look at this"),
+            sdk_choice_request(),
+        ]));
+        for (envelope, payload) in [
+            (sdk_choice_request(), "a choice request"),
+            (sdk_choice_scores(), "choice scores"),
+            (nested, "a choice request"),
+        ] {
+            match Envelope::try_from_sdk(envelope) {
+                Err(Error::UnsupportedModelCapability { message }) => {
+                    assert!(message.contains(payload), "{message}")
+                }
+                other => panic!("expected UnsupportedModelCapability, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            OutputType::from_sdk(sdk::OutputType::ChoiceScores),
+            OutputType::Unknown
+        );
+    }
+
+    /// A model directory holding only `model_metadata.json`.
+    fn metadata_only_model(template: serde_json::Value) -> tempfile::TempDir {
+        let dir = tempfile::TempDir::new().unwrap();
+        let metadata = serde_json::json!({
+            "model_id": "m",
+            "version": "1.0",
+            "execution_template": template,
+            "files": [],
+        });
+        std::fs::write(dir.path().join("model_metadata.json"), metadata.to_string()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn ffi_loads_refuse_choice_scorers() {
+        let manifest_dir =
+            std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set for tests");
+        let spec_path = std::path::Path::new(&manifest_dir)
+            .join("../../integration-tests/fixtures/choice/specs/cua-s1-forms.json");
+        let spec: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(spec_path).unwrap()).unwrap();
+        let scorer =
+            metadata_only_model(serde_json::json!({ "type": "ChoiceScorer", "scorer": spec }));
+        let path = scorer.path().to_string_lossy().to_string();
+
+        let assert_refused = |outcome: Result<Arc<XybridModel>>| match outcome {
+            Err(Error::UnsupportedModelCapability { message }) => {
+                assert!(message.contains("choice scorer"), "{message}")
+            }
+            Err(other) => panic!("expected UnsupportedModelCapability, got {other:?}"),
+            Ok(_) => panic!("a choice scorer must not load through the facade"),
+        };
+        let loader = ModelLoader::from_directory(path.clone()).unwrap();
+        assert_refused(loader.load());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        assert_refused(runtime.block_on(loader.load_async()));
+
+        let sdk_model = sdk::ModelLoader::from_directory(&path)
+            .unwrap()
+            .load()
+            .unwrap();
+        assert!(ensure_ffi_supported(&sdk_model).is_err());
+
+        // Every other model still loads.
+        let chat =
+            metadata_only_model(serde_json::json!({ "type": "Gguf", "model_file": "model.gguf" }));
+        ModelLoader::from_directory(chat.path().to_string_lossy().to_string())
+            .unwrap()
+            .load()
+            .expect("a chat model loads through the facade");
+    }
+
+    /// A header-only GGUF: an `lfm3` model declaring a 262,144-token context,
+    /// the same bytes as the SDK's metadata-generation test.
+    fn write_gguf_header(path: &std::path::Path) {
+        const GGUF_TYPE_UINT32: u32 = 4;
+        const GGUF_TYPE_STRING: u32 = 8;
+        fn string(bytes: &mut Vec<u8>, value: &str) {
+            bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend_from_slice(&3u32.to_le_bytes()); // version
+        bytes.extend_from_slice(&0u64.to_le_bytes()); // tensor count
+        bytes.extend_from_slice(&2u64.to_le_bytes()); // key-value count
+        string(&mut bytes, "general.architecture");
+        bytes.extend_from_slice(&GGUF_TYPE_STRING.to_le_bytes());
+        string(&mut bytes, "lfm3");
+        string(&mut bytes, "lfm3.context_length");
+        bytes.extend_from_slice(&GGUF_TYPE_UINT32.to_le_bytes());
+        bytes.extend_from_slice(&262_144u32.to_le_bytes());
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn prepare_model_file_reports_a_missing_or_empty_path() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let missing = dir.path().join("missing.gguf");
+        let missing = missing.to_string_lossy().to_string();
+
+        match prepare_model_file(&missing) {
+            Err(Error::ConfigError { message }) => {
+                assert_eq!(message, format!("GGUF file not found: {missing}"))
+            }
+            other => panic!("expected ConfigError, got {other:?}"),
+        }
+        assert!(matches!(
+            prepare_model_file(""),
+            Err(Error::ConfigError { .. })
+        ));
+        assert!(!dir.path().join("model_metadata.json").exists());
+        assert!(matches!(
+            ModelLoader::from_model_file(missing),
+            Err(Error::ConfigError { .. })
+        ));
+    }
+
+    #[test]
+    fn prepare_model_file_writes_a_capped_sidecar_beside_the_gguf() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let gguf = dir.path().join("LFM3-1.7B-Q4_0.gguf");
+        write_gguf_header(&gguf);
+        let gguf = gguf.to_string_lossy().to_string();
+
+        assert_eq!(prepare_model_file(&gguf).unwrap(), dir.path());
+
+        let sidecar: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("model_metadata.json")).unwrap(),
+        )
+        .unwrap();
+        let template = &sidecar["execution_template"];
+        assert_eq!(template["type"], "Gguf");
+        assert_eq!(template["model_file"], "LFM3-1.7B-Q4_0.gguf");
+        assert_eq!(template["context_length"], 4096);
+        assert_eq!(sidecar["metadata"]["max_context_length"], 262_144);
+
+        let loader = ModelLoader::from_model_file(gguf).unwrap();
+        assert_eq!(loader.source_type(), "directory");
+        loader.load().expect("the prepared directory loads");
+    }
+
+    #[test]
+    fn prepare_model_file_keeps_an_existing_sidecar() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let gguf = dir.path().join("model.gguf");
+        write_gguf_header(&gguf);
+        let gguf = gguf.to_string_lossy().to_string();
+        let sidecar = dir.path().join("model_metadata.json");
+        let authored = serde_json::json!({
+            "model_id": "authored",
+            "version": "1.0",
+            "execution_template": { "type": "Gguf", "model_file": "model.gguf" },
+            "files": [],
+        })
+        .to_string();
+        std::fs::write(&sidecar, &authored).unwrap();
+
+        prepare_model_file(&gguf).unwrap();
+        assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), authored);
+
+        // A generated sidecar is left as it is on the next call too.
+        std::fs::remove_file(&sidecar).unwrap();
+        prepare_model_file(&gguf).unwrap();
+        let generated = std::fs::read(&sidecar).unwrap();
+        assert_eq!(prepare_model_file(&gguf).unwrap(), dir.path());
+        assert_eq!(std::fs::read(&sidecar).unwrap(), generated);
+    }
+
+    #[test]
+    fn publish_if_absent_writes_a_missing_file_and_leaves_no_temporary() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("model_metadata.json");
+
+        publish_if_absent(&path, b"generated").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"generated");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn publish_if_absent_never_replaces_an_existing_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("model_metadata.json");
+        std::fs::write(&path, b"authored").unwrap();
+
+        publish_if_absent(&path, b"generated").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"authored");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// A sidecar written in place could be seen by a second first load after
+    /// it was created and before it was complete, and that load then failed to
+    /// parse it. Every racing load must succeed and leave no temporary file.
+    #[test]
+    fn concurrent_first_loads_of_one_model_file_all_succeed() {
+        const LOADERS: usize = 8;
+        for _ in 0..20 {
+            let dir = tempfile::TempDir::new().unwrap();
+            let gguf = dir.path().join("model.gguf");
+            write_gguf_header(&gguf);
+            let gguf = gguf.to_string_lossy().to_string();
+            let start = std::sync::Barrier::new(LOADERS);
+            std::thread::scope(|scope| {
+                for _ in 0..LOADERS {
+                    scope.spawn(|| {
+                        start.wait();
+                        if let Err(error) = ModelLoader::from_model_file(gguf.clone()) {
+                            panic!("a concurrent first load failed: {error}");
+                        }
+                    });
+                }
+            });
+            let mut names: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["model.gguf", "model_metadata.json"]);
+        }
+    }
+
+    #[test]
+    fn sidecar_publication_fails_safely_without_hard_links() {
+        use std::io::{Error, ErrorKind};
+
+        for competing_writer in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let sidecar = dir.path().join("model_metadata.json");
+            let existing = b"user-authored metadata";
+            let error =
+                publish_if_absent_with_link(&sidecar, b"generated metadata", |source, target| {
+                    assert_eq!(std::fs::read(source).unwrap(), b"generated metadata");
+                    if competing_writer {
+                        std::fs::write(target, existing).unwrap();
+                    }
+                    Err(Error::new(ErrorKind::Unsupported, "hard links unavailable"))
+                })
+                .unwrap_err();
+
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            if competing_writer {
+                assert_eq!(std::fs::read(&sidecar).unwrap(), existing);
+            } else {
+                assert!(!sidecar.exists());
+            }
+            assert_eq!(
+                std::fs::read_dir(dir.path()).unwrap().count(),
+                usize::from(competing_writer)
+            );
+        }
+    }
+
+    /// Tests the pure helper: a load relative to the process's working
+    /// directory would need `set_current_dir`, which races other tests.
+    #[test]
+    fn a_bare_model_file_name_resolves_to_the_current_directory() {
+        use std::path::Path;
+        assert_eq!(
+            model_file_directory(Path::new("m.gguf")),
+            Some(Path::new("."))
+        );
+        assert_eq!(
+            model_file_directory(Path::new("models/m.gguf")),
+            Some(Path::new("models"))
+        );
+        assert_eq!(
+            model_file_directory(Path::new("/m.gguf")),
+            Some(Path::new("/"))
+        );
+        assert_eq!(model_file_directory(Path::new("/")), None);
+    }
+
+    #[test]
+    fn a_result_that_cannot_be_converted_fails_instead_of_losing_its_output() {
+        let result = sdk::InferenceResult::new(raw_pixel_image(), "m", 0);
+
+        assert_unconvertible(InferenceResult::try_from_sdk(result));
+    }
+
+    #[test]
+    fn a_stream_ends_in_an_error_when_its_result_cannot_be_converted() {
+        let unconvertible = sdk::InferenceResult::new(raw_pixel_image(), "m", 0);
+        match StreamEvent::terminal(Ok(unconvertible)) {
+            StreamEvent::Error(Error::UnsupportedModelCapability { .. }) => {}
+            other => panic!("expected a terminal error, got {other:?}"),
+        }
+
+        let text = sdk::InferenceResult::new(sdk_text("done"), "m", 0);
+        match StreamEvent::terminal(Ok(text)) {
+            StreamEvent::Complete(result) => assert_eq!(result.text(), Some("done")),
+            other => panic!("expected completion, got {other:?}"),
+        }
+        assert!(matches!(
+            StreamEvent::terminal(Err(sdk::SdkError::NotLoaded)),
+            StreamEvent::Error(Error::NotLoaded)
+        ));
+    }
+
+    #[test]
+    fn a_pipeline_fails_when_any_of_its_outputs_cannot_be_converted() {
+        let text = || sdk::ir::EnvelopeKind::Text("ok".into());
+        let mut camera = sdk_stage("camera", "local", text(), HashMap::new());
+        camera.output = raw_pixel_image();
+        let stage_output = sdk::PipelineExecutionResult {
+            observation_ref: None,
+            name: None,
+            stages: vec![camera, sdk_stage("llm", "local", text(), HashMap::new())],
+            total_latency_ms: 80,
+            output_type: sdk::OutputType::Text,
+            output: sdk_text("ok"),
+        };
+        assert_unconvertible(PipelineResult::try_from_sdk(stage_output));
+
+        let final_output = sdk::PipelineExecutionResult {
+            observation_ref: None,
+            name: None,
+            stages: vec![sdk_stage("llm", "local", text(), HashMap::new())],
+            total_latency_ms: 40,
+            output_type: sdk::OutputType::Unknown,
+            output: raw_pixel_image(),
+        };
+        assert_unconvertible(PipelineResult::try_from_sdk(final_output));
+    }
+
+    /// `history()` cannot fail because the handle only ever holds what
+    /// `Envelope::into_sdk` built. Change the handle every way it can change
+    /// and read the history back after each.
+    #[test]
+    fn history_reads_back_every_kind_after_every_change() {
+        let image = || Envelope::image(ONE_PIXEL_PNG.to_vec(), "png".into());
+        let turns = [
+            Envelope::text("hi".into()).with_role(MessageRole::User),
+            Envelope::audio(vec![1, 2, 3]),
+            Envelope::embedding(vec![0.5, -0.5]),
+            image(),
+            Envelope::multipart(vec![Envelope::text("describe".into()), image()]),
+        ];
+        // Storing mints a local id on nested parts; it is not part of the
+        // content, so compare without it.
+        fn content(kind: &EnvelopeKind) -> EnvelopeKind {
+            match kind {
+                EnvelopeKind::MultiPart { parts } => EnvelopeKind::MultiPart {
+                    parts: parts
+                        .iter()
+                        .map(|part| {
+                            let mut metadata = part.metadata.clone();
+                            metadata.remove(xybrid_core::ir::Envelope::LOCAL_ID_METADATA_KEY);
+                            Envelope {
+                                kind: content(&part.kind),
+                                metadata,
+                            }
+                        })
+                        .collect(),
+                },
+                other => other.clone(),
+            }
+        }
+        let kinds = |envelopes: &[Envelope]| {
+            envelopes
+                .iter()
+                .map(|envelope| content(&envelope.kind))
+                .collect::<Vec<_>>()
+        };
+
+        let ctx = ConversationContextHandle::new();
+        ctx.set_system(Envelope::text("be brief".into()).with_role(MessageRole::System))
+            .unwrap();
+        for turn in &turns {
+            ctx.push(turn.clone()).unwrap();
+        }
+        assert_eq!(kinds(&ctx.history()), kinds(&turns));
+        assert_eq!(ctx.history()[0].role(), Some(MessageRole::User));
+
+        // Replacing the system prompt keeps the turns.
+        ctx.set_system(Envelope::text("be terse".into()).with_role(MessageRole::System))
+            .unwrap();
+        assert_eq!(kinds(&ctx.history()), kinds(&turns));
+
+        // Lowering the cap prunes the oldest turns at once, and a later push
+        // past it drops the oldest again.
+        ctx.set_max_history_len(2);
+        assert_eq!(kinds(&ctx.history()), kinds(&turns[3..]));
+        ctx.push(turns[0].clone()).unwrap();
+        assert_eq!(
+            kinds(&ctx.history()),
+            kinds(&[turns[4].clone(), turns[0].clone()])
+        );
+
+        // The copy a run receives holds the same turns.
+        let snapshot: Vec<Envelope> = ctx
+            .snapshot()
+            .history()
+            .iter()
+            .cloned()
+            .map(Envelope::try_from_sdk)
+            .collect::<Result<_>>()
+            .unwrap();
+        assert_eq!(kinds(&snapshot), kinds(&ctx.history()));
+
+        // Clearing drops the turns and keeps the system prompt.
+        ctx.clear();
+        assert!(ctx.history().is_empty());
+        assert!(ctx.has_system());
+    }
+
+    /// Every name a shipped SDK registers.
+    const PLATFORM_BINDINGS: [&str; 6] = [
+        "flutter",
+        "kotlin",
+        "python",
+        "react-native",
+        "swift",
+        "unity",
+    ];
+
+    #[test]
+    fn resolve_binding_keeps_every_platform_binding() {
+        for binding in PLATFORM_BINDINGS {
+            assert_eq!(resolve_binding(binding), binding);
+        }
+    }
+
+    /// A name `resolve_binding` collapses makes that whole SDK report `rust`,
+    /// which is how React Native and Python went unattributed. This reads the
+    /// bindings' sources and xybrid-bolt's per-platform defaults, so it only
+    /// runs from a checkout (`cargo test`), not from a Bazel sandbox that has
+    /// neither.
+    #[test]
+    fn every_name_a_binding_registers_is_accepted() {
+        let repo = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set for tests"),
+        )
+        .join("../..");
+        let roots = [repo.join("bindings"), repo.join("crates/xybrid-bolt/src")];
+        if !roots.iter().all(|root| root.is_dir()) {
+            eprintln!("skipped: no bindings/ checkout at {}", repo.display());
+            return;
+        }
+        let mut found = Vec::new();
+        for root in &roots {
+            collect_registered_bindings(root, &mut found);
+        }
+        for sdk in PLATFORM_BINDINGS {
+            assert!(
+                found.iter().any(|(_, name)| name == sdk),
+                "no `{sdk}` registration found; did its call change shape? {found:?}"
+            );
+        }
+        for (file, name) in &found {
+            assert_eq!(
+                resolve_binding(name),
+                name,
+                "{file} registers `{name}`, which resolve_binding collapses"
+            );
+        }
+    }
+
+    /// Collect `(file, name)` for each literal registration under `dir`:
+    /// `setBinding("…")`, `SetBinding("…")`, `set_binding("…")`,
+    /// `set_fallback_binding("…")`, and the Flutter crate's `FLUTTER_BINDING`
+    /// constant.
+    fn collect_registered_bindings(dir: &std::path::Path, found: &mut Vec<(String, String)>) {
+        const SOURCES: [&str; 7] = ["cs", "java", "kt", "py", "rs", "swift", "ts"];
+        const SKIPPED_DIRS: [&str; 4] = ["build", "node_modules", "Pods", "target"];
+        let entries = std::fs::read_dir(dir).expect("scanned sources should be readable");
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if path.is_dir() {
+                if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name.as_ref()) {
+                    collect_registered_bindings(&path, found);
+                }
+                continue;
+            }
+            let extension = path.extension().unwrap_or_default().to_string_lossy();
+            if !SOURCES.contains(&extension.as_ref()) {
+                continue;
+            }
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for marker in [
+                "etBinding(",
+                "et_binding(",
+                "_fallback_binding(",
+                "_BINDING: &str = ",
+            ] {
+                for (at, _) in source.match_indices(marker) {
+                    let call = source[at + marker.len()..].trim_start_matches("binding: ");
+                    let literal = call
+                        .strip_prefix('"')
+                        .and_then(|rest| rest.split('"').next());
+                    if let Some(literal) = literal {
+                        found.push((path.display().to_string(), literal.to_string()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_binding_collapses_unknown_names_to_default() {
+        for binding in [
+            "",
+            "rust-sdk",
+            "React Native",
+            "react_native",
+            "reactnative",
+        ] {
+            assert_eq!(resolve_binding(binding), sdk::DEFAULT_BINDING);
+        }
+    }
+
     #[test]
     fn set_binding_resolves_known_platforms_only() {
         // Process-global; this test is best-effort and may no-op if another
@@ -3032,33 +5916,25 @@ mod tests {
         // `get_binding()` returns one of the accepted values.
         set_binding("flutter".into());
         let bound = get_binding();
-        assert!(matches!(
-            bound.as_str(),
-            "flutter" | "kotlin" | "swift" | "unity" | "rust"
-        ));
+        assert!(PLATFORM_BINDINGS.contains(&bound.as_str()) || bound == sdk::DEFAULT_BINDING);
     }
 
     #[test]
     fn binding_setter_rejects_unknown() {
-        // First-set-wins on the underlying OnceLock means we can only
-        // verify the resolution helper indirectly via `get_binding()`.
-        // The match arm in `set_binding` collapses unknowns to
-        // DEFAULT_BINDING, which is `"rust"`; any other test that ran
-        // first may already have pinned the value, so we just assert
-        // the result is in the accepted set.
+        // First-set-wins on the underlying OnceLock: another test may already
+        // have pinned the value, so assert the result is in the accepted set.
+        // `resolve_binding_collapses_unknown_names_to_default` covers the
+        // mapping itself.
         set_binding("not-a-real-binding".into());
         let bound = get_binding();
-        assert!(matches!(
-            bound.as_str(),
-            "flutter" | "kotlin" | "swift" | "unity" | "rust"
-        ));
+        assert!(PLATFORM_BINDINGS.contains(&bound.as_str()) || bound == sdk::DEFAULT_BINDING);
     }
 
     #[test]
-    fn telemetry_default_endpoint_matches_sdk() {
+    fn default_traces_endpoint_matches_sdk() {
         assert_eq!(
-            telemetry_default_endpoint(),
-            sdk::telemetry::DEFAULT_INGEST_URL
+            observability_default_traces_endpoint(),
+            sdk::observability::XYBRID_TRACES_ENDPOINT
         );
     }
 
@@ -3069,41 +5945,241 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_builder_maps_to_sdk_fields_and_consumes() {
-        let handle = TelemetryConfigHandle::new("secret-key".into());
+    fn observability_builder_maps_to_sdk_config_and_consumes() {
+        let handle = ObservabilityConfigHandle::otlp("http://collector.internal:4318".into());
+        handle.set_header("x-team".into(), "ml".into());
+        handle.set_json_protocol(true);
+        handle.set_service("demo-app".into(), Some("1.2.3".into()));
+        handle.set_resource_attribute("deployment.environment".into(), "staging".into());
+        handle.set_metadata_only(true);
+        handle.set_live_trace_interval_ms(250);
 
-        // A fresh config defaults its endpoint to the ingest URL (bindings read
-        // this back before init).
-        assert_eq!(
-            handle.lock().as_ref().unwrap().endpoint,
-            sdk::telemetry::DEFAULT_INGEST_URL
+        let draft = handle.lock().take().expect("draft present before init");
+        let debug = format!("{:?}", draft.clone().build());
+        assert!(
+            debug.contains("http://collector.internal:4318/v1/traces"),
+            "{debug}"
         );
+        assert!(debug.contains("x-team"), "{debug}");
+        assert!(debug.contains("HttpJson"), "{debug}");
+        assert!(debug.contains("demo-app"), "{debug}");
+        assert!(debug.contains("staging"), "{debug}");
+        assert!(debug.contains("250ms"), "{debug}");
 
-        handle.set_endpoint("https://collector.internal".into());
-        handle.set_app_version("1.2.3".into());
-        handle.set_device_label("Test Device".into());
-        handle.set_device_attribute("ring".into(), "canary".into());
-        handle.set_batch_size(64);
-        handle.set_flush_interval_secs(30);
+        // Consumed: later setters no-op and init reports the misuse.
+        handle.set_header("ignored".into(), "x".into());
+        assert!(handle.lock().is_none());
+        assert!(handle.init().is_err());
+    }
 
-        // `telemetry_init` takes the config out; assert every setter landed on the
-        // matching SDK field — this is the wire the C#/Unity builder relies on.
-        let config = handle.take().expect("config present before init");
-        assert_eq!(config.endpoint, "https://collector.internal");
-        assert_eq!(config.api_key, "secret-key");
-        assert_eq!(config.app_version.as_deref(), Some("1.2.3"));
-        assert_eq!(config.device_label.as_deref(), Some("Test Device"));
-        assert_eq!(
-            config.device_profile_patch.custom.get("ring"),
-            Some(&"canary".to_string())
+    #[test]
+    fn xybrid_preset_targets_traces_only() {
+        let handle = ObservabilityConfigHandle::xybrid("xy_test".into());
+        handle.set_traces_endpoint("https://ingest.staging.example/v1/traces".into());
+        let debug = format!("{:?}", handle.lock().take().unwrap().build());
+        assert!(
+            debug.contains("https://ingest.staging.example/v1/traces"),
+            "{debug}"
         );
-        assert_eq!(config.batch_size, 64);
-        assert_eq!(config.flush_interval_secs, 30);
+        assert!(debug.contains("metrics: None"), "{debug}");
+        assert!(debug.contains("logs: None"), "{debug}");
+    }
 
-        // Consumed: a second take yields nothing and later setters no-op rather
-        // than panic (mirrors the pre-bolt consume-on-init contract).
-        assert!(handle.take().is_none());
-        handle.set_endpoint("ignored".into());
-        assert!(handle.take().is_none());
+    #[test]
+    fn run_options_carry_trace_context() {
+        let opts = RunOptions {
+            traceparent: Some("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".into()),
+            conversation_id: Some("conv-1".into()),
+            ..bare_run_options()
+        };
+        let observation = opts
+            .to_sdk(None)
+            .unwrap()
+            .observation
+            .expect("observation set");
+        assert_eq!(
+            observation.parent.unwrap().trace_id(),
+            "0af7651916cd43dd8448eb211c80319c"
+        );
+        assert_eq!(observation.conversation_id.as_deref(), Some("conv-1"));
+        // Invalid explicit parents must fail before execution.
+        let opts = RunOptions {
+            traceparent: Some("garbage".into()),
+            ..bare_run_options()
+        };
+        assert!(opts.to_sdk(None).is_err());
+    }
+
+    /// Build a partial with just the fields the fanout cares about.
+    fn partial(sequence: u64, text: &str) -> PartialResult {
+        PartialResult {
+            text: text.to_string(),
+            is_stable: false,
+            chunk_sequence: sequence,
+            audio_duration_ms: sequence * 100,
+            decoder_observation: None,
+        }
+    }
+
+    /// Collect events an observer receives.
+    fn recorder() -> (Arc<Mutex<Vec<AsrEvent>>>, AsrObserver) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let observer: AsrObserver = Box::new(move |event| {
+            sink.lock().unwrap_or_else(|e| e.into_inner()).push(event);
+        });
+        (seen, observer)
+    }
+
+    /// `feed` is non-blocking and the host subscribes a moment later, so the
+    /// first transcripts routinely land before anyone is listening. Dropping
+    /// them would lose the opening words of every utterance.
+    #[test]
+    fn a_partial_produced_before_subscribing_is_delivered_on_subscribe() {
+        let mut fanout = AsrFanout::default();
+        fanout.emit(partial(1, "hello"));
+        fanout.emit(partial(2, "hello there"));
+
+        let (seen, observer) = recorder();
+        fanout.watch(observer);
+
+        // Only the most recent is held: partial text is cumulative, so the
+        // newer one already contains the older.
+        let events = seen.lock().unwrap().clone();
+        assert_eq!(events, vec![AsrEvent::Partial(partial(2, "hello there"))]);
+    }
+
+    #[test]
+    fn subscribing_to_a_finished_session_terminates_at_once() {
+        let mut fanout = AsrFanout::default();
+        fanout.finish();
+
+        let (seen, observer) = recorder();
+        fanout.watch(observer);
+
+        // Terminal immediately rather than hanging, and not retained — a
+        // stream that never closes is what strands a host's `for await`.
+        assert_eq!(seen.lock().unwrap().clone(), vec![AsrEvent::Finished]);
+        assert!(fanout.observers.is_empty());
+    }
+
+    #[test]
+    fn finish_notifies_every_observer_once_then_drops_them() {
+        let mut fanout = AsrFanout::default();
+        let (first, first_observer) = recorder();
+        let (second, second_observer) = recorder();
+        fanout.watch(first_observer);
+        fanout.watch(second_observer);
+
+        fanout.emit(partial(1, "hi"));
+        fanout.finish();
+        // Idempotent: a session that is flushed and then dropped reaches this
+        // twice, and the host must not see two terminal events.
+        fanout.finish();
+
+        let expected = vec![AsrEvent::Partial(partial(1, "hi")), AsrEvent::Finished];
+        assert_eq!(first.lock().unwrap().clone(), expected);
+        assert_eq!(second.lock().unwrap().clone(), expected);
+        assert!(
+            fanout.observers.is_empty(),
+            "host closures retained past the terminal event"
+        );
+    }
+
+    #[test]
+    fn streaming_config_rejects_a_sample_rate_the_backends_cannot_accept() {
+        let config = StreamingConfig {
+            sample_rate: 44_100,
+            ..StreamingConfig::default()
+        };
+        let error = config.to_sdk().expect_err("44.1 kHz must be rejected");
+        assert!(matches!(error, Error::ConfigError { .. }), "got {error:?}");
+
+        // Rejected rather than resampled: silently accepting it would produce
+        // confident nonsense instead of an error.
+        assert!(StreamingConfig::default().to_sdk().is_ok());
+    }
+
+    /// A cancel must abandon queued audio, not wait for it.
+    ///
+    /// Dropping the command sender alone does not do this: `Receiver::recv`
+    /// yields every buffered command before reporting disconnection, so the
+    /// worker would transcribe the whole backlog — holding the model and the
+    /// CPU — after the caller believed it had stopped.
+    #[test]
+    fn cancel_abandons_the_queued_backlog() {
+        let (sender, receiver) = mpsc::sync_channel::<AsrCommand>(ASR_COMMAND_CAPACITY);
+        let cancelled = Arc::new(AtomicBool::new(false));
+
+        // Queue work, then cancel before the worker gets to any of it.
+        for _ in 0..8 {
+            sender.send(AsrCommand::Feed(vec![0.0; 16])).unwrap();
+        }
+        cancelled.store(true, Ordering::Relaxed);
+        drop(sender);
+
+        // Stand in for the worker's command loop.
+        let mut processed = 0;
+        while let Ok(_command) = receiver.recv() {
+            if cancelled.load(Ordering::Relaxed) {
+                break;
+            }
+            processed += 1;
+        }
+
+        assert_eq!(processed, 0, "cancelled worker drained the backlog");
+    }
+
+    /// A failed chunk is gone: the core extracts it from its buffer before
+    /// transcribing, so the audio never reaches the transcript. Returning
+    /// that transcript as success hides the hole.
+    #[test]
+    fn a_recorded_chunk_failure_turns_flush_into_an_error() {
+        let failure: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+        // First failure wins; later ones must not overwrite the root cause.
+        {
+            let mut recorded = failure.lock().unwrap();
+            recorded.get_or_insert("ASR chunk failed: dtype mismatch".to_string());
+        }
+        {
+            let mut recorded = failure.lock().unwrap();
+            recorded.get_or_insert("ASR chunk failed: something later".to_string());
+        }
+
+        let taken = failure.lock().unwrap().take();
+        assert_eq!(
+            taken.as_deref(),
+            Some("ASR chunk failed: dtype mismatch"),
+            "the first failure is the one worth reporting"
+        );
+        // Taken, so a second flush of a reset session is not haunted by it.
+        assert!(failure.lock().unwrap().is_none());
+    }
+
+    /// Enabling VAD always carries a model directory.
+    ///
+    /// The core reads `enable_vad` without a `vad_model_dir` as "warn on
+    /// stderr and silently use fixed windows", and nothing ships a bundled
+    /// Silero model — so a config that could produce that pair would be a
+    /// feature that quietly does nothing.
+    #[test]
+    fn enabling_vad_always_carries_a_model_directory() {
+        let enabled = StreamingConfig {
+            vad: VadMode::Enabled {
+                model_dir: "/models/silero".into(),
+            },
+            ..StreamingConfig::default()
+        }
+        .to_sdk()
+        .expect("valid config");
+        assert!(enabled.enable_vad);
+        assert_eq!(enabled.vad_model_dir.as_deref(), Some("/models/silero"));
+
+        // The pairing the enum exists to make unrepresentable: no model
+        // directory can survive VAD being off.
+        let off = StreamingConfig::default().to_sdk().expect("valid config");
+        assert!(!off.enable_vad);
+        assert_eq!(off.vad_model_dir, None);
     }
 }

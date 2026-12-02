@@ -11,12 +11,14 @@
 //!
 //! The SDK is **local-first**: model load/run/stream and pipelines work fully
 //! offline with no account. Authenticating with an API key adds an **additive
-//! platform layer** on top of the same runtime — cloud routing, telemetry, and
-//! control-plane sync. This crate provides high-level abstractions for:
+//! platform layer** on top of the same runtime — cloud routing and
+//! control-plane sync. Observability (OpenTelemetry traces, metrics, and logs)
+//! is configured separately and explicitly; see [`observability`]. This crate provides high-level abstractions for:
 //! - Loading and running ML models (ASR, TTS, embeddings) — local by default
 //! - Streaming inference for real-time applications
 //! - Multi-stage pipelines with intelligent local→cloud routing
-//! - Platform integration (auth, telemetry export) once a key is provided
+//! - Platform integration (auth, cloud routing) once a key is provided
+//! - OpenTelemetry observability to Xybrid or any OTLP backend, once configured
 //!
 //! # Architecture
 //!
@@ -32,22 +34,26 @@
 //! ## Initialization
 //!
 //! Anonymous use works out of the box — local inference, no account needed.
-//! Provide an API key to layer on the platform (cloud routing + telemetry
-//! dashboard) without changing the local path:
+//! Provide an API key to layer on the platform (cloud routing) without
+//! changing the local path. Trace export is a separate, explicit choice:
 //!
 //! ```no_run
-//! // Anonymous — local inference, telemetry disabled
+//! use xybrid_sdk::observability::ObservabilityConfig;
+//!
+//! // Anonymous — local inference, nothing exported
 //! xybrid_sdk::init().run();
 //!
-//! // Authenticated — telemetry exporter starts automatically
+//! // Cloud routing plus traces to the Xybrid console
 //! xybrid_sdk::init()
-//!     .api_key("xy_live_...")
+//!     .api_key("sk_live_...")
+//!     .observability(ObservabilityConfig::xybrid("sk_live_..."))
 //!     .run();
 //! ```
 //!
-//! Get a free key at <https://dashboard.xybrid.dev>. The first inference
-//! call without a key emits a one-shot info log nudging the developer
-//! toward the dashboard; set `XYBRID_QUIET=1` to suppress it.
+//! Get a project key with `xybrid connect` (a claimable workspace, no account
+//! needed) or from <https://console.xybrid.dev>. The first inference without
+//! observability configured emits a one-shot info log pointing at both and at
+//! the observability docs; set `XYBRID_QUIET=1` to suppress it.
 //!
 //! ## Batch Inference
 //!
@@ -152,11 +158,14 @@ use xybrid_core::orchestrator::{Orchestrator, StageExecutionResult};
 
 pub mod benchmark;
 pub mod cache;
+mod ci;
 pub mod device;
+pub mod download;
 pub mod llm;
 pub mod metadata_gen;
 pub mod model;
 pub mod model_registry;
+pub mod observability;
 pub mod pipeline;
 pub mod platform;
 pub mod registry_client;
@@ -213,16 +222,17 @@ pub use xybrid_core::execution::template as execution_template;
 
 // SDK types (new API)
 pub use benchmark::{compare_benchmarks, BenchmarkResult, ExecutionProviderInfo};
-pub use cache::{CacheManager, CacheStatus, SdkCacheProvider};
+pub use cache::{CacheEntryInfo, CacheEntryLocation, CacheManager, CacheStatus, SdkCacheProvider};
 pub use device::{device_id, Device};
+pub use download::{DownloadState, DownloadStatus, ModelDownload};
 pub use llm::{
     default_gateway_url, set_gateway_url, ChatMessage, CompletionRequest, CompletionResponse,
     LlmBackend, LlmClientConfig, MessageRole, TokenUsage,
 };
 pub use model::SdkError;
 pub use model::{
-    DownloadState, DownloadStatus, LoadState, ModelLoader, SdkResult, SeamInfo, StreamConfig,
-    StreamEvent, StreamToken, XybridModel,
+    LoadState, ModelLoader, SdkResult, SeamInfo, StreamConfig, StreamEvent, StreamToken,
+    XybridModel,
 };
 pub use model_registry::{release_memory, AutoReleasePolicy};
 pub use platform::current_platform;
@@ -260,32 +270,44 @@ pub use pipeline::{
 pub use result::{
     ExecutionProvenance, InferenceMetrics, InferenceResult, OutputType, StageLatency,
 };
+// Choice scoring: the request a caller sends to a decision model and the
+// scores it returns.
 pub use source::ModelSource;
 pub use stream::{PartialResult, StreamState, StreamStats, TranscriptionResult, XybridStream};
+pub use xybrid_core::ir::{Choice, ChoiceRequest, ChoiceScore, ChoiceScores};
+
+/// Decode bounded Liquid SystemOne JSON without changing its order or numeric identity.
+///
+/// The optional wire `model` field never changes the explicitly loaded model.
+/// Errors contain no request text and are non-retryable.
+pub fn decode_decision_request(json: &str) -> SdkResult<DecisionRequest> {
+    xybrid_core::execution::decision::wire::decode(json)
+        .map_err(|error| SdkError::inference_src("Decision request refused", error))
+}
+// Decision models: a state plus typed questions, and one answer per question.
+pub use xybrid_core::ir::{
+    AnswerInvariant, DecisionAnswer, DecisionContent, DecisionContentView, DecisionError,
+    DecisionInstructions, DecisionLevel, DecisionMedia, DecisionOption, DecisionOrigin,
+    DecisionQuestion, DecisionQuestionKind, DecisionRequest, DecisionScore, DecisionState,
+    DecisionUsage, DecisionValue, Decisions, JsonErrorKind, JsonKind, JsonNumber, JsonView,
+    OrderedJson, ScoreStatistic,
+};
+// Per-phoneme timings a TTS result carries (`InferenceResult::phoneme_timings`).
+pub use xybrid_core::ir::{
+    PhonemeTiming, TimestampGranularity, TranscriptSpan, TranscriptTimestamps,
+};
 // FFI streaming types for platform bindings (Flutter, Kotlin, Swift)
+pub use observability::{
+    flush_observability, flush_observability_async, init_observability, shutdown_observability,
+    shutdown_observability_async, CapturedContext, ObservabilityConfig, ObservabilitySession,
+    ObservationContext, ObservationOptions, ObservationRef,
+};
 pub use streaming::{FfiPartialResult, FfiStreamState, FfiStreamStats, FfiStreamingConfig};
+// In-process domain events (local subscribers; not an export path).
 pub use telemetry::{
-    // Orchestrator event bridge
-    bridge_orchestrator_events,
-    convert_orchestrator_event,
-    flush_platform_telemetry,
-    flush_platform_telemetry_blocking,
-    init_platform_telemetry,
-    init_platform_telemetry_from_env,
-    install_telemetry_panic_hook,
-    publish_telemetry_event,
-    register_telemetry_sender,
-    set_telemetry_pipeline_context,
-    shutdown_platform_telemetry,
-    // Platform telemetry exports
-    subscribe_orchestrator_events,
-    BridgeError,
-    BridgeHandle,
-    HttpTelemetryExporter,
-    OrchestratorEventBridge,
-    TelemetryConfig,
-    TelemetryEvent,
-    TelemetrySender,
+    bridge_orchestrator_events, convert_orchestrator_event, publish_telemetry_event,
+    register_telemetry_sender, subscribe_orchestrator_events, BridgeError, BridgeHandle,
+    OrchestratorEventBridge, TelemetryEvent, TelemetrySender,
 };
 pub use telemetry_optout::is_telemetry_opted_out;
 
@@ -313,11 +335,14 @@ static SDK_CONFIG: OnceLock<SdkConfig> = OnceLock::new();
 /// [`get_binding`], which returns [`DEFAULT_BINDING`] when unset.
 static BINDING: OnceLock<&'static str> = OnceLock::new();
 
+/// Binding reported until [`set_binding`] runs; see [`set_fallback_binding`].
+static FALLBACK_BINDING: OnceLock<&'static str> = OnceLock::new();
+
 /// Default binding identifier reported in the registry telemetry header.
 ///
-/// Each platform binding (Flutter, Kotlin, Swift, Unity) overrides this via
-/// [`set_binding`] (process-global) or [`SdkConfig::with_binding`] (per-config)
-/// so registry calls can be attributed correctly.
+/// Each platform binding (Flutter, Kotlin, React Native, Swift, Unity)
+/// overrides this via [`set_binding`] so registry calls can be attributed
+/// correctly.
 pub const DEFAULT_BINDING: &str = "rust";
 
 /// SDK crate version, stamped onto every telemetry event as `sdk_version` and
@@ -331,9 +356,11 @@ pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Register the binding identifier for this process.
 ///
-/// Each platform binding (Flutter, Kotlin, Swift, Unity) calls this once at
-/// SDK init. The first call wins — subsequent calls are silent no-ops, which
-/// matches the lifecycle (a process is bound to exactly one platform binding).
+/// Each platform binding (Flutter, Kotlin, React Native, Swift, Unity) calls
+/// this once at SDK init. The first call wins — subsequent calls are silent
+/// no-ops, which matches the lifecycle (a process is bound to exactly one
+/// platform binding). A binding that wraps another SDK (React Native over
+/// Swift or Kotlin) registers before the SDK it wraps.
 ///
 /// `RegistryClient` default constructors (`new`, `default_client`,
 /// `with_url`, `from_env`) read this value via [`get_binding`], so any
@@ -343,12 +370,28 @@ pub fn set_binding(binding: &'static str) {
     let _ = BINDING.set(binding);
 }
 
+/// Set the binding reported until one is registered with [`set_binding`].
+///
+/// A native library that several SDKs load uses this for the SDK that usually
+/// ships it, so an app that never registers is still attributed: `xybrid-bolt`
+/// names `swift` on Apple platforms and `kotlin` on Android. Unlike
+/// [`set_binding`] it never blocks a registration, so an SDK that registers
+/// later (Unity, React Native, Python) reports its own name from then on. The
+/// first call wins.
+pub fn set_fallback_binding(binding: &'static str) {
+    let _ = FALLBACK_BINDING.set(binding);
+}
+
 /// Read the process-global binding identifier.
 ///
-/// Returns the value passed to the most recent successful [`set_binding`]
-/// call, falling back to [`DEFAULT_BINDING`] when unset.
+/// Returns the value passed to the first [`set_binding`] call, else the one
+/// passed to [`set_fallback_binding`], else [`DEFAULT_BINDING`].
 pub fn get_binding() -> &'static str {
-    BINDING.get().copied().unwrap_or(DEFAULT_BINDING)
+    BINDING
+        .get()
+        .or_else(|| FALLBACK_BINDING.get())
+        .copied()
+        .unwrap_or(DEFAULT_BINDING)
 }
 
 /// SDK configuration options.
@@ -356,23 +399,23 @@ pub fn get_binding() -> &'static str {
 pub struct SdkConfig {
     /// Custom cache directory (required on Android, optional elsewhere)
     pub cache_dir: Option<std::path::PathBuf>,
-    /// Binding identifier reported in the `X-Xybrid-Client` registry header.
-    ///
-    /// Defaults to [`DEFAULT_BINDING`] when unset. Bindings should set this
-    /// at SDK init via [`SdkConfig::with_binding`].
+    /// Never read: no API takes an `SdkConfig`, so this reaches no request.
+    /// Register the binding with [`set_binding`] or [`XybridInit::binding`].
     pub binding: Option<&'static str>,
 }
 
 impl SdkConfig {
-    /// Override the binding identifier reported in the registry telemetry header.
-    ///
-    /// Returns `self` to support a fluent builder style.
+    /// Store a binding that nothing reads; see [`SdkConfig::binding`].
+    #[deprecated(
+        note = "has no effect; use xybrid_sdk::set_binding or xybrid_sdk::init().binding()"
+    )]
     pub fn with_binding(mut self, binding: &'static str) -> Self {
         self.binding = Some(binding);
         self
     }
 
-    /// Resolve the configured binding identifier, falling back to [`DEFAULT_BINDING`].
+    /// The stored binding, or [`DEFAULT_BINDING`]; not what requests report.
+    #[deprecated(note = "has no effect; read xybrid_sdk::get_binding instead")]
     pub fn binding(&self) -> &'static str {
         self.binding.unwrap_or(DEFAULT_BINDING)
     }
@@ -391,6 +434,9 @@ impl SdkConfig {
 /// that third-party libraries (like mistralrs/hf-hub) can find cache directories
 /// on platforms like Android where standard Unix paths don't exist.
 ///
+/// The first call wins: later calls change neither the folder nor those
+/// variables, so an SDK's default never overrides an app's earlier choice.
+///
 /// # Example (Flutter/Dart)
 ///
 /// ```dart
@@ -408,7 +454,19 @@ impl SdkConfig {
 /// * `cache_dir` - Path to the directory where model bundles will be cached
 pub fn init_sdk_cache_dir(cache_dir: impl Into<std::path::PathBuf>) {
     let cache_path = cache_dir.into();
+    // `get_or_init` runs this once: a later call changes neither the folder nor
+    // the environment that points third-party libraries at it.
+    SDK_CONFIG.get_or_init(|| {
+        export_cache_env(&cache_path);
+        SdkConfig {
+            cache_dir: Some(cache_path),
+            ..SdkConfig::default()
+        }
+    });
+}
 
+/// Point third-party libraries (hf-hub, mistralrs, ...) at the cache folder.
+fn export_cache_env(cache_path: &std::path::Path) {
     // Set environment variables for third-party libraries (hf-hub, mistralrs, etc.)
     // On Android, dirs::home_dir() and dirs::cache_dir() return None, causing panics.
     // Setting these env vars provides fallback paths for those libraries.
@@ -442,12 +500,6 @@ pub fn init_sdk_cache_dir(cache_dir: impl Into<std::path::PathBuf>) {
             std::env::set_var("XDG_CACHE_HOME", cache_str);
         }
     }
-
-    let config = SdkConfig {
-        cache_dir: Some(cache_path),
-        ..SdkConfig::default()
-    };
-    let _ = SDK_CONFIG.set(config);
 }
 
 /// Get the configured cache directory (if set).
@@ -543,12 +595,11 @@ pub fn set_provider_api_key(provider: &str, api_key: &str) {
 
 /// Enable or disable speculative cloud fallback globally.
 ///
-/// When enabled, a [`ModelLoader`] whose model isn't downloaded yet is served
-/// from the Xybrid gateway while the weights download in the background —
-/// provided a cloud API key is resolvable. This sets the process-global
-/// default; individual loads override it with
-/// [`ModelLoader::with_speculative_cloud`]. The flag persists in memory for the
-/// app lifetime.
+/// With an API key, uncached registry chat models try the Xybrid gateway while
+/// the weights download. Only ids also listed in the gateway catalog can be
+/// served remotely. This sets the process-global default; individual loads
+/// override it with [`ModelLoader::with_speculative_cloud`]. The flag persists
+/// in memory for the app lifetime.
 ///
 /// # Examples
 /// ```
@@ -635,17 +686,16 @@ pub fn init() -> XybridInit {
 
 /// Builder that bundles SDK initialization into a single call.
 ///
-/// Replaces the older multi-step setup (`init_sdk_cache_dir` →
-/// `set_api_key` → `init_platform_telemetry`) for host apps that want one
-/// entry point. The legacy free functions stay public for callers that
-/// need finer control.
-///
 /// # Anonymous use
 ///
 /// Omitting [`api_key`](Self::api_key) is supported: every inference path
-/// still runs locally. The platform telemetry exporter is not started, and
-/// the first inference logs a one-shot info-level hint pointing at the
-/// dashboard. Set `XYBRID_QUIET=1` to suppress the hint.
+/// still runs locally.
+///
+/// # Observability
+///
+/// Nothing is exported unless [`observability`](Self::observability) is set —
+/// an API key alone does not start export. Without it, the first inference
+/// logs a one-shot info-level hint; set `XYBRID_QUIET=1` to suppress it.
 ///
 /// # Examples
 ///
@@ -655,23 +705,28 @@ pub fn init() -> XybridInit {
 /// xybrid_sdk::init().run();
 /// ```
 ///
-/// Authenticated; telemetry defaults to the production ingest URL:
+/// Cloud routing, traces to the Xybrid console, resource sampling on:
 ///
 /// ```no_run
-/// xybrid_sdk::init()
-///     .api_key("xy_live_...")
-///     .run();
-/// ```
-///
-/// Full configuration — self-hosted dashboard with resource sampling on:
-///
-/// ```no_run
+/// use xybrid_sdk::observability::ObservabilityConfig;
 /// use xybrid_sdk::ResourceTelemetryMode;
 ///
 /// xybrid_sdk::init()
-///     .api_key("xy_live_...")
-///     .ingest_url("http://192.168.1.78:8081")
-///     .resource_telemetry(ResourceTelemetryMode::Summary { interval_ms: 5000 })
+///     .api_key("sk_live_...")
+///     .observability(
+///         ObservabilityConfig::xybrid("sk_live_...")
+///             .resource_telemetry(ResourceTelemetryMode::Summary { interval_ms: 5000 }),
+///     )
+///     .run();
+/// ```
+///
+/// Everything to an OpenTelemetry Collector:
+///
+/// ```no_run
+/// use xybrid_sdk::observability::{ObservabilityConfig, OtlpConfig};
+///
+/// xybrid_sdk::init()
+///     .observability(ObservabilityConfig::otlp(OtlpConfig::collector("http://localhost:4318")))
 ///     .run();
 /// ```
 #[derive(Debug, Clone, Default)]
@@ -680,14 +735,14 @@ pub struct XybridInit {
     api_key: Option<String>,
     cache_dir: Option<std::path::PathBuf>,
     gateway_url: Option<String>,
-    ingest_url: Option<String>,
+    observability: Option<observability::ObservabilityConfig>,
     resource_telemetry: Option<xybrid_core::device::ResourceTelemetryMode>,
     binding: Option<&'static str>,
 }
 
 impl XybridInit {
-    /// Set the Xybrid API key. With a key, the platform telemetry exporter
-    /// starts on `.run()` and inference traces flow to the dashboard.
+    /// Set the Xybrid API key used for cloud routing and the registry. It
+    /// does not enable observability export.
     ///
     /// Skip this call to run anonymously.
     pub fn api_key(mut self, key: impl Into<String>) -> Self {
@@ -711,36 +766,39 @@ impl XybridInit {
         self
     }
 
-    /// Override the telemetry ingest URL. Defaults to
-    /// [`telemetry::DEFAULT_INGEST_URL`] when an API key is set. Use this
-    /// for self-hosted dashboards or on-device dev consoles.
-    pub fn ingest_url(mut self, url: impl Into<String>) -> Self {
-        self.ingest_url = Some(url.into());
+    /// Enable observability export (traces, metrics, logs) with `config`.
+    pub fn observability(mut self, config: observability::ObservabilityConfig) -> Self {
+        self.observability = Some(config);
         self
     }
 
-    /// Configure resource-telemetry sampling. Defaults to `Off`.
+    /// Configure resource sampling (CPU, memory, thermal, battery) around
+    /// runs. Defaults to `Off`. Overrides the mode set on the observability
+    /// configuration.
+    ///
+    /// Without [`Self::observability`] it sets the process-wide mode, used by
+    /// operations that select no observability session. An operation pinned
+    /// to a session (`ObservationOptions::with_session`) keeps that session's
+    /// mode.
     pub fn resource_telemetry(mut self, mode: xybrid_core::device::ResourceTelemetryMode) -> Self {
         self.resource_telemetry = Some(mode);
         self
     }
 
     /// Register the binding identifier for this process (e.g. `"flutter"`,
-    /// `"kotlin"`, `"swift"`, `"unity"`). Bindings call this; host apps
-    /// rarely need to.
+    /// `"kotlin"`, `"react-native"`, `"swift"`, `"unity"`). Bindings call
+    /// this; host apps rarely need to.
     pub fn binding(mut self, binding: &'static str) -> Self {
         self.binding = Some(binding);
         self
     }
 
     /// Apply the configuration. Cache dir, gateway URL, API key, and
-    /// telemetry exporter are wired up in the order other code in the SDK
-    /// expects them.
+    /// observability are wired up in the order other code in the SDK expects
+    /// them.
     ///
     /// Idempotent for the cache dir and binding (first-set-wins via
-    /// `OnceLock`). The telemetry exporter has its own process-wide
-    /// once-guard at the binding layer; a second `.run()` does not spawn a
-    /// second exporter.
+    /// `OnceLock`). A second observability configuration replaces the first.
     pub fn run(self) {
         if let Some(binding) = self.binding {
             set_binding(binding);
@@ -754,22 +812,17 @@ impl XybridInit {
         if let Some(key) = self.api_key.as_deref() {
             set_api_key(key);
         }
-
-        if let Some(key) = self.api_key.as_deref() {
-            let endpoint = self
-                .ingest_url
-                .as_deref()
-                .unwrap_or(telemetry::DEFAULT_INGEST_URL);
-            let mut config = telemetry::TelemetryConfig::new(endpoint, key);
-            if let Some(mode) = self.resource_telemetry {
-                config = config.with_resource_telemetry(mode);
+        match (self.observability, self.resource_telemetry) {
+            (Some(mut config), mode) => {
+                if let Some(mode) = mode {
+                    config = config.resource_telemetry(mode);
+                }
+                if let Err(e) = observability::init_observability(config) {
+                    log::warn!(target: "xybrid_sdk", "observability not started: {e}");
+                }
             }
-            telemetry::init_platform_telemetry(config);
-        } else if self.ingest_url.is_some() {
-            log::warn!(
-                target: "xybrid_sdk",
-                "ingest_url set without api_key; telemetry exporter not started"
-            );
+            (None, Some(mode)) => telemetry::activate_resource_telemetry(mode),
+            (None, None) => {}
         }
     }
 }
@@ -899,6 +952,9 @@ pub struct PipelineResult {
     pub total_latency_ms: u32,
     /// Final output envelope kind
     pub final_output: String,
+    /// Reference of the run's `invoke_workflow` operation, when traced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation_ref: Option<ObservationRef>,
 }
 
 /// Legacy error type for pipeline YAML execution (kept for backward compatibility).
@@ -993,14 +1049,30 @@ pub fn run_pipeline(config_path: &str) -> Result<PipelineResult, PipelineConfigE
     let mut orchestrator = Orchestrator::new();
     let orchestrator_bridge = telemetry::subscribe_orchestrator_events(&orchestrator);
 
-    // Execute the pipeline
+    // Execute the pipeline as one observed workflow.
     let start_time = std::time::Instant::now();
-    let results: Vec<StageExecutionResult> = orchestrator
-        .execute_pipeline(&stages, &input, &metrics, &availability_fn)
-        .map_err(|e| {
-            orchestrator_bridge.drain();
-            PipelineConfigError::ExecutionError(format!("{}", e))
-        })?;
+    let workflow = observability::WorkflowScope::start(
+        config.name.as_deref().unwrap_or("pipeline"),
+        &RunOptions::default(),
+    );
+    let executed = execute_legacy_stages(
+        &mut orchestrator,
+        &stages,
+        &input,
+        &metrics,
+        &availability_fn,
+        workflow.context(),
+    );
+    let observation_ref = workflow.end(
+        &executed
+            .as_ref()
+            .map(|_| ())
+            .map_err(|e| SdkError::pipeline(e.to_string())),
+    );
+    let results: Vec<StageExecutionResult> = executed.map_err(|e| {
+        orchestrator_bridge.drain();
+        PipelineConfigError::ExecutionError(format!("{}", e))
+    })?;
     orchestrator_bridge.drain();
     let total_latency_ms = start_time.elapsed().as_millis() as u32;
 
@@ -1026,7 +1098,52 @@ pub fn run_pipeline(config_path: &str) -> Result<PipelineResult, PipelineConfigE
         stages: stage_timings,
         total_latency_ms,
         final_output,
+        observation_ref,
     })
+}
+
+/// Runs legacy stages through the routed stage observation path used by
+/// [`PipelineRef`] runs: once a stage's route is known it becomes a stage
+/// inference (with its execution attempt) under `parent`, so legacy runs get
+/// the same stage operations, usage and failure classes.
+fn execute_legacy_stages(
+    orchestrator: &mut Orchestrator,
+    stages: &[StageDescriptor],
+    input: &Envelope,
+    metrics: &DeviceMetrics,
+    availability_fn: &dyn Fn(&str) -> LocalAvailability,
+    parent: Option<ObservationContext>,
+) -> xybrid_core::orchestrator::OrchestratorResult<Vec<StageExecutionResult>> {
+    let options = RunOptions::default();
+    orchestrator.execute_pipeline_with_stage(
+        stages,
+        input,
+        metrics,
+        availability_fn,
+        |orchestrator, stage, input, metrics, availability| {
+            let mut observation = None;
+            let result = orchestrator.execute_stage_routed(
+                stage,
+                input,
+                metrics,
+                availability,
+                &mut |route| {
+                    observation = Some(observability::StageObservation::start(
+                        stage,
+                        input,
+                        route,
+                        &options,
+                        parent.clone(),
+                        observability::PipelinePurpose::Run,
+                    ));
+                },
+            );
+            if let Some(observation) = observation {
+                observation.finish(&result);
+            }
+            result
+        },
+    )
 }
 
 /// Run a pipeline from a configuration file asynchronously.
@@ -1109,15 +1226,52 @@ pub async fn run_pipeline_async(config_path: &str) -> Result<PipelineResult, Pip
     let mut orchestrator = Orchestrator::new();
     let orchestrator_bridge = telemetry::subscribe_orchestrator_events(&orchestrator);
 
-    // Execute the pipeline asynchronously
+    // Execute the pipeline asynchronously as one observed workflow; its
+    // context is installed on every poll, never held across an await. The
+    // stages run on the blocking pool through the same observed, routed path
+    // as `run_pipeline`, so their stage spans (the `pipeline:` span included)
+    // open and close inside one synchronous call rather than across polls.
     let start_time = std::time::Instant::now();
-    let results: Vec<StageExecutionResult> = orchestrator
-        .execute_pipeline_async(&stages, &input, &metrics, &availability_fn)
-        .await
-        .map_err(|e| {
+    let workflow = observability::AsyncWorkflow::start(
+        config.name.as_deref().unwrap_or("pipeline"),
+        &RunOptions::default(),
+    );
+    let parent = workflow.context();
+    let executed = workflow
+        .instrument(async move {
+            let recorder = xybrid_core::tracing::current_recorder();
+            tokio::task::spawn_blocking(move || {
+                let _scope = recorder.map(xybrid_core::tracing::RecorderScope::install);
+                let executed = execute_legacy_stages(
+                    &mut orchestrator,
+                    &stages,
+                    &input,
+                    &metrics,
+                    &availability_fn,
+                    parent,
+                )
+                .map_err(|e| e.to_string());
+                // Keep the orchestrator (and its event bus) alive until the
+                // bridge has drained below.
+                (orchestrator, executed)
+            })
+            .await
+        })
+        .await;
+    let (_orchestrator, executed) = match executed {
+        Ok(done) => done,
+        Err(join) => {
+            let error = format!("pipeline task failed: {join}");
+            workflow.end(&Err::<(), _>(&error));
             orchestrator_bridge.drain();
-            PipelineConfigError::ExecutionError(format!("{}", e))
-        })?;
+            return Err(PipelineConfigError::ExecutionError(error));
+        }
+    };
+    let observation_ref = workflow.end(&executed);
+    let results: Vec<StageExecutionResult> = executed.map_err(|e| {
+        orchestrator_bridge.drain();
+        PipelineConfigError::ExecutionError(e)
+    })?;
     orchestrator_bridge.drain();
     let total_latency_ms = start_time.elapsed().as_millis() as u32;
 
@@ -1143,12 +1297,13 @@ pub async fn run_pipeline_async(config_path: &str) -> Result<PipelineResult, Pip
         stages: stage_timings,
         total_latency_ms,
         final_output,
+        observation_ref,
     })
 }
 
 #[cfg(test)]
 mod sdk_config_tests {
-    use super::{SdkConfig, DEFAULT_BINDING};
+    use super::DEFAULT_BINDING;
 
     #[test]
     fn default_binding_is_rust() {
@@ -1156,31 +1311,12 @@ mod sdk_config_tests {
     }
 
     #[test]
-    fn default_config_resolves_to_default_binding() {
-        let cfg = SdkConfig::default();
-        assert!(cfg.binding.is_none());
-        assert_eq!(cfg.binding(), "rust");
-    }
-
-    #[test]
-    fn with_binding_overrides_default() {
-        let cfg = SdkConfig::default().with_binding("flutter");
-        assert_eq!(cfg.binding, Some("flutter"));
-        assert_eq!(cfg.binding(), "flutter");
-    }
-
-    #[test]
-    fn with_binding_preserves_other_fields() {
-        let cfg = SdkConfig {
-            cache_dir: Some(std::path::PathBuf::from("/tmp/xybrid-cache")),
-            ..SdkConfig::default()
-        }
-        .with_binding("kotlin");
-        assert_eq!(cfg.binding(), "kotlin");
-        assert_eq!(
-            cfg.cache_dir.as_deref(),
-            Some(std::path::Path::new("/tmp/xybrid-cache"))
-        );
+    fn sdk_version_is_stamped_by_the_build() {
+        // rules_rust fills CARGO_PKG_VERSION with "0.0.0" unless the target
+        // passes `version` (//bazel:cargo_version.bzl). Running under both
+        // cargo and `bazel test`, this proves the version reaches the crate;
+        // that EVERY target passes it is a `bazel query` check in bazel.yml.
+        assert_ne!(crate::SDK_VERSION, "0.0.0");
     }
 }
 
@@ -1216,10 +1352,19 @@ mod xybrid_init_tests {
     }
 
     #[test]
-    fn ingest_url_setter_stores_value() {
-        let builder = init().ingest_url("http://192.168.1.78:8081");
+    fn observability_setter_stores_config() {
+        let builder = init().observability(crate::observability::ObservabilityConfig::otlp(
+            crate::observability::OtlpConfig::collector("http://192.168.1.78:4318"),
+        ));
         let dbg = format!("{:?}", builder);
         assert!(dbg.contains("192.168.1.78"), "debug = {}", dbg);
+    }
+
+    #[test]
+    fn api_key_alone_does_not_enable_observability() {
+        let builder = init().api_key("xy_test_123");
+        let dbg = format!("{:?}", builder);
+        assert!(dbg.contains("observability: None"), "debug = {}", dbg);
     }
 
     #[test]
@@ -1242,7 +1387,6 @@ mod xybrid_init_tests {
             .api_key("xy_test")
             .cache_dir("/tmp/x")
             .gateway_url("https://gateway")
-            .ingest_url("https://ingest")
             .resource_telemetry(ResourceTelemetryMode::Off)
             .binding("rust");
     }

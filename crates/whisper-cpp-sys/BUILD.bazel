@@ -10,17 +10,24 @@
 # ld resolves static archives left to right. Bazel derives link order from the
 # dep graph, so //:whisper depending on //:llama is enough.
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@xybrid_version//:version.bzl", "XYBRID_VERSION")
 
 # `committed-bindings` makes lib.rs `include!` the committed src/bindings.rs
 # instead of $OUT_DIR. Cargo builds do NOT enable it — they stay on fresh
 # bindgen output so whisper.cpp bumps keep working there.
 rust_library(
     name = "xybrid_whisper_sys",
+    version = XYBRID_VERSION,
     srcs = glob(["src/**/*.rs"]),
     crate_features = [
         "bindings",
         "committed-bindings",
-    ],
+    ] + select({
+        # The Core ML bridge's hooks (src/lib.rs `coreml`); the bridge itself
+        # is //:whisper_coreml, linked through //:whisper on the same condition.
+        "@platforms//os:ios": ["coreml"],
+        "//conditions:default": [],
+    }),
     edition = "2021",
     # //:whisper carries llama's ggml transitively, so this single edge supplies
     # the whisper archive, the ggml archives and their platform link deps.
@@ -42,3 +49,10 @@ alias(
     actual = ":xybrid_whisper_sys",
     visibility = ["//visibility:public"],
 )
+
+# xybrid's Core ML encoder bridge, compiled by //:whisper_coreml (root package,
+# next to the upstream header it implements).
+exports_files([
+    "native/xybrid-whisper-coreml.h",
+    "native/xybrid-whisper-coreml.mm",
+])

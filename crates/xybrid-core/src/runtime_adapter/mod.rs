@@ -55,7 +55,7 @@ pub mod traits;
 // Always-available types for FFI/bindings (NOT feature-gated)
 pub mod types;
 
-// Always-compiled tool-call text protocols, LFM2- and gemma-4-family
+// Always-compiled tool-call text protocols, LFM2-, LFM3- and gemma-4-family
 // (parser + continuation composer).
 pub mod tool_call;
 
@@ -111,6 +111,9 @@ pub mod llama_cpp;
 #[cfg(feature = "asr-whispercpp")]
 pub mod whisper_cpp;
 
+#[cfg(feature = "tts-zzz")]
+pub mod zzz;
+
 // Re-exports from runtime backends
 pub use cloud::{CloudRuntimeAdapter, CloudStreaming};
 pub use metadata_driven::MetadataDrivenAdapter;
@@ -143,6 +146,11 @@ pub use llama_cpp::LlamaCppBackend;
 // llama.cpp log control exports.
 #[cfg(feature = "llm-llamacpp")]
 pub use llama_cpp::{llama_log_get_verbosity, llama_log_set_verbosity};
+
+#[cfg(feature = "asr-transcribecpp")]
+mod transcribe_cpp;
+#[cfg(feature = "asr-transcribecpp")]
+pub use transcribe_cpp::TranscribeCppRuntime;
 
 // whisper.cpp ASR export.
 #[cfg(feature = "asr-whispercpp")]
@@ -196,6 +204,9 @@ pub enum AdapterError {
     RuntimeError(String),
     #[error("Aborted for cloud fallback: {reason}")]
     AbortedForCloudFallback { reason: crate::abort::AbortReason },
+    /// Cooperative cancellation; no partial result is returned.
+    #[error("Execution cancelled")]
+    Cancelled,
 }
 
 impl AdapterError {
@@ -234,6 +245,7 @@ impl From<xybrid_llama::LlamaError> for AdapterError {
     fn from(err: xybrid_llama::LlamaError) -> Self {
         use xybrid_llama::LlamaError;
         match err {
+            LlamaError::DecisionCancelled => Self::Cancelled,
             LlamaError::InvalidInput(msg) => Self::InvalidInput(msg),
             LlamaError::LoadFailed(path) => {
                 Self::RuntimeError(format!("Failed to load model from {path}"))

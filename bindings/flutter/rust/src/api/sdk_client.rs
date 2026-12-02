@@ -1,48 +1,102 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use flutter_rust_bridge::frb;
 use xybrid_ffi_facade as facade;
 use xybrid_sdk::ResourceTelemetryMode;
 
 use super::{ensure_native_logging, FLUTTER_BINDING};
 
-/// Process-wide once-guard for [`XybridSdkClient::init_telemetry`]. Set on
-/// the first successful entry. Re-entry — whether from a duplicate Dart
-/// caller, a second Dart isolate, or a Flutter hot-restart — observes
-/// `true` and returns without spinning up a second exporter.
+/// Install native logging (logcat / os_log) and the panic logger, and
+/// register the `flutter` binding.
 ///
-/// Telemetry init is non-trivial: it spawns a background HTTP sender,
-/// registers a process-global execution listener, and activates the
-/// resource-telemetry sampler. None of those have an unregister path
-/// today, so a second call would burn duplicate senders and emit each
-/// event twice. The guard trades runtime flexibility (no in-process
-/// reconfigure) for safety; apps that need to change endpoints must
-/// restart the process.
-static TELEMETRY_INITIALIZED: AtomicBool = AtomicBool::new(false);
+/// Runs automatically from `XybridRustLib.init()`, on every platform and
+/// before any other call. Nothing else is guaranteed to run: without an API
+/// key, `Xybrid.init` reaches no other Rust entry point on iOS, macOS, Linux
+/// or Windows, so logging and registry attribution cannot wait for one.
+#[frb(init)]
+pub fn init_app() {
+    ensure_native_logging();
+    facade::set_binding(FLUTTER_BINDING.to_string());
+}
+
+/// Logical storage area containing a cached model entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FfiCacheEntryLocation {
+    Registry,
+    Extracted,
+    HuggingFace,
+    HuggingFaceHub,
+}
+
+impl From<facade::CacheEntryLocation> for FfiCacheEntryLocation {
+    fn from(location: facade::CacheEntryLocation) -> Self {
+        match location {
+            facade::CacheEntryLocation::Registry => Self::Registry,
+            facade::CacheEntryLocation::Extracted => Self::Extracted,
+            facade::CacheEntryLocation::HuggingFace => Self::HuggingFace,
+            facade::CacheEntryLocation::HuggingFaceHub => Self::HuggingFaceHub,
+        }
+    }
+}
+
+/// One physical model entry occupying managed cache storage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FfiCacheEntry {
+    pub model_id: String,
+    pub location: FfiCacheEntryLocation,
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+impl From<facade::CacheEntry> for FfiCacheEntry {
+    fn from(entry: facade::CacheEntry) -> Self {
+        Self {
+            model_id: entry.model_id,
+            location: entry.location.into(),
+            path: entry.path,
+            size_bytes: entry.size_bytes,
+        }
+    }
+}
+
+/// Aggregate model-cache storage status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FfiCacheStatus {
+    pub total_size_bytes: u64,
+    pub entry_count: u32,
+    pub model_count: u32,
+    pub extracted_model_count: u32,
+    pub cache_root: String,
+}
+
+impl From<facade::CacheStatus> for FfiCacheStatus {
+    fn from(status: facade::CacheStatus) -> Self {
+        Self {
+            total_size_bytes: status.total_size_bytes,
+            entry_count: status.entry_count,
+            model_count: status.model_count,
+            extracted_model_count: status.extracted_model_count,
+            cache_root: status.cache_root,
+        }
+    }
+}
 
 #[frb(opaque)]
 pub struct XybridSdkClient;
 
-fn initialize_telemetry_once(config: xybrid_sdk::TelemetryConfig) {
-    if TELEMETRY_INITIALIZED
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return;
+/// Map a legacy ingest base URL to the OTLP trace route. Explicit paths
+/// remain full endpoints so Collector and self-hosted routes work too.
+fn resolve_ingest_endpoint(ingest_url: Option<&str>) -> Result<String, String> {
+    let endpoint = ingest_url.map(str::trim).filter(|v| !v.is_empty());
+    let Some(endpoint) = endpoint else {
+        return Ok(facade::observability_default_traces_endpoint());
+    };
+    let mut url = url::Url::parse(endpoint).map_err(|e| format!("Invalid ingest URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("Ingest endpoint must be an absolute HTTP(S) URL".into());
     }
-    xybrid_sdk::telemetry::init_platform_telemetry(config);
-}
-
-/// Resolve the telemetry ingest endpoint for the bundled init path: use the
-/// caller-supplied URL when present and non-blank, otherwise fall back to
-/// [`xybrid_sdk::telemetry::DEFAULT_INGEST_URL`]. Keeping this a pure free
-/// function lets the defaulting rule be unit-tested without touching the
-/// process-wide telemetry once-guard.
-fn resolve_ingest_endpoint(ingest_url: Option<&str>) -> &str {
-    ingest_url
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(xybrid_sdk::telemetry::DEFAULT_INGEST_URL)
+    if url.path().is_empty() || url.path() == "/" {
+        url.set_path("/v1/traces");
+    }
+    Ok(url.to_string())
 }
 
 fn parse_resource_telemetry_mode(value: Option<&str>) -> Option<ResourceTelemetryMode> {
@@ -52,13 +106,13 @@ fn parse_resource_telemetry_mode(value: Option<&str>) -> Option<ResourceTelemetr
     }
 
     let (head, interval) = match raw.split_once(':') {
-        Some((head, tail)) => (head, tail.parse::<u32>().ok()),
+        Some((head, tail)) => (head, Some(tail.parse::<u32>().ok()?)),
         None => (raw.as_str(), None),
     };
     let default_interval = ResourceTelemetryMode::DEFAULT_SUMMARY_INTERVAL_MS;
     let mode = match head {
-        "off" => ResourceTelemetryMode::Off,
-        "boundary" => ResourceTelemetryMode::Boundary,
+        "off" if interval.is_none() => ResourceTelemetryMode::Off,
+        "boundary" if interval.is_none() => ResourceTelemetryMode::Boundary,
         "summary" => ResourceTelemetryMode::Summary {
             interval_ms: interval.unwrap_or(default_interval),
         },
@@ -70,18 +124,78 @@ fn parse_resource_telemetry_mode(value: Option<&str>) -> Option<ResourceTelemetr
     Some(mode.normalized())
 }
 
+fn validated_resource_telemetry_mode(
+    mode: Option<&str>,
+) -> Result<Option<ResourceTelemetryMode>, String> {
+    mode.map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|value| {
+            parse_resource_telemetry_mode(Some(value))
+                .ok_or_else(|| format!("Invalid resource telemetry mode: {value}"))
+        })
+        .transpose()
+}
+
+fn init_legacy_trace_exporter(api_key: String, endpoint: String) -> Result<(), String> {
+    let config = facade::ObservabilityConfigHandle::xybrid(api_key);
+    config.set_traces_endpoint(endpoint);
+    config.set_metadata_only(true);
+    config.init().map_err(|error| error.to_string())
+}
+
 impl XybridSdkClient {
     #[frb(sync)]
     pub fn init_sdk_cache_dir(cache_dir: String) {
-        ensure_native_logging();
-        facade::set_binding(FLUTTER_BINDING.to_string());
         facade::init_sdk_cache_dir(cache_dir);
+    }
+
+    /// Returns aggregate storage usage across every managed model-cache area.
+    // Default FRB dispatch runs these filesystem operations on its worker pool.
+    // Do not mark them sync: large caches must not block the Dart UI isolate.
+    pub fn cache_status() -> Result<FfiCacheStatus, String> {
+        facade::cache_status()
+            .map(Into::into)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Lists every physical model entry occupying managed cache storage.
+    pub fn cache_entries() -> Result<Vec<FfiCacheEntry>, String> {
+        facade::cache_entries()
+            .map(|entries| entries.into_iter().map(Into::into).collect())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Returns whether a model occupies any managed model-cache entry.
+    pub fn has_cached_model_data(model_id: String) -> Result<bool, String> {
+        facade::cache_is_model_cached(model_id).map_err(|error| error.to_string())
+    }
+
+    /// Resolves the preferred local cache path for a model, if present.
+    pub fn cached_model_path(model_id: String) -> Result<Option<String>, String> {
+        facade::cache_model_path(model_id).map_err(|error| error.to_string())
+    }
+
+    /// Lists model IDs extracted, validated, and ready to run offline.
+    pub fn list_extracted_model_ids() -> Result<Vec<String>, String> {
+        facade::cache_list_extracted_model_ids().map_err(|error| error.to_string())
+    }
+
+    /// Removes every managed cache entry for one model.
+    ///
+    /// Do not call concurrently with a load of the same model.
+    pub fn remove_cached_model(model_id: String) -> Result<u32, String> {
+        facade::cache_remove_model(model_id).map_err(|error| error.to_string())
+    }
+
+    /// Clears all managed model-cache storage.
+    ///
+    /// Do not call concurrently with any model load.
+    pub fn clear_model_cache() -> Result<u32, String> {
+        facade::cache_clear().map_err(|error| error.to_string())
     }
 
     #[frb(sync)]
     pub fn set_api_key(api_key: &str) {
-        ensure_native_logging();
-        facade::set_binding(FLUTTER_BINDING.to_string());
         facade::set_api_key(api_key.to_string());
     }
 
@@ -92,16 +206,17 @@ impl XybridSdkClient {
     /// `/v1` suffix is applied internally.
     #[frb(sync)]
     pub fn set_platform_url(url: String) {
-        facade::set_binding(FLUTTER_BINDING.to_string());
         facade::set_platform_url(url);
     }
 
-    /// Enable speculative cloud fallback globally: a registry model that isn't
-    /// downloaded yet is served from the gateway while the weights download.
+    /// Try the registry chat model's id at the gateway while its weights
+    /// download. Only ids also listed in the gateway catalog can be served
+    /// remotely.
     ///
-    /// Only takes effect when an API key resolves. Speculation is LLM/chat
-    /// only — prefer `FfiModelLoader.fromRegistrySpeculative` when the app also
-    /// loads ASR/TTS models, which cannot be served this way.
+    /// Only takes effect when an API key resolves. An uncached load asks the
+    /// registry first, so other models (ASR, TTS, `.xyb` bundles) download and
+    /// load as usual. `FfiModelLoader.fromRegistrySpeculative` opts a single
+    /// load in instead.
     #[frb(sync)]
     pub fn set_speculative_cloud(enabled: bool) {
         facade::set_speculative_cloud(enabled);
@@ -142,76 +257,59 @@ impl XybridSdkClient {
 
     #[frb(sync)]
     pub fn set_gateway_url(gateway_url: String) {
-        facade::set_binding(FLUTTER_BINDING.to_string());
         // `set_gateway_url` is gateway-routing-specific and not part of the
         // facade's init surface (would bloat it for one platform). Route
-        // straight to the SDK; the binding identifier is already registered
-        // above so registry calls are still attributed correctly.
+        // straight to the SDK.
         xybrid_sdk::set_gateway_url(gateway_url);
     }
 
-    /// Initialize the platform telemetry exporter for this process.
-    ///
-    /// Starts the HTTP telemetry sender targeting `endpoint`, authenticated
-    /// with `api_key`. Once initialized, the normal inference paths
-    /// (`Xybrid.model().run()`, `Xybrid.pipeline().run()`, conversation
-    /// turns, etc.) automatically emit `ExecutionStarted` /
-    /// `ExecutionCompleted` / `ExecutionFailed` events through it — no
-    /// per-call wiring required.
-    ///
-    /// Process-wide idempotent via [`TELEMETRY_INITIALIZED`]: only the
-    /// first successful call enters `init_platform_telemetry`; subsequent
-    /// calls (duplicate caller, second Dart isolate, Flutter hot-restart
-    /// inside a surviving process) observe the guard and return without
-    /// spawning a second exporter. No reconfigure path — restart the
-    /// process to change endpoint/key.
-    ///
-    /// Sync because `init_platform_telemetry` is sync; the HTTP exporter
-    /// spins up its own background thread for batched sends.
+    /// Compatibility entry point: start the OTLP trace exporter. A base URL
+    /// is mapped to `/v1/traces`; a full trace endpoint is used as supplied.
+    /// Export stays metadata-only, matching the legacy telemetry payload.
+    /// The export key does not change cloud authentication.
+    /// Replaces a previous configuration and reports initialization errors.
     #[frb(sync)]
-    pub fn init_telemetry(endpoint: String, api_key: String) {
-        ensure_native_logging();
-        facade::set_binding(FLUTTER_BINDING.to_string());
-        let config = xybrid_sdk::TelemetryConfig::new(endpoint, api_key);
-        initialize_telemetry_once(config);
+    pub fn init_telemetry(endpoint: String, api_key: String) -> Result<(), String> {
+        let endpoint = resolve_ingest_endpoint(Some(&endpoint))?;
+        init_legacy_trace_exporter(api_key, endpoint)
     }
 
-    /// Start the platform telemetry exporter from the bundled
-    /// `Xybrid.init(apiKey: ...)` path.
-    ///
-    /// When `ingest_url` is absent or blank the exporter targets
-    /// [`xybrid_sdk::telemetry::DEFAULT_INGEST_URL`], so providing only an
-    /// API key is enough to light up the dashboard — the caller does not
-    /// need to know the ingest endpoint. Shares the process-wide once-guard
-    /// with [`Self::init_telemetry`]; whichever path runs first wins.
+    /// Compatibility path for explicit legacy telemetry configuration.
     #[frb(sync)]
     pub fn configure_platform_telemetry(
         api_key: String,
         ingest_url: Option<String>,
         resource_telemetry: Option<String>,
-    ) {
-        // Route binding + api-key through the facade (bolt migration);
-        // master's DEFAULT_INGEST_URL defaulting lives in
-        // resolve_ingest_endpoint below. Clone the key because it's moved
-        // into TelemetryConfig::new on the next line.
-        ensure_native_logging();
-        facade::set_binding(FLUTTER_BINDING.to_string());
-        facade::set_api_key(api_key.clone());
-
-        let endpoint = resolve_ingest_endpoint(ingest_url.as_deref());
-        let mut config = xybrid_sdk::TelemetryConfig::new(endpoint, api_key);
-        if let Some(mode) = parse_resource_telemetry_mode(resource_telemetry.as_deref()) {
-            config = config.with_resource_telemetry(mode);
+    ) -> Result<(), String> {
+        let resource_mode = validated_resource_telemetry_mode(resource_telemetry.as_deref())?;
+        let endpoint = resolve_ingest_endpoint(ingest_url.as_deref())?;
+        init_legacy_trace_exporter(api_key.clone(), endpoint)?;
+        facade::set_api_key(api_key);
+        if let Some(mode) = resource_mode {
+            xybrid_sdk::init().resource_telemetry(mode).run();
         }
-        initialize_telemetry_once(config);
+        Ok(())
     }
 
-    /// Whether [`Self::init_telemetry`] has run at least once in this
-    /// process. Reflects the authoritative process-wide state, not any
-    /// Dart-side flag — survives hot-restart, multiple isolates, etc.
+    /// Validate resource sampling without changing native state.
+    #[frb(sync)]
+    pub fn validate_resource_telemetry(mode: Option<String>) -> Result<(), String> {
+        validated_resource_telemetry_mode(mode.as_deref()).map(|_| ())
+    }
+
+    /// Configure resource sampling independently of authentication/export.
+    #[frb(sync)]
+    pub fn configure_resource_telemetry(mode: Option<String>) -> Result<(), String> {
+        if let Some(mode) = validated_resource_telemetry_mode(mode.as_deref())? {
+            xybrid_sdk::init().resource_telemetry(mode).run();
+        }
+        Ok(())
+    }
+
+    /// Authoritative native exporter state, including shutdown/reconfigure.
     #[frb(sync)]
     pub fn is_telemetry_initialized() -> bool {
-        TELEMETRY_INITIALIZED.load(Ordering::Acquire)
+        facade::observability_stats().enabled
     }
 
     /// Return the xybrid runtime features compiled into this native library.
@@ -228,8 +326,8 @@ impl XybridSdkClient {
     }
 
     #[frb(sync)]
-    pub fn flush_platform_telemetry() {
-        xybrid_sdk::telemetry::flush_platform_telemetry();
+    pub fn flush_platform_telemetry() -> Result<(), String> {
+        facade::observability_flush(5000).map_err(|error| error.to_string())
     }
 
     /// Check if a model is cached locally (extracted and ready to use).
@@ -239,7 +337,6 @@ impl XybridSdkClient {
     /// at `~/.xybrid/cache/extracted/{model_id}/model_metadata.json`.
     #[frb(sync)]
     pub fn is_model_cached(model_id: &str) -> bool {
-        facade::set_binding(FLUTTER_BINDING.to_string());
         if let Ok(client) = xybrid_sdk::RegistryClient::from_env() {
             return client.is_extracted(model_id);
         }
@@ -252,10 +349,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flutter_init_registers_flutter_binding() {
+    fn resource_validation_rejects_malformed_intervals_before_configuration() {
+        for mode in ["summary:invalid", "summary:", "off:100", "boundary:100"] {
+            assert!(XybridSdkClient::validate_resource_telemetry(Some(mode.into())).is_err());
+        }
+        for mode in [
+            "off",
+            "boundary",
+            "summary",
+            "summary:200",
+            "debug_local:200",
+        ] {
+            assert!(XybridSdkClient::validate_resource_telemetry(Some(mode.into())).is_ok());
+        }
+        assert!(XybridSdkClient::validate_resource_telemetry(None).is_ok());
+    }
+
+    #[test]
+    fn cache_records_preserve_facade_storage_fields() {
+        let entry = FfiCacheEntry::from(facade::CacheEntry {
+            model_id: "owner/repo".into(),
+            location: facade::CacheEntryLocation::HuggingFaceHub,
+            path: "/cache/hf-hub/repo".into(),
+            size_bytes: 99,
+        });
+        let status = FfiCacheStatus::from(facade::CacheStatus {
+            total_size_bytes: 99,
+            entry_count: 1,
+            model_count: 1,
+            extracted_model_count: 0,
+            cache_root: "/cache".into(),
+        });
+
+        assert_eq!(entry.model_id, "owner/repo");
+        assert_eq!(entry.location, FfiCacheEntryLocation::HuggingFaceHub);
+        assert_eq!(entry.path, "/cache/hf-hub/repo");
+        assert_eq!(entry.size_bytes, 99);
+        assert_eq!(status.total_size_bytes, 99);
+        assert_eq!(status.entry_count, 1);
+        assert_eq!(status.cache_root, "/cache");
+    }
+
+    #[test]
+    fn init_app_registers_flutter_binding() {
         // Single combined test (the binding is process-global via OnceLock —
         // splitting into multiple tests would race on which one observes the
         // first set_binding).
+        init_app();
         XybridSdkClient::init_sdk_cache_dir(
             std::env::temp_dir()
                 .join("xybrid-flutter-test-cache")
@@ -277,33 +417,43 @@ mod tests {
     #[test]
     fn ingest_endpoint_defaults_when_absent() {
         assert_eq!(
-            resolve_ingest_endpoint(None),
-            xybrid_sdk::telemetry::DEFAULT_INGEST_URL
+            resolve_ingest_endpoint(None).unwrap(),
+            facade::observability_default_traces_endpoint()
         );
     }
 
     #[test]
     fn ingest_endpoint_defaults_when_blank() {
         assert_eq!(
-            resolve_ingest_endpoint(Some("   ")),
-            xybrid_sdk::telemetry::DEFAULT_INGEST_URL
+            resolve_ingest_endpoint(Some("   ")).unwrap(),
+            facade::observability_default_traces_endpoint()
         );
     }
 
     #[test]
     fn ingest_endpoint_uses_supplied_value() {
         assert_eq!(
-            resolve_ingest_endpoint(Some("http://192.168.1.78:8081")),
-            "http://192.168.1.78:8081"
+            resolve_ingest_endpoint(Some("http://192.168.1.78:8081")).unwrap(),
+            "http://192.168.1.78:8081/v1/traces"
         );
     }
 
     #[test]
     fn ingest_endpoint_trims_surrounding_whitespace() {
         assert_eq!(
-            resolve_ingest_endpoint(Some("  https://ingest.example  ")),
-            "https://ingest.example"
+            resolve_ingest_endpoint(Some("  https://ingest.example/v1/traces  ")).unwrap(),
+            "https://ingest.example/v1/traces"
         );
+    }
+
+    #[test]
+    fn ingest_endpoint_preserves_custom_routes_and_rejects_invalid_urls() {
+        assert_eq!(
+            resolve_ingest_endpoint(Some("http://localhost:4318/custom/traces")).unwrap(),
+            "http://localhost:4318/custom/traces"
+        );
+        assert!(resolve_ingest_endpoint(Some("file:///tmp/traces")).is_err());
+        assert!(resolve_ingest_endpoint(Some("invalid")).is_err());
     }
 
     #[test]

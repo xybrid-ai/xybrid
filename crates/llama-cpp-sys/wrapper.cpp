@@ -42,6 +42,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <limits>
 #include <thread>
 #include <vector>
 #include <atomic>
@@ -52,6 +53,55 @@
 
 // Log levels matching Rust's Severity enum
 // 0 = Silent (no logs), 1 = Error, 2 = Warn, 3 = Info, 4 = Debug
+// Mutes llama.cpp's logs on a thread while it runs a native call whose
+// diagnostics may quote caller text (tokenization, decision load and passes).
+//
+// Only the calling thread is muted: llama.cpp writes those diagnostics on the
+// thread that made the call, and a model loading or generating on another
+// thread keeps its logs. The threads inside such a call sit in a small table
+// rather than in a thread_local flag, because this file must not add
+// thread-local storage: the Android gate (tools/scripts/verify_zzz_android.py)
+// requires a library built without the speech engine to carry no PT_TLS
+// segment.
+//
+// A call that finds the table full mutes every thread until it returns, as
+// one counter did for all calls before: a log is dropped rather than shown.
+static const int k_private_thread_slots = 32;
+static std::atomic<std::thread::id> g_private_threads[k_private_thread_slots];
+static std::atomic<unsigned> g_private_calls_without_slot{0};
+struct private_native_scope {
+    private_native_scope() {
+        const std::thread::id self = std::this_thread::get_id();
+        for (int i = 0; i < k_private_thread_slots; ++i) {
+            std::thread::id unused;
+            if (g_private_threads[i].compare_exchange_strong(unused, self, std::memory_order_acq_rel)) {
+                slot = i;
+                return;
+            }
+        }
+        g_private_calls_without_slot.fetch_add(1, std::memory_order_acq_rel);
+    }
+    ~private_native_scope() {
+        if (slot >= 0) {
+            g_private_threads[slot].store(std::thread::id(), std::memory_order_release);
+        } else {
+            g_private_calls_without_slot.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    }
+    private_native_scope(const private_native_scope&) = delete;
+    private_native_scope& operator=(const private_native_scope&) = delete;
+
+private:
+    int slot = -1;
+};
+static bool in_private_native_call() {
+    if (g_private_calls_without_slot.load(std::memory_order_acquire) != 0) return true;
+    const std::thread::id self = std::this_thread::get_id();
+    for (const auto& thread : g_private_threads) {
+        if (thread.load(std::memory_order_acquire) == self) return true;
+    }
+    return false;
+}
 static std::atomic<int> g_log_verbosity{0};  // Default: silent (suppress all library logs)
 
 // Custom log callback that filters based on verbosity level
@@ -79,8 +129,9 @@ static void xybrid_log_callback(enum ggml_log_level level, const char* text, voi
             break;
     }
 
-    // Only print if verbosity is high enough
-    if (verbosity >= required_verbosity) {
+    // Only print if verbosity is high enough, and never from inside a call
+    // whose diagnostics may quote caller text.
+    if (verbosity >= required_verbosity && !in_private_native_call()) {
         fputs(text, stderr);
     }
 }
@@ -134,6 +185,13 @@ llama_model* llama_load_model_from_file_c(
 ) {
     llama_model_params params = llama_model_default_params();
     params.n_gpu_layers = n_gpu_layers;
+#ifdef __EMSCRIPTEN__
+    // llama.cpp trims mapped files with partial munmap calls. Emscripten's
+    // emulated mmap only supports unmapping the original complete allocation,
+    // so trimmed mappings otherwise survive model destruction. Read tensors
+    // into owned backend buffers that llama_model_free can release instead.
+    params.load_mode = LLAMA_LOAD_MODE_NONE;
+#endif
 
     return llama_model_load_from_file(path_model, params);
 }
@@ -145,13 +203,20 @@ void llama_free_model_c(llama_model* model) {
 }
 
 #ifdef XYBRID_LLAMA_VISION
+/**
+ * @param image_max_tokens  Most tokens one image may become; larger images are
+ *                          scaled down to fit. <= 0 keeps the projector's own
+ *                          limit (LFM3-VL's is 4096, enough for one image to
+ *                          fill a small context).
+ */
 mtmd_context* mtmd_init_from_file_c(
     const char* mmproj_fname,
     const llama_model* text_model,
     bool use_gpu,
     bool warmup,
     int n_threads,
-    bool flash_attn
+    bool flash_attn,
+    int image_max_tokens
 ) {
     mtmd_context_params params = mtmd_context_params_default();
     params.use_gpu = use_gpu;
@@ -160,6 +225,9 @@ mtmd_context* mtmd_init_from_file_c(
     params.flash_attn_type = flash_attn
         ? LLAMA_FLASH_ATTN_TYPE_ENABLED
         : LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    if (image_max_tokens > 0) {
+        params.image_max_tokens = image_max_tokens;
+    }
 
     return mtmd_init_from_file(mmproj_fname, text_model, params);
 }
@@ -175,7 +243,9 @@ mtmd_bitmap* mtmd_bitmap_init_from_buf_c(
     const unsigned char* buf,
     size_t len
 ) {
-    return mtmd_helper_bitmap_init_from_buf(ctx, buf, len);
+    return mtmd_helper_bitmap_init_from_buf(
+        ctx, buf, len, false, mtmd_helper_init_opt_default()
+    ).bitmap;
 }
 
 mtmd_bitmap* mtmd_bitmap_init_rgb_c(
@@ -306,8 +376,9 @@ int32_t mtmd_tokenize_c(
         return -1;
     }
 
-    mtmd_input_text input;
+    mtmd_input_text input = {};
     input.text = text;
+    input.text_len = strlen(text);
     input.add_special = add_special;
     input.parse_special = parse_special;
 
@@ -404,6 +475,60 @@ int llama_kv_cache_seq_rm_c(llama_context* ctx, int seq_id, int p_keep) {
     return 0;
 }
 
+// Per-sequence state snapshots: the sequence's KV cache cells plus, on
+// recurrent / hybrid models, its recurrent state. That makes them the
+// prefix-reuse primitive for models where llama_kv_cache_seq_rm_c cannot
+// truncate (the recurrent state stays keyed to the full sequence): prefill a
+// shared prefix once, save it, then restore it before each request and
+// prefill only the new tail with n_past_in = the prefix length.
+//
+// seq_id must be one of the context's sequences, [0, n_seq_max). llama.cpp
+// reads -1 as "every sequence" (the whole cache), and restoring into an id
+// outside [-1, LLAMA_MAX_SEQ) hits a GGML_ASSERT (abort) on KV caches, so
+// both are rejected here. Failures
+// llama.cpp raises as C++ exceptions (truncated buffer, layer or type
+// mismatch, no free cells) are caught inside it and reported as 0, which
+// these return too. It does not validate the bytes themselves, though: a
+// damaged snapshot, or one from another model, can still hit an assert and
+// abort, so only pass bytes from llama_state_seq_get_data_c on the same model.
+static bool state_seq_args_ok(const llama_context* ctx, int seq_id) {
+    return ctx && seq_id >= 0 && (uint32_t) seq_id < llama_n_seq_max(ctx);
+}
+
+size_t llama_state_seq_get_size_c(llama_context* ctx, int seq_id) {
+    if (!state_seq_args_ok(ctx, seq_id)) {
+        return 0;
+    }
+    return llama_state_seq_get_size(ctx, (llama_seq_id) seq_id);
+}
+
+size_t llama_state_seq_get_data_c(llama_context* ctx, uint8_t* dst, size_t size, int seq_id) {
+    if (!state_seq_args_ok(ctx, seq_id) || !dst) {
+        return 0;
+    }
+    return llama_state_seq_get_data(ctx, dst, size, (llama_seq_id) seq_id);
+}
+
+size_t llama_state_seq_set_data_c(llama_context* ctx, const uint8_t* src, size_t size, int seq_id) {
+    if (!state_seq_args_ok(ctx, seq_id) || !src || size == 0) {
+        return 0;
+    }
+    // Clear the sequence first: llama.cpp only does so for a non-empty
+    // snapshot, so restoring an empty one would otherwise keep the old KV
+    // cells (and, on hybrid models, drop only the recurrent half).
+    llama_memory_t mem = llama_get_memory(ctx);
+    llama_memory_seq_rm(mem, (llama_seq_id) seq_id, -1, -1);
+    const size_t n_read = llama_state_seq_set_data(ctx, src, size, (llama_seq_id) seq_id);
+    if (n_read == 0) {
+        // llama.cpp only clears the sequence when a read returns false. A
+        // thrown read can leave cells half restored, and on hybrid models a
+        // rejected attention part leaves the recurrent state. Clear both
+        // again, so a failed restore always leaves the sequence empty.
+        llama_memory_seq_rm(mem, (llama_seq_id) seq_id, -1, -1);
+    }
+    return n_read;
+}
+
 // =============================================================================
 // Tokenization (using new vocab API)
 // =============================================================================
@@ -417,16 +542,16 @@ int llama_tokenize_c(
     bool add_special,
     bool parse_special
 ) {
-    const llama_vocab* vocab = llama_model_get_vocab(model);
-    return llama_tokenize(
-        vocab,
-        text,
-        text_len,
-        tokens,
-        n_tokens_max,
-        add_special,
-        parse_special
-    );
+    if (!model || !text || text_len < 0 || n_tokens_max < 0 || (!tokens && n_tokens_max != 0)) {
+        return (-2147483647 - 1);
+    }
+    // Tokenizer diagnostics in upstream can contain prompt substrings. Suppress
+    // them even when the application enabled native debug logging.
+    private_native_scope silence;
+    try {
+        const llama_vocab* vocab = llama_model_get_vocab(model);
+        return llama_tokenize(vocab, text, text_len, tokens, n_tokens_max, add_special, parse_special);
+    } catch (...) { return (-2147483647 - 1); }
 }
 
 int llama_token_to_piece_c(
@@ -475,6 +600,18 @@ int32_t llama_token_nl_c(const llama_model* model) {
 bool llama_vocab_is_eog_c(const llama_model* model, int32_t token) {
     const llama_vocab* vocab = llama_model_get_vocab(model);
     return llama_vocab_is_eog(vocab, token);
+}
+
+/**
+ * Whether tokenizing with add_special prepends the BOS token.
+ *
+ * Reads the GGUF `tokenizer.ggml.add_bos_token` flag. Most vocabularies set
+ * it, but some (LFM3) leave BOS to the chat template's `bos_token`; a prompt
+ * rendered without it then starts without BOS.
+ */
+bool llama_vocab_get_add_bos_c(const llama_model* model) {
+    const llama_vocab* vocab = llama_model_get_vocab(model);
+    return llama_vocab_get_add_bos(vocab);
 }
 
 int llama_n_vocab_c(const llama_model* model) {
@@ -643,7 +780,9 @@ llama_sampler* llama_sampler_chain_create_c(
     int penalty_last_n,
     uint32_t seed,
     const char* grammar,
-    const char* grammar_root
+    const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens
 ) {
     // Create sampler chain with default params
     llama_sampler_chain_params chain_params = llama_sampler_chain_default_params();
@@ -652,7 +791,30 @@ llama_sampler* llama_sampler_chain_create_c(
         return nullptr;
     }
 
-    // Grammar constraint goes FIRST: it masks (sets logit = -inf) every token
+    // Banned tokens come before everything else: each gets logit = -inf, so
+    // no sampler after it (grammar, penalties, top_k/top_p/min_p, temp,
+    // dist/greedy) can pick one. llama_sampler_init_logit_bias copies the
+    // array. Ids outside the vocabulary are skipped, and a NULL/empty list
+    // (or missing model) bans nothing.
+    if (banned_tokens && n_banned_tokens > 0 && model) {
+        const int32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(model));
+        std::vector<llama_logit_bias> bans;
+        bans.reserve(n_banned_tokens);
+        for (int i = 0; i < n_banned_tokens; ++i) {
+            if (banned_tokens[i] >= 0 && banned_tokens[i] < n_vocab) {
+                bans.push_back({banned_tokens[i], -std::numeric_limits<float>::infinity()});
+            }
+        }
+        if (!bans.empty()) {
+            llama_sampler* ban_smpl = llama_sampler_init_logit_bias(
+                n_vocab, static_cast<int32_t>(bans.size()), bans.data());
+            if (ban_smpl) {
+                llama_sampler_chain_add(chain, ban_smpl);
+            }
+        }
+    }
+
+    // Grammar constraint goes next: it masks (sets logit = -inf) every token
     // the GBNF grammar would reject, so all downstream samplers (penalties,
     // top_k/top_p/min_p, temp, dist/greedy) only ever see grammar-valid
     // candidates. The chain's per-token llama_sampler_accept (below, in the
@@ -674,7 +836,12 @@ llama_sampler* llama_sampler_chain_create_c(
     // Add samplers in order: penalties -> top_k -> top_p -> min_p -> temp -> dist
     // Repetition penalty must come first to modify logits before sampling
     if (repeat_penalty != 1.0f && penalty_last_n > 0) {
+        if (!model) {
+            llama_sampler_free(chain);
+            return nullptr;
+        }
         llama_sampler_chain_add(chain, llama_sampler_init_penalties(
+            llama_vocab_n_tokens(llama_model_get_vocab(model)),
             penalty_last_n,    // penalty_last_n: how many tokens to consider
             repeat_penalty,    // penalty_repeat: > 1.0 penalizes repetition
             0.0f,              // penalty_freq: frequency penalty (disabled)
@@ -776,6 +943,8 @@ static bool check_stop_sequences(
  * @param top_k       Top-k sampling (0 = disabled)
  * @param repeat_penalty Repetition penalty (1.0 = disabled, > 1.0 = penalize)
  * @param seed        Random seed for sampling
+ * @param banned_tokens   Token IDs the sampler never picks (can be NULL)
+ * @param n_banned_tokens Number of banned tokens (0 if none)
  * @param stop_seqs   Flattened array of stop sequence token IDs (can be NULL)
  * @param stop_lens   Length of each stop sequence (can be NULL)
  * @param n_stop_seqs Number of stop sequences (0 if none)
@@ -796,6 +965,8 @@ int llama_generate_c(
     uint32_t seed,
     const char* grammar,
     const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens,
     const int32_t* stop_seqs,
     const int* stop_lens,
     int n_stop_seqs
@@ -819,7 +990,7 @@ int llama_generate_c(
     // penalty_last_n = 64 is a reasonable default (consider last 64 tokens for penalty)
     llama_sampler* sampler = llama_sampler_chain_create_c(
         model, temperature, top_p, min_p, top_k, repeat_penalty, 64, seed,
-        grammar, grammar_root
+        grammar, grammar_root, banned_tokens, n_banned_tokens
     );
     if (!sampler) {
         return -2;
@@ -977,6 +1148,8 @@ int llama_generate_from_current_logits_c(
     uint32_t seed,
     const char* grammar,
     const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens,
     const int32_t* stop_seqs,
     const int* stop_lens,
     int n_stop_seqs,
@@ -1000,7 +1173,7 @@ int llama_generate_from_current_logits_c(
 
     llama_sampler* sampler = llama_sampler_chain_create_c(
         model, temperature, top_p, min_p, top_k, repeat_penalty, 64, seed,
-        grammar, grammar_root
+        grammar, grammar_root, banned_tokens, n_banned_tokens
     );
     if (!sampler) {
         return -2;
@@ -1125,6 +1298,8 @@ int llama_generate_from_current_logits_c(
  * @param top_k       Top-k sampling (0 = disabled)
  * @param repeat_penalty Repetition penalty (1.0 = disabled)
  * @param seed        Random seed for sampling
+ * @param banned_tokens   Token IDs the sampler never picks (can be NULL)
+ * @param n_banned_tokens Number of banned tokens (0 if none)
  * @param stop_seqs   Flattened array of stop sequence token IDs (can be NULL)
  * @param stop_lens   Length of each stop sequence (can be NULL)
  * @param n_stop_seqs Number of stop sequences (0 if none)
@@ -1147,6 +1322,8 @@ int llama_generate_streaming_c(
     uint32_t seed,
     const char* grammar,
     const char* grammar_root,
+    const int32_t* banned_tokens,
+    int n_banned_tokens,
     const int32_t* stop_seqs,
     const int* stop_lens,
     int n_stop_seqs,
@@ -1183,7 +1360,7 @@ int llama_generate_streaming_c(
     // Create sampler chain with repetition penalty
     llama_sampler* sampler = llama_sampler_chain_create_c(
         model, temperature, top_p, min_p, top_k, repeat_penalty, 64, seed,
-        grammar, grammar_root
+        grammar, grammar_root, banned_tokens, n_banned_tokens
     );
     if (!sampler) {
         return -2;
@@ -1332,3 +1509,229 @@ int llama_generate_streaming_c(
 }
 
 } // extern "C"
+
+// The only common sources linked by this bridge are the pinned Jinja parser,
+// runtime, value/string helpers, JSON and Unicode. No server/chat application.
+#include "jinja/parser.h"
+#include "json.h"
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <string>
+
+// llama.cpp exports this only from its internal staging header
+// (src/llama-ext.h), with no public equivalent. Including that header would
+// put llama.cpp's source tree, and a second ggml.h, on every dependent's
+// include path. Declared here with the header's C++ linkage instead; a
+// parameter change upstream fails the link.
+LLAMA_API int32_t llama_model_n_devices(const struct llama_model * model);
+
+namespace {
+constexpr uint32_t decision_context_size = 4096;
+constexpr size_t decision_byte_limit = 8 * 1024 * 1024;
+
+int copy_decision_text(const char* text, char* out, size_t capacity) {
+    if (!text) return -1;
+    const size_t size = std::strlen(text);
+    if (size > static_cast<size_t>(std::numeric_limits<int>::max())) return -2;
+    if (out && capacity > size) std::memcpy(out, text, size + 1);
+    return static_cast<int>(size);
+}
+
+struct decision_renderer {
+    std::string source;
+    jinja::program program;
+    explicit decision_renderer(const std::string& text) {
+        jinja::lexer lexer;
+        auto lexed = lexer.tokenize(text);
+        source = lexed.source;
+        program = jinja::parse_from_tokens(lexed);
+    }
+};
+
+struct decision_abort_scope {
+    llama_context* ctx;
+    ~decision_abort_scope() noexcept {
+        // Never retain a Rust callback even when native synchronization throws.
+        try { llama_synchronize(ctx); } catch (...) {}
+        llama_set_abort_callback(ctx, nullptr, nullptr);
+    }
+};
+}
+
+extern "C" {
+llama_model* llama_load_decision_model_c(const char* path_model, bool vocab_only) {
+    if (!path_model) return nullptr;
+    private_native_scope silence;
+    try {
+        // Explicit empty devices list matches the oracle's --device none;
+        // n_gpu_layers=0 by itself still permits offload devices.
+        ggml_backend_dev_t no_devices[] = {nullptr};
+        llama_model_params params = llama_model_default_params();
+        params.devices = no_devices;
+        params.n_gpu_layers = 0;
+        params.vocab_only = vocab_only;
+        return llama_model_load_from_file(path_model, params);
+    } catch (...) { return nullptr; }
+}
+
+int llama_model_metadata_c(const llama_model* model, const char* key, char* out, size_t capacity) {
+    if (!model || !key) return -2;
+    try { return llama_model_meta_val_str(model, key, out, capacity); }
+    catch (...) { return -2; }
+}
+int llama_model_metadata_count_c(const llama_model* model) {
+    if (!model) return -1;
+    try { return llama_model_meta_count(model); }
+    catch (...) { return -1; }
+}
+int llama_model_metadata_key_c(const llama_model* model, int index, char* out, size_t capacity) {
+    if (!model || index < 0) return -2;
+    try { return llama_model_meta_key_by_index(model, index, out, capacity); }
+    catch (...) { return -2; }
+}
+int llama_model_named_template_c(const llama_model* model, const char* name, char* out, size_t capacity) {
+    if (!model || !name) return -2;
+    try { return copy_decision_text(llama_model_chat_template(model, name), out, capacity); }
+    catch (...) { return -2; }
+}
+int llama_vocab_text_c(const llama_model* model, int token, char* out, size_t capacity) {
+    if (!model) return -2;
+    try {
+        const auto* vocab = llama_model_get_vocab(model);
+        if (token < 0 || token >= llama_vocab_n_tokens(vocab)) return -2;
+        return copy_decision_text(llama_vocab_get_text(vocab, token), out, capacity);
+    } catch (...) { return -2; }
+}
+bool llama_vocab_is_control_c(const llama_model* model, int token) {
+    if (!model) return false;
+    try {
+        const auto* vocab = llama_model_get_vocab(model);
+        return token >= 0 && token < llama_vocab_n_tokens(vocab) &&
+            (llama_vocab_get_attr(vocab, token) & LLAMA_TOKEN_ATTR_CONTROL) != 0;
+    } catch (...) { return false; }
+}
+
+bool llama_decision_context_settings_c(const llama_context* ctx, llama_decision_settings_c* settings) {
+    if (!ctx || !settings) return false;
+    try {
+        *settings = {
+            llama_n_ctx(ctx), llama_n_ctx_seq(ctx), llama_n_batch(ctx), llama_n_ubatch(ctx),
+            llama_n_seq_max(ctx), llama_n_threads(const_cast<llama_context*>(ctx)),
+            llama_n_threads_batch(const_cast<llama_context*>(ctx)),
+            llama_model_n_devices(llama_get_model(ctx)), llama_get_causal_attn(ctx),
+            llama_get_memory(ctx) != nullptr
+        };
+        return true;
+    } catch (...) { return false; }
+}
+bool llama_decision_context_valid_c(const llama_context* ctx) {
+    if (!ctx) return false;
+    try {
+        return llama_n_ctx(ctx) == decision_context_size &&
+            llama_n_ctx_seq(ctx) == decision_context_size &&
+            llama_n_batch(ctx) == decision_context_size &&
+            llama_n_ubatch(ctx) == decision_context_size &&
+            llama_n_seq_max(ctx) == 1 && !llama_get_causal_attn(ctx) &&
+            llama_get_memory(ctx) == nullptr &&
+            llama_model_n_devices(llama_get_model(ctx)) == 0 &&
+            llama_n_threads(const_cast<llama_context*>(ctx)) == 4 &&
+            llama_n_threads_batch(const_cast<llama_context*>(ctx)) == 4;
+    } catch (...) { return false; }
+}
+llama_context* llama_decision_context_new_c(llama_model* model) {
+    private_native_scope silence;
+    if (!model) return nullptr;
+    try {
+        if (llama_model_n_devices(model) != 0) return nullptr;
+        auto params = llama_context_default_params();
+        params.n_ctx = decision_context_size;
+        params.n_batch = decision_context_size;
+        params.n_ubatch = decision_context_size;
+        params.n_seq_max = 1;
+        params.n_outputs_max = 1;
+        params.n_outputs_max_per_seq = 1;
+        params.n_threads = 4;
+        params.n_threads_batch = 4;
+        params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        params.offload_kqv = false;
+        params.op_offload = false;
+        auto* ctx = llama_init_from_model(model, params);
+        if (!llama_decision_context_valid_c(ctx)) {
+            llama_free(ctx);
+            return nullptr;
+        }
+        return ctx;
+    } catch (...) { return nullptr; }
+}
+int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, int n_tokens,
+    const int32_t* labels, int n_labels, float* selected,
+    llama_decision_abort_c abort_callback, void* abort_data) {
+    private_native_scope silence;
+    if (!llama_decision_context_valid_c(ctx) || !tokens || !labels || !selected ||
+        n_tokens <= 0 || n_tokens > static_cast<int>(decision_context_size) || n_labels <= 0) return -1;
+    try {
+        const auto* vocab = llama_model_get_vocab(llama_get_model(ctx));
+        const int n_vocab = llama_vocab_n_tokens(vocab);
+        if (n_labels > n_vocab) return -1;
+        for (int i = 0; i < n_tokens; ++i) if (tokens[i] < 0 || tokens[i] >= n_vocab) return -1;
+        for (int i = 0; i < n_labels; ++i) if (labels[i] < 0 || labels[i] >= n_vocab) return -1;
+        if (abort_callback && abort_callback(abort_data)) return -3;
+        std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
+            llama_batch_ext_init(ctx), llama_batch_ext_free);
+        if (!batch) return -2;
+        for (int i = 0; i < n_tokens; ++i) {
+            const int32_t idx = llama_batch_ext_add_token(batch.get(), 0, tokens[i]);
+            const llama_pos pos = i;
+            if (idx != i || !llama_batch_ext_set_pos(batch.get(), idx, &pos) ||
+                !llama_batch_ext_set_output_logits(batch.get(), idx, i == n_tokens - 1)) return -1;
+        }
+        llama_set_abort_callback(ctx, abort_callback, abort_data);
+        decision_abort_scope clear_callback{ctx};
+        // One process call, no chunks and no reserved next-token slot.
+        const int status = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+        llama_synchronize(ctx);
+        if (abort_callback && abort_callback(abort_data)) return -3;
+        if (status != 0) return -2;
+        const float* logits = llama_get_logits_ith(ctx, n_tokens - 1);
+        if (!logits) return -2;
+        for (int i = 0; i < n_labels; ++i) selected[i] = logits[labels[i]];
+        return 0;
+    } catch (...) { return -2; }
+}
+
+void* llama_decision_renderer_new_c(const char* source, size_t source_len) {
+    if (!source || source_len > 65536) return nullptr;
+    try { return new decision_renderer(std::string(source, source_len)); }
+    catch (...) { return nullptr; }
+}
+void llama_decision_renderer_free_c(void* renderer) {
+    delete static_cast<decision_renderer*>(renderer);
+}
+int llama_decision_renderer_render_c(void* renderer, const char* json, size_t json_len,
+    size_t max_output_bytes, char** output, size_t* output_len) {
+    if (!renderer || !json || !output || !output_len || json_len > decision_byte_limit ||
+        max_output_bytes > decision_byte_limit) return -1;
+    *output = nullptr;
+    *output_len = 0;
+    try {
+        auto* compiled = static_cast<decision_renderer*>(renderer);
+        // Each invocation owns its interpreter/environment; only the immutable
+        // AST survives. Parse uses upstream ordered_json and explicit lengths.
+        const common_json input = common_json::parse(std::string(json, json_len));
+        jinja::context ctx(compiled->source);
+        jinja::global_from_json(ctx, input, false);
+        jinja::runtime runtime(ctx);
+        const auto result = runtime.execute(compiled->program);
+        const std::string rendered = jinja::runtime::gather_string_parts(result)->as_string().str();
+        if (rendered.size() > max_output_bytes) return -3;
+        auto bytes = std::make_unique<char[]>(rendered.size() + 1);
+        std::memcpy(bytes.get(), rendered.data(), rendered.size());
+        bytes[rendered.size()] = '\0';
+        *output_len = rendered.size();
+        *output = bytes.release();
+        return 0;
+    } catch (...) { return -2; }
+}
+void llama_decision_rendered_free_c(char* output) { delete[] output; }
+}

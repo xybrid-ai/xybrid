@@ -1,5 +1,264 @@
 # Changelog
 
+## Unreleased
+
+## 0.21.0
+
+* Added: `XybridModelLoader.fromModelFile(path)` loads a raw llama.cpp GGUF
+  with no `model_metadata.json`. Creating the loader touches no disk; `load()`
+  writes the generated metadata next to the file unless one is already there,
+  with the context capped at 4,096 tokens, so the directory must be writable
+  and support hard links (FAT32 and exFAT do not): copy assets and bundled
+  files under `getApplicationSupportDirectory()` first.
+  `loadWithProgress()` emits only `LoadComplete` or `LoadError`.
+* Fixed: `runStreamingWithContext` ends a successful turn on one final token,
+  as `runStreaming` and `runStreamingWithFallback` do. It used to emit the
+  native terminal token and then a second final token (`token: ''`,
+  `index: 0`) for the metrics. On a tool-call turn that second token reported
+  `finishReason: 'stop'`, empty `toolCalls` and a `cumulativeText` containing
+  the raw tool-call block, and a turn cut off by `maxTokens` ended on
+  `'stop'` instead of `'length'`. The single final token keeps the terminal
+  token's `index`, `cumulativeText`, `finishReason`, `toolCalls` and
+  `rawText`, and carries `metrics` and `observation`. Code that expected two
+  `isFinal` tokens per turn sees one. When a tool-call block is suppressed but
+  does not parse, the stream no longer carries the raw output; `runWithContext`
+  returns it in `XybridResult.text`.
+* Changed: the iOS and macOS pods no longer link MetalPerformanceShaders.
+  Nothing in the native library references it; a custom build with
+  `candle-metal` must add the framework itself.
+
+## 0.20.0
+
+* Added: registry calls made under CI (`CI` set to anything but empty, `0` or
+  `false`, or `XYBRID_CI=1`) end the `X-Xybrid-Client` header with `ci=1`, so
+  registry analytics can leave test traffic out of real usage. `XYBRID_CI=0`
+  keeps a CI run unlabelled, and `XYBRID_TELEMETRY_OPTOUT` still drops the
+  header.
+* Fixed: `runStreamingWithFallback` asks the Xybrid gateway for
+  `openai/gpt-4o-mini` when `RunOptions.cloudModel` is unset. It sent
+  `gpt-4o-mini`, which the managed gateway answers with 404
+  `model_not_found`: it takes frontier models by their canonical OpenRouter id
+  only. A `cloudModel` you set is sent unchanged, so use a canonical id there
+  too (for example `anthropic/claude-haiku-4.5`).
+
+## 0.19.0
+
+* Fixed: pipeline stages with no explicit target or cloud provider now download
+  and load their local model, including passthrough GGUFs. A model downloaded by
+  `loadModels` is recognized as ready on later runs.
+* Fixed: LFM3 with thinking disabled no longer repeats its answer or emits stray
+  think tags when a system prompt, conversation history or tool continuation is
+  present. Streamed text agrees with the final result.
+* Changed: refreshed the native libraries and regenerated FRB binding comments
+  for Rust 1.100.
+
+## 0.18.0
+
+* Liquid d1 decision models (`lfm3-d1/text/v1`). `XybridEnvelope.decisionRequest`
+  and `XybridEnvelope.decisionRequestJson` build a request for a local d1 model
+  from a state and 1 to 16 questions (`DecisionQuestion.choice`, `.yesNo`,
+  `.score`), and `XybridResult.decisions` holds one typed answer per question
+  with its probabilities. Pass structured state with `DecisionContent.jsonText`
+  to keep key order and integers above 2^53. Decision models run on the device
+  CPU through the existing `run`; streaming, conversation context, pipelines
+  and cloud fallback refuse them. Not qualified on devices yet: see the README.
+  Generated FRB glue updated for these types.
+* Observation controls for loading and live ASR; decoder/session, pipeline and
+  streamed-TTS references. Typed manual workflow/tool/inference/load handles
+  support explicit completion, failure and cancellation.
+* Caller-owned device IDs, ordered native redaction rules and explicit provider
+  propagation origins. Generated FRB glue updated for these fields.
+* Added explicit OpenTelemetry export configuration, exporter stats, bounded
+  flush/shutdown, and feedback/evaluation APIs through `XybridObservability`.
+  `RunOptions.observation` forwards W3C context, conversation IDs and trace
+  suppression on batch and token-streaming runs. Results and stream completion
+  tokens expose observation references; streamed tool calls remain single-use.
+  Normal/fallback streams retain one successful terminal token and its native
+  finish reason/index while attaching completion metrics and observation data.
+* Changed: an API key alone configures authentication without enabling export.
+  Pass `observability:` to `Xybrid.init` to opt in. Explicit legacy `ingestUrl`
+  and `initTelemetry` configure OTLP traces (bare URLs gain `/v1/traces`) and
+  replace previous configuration. Legacy receivers must accept OTLP. Native
+  legacy calls preserve metadata-only export (no prompt/output content).
+  Exporter state now reflects shutdown; invalid configurations can be corrected/retried.
+  Invalid resource modes/intervals fail before export is enabled or replaced.
+  Resource sampling remains independent of export. See README for migration.
+* Breaking: `XybridStreamSession.flush()` returns an `FfiTranscriptionResult`
+  instead of a `String`. Read `.text` for the transcript; the record also
+  carries `durationMs`, `chunksProcessed` and the session's `observation`.
+* Breaking: `FfiTtsStreamEvent.complete` carries an `FfiTtsStreamResult`
+  (status, sample rate, channels, sample and chunk counts, `observation`).
+  Code that constructs the event (mocks, fakes) must pass one. `runTtsStreaming`
+  hands it to the new `onComplete` callback, and fails the stream with a
+  `StateError` after the partial audio when the status is `limited`.
+* Changed: an explicit `traceparent` that is not valid W3C now fails the call
+  (`XybridException`, an error token, or a thrown error for sessions, loaders
+  and manual handles) instead of being ignored.
+* `XybridPipeline.run` accepts `observation:`; pipeline results now carry the
+  workflow reference and each stage's reference in `metrics.stageLatenciesMs`.
+* Fixed: unsubscribing a token stream (`runStreaming`,
+  `runStreamingWithContext`, `runStreamingWithFallback`) that was started
+  without a `CancellationToken` now halts generation at the next token and
+  releases the model write lock, as the docs already said; the run used to
+  continue to the end. Observability records the run as cancelled.
+* Changed: a token callback that fails for any reason now ends its run as
+  cancelled in observability, as a streaming pipeline already did; an untyped
+  failure used to be recorded as an inference error. What the stream reports
+  to its listener is unchanged.
+* Changed: the default budget of captured content per run is 416 KiB when
+  traces are sent as OTLP/protobuf (the default) and 208 KiB as OTLP/JSON,
+  instead of 208 KiB for both.
+
+
+## 0.17.0
+
+* Breaking: the plugin declares the platform minimums its precompiled libraries
+  are built for: iOS 16.0 (was 13.0), macOS 14.0 (was 10.15) and Android 9,
+  API 28 (`minSdkVersion` was 21). An app that targets an older version now
+  fails at build time, in `pod install` or the Android manifest merge, instead
+  of when it loads the native library on an older device. Raise the app's
+  minimums: `minSdk = 28` in `defaultConfig` of `android/app/build.gradle.kts`
+  (Flutter's default, `flutter.minSdkVersion`, is lower);
+  `platform :ios, '16.0'` in `ios/Podfile` and an iOS Deployment Target of 16.0
+  for the Runner target; `platform :osx, '14.0'` in `macos/Podfile` and a macOS
+  Deployment Target of 14.0. The libraries themselves are unchanged.
+* Added: LFM3 1.7B text and LFM3-VL 2B vision support through the existing
+  model APIs, including reasoning, tool calls and tool-result continuations.
+  Vision metadata can cap image tokens, and Hugging Face loading of
+  `LiquidAI/LFM3-VL-2B-GGUF` includes its projector with a 1,024-token image
+  cap. LFM3-Audio and LFM3-Omni are not supported.
+* Fixed: newly generated GGUF metadata caps the default context at 4,096
+  tokens to avoid allocating the model's full native KV cache. Increase
+  `execution_template.context_length` in the generated metadata for longer
+  conversations; previously generated files retain their configured context.
+* Fixed: llama.cpp results and streams preserve Unicode characters split
+  across tokens and trailing text, emit text before an in-token stop sequence,
+  report correct finish reasons, and deliver the terminal event even when
+  reasoning filtering suppresses every text delta.
+* Changed: precompiled libraries continue to use llama.cpp v0.8.0. Release
+  checks reject stale precompiled libraries and verify Apple deployment floors.
+  The new Rust decision data types and ONNX phoneme-timing metadata are not
+  exposed in Dart.
+
+## 0.16.0
+
+* Changed: precompiled native libraries now use llama.cpp v0.8.0.
+* Fixed: registry resolution sends runtime OS compatibility information and
+  retains backend/OS refusal diagnostics, including with telemetry disabled.
+* Fixed: Android builds support Gradle 9 / AGP 9 and copy `libc++_shared.so`
+  from the host app's selected NDK. Apple build logs no longer dump the environment.
+* Fixed: `load()` throws `XybridException` with the native diagnostic, and run
+  failures retain their causes without duplicated inference prefixes. Cached
+  speech models fail during load when the build lacks a usable zzz backend.
+* Standard precompiled Flutter binaries continue to omit the optional speech
+  backend; native iOS speech linkage remains unqualified.
+
+## 0.15.0
+
+* Changed: precompiled native libraries now use llama.cpp v0.7.0.
+
+## 0.14.0
+
+## 0.13.1
+
+* Changed: custom `tts-zzz` builds now pin the Phonon + Kitten TTS 2-only
+  engine profile from `v0.1.0-rc.8`. Standard precompiled Flutter binaries
+  continue to omit this optional backend.
+
+## 0.13.0
+
+* Added: custom native builds with `tts-zzz` can load Gradium's public
+  `phonon-31m-en` (Apache-2.0) as a converted GGUF through `ZzzPhonon`; it
+  carries a `default` voice plus 37 English catalog voices. These builds now
+  pin zzz engine `v0.1.0-rc.7` and report the `zzz-phonon-31m` registry
+  backend. Standard precompiled Flutter binaries continue to omit this
+  optional backend.
+
+## 0.12.0
+
+* Added: custom native builds with `tts-zzz` can load converted Phonon GGUF
+  bundles through `ZzzPhonon` and receive audio through the existing run APIs.
+  Omitted voices and temperature `0` select the GGUF bundle defaults. Standard
+  precompiled Flutter binaries continue to omit this optional backend.
+* Changed: text-embedding models retain their ONNX session between calls.
+  Model metadata can enable tokenizer special tokens and `L2Normalize`,
+  including for EmbeddingGemma 2 text embeddings. The Dart API is unchanged.
+* Changed: choice-scoring models are available in Rust; language bindings
+  reject these bundles at load with an unsupported-capability error.
+
+## 0.11.0
+
+* Changed: `XybridModelLoader.fromRegistrySpeculative` asks the registry
+  before serving from the cloud, and speculates only for a chat model served
+  as a direct GGUF download. Other models, including `.xyb` bundles such as
+  `qwen3.5-0.8b`, download and load normally. An uncached speculative load now
+  fails when the registry is unreachable. `willSpeculate` still reads only the
+  local cache; `XybridModel.isCloudServing` reports the outcome.
+* Changed: a run, pipeline run or stream whose output `XybridResult` has no
+  field for fails with an `Unsupported model capability:` error, instead of
+  returning `success: true` with text, audio and embedding all empty. No
+  shipped model produces such an output, so existing results are unchanged.
+* Fixed: `runStreaming` and `runStreamingWithFallback` ignored an error that
+  arrived after the final token, so a run that failed once generation stopped
+  looked like a successful stop. They now end the stream with the error token.
+* Fixed: registry requests and telemetry say `flutter` on every platform.
+  On iOS, macOS, Linux and Windows without an API key they said `rust`.
+* Fixed: a llama.cpp run stopped on one of its first tokens, by a cancel,
+  memory or thermal pressure, or cloud fallback, no longer fails with an
+  unrelated native error. `runStreamingWithFallback` now reaches the cloud
+  when it stops that early.
+
+## 0.10.1
+
+* Fixed: llama.cpp inference on the iOS Simulator uses the CPU to avoid
+  invalid special-token output. Physical iOS devices continue to use Metal.
+
+## 0.10.0
+
+Stable release of the Dart changes in 0.10.0-rc1, including model-cache
+management and byte-level download progress. See the rc1 entry below for the
+full list.
+
+* Fixed: a download that loses the network part-way (Wi-Fi to cellular, a
+  lift, a tunnel) waits up to two minutes for it to return and resumes, instead
+  of failing about seven seconds into the outage.
+
+## 0.10.0-rc1
+
+Model-cache management and download progress in bytes reach Dart, and large
+models now download on slow connections.
+
+* Added: complete model-cache management through `Xybrid`, including aggregate
+  status, physical entries, preferred paths, ready-model IDs,
+  per-model deletion, and full clearing. These new operations return Futures
+  and run off the UI isolate. The existing `isModelCached` retains
+  its ready-to-load meaning; `hasCachedModelData` also counts archives and
+  shared downloads that still need extraction (xybrid-ai/xybrid#505)
+* Added: `LoadProgress` now carries `downloadedBytes` and `totalBytes` alongside
+  `progress`, so a UI can show megabytes, speed and time remaining instead of a
+  bare percentage. `totalBytes` is null when the source publishes no size.
+  Existing `case LoadProgress(:final progress)` call sites are unaffected.
+* Fixed: the bar no longer resets for each file of a multi-file model (a vision
+  model plus its projector), and no longer rewinds when a download retries.
+  `progress` is now scaled against the summed size of every artifact.
+* Fixed: progress events are throttled to roughly ten a second instead of one
+  per 8 KiB chunk, which previously pushed ~130,000 events per GB across the
+  FFI boundary.
+* Fixed: large models download on slow connections. The whole transfer had a
+  5-minute limit (a 229 MB model needed about 6 Mbit/s) and every retry started
+  over; a silent connection is now dropped after 30 seconds and the retry
+  resumes where it stopped.
+* Fixed: a model whose registry entry publishes no size (such as
+  `lfm2.5-350m`) stayed at 0% until it finished. `totalBytes` now comes from
+  the server for single-file models, and a first `LoadProgress` at 0 bytes
+  arrives as the download starts.
+* Fixed: native logs (`dev.xybrid.sdk` on iOS, tag `xybrid` on Android) now
+  start in `Xybrid.init` on every platform. iOS apps without an API key got
+  none.
+* Fixed: a Rust panic during a load or a streaming run now ends the stream
+  with an error event instead of closing it silently.
+* Added: `FfiDownloadState.cancelled`, for downloads stopped by the caller.
+
 ## 0.9.0
 
 No Dart API changes. This release is about the first build: the precompiled

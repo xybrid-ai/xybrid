@@ -93,6 +93,15 @@ class Xybrid {
   });
 
   // Cache
+  static Future<CacheStatus> modelCacheStatus();
+  static Future<List<CacheEntry>> modelCacheEntries();
+  static Future<bool> hasCachedModelData(String modelId);
+  static Future<String?> cachedModelPath(String modelId);
+  static Future<List<String>> extractedModelIds();
+  static Future<int> removeCachedModel(String modelId);
+  static Future<int> clearModelCache();
+
+  // Compatibility check: extracted and ready to load, not merely downloaded
   static bool isModelCached(String modelId);
 }
 ```
@@ -110,6 +119,18 @@ object Xybrid {
   // Model description (no I/O)
   fun model(id: String): ModelLoader
   fun model(source: ModelSource): ModelLoader
+
+  // Model storage
+  fun modelCacheStatus(): XybridCacheStatus
+  fun modelCacheEntries(): List<XybridCacheEntry>
+  fun hasCachedModelData(modelId: String): Boolean
+  fun cachedModelPath(modelId: String): String?
+  fun extractedModelIds(): List<String>
+  fun removeCachedModel(modelId: String): Int
+  fun clearModelCache(): Int
+
+  // Each also has a suspend twin that runs on Dispatchers.IO:
+  // modelCacheStatusAsync(), removeCachedModelAsync(modelId), ...
 }
 ```
 
@@ -120,8 +141,40 @@ extension Xybrid {
   // Model description (no I/O)
   static func model(_ id: String) -> ModelLoader
   static func model(_ source: ModelSource) -> ModelLoader
+
+  // Model storage
+  static func modelCacheStatus() throws -> XybridCacheStatus
+  static func modelCacheEntries() throws -> [XybridCacheEntry]
+  static func hasCachedModelData(_ modelId: String) throws -> Bool
+  static func cachedModelPath(_ modelId: String) throws -> String?
+  static func extractedModelIds() throws -> [String]
+  static func removeCachedModel(_ modelId: String) throws -> UInt32
+  static func clearModelCache() throws -> UInt32
+
+  // Each also has an async twin that runs off the calling actor:
+  // modelCacheStatusAsync(), removeCachedModelAsync(_:), ...
 }
 ```
+
+### Unity C#
+
+```csharp
+XybridCacheStatus status = XybridClient.ModelCacheStatus();
+XybridCacheEntry[] entries = XybridClient.ModelCacheEntries();
+bool present = XybridClient.HasCachedModelData(modelId);
+string path = XybridClient.CachedModelPath(modelId); // null when absent
+string[] ready = XybridClient.ExtractedModelIds();
+uint removed = XybridClient.RemoveCachedModel(modelId);
+uint cleared = XybridClient.ClearModelCache();
+```
+
+`modelCacheEntries` reports physical storage entries, so one model may appear
+more than once (for example, as both a downloaded registry bundle and an
+extracted runtime directory). `hasCachedModelData` means that at least one such
+entry exists; use `extractedModelIds` when the application specifically needs
+models that are validated and ready to run offline. Deletion returns the number
+of physical roots removed. Do not delete a model while it is loading, or clear
+the cache while any model load is in flight.
 
 ### Implementation Status
 
@@ -141,6 +194,13 @@ extension Xybrid {
 | `hasApiKey` | — | ✅ | ✅ | ✅ |
 | `setProviderApiKey()` | — | ✅ | ✅ | ✅ |
 | `jsonSchemaToGbnf()` | ✅ | ✅ | ✅ | ✅ |
+| `modelCacheStatus()` | ✅ | ✅ | ✅ | ✅ |
+| `modelCacheEntries()` | ✅ | ✅ | ✅ | ✅ |
+| `hasCachedModelData()` | ✅ | ✅ | ✅ | ✅ |
+| `cachedModelPath()` | ✅ | ✅ | ✅ | ✅ |
+| `extractedModelIds()` | ✅ | ✅ | ✅ | ✅ |
+| `removeCachedModel()` | ✅ | ✅ | ✅ | ✅ |
+| `clearModelCache()` | ✅ | ✅ | ✅ | ✅ |
 
 `jsonSchemaToGbnf()` is a top-level function in Dart, Kotlin and Swift. C# has
 no top-level functions, so Unity exposes it as `XybridClient.JsonSchemaToGbnf`.
@@ -163,11 +223,14 @@ class XybridModelLoader {
   factory XybridModelLoader.fromRegistry(String modelId);
   factory XybridModelLoader.fromBundle(String path);
   factory XybridModelLoader.fromDirectory(String path);
+  // Raw llama.cpp GGUF; load() writes model_metadata.json beside it if absent
+  factory XybridModelLoader.fromModelFile(String path);
 
-  // Serve from the cloud gateway while the weights download in the background
+  // Try the registry id at the gateway while the weights download
   factory XybridModelLoader.fromRegistrySpeculative(String modelId);
 
-  // Would load() actually speculate? (enabled + API key + not cached)
+  // May load() speculate? (enabled + API key + not cached; the registry
+  // then decides whether it is a chat model)
   bool get willSpeculate;
 
   // Load the model
@@ -198,11 +261,21 @@ var model = XybridModel.FromHuggingfaceWithRevision("org/repo:Q8_0", "v1.0");
 ### Kotlin
 
 ```kotlin
+sealed interface ModelSource {
+    data class Registry(val id: String) : ModelSource
+    data class Bundle(val path: String) : ModelSource
+    data class Directory(val path: String) : ModelSource
+    data class HuggingFace(val repo: String) : ModelSource
+    data class ModelFile(val path: String) : ModelSource
+    data class RegistrySpeculative(val id: String) : ModelSource
+}
+
 class XybridModelLoader {
   companion object {
     fun fromRegistry(modelId: String): XybridModelLoader
     fun fromBundle(path: String): XybridModelLoader
     fun fromDirectory(path: String): XybridModelLoader
+    fun fromModelFile(path: String): XybridModelLoader
     fun fromRegistrySpeculative(id: String): XybridModelLoader
   }
 
@@ -222,12 +295,14 @@ public enum ModelSource {
   case directory(URL)
   case huggingFace(String)
   case registrySpeculative(String)
+  case modelFile(URL)  // raw GGUF; load() writes model_metadata.json beside it if absent
 }
 
 public struct ModelLoader {
   let source: ModelSource
 
   static func fromRegistrySpeculative(_ id: String) -> Self
+  static func fromModelFile(_ url: URL) -> Self
   var willSpeculate: Bool { get }
 
   func load() async throws -> XybridModel
@@ -298,7 +373,7 @@ using var result = loader.Load().Run(Envelope.Text("Hello!"));
 
 ### `fromHuggingFace()`
 
-Downloads a model from a HuggingFace Hub repository and caches it locally. Model metadata (`model_metadata.json`) is auto-generated from the model card and file inspection if not present in the repository.
+Downloads a model from a HuggingFace Hub repository and caches it locally. Model metadata (`model_metadata.json`) is auto-generated from the model card and file inspection if not present in the repository. For a GGUF, the generated context is capped at 4,096 tokens; see [`Gguf`](MODEL_METADATA.md#gguf) to raise it.
 
 > **Note:** Requires the `huggingface` feature flag to be enabled at compile time.
 
@@ -349,19 +424,221 @@ var result = model.Run(Envelope.Text("Hello!"));
 | `fromDirectory()` | ✅ | ✅ | ✅ | ✅ |
 | `fromHuggingFace()` | ✅ | ✅ | ✅ | ✅ |
 | `fromHuggingfaceWithRevision()` | — | ✅ | ✅ | ✅ |
+| `fromModelFile()` | ✅ | ✅ | ✅ | ✅ |
 | `load()` | ✅ | ✅ | ✅ | ✅ |
 | `loadWithProgress()` | ✅ | — | — | — |
+| `download()` / `StartDownload()` | — | ✅ | ✅ | ✅ |
 | `fromRegistrySpeculative()` | ✅ | ✅ | ✅ | ✅ |
 | `willSpeculate` | ✅ | ✅ | ✅ | ✅ |
 
-`fromRegistrySpeculative()` answers from the cloud gateway while the registry
-weights download in the background, then switches to on-device by itself. It
-needs an API key and an uncached model — otherwise it behaves exactly like
-`fromRegistry()`, which `willSpeculate` reports up front. LLM/chat models only.
+`fromRegistrySpeculative()` lets runs try the **same registry id** at the gateway
+while its weights download, then switches to on-device. This needs an API key,
+an uncached model, and a direct-download chat variant (GGUF or vision-language,
+not a `.xyb` bundle); otherwise it behaves like `fromRegistry()`. `willSpeculate`
+checks local preconditions; the load checks the variant with the registry.
+Neither checks the gateway catalog. `isCloudServing()` predicts that a run will
+try the gateway, not that the gateway will accept the id.
+The per-load opt-in is independent of the `setSpeculativeCloud()` default.
 
-It sets the per-load override itself, so it does **not** depend on
-`setSpeculativeCloud()` — that toggle is the default for loads which do not opt
-in per-load.
+The gateway can reject an unlisted id (404), return 502 when its catalog is
+unknown, or refuse the workspace or its quota. If no token reached the caller,
+the run waits for the download and tries locally. A successful local result
+includes the cloud attempt's error message:
+`result.speculative_cloud_error()` in Rust, `result.speculativeCloudError` in
+Flutter (also on its final stream token), `result.SpeculativeCloudError`
+in Unity, or `speculative_cloud_error` in Bolt result envelope metadata.
+If the download fails or the stream already delivered output, the cloud error
+is returned instead; partial output is never replayed.
+
+---
+
+## 2b. XybridDownload
+
+A model download running in the background, decoupled from loading it.
+
+`load()` blocks on the Bolt bindings, so while it runs there is no object to
+poll — which is why those SDKs had no progress bar at all on an ordinary
+registry load. A download handle is that object. It fills the normal SDK cache,
+so the `load()` afterwards returns immediately.
+
+Dart reaches the same capability through
+[`loadWithProgress()`](#2-xybridmodelloader), whose events carry the same
+fields.
+
+### Swift
+
+```swift
+let loader = Xybrid.model("qwen3-0.6b")
+guard let download = loader.download() else { return }
+for await status in download.progress() {
+    bar.progress = Float(status.progress)
+    label.text = "\(status.downloadedBytes) / \(status.totalBytes ?? 0)"
+}
+let model = try await loader.load()   // cached: returns at once
+```
+
+### Kotlin
+
+```kotlin
+val loader = Xybrid.model("qwen3-0.6b")
+loader.download()?.progress()?.collect { status ->
+    bar.progress = (status.progress * 100).toInt()
+}
+val model = loader.load()
+```
+
+### C#
+
+```csharp
+using var download = ModelLoader.FromRegistry("qwen3-0.6b").StartDownload();
+while (!download.IsFinished())
+{
+    slider.value = download.Status().Progress;   // never blocks
+    yield return null;
+}
+```
+
+### Python
+
+```python
+download = xybrid.XybridDownload.from_registry("qwen3-0.6b")
+for status in download.progress():
+    print(status.downloaded_bytes, status.total_bytes, status.progress)
+```
+
+### Implementation Status
+
+| Method | Dart | Kotlin | Swift | C# |
+|--------|------|--------|-------|----|
+| `fromRegistry()` | — | ✅ | ✅ | ✅ |
+| `status()` | — | ✅ | ✅ | ✅ |
+| `progress()` | — | ✅ | ✅ | ✅ |
+| `isFinished()` | — | ✅ | ✅ | ✅ |
+| `error()` | — | ✅ | ✅ | ✅ |
+| `cancel()` | — | ✅ | ✅ | ✅ |
+
+`progress()` is generated from one BoltFFI stream declaration, so it arrives as
+an `AsyncStream` in Swift, a `Flow` in Kotlin, an `IAsyncEnumerable` in C# and
+an iterable subscription in Python. It emits the current snapshot first (a late
+subscriber still gets a frame), then closes on the terminal state. Cancelling
+the consuming task / scope / token only unsubscribes — call `cancel()` to stop
+the transfer itself, which takes effect within one chunk read and discards the
+partial file.
+
+`status()` never blocks, so it is safe to read once per frame from a Unity
+coroutine or a UI thread.
+
+---
+
+## 2c. XybridStreamingSession
+
+Live-capture ASR: feed microphone PCM in, read partial transcripts out.
+
+This is a different surface from one-shot transcription. `XybridModel.run()`
+takes a finished audio buffer and returns one transcript; a session takes
+audio *as it arrives* and emits a running transcript, which is what dictation
+and live captioning need.
+
+Audio must be PCM **float32, mono, 16 kHz**. Converting from the platform's
+microphone format is the caller's job — deliberately kept out of the FFI
+layer, where it would have to be re-solved per binding.
+
+### Swift
+
+```swift
+let model = try await Xybrid.model("whisper-tiny").load()
+let session = try model.stream(config: .voiceActivity(modelDir: vadModelDir, language: "en"))
+
+Task {
+    for await partial in session.partials() {
+        label.text = partial.text           // cumulative; render in place
+    }
+}
+
+// From the AVAudioEngine tap, already converted to 16 kHz mono Float32:
+try session.feed(samples: pcm)
+
+// When the user stops talking:
+let transcript = try session.flush()
+```
+
+### Kotlin
+
+```kotlin
+val model = Xybrid.model("whisper-tiny").load()
+val session = model.stream(streamingConfigWithVad(modelDir = vadModelDir, language = "en"))
+
+scope.launch {
+    session.partials().collect { partial -> textView.text = partial.text }
+}
+
+// From the AudioRecord loop, converted to float mono 16 kHz:
+session.feed(pcm)
+
+val transcript = session.flush()
+```
+
+### C#
+
+```csharp
+using var session = model.Stream(StreamingConfigs.VoiceActivity(vadModelDir, language: "en"));
+
+// Drive the UI from the partial stream.
+await foreach (var partial in session.Partials(cancellationToken))
+{
+    label.text = partial.Text;
+}
+
+// From the Microphone clip, converted to float mono 16 kHz:
+session.Feed(pcm);
+
+string transcript = session.Flush();
+```
+
+### Dart
+
+Flutter reaches the same capability through its own session type, which
+predates this one:
+
+```dart
+final session = await model.stream(config);
+session.subscribe().listen((partial) => setState(() => _text = partial.text));
+session.feed(pcm);
+final transcript = await session.flush();
+```
+
+### Implementation Status
+
+| Method | Dart | Kotlin | Swift | C# |
+|--------|------|--------|-------|----|
+| open a session | ✅ | ✅ | ✅ | ✅ |
+| `feed()` | ✅ | ✅ | ✅ | ✅ |
+| `partials()` | ✅ | ✅ | ✅ | ✅ |
+| `flush()` | ✅ | ✅ | ✅ | ✅ |
+| `reset()` | ✅ | ✅ | ✅ | ✅ |
+| `cancel()` | — | ✅ | ✅ | ✅ |
+
+### Notes
+
+`partials()` is generated from one BoltFFI stream declaration, so it arrives
+as an `AsyncStream` in Swift, a `Flow` in Kotlin, an `IAsyncEnumerable` in C#
+and an iterable subscription in Python. A partial produced before you
+subscribe is delivered immediately — `feed()` returns straight away, so the
+first transcripts routinely land before the stream is attached, and dropping
+them would lose the opening words of every utterance.
+
+`flush()` ends the session and returns the full transcript. `cancel()` ends it
+and discards the audio — the "user walked away" path. It is named `cancel`
+rather than `close` because BoltFFI already generates a `close()` on every
+handle for the host's disposal idiom.
+
+Partial text is **cumulative, not a delta**: render each one in place of the
+previous, don't append.
+
+VAD (voice-activity detection) chunking cuts on speech boundaries instead of a
+fixed clock, which avoids the stutter you get when a window lands mid-word.
+**It requires a Silero VAD model directory** containing a `model.onnx` — none
+ships with the SDK, and the engine falls back to fixed windows without one.
 
 ---
 
@@ -418,6 +695,29 @@ class XybridModel {
     required RunOptions options,
   });
 
+  // Unity uses RunTtsStreaming(envelope, onAudio, cancellationToken) and
+  // RunTtsStreamingAsync with the same arguments. Audio is owned PCM16 LE,
+  // carrying sampleRate, channels and firstSample (per-channel offset).
+  // Both return TtsStreamResult: completed, cancelled, limited, or failed.
+  // Calls run off the main/audio thread; callbacks run on the draining worker.
+  // The existing native RunStream/StreamNext/StreamResult/StreamClose protocol
+  // delivers Audio events for TTS models and Token events for text models.
+  // Kitten cancellation reaches the active native session without the model
+  // lock; pre-cancelled/queued requests never synthesize. Cancellation discards
+  // queued audio; callers invalidate already scheduled playback themselves.
+  // Dispose only after the asynchronous run has returned.
+  // Batch Kitten output uses the existing raw PCM16 LE audio contract.
+  // Unity InferenceResult.SpeechStatus / LimitedChunks expose partial limits;
+  // Success is false for limited/cancelled batch output, with AudioBytes retained.
+  // RunTts (byte-only convenience) therefore throws on a limit.
+  // Kitten Run with a cancellation token collects the controlled stream, so
+  // live interruption also retains a cancelled batch outcome/partial PCM.
+  // ZzzEmbed metadata adds sentence_chunks=false and accelerate=false. The
+  // latter is macOS-only. max_tokens=0 uses available LM-window room, with the
+  // engine's split-chunk runaway guard; explicit caps remain explicit. Kitten
+  // owns text splitting and preserves expression markup. Limited output is
+  // partial audio, never an unqualified completed request.
+
   // Benchmarking
   Future<BenchmarkResult> benchmark({
     required Envelope envelope,
@@ -433,7 +733,9 @@ class XybridModel {
   Future<void> warmup();
   Future<void> unload();
 
-  // Hardware info
+  // Hardware info (planned; Rust only today, as ExecutionProviderInfo::current()).
+  // Describes ONNX Runtime: name is always "cpu"; coremlAvailable means the
+  // Core ML execution provider is linked into the build, not in use.
   ExecutionProviderInfo executionProviderInfo();
 }
 ```
@@ -495,6 +797,61 @@ as `defaultGenerationConfig()` / `DefaultGenerationConfig()`. These reads use
 load-time metadata snapshots, so they do not wait behind an in-flight
 inference's model write lock.
 
+### Choice scoring (Rust)
+
+A `ChoiceScorer` model (see [`MODEL_METADATA.md`](MODEL_METADATA.md#choicescorer))
+scores a closed list of candidates against one context instead of generating
+output. Build the input with `Envelope::choice_request` and run it through
+`run`, `run_with_options` or `run_async`; the scores come back in
+`InferenceResult::choice_scores()`.
+
+```rust
+use xybrid_sdk::ir::{Envelope, EnvelopeKind};
+use xybrid_sdk::{Choice, ModelLoader};
+
+let model = ModelLoader::from_directory("models/cua-s1-forms")?.load()?;
+model.warmup()?; // loads the scorer and checks the model against its spec
+
+let request = Envelope::choice_request(
+    Envelope::new(EnvelopeKind::Text("FORM Intake\nELEMENT Edit \"Phone\" value=\"\"".into())),
+    vec![
+        Choice::new("tel", "fill Tel: (503) 555-0142"),
+        Choice::new("name", "fill Name: Jane Doe"),
+    ],
+);
+let result = model.run(&request, None)?;
+let scores = result.choice_scores().expect("a scorer returns choice scores");
+let best = &scores.entries[scores.best().expect("at least two candidates")];
+println!("{} {:.3}", best.id, best.score);
+```
+
+- `is_choice_scorer()` tells a scorer apart, and `fixed_choices()` lists the
+  candidates it appends after the caller's; their ids are reserved.
+- `ChoiceScores.entries` holds one `ChoiceScore { id, logit, score, fixed }`
+  per candidate, the caller's choices first, then the fixed ones. `best()` is
+  the index of the highest score and `margin()` its lead over the runner-up.
+  Scores rank the offered candidates against each other; they are not
+  calibrated probabilities.
+- Every other entry point (streaming, `*_with_context`, pipelines) refuses a
+  scorer, every other model refuses a choice request, and a scorer refuses any
+  other input, all before any backend or cloud call; the `run*` methods report
+  `SdkError::UnsupportedModelCapability`. Choice requests never go to the
+  cloud.
+- An invalid request (an empty context, fewer than two or more than
+  `max_choices` candidates, or an empty, repeated or reserved id) fails with
+  `SdkError::InferenceError`. Errors name positions and counts, never ids,
+  texts or the context. When ONNX Runtime fails, its own message, which can
+  quote input bytes, is withheld, and so is the shape of a wrong-shaped output,
+  which a model can derive from the request. Scorer sessions and runs set ONNX
+  Runtime's own log level to fatal, so ONNX Runtime logs nothing below fatal
+  for them, such as that message or a warning that quotes what the request
+  produced. Its process-wide logger is not covered; by default it follows
+  `ORT_LOG`.
+- The language bindings refuse to load a choice scorer.
+- From the command line, `xybrid run --input-text <context> --choice ID=TEXT`
+  sends the same request and prints the scores; see the
+  [CLI reference](../content/docs/cli/reference/run.mdx#choice-scoring).
+
 ### Implementation Status
 
 | Method | Dart | Kotlin | Swift | C# |
@@ -506,39 +863,44 @@ inference's model write lock.
 | `defaultGenerationConfig()` | — | ✅ | ✅ | ✅ |
 | `voice()` | — | ✅ | ✅ | ✅ |
 | `run()` | ✅ | ✅ | ✅ | ✅ |
-| `runWithOptions()` / `run_with_options()` | Rust ✅ | planned | planned | planned |
-| `runWithContext()` | ✅ | — | — | ✅ |
-| `runWithContextOptions()` / `run_with_context_options()` | Rust ✅ | planned | planned | planned |
-| `runStreaming()` | ✅ | — | — | ✅ |
-| `runStreamingWithOptions()` / `run_streaming_with_options()` | Rust ✅ | planned | planned | planned |
+| `runWithOptions()` / `run_with_options()` | Rust ✅ | 🚧 `run(envelope, options)` | 🚧 `run(envelope:options:)` | planned |
+| `runWithContext()` | ✅ | ✅ | ✅ | ✅ |
+| `runWithContextOptions()` / `run_with_context_options()` | Rust ✅ | 🚧 `runWithContext(envelope, context, options)` | 🚧 `runWithContext(envelope:context:options:)` | planned |
+| `runStreaming()` | ✅ | 🚧 `streamTokens` | 🚧 `streamTokens` | ✅ |
+| `runStreamingWithOptions()` / `run_streaming_with_options()` | Rust ✅ | 🚧 `streamTokens` | 🚧 `streamTokens` | planned |
 | `runTtsStreaming()` / `run_tts_streaming()` | ✅ | — | — | — |
 | `runStreamingWithFallback()` | ✅ | planned | planned | planned |
-| `runStreamingWithContext()` | ✅ | — | — | ✅ |
-| `runStreamingWithContextOptions()` / `run_streaming_with_context_options()` | Rust ✅ | planned | planned | planned |
+| `runStreamingWithContext()` | ✅ | 🚧 pull API `runStreamWithContext` | 🚧 pull API `runStreamWithContext` | ✅ |
+| `runStreamingWithContextOptions()` / `run_streaming_with_context_options()` | Rust ✅ | 🚧 pull API `runStreamWithContext` | 🚧 pull API `runStreamWithContext` | planned |
 | `benchmark()` | — | — | — | — |
 | `warmup()` | ✅ | ✅ | ✅ | — |
 | `unload()` | ✅ | ✅ | ✅ | — |
 | `isCloudServing()` | ✅ | ✅ | ✅ | ✅ |
 | `downloadStatus()` | ✅ | ✅ | ✅ | ✅ |
 | `awaitDownload()` | — | ✅ | ✅ | ✅ |
-| `downloadProgress()` | ✅ | — | — | — |
-| `executionProviderInfo()` | — | — | — | — |
+| `downloadProgress()` | ✅ | ✅ | ✅ | ✅ |
+| `executionProviderInfo()` / `ExecutionProviderInfo::current()` | Rust ✅ | planned | planned | planned |
 
 While a speculative load is still downloading, `isCloudServing()` is true and
-`downloadStatus()` returns the state (`downloading` / `ready` / `failed`) with
-progress in `0.0..=1.0`; `1.0` is reserved for `ready`, since the underlying
-fetch reports progress per artifact. `awaitDownload(timeoutMs)` blocks until the
-download settles — call it off the UI thread. Dart instead exposes a pushed
-`downloadProgress()` stream, because flutter_rust_bridge stream sinks are safe
-where the bolt bindings must not carry a closure across the FFI boundary.
+`downloadStatus()` returns a consistent read of the state (`downloading` /
+`ready` / `failed` / `cancelled`), a `0.0..=1.0` fraction, `downloadedBytes`
+and `totalBytes`. The fraction is aggregated across every artifact the model
+needs and never moves backwards; `1.0` is reserved for `ready`, because
+checksum verification and extraction still run after the last byte lands.
+`totalBytes` is null when the source publishes no size (a Hugging Face repo, or
+a registry entry without one) — `downloadedBytes` is exact either way.
 
-`XybridResult.executionTarget` reports whether an answer that already ran came
-from the device or the cloud; cloud fallback keeps the model id identical on
-both legs, so it is the only way to tell them apart.
+`awaitDownload(timeoutMs)` blocks until the download settles — call it off the
+UI thread. `downloadProgress()` is the pushed form on every SDK: a
+flutter_rust_bridge stream sink on Dart, and a BoltFFI stream elsewhere, which
+carries items Rust → host only so no closure crosses the FFI boundary.
+
+`XybridResult.executionTarget` reports whether the device or the cloud produced
+the answer, even when both legs requested the same model id.
 
 ---
 
-## 4. XybridPipelineRef / XybridPipeline
+## 4. XybridPipeline
 
 Multi-stage inference pipelines.
 
@@ -553,12 +915,8 @@ class XybridPipeline {
 
   // Properties
   String? get name;
-  bool get isReady;
   BigInt get stageCount;
   List<String> get stageNames;
-
-  // Load models
-  Future<void> load();
 
   // Execution
   Future<XybridResult> run({required Envelope envelope});
@@ -568,27 +926,97 @@ class XybridPipeline {
 ### Kotlin
 
 ```kotlin
-class XybridPipelineRef {
+class XybridPipeline {
   companion object {
-    fun fromYaml(yamlContent: String): XybridPipelineRef
-    fun fromFile(path: String): XybridPipelineRef
+    fun fromYaml(yaml: String): XybridPipeline
+    fun fromFile(path: String): XybridPipeline
+    fun fromBundle(path: String): XybridPipeline
+
+    suspend fun fromYamlAsync(yaml: String): XybridPipeline
+    suspend fun fromFileAsync(path: String): XybridPipeline
+    suspend fun fromBundleAsync(path: String): XybridPipeline
   }
 
-  val name: String?
-  val stageIds: List<String>
-
-  suspend fun load(): XybridPipeline
+  fun name(): String?
+  fun stageCount(): UInt
+  fun stageNames(): List<String>
+  fun run(envelope: XybridEnvelope, options: XybridRunOptions?): XybridPipelineResult
+  fun run(envelope: XybridEnvelope): XybridPipelineResult
+  suspend fun runAsync(envelope: XybridEnvelope, options: XybridRunOptions? = null): XybridPipelineResult
 }
 
-class XybridPipeline {
-  val name: String?
-  val isReady: Boolean
-  val stageCount: Long
-  val stageNames: List<String>
+// Sugar on the result
+fun XybridPipelineResult.stage(id: String): XybridStageResult?
+val XybridPipelineResult.text: String?
+val XybridPipelineResult.audioBytes: ByteArray?
+val XybridStageResult.text: String?
+val XybridStageResult.audioBytes: ByteArray?
+```
 
-  suspend fun run(envelope: Envelope): PipelineResult
+### Swift
+
+```swift
+let pipeline = try await XybridPipeline.fromYamlAsync(yaml)
+print(pipeline.name() ?? "unnamed")
+print(pipeline.stageNames())
+
+let result = try await pipeline.runAsync(envelope: input)
+transcript.text = result.stage("asr")?.text   // what it heard
+reply.text = result.stage("llm")?.text        // what it answered
+try player.play(result.audioBytes)            // the final output
+
+for stage in result.stages {
+    print("\(stage.stageId): \(stage.latencyMs) ms on \(stage.executionTarget)")
 }
 ```
+
+The generated handle also provides blocking `init(fromYaml:)`,
+`init(fromFile:)`, `init(fromBundle:)`, and `run(envelope:options:)` calls.
+
+### C# (Unity)
+
+```csharp
+using var pipeline = Pipeline.FromYaml(yaml);
+Debug.Log($"{pipeline.Name}: {pipeline.StageCount} stages");
+
+PipelineResult result = pipeline.Run(input);
+transcript.text = result.Stage("asr")?.Text;
+reply.text = result.Stage("llm")?.Text;
+foreach (StageResult stage in result.Stages)
+{
+    Debug.Log($"{stage.StageId}: {stage.LatencyMs} ms on {stage.ExecutionTarget}");
+}
+```
+
+### Pipeline result
+
+A run returns every stage's output, not only the final one, so an
+`ASR -> LLM -> TTS` pipeline exposes the transcript and the reply as well as
+the audio.
+
+| `XybridPipelineResult` | |
+|---|---|
+| `envelope` | The final stage's output (same as the last stage's `envelope`) |
+| `outputType` | Type of the final output |
+| `latencyMs` | Wall-clock time of the whole run |
+| `stages` | Every executed stage, in order |
+
+| `XybridStageResult` | |
+|---|---|
+| `stageId` | The YAML `id:`, or the model ID when the stage declares none; matches `stageNames()` |
+| `envelope` | This stage's output, which is also the next stage's input |
+| `outputType` | Type of this stage's output |
+| `latencyMs` | This stage's latency |
+| `executionTarget` | Where this stage ran (`local` / `cloud`); stages can differ |
+| `metrics` | TTFT and tokens per second when the stage is a language model |
+
+Of `XybridRunOptions`, only `correlationId` applies to a pipeline run. Setting
+`generationConfig` or `abortOn` fails with `ConfigError` instead of being
+ignored; per-stage generation settings belong in the pipeline YAML.
+
+A run fails if any stage's output cannot be represented, as described under
+[Result Types](#7-result-types); Dart, which returns only the final output,
+checks that one.
 
 ### Rust
 
@@ -627,26 +1055,35 @@ impl Xybrid {
 
 | Method | Dart | Kotlin | Swift | C# |
 |--------|------|--------|-------|----|
-| `fromYaml()` | ✅ | — | — | — |
-| `fromFile()` | ✅ | — | — | — |
-| `fromBundle()` | ✅ | — | — | — |
-| `name` | ✅ | — | — | — |
-| `isReady` | ✅ | — | — | — |
-| `stageCount` | ✅ | — | — | — |
-| `stageNames` | ✅ | — | — | — |
-| `load()` | ✅ | — | — | — |
-| `run()` | ✅ | — | — | — |
-| `runWithOptions()` / `run_with_options()` | Rust ✅ | planned | planned | planned |
+| `fromYaml()` | ✅ | ✅ | ✅ | ✅ |
+| `fromFile()` | ✅ | ✅ | ✅ | ✅ |
+| `fromBundle()` | ✅ | ✅ | ✅ | ✅ |
+| `name` | ✅ | ✅ | ✅ | ✅ |
+| `stageCount` | ✅ | ✅ | ✅ | ✅ |
+| `stageNames` | ✅ | ✅ | ✅ | ✅ |
+| `run()` | ✅ | ✅ | ✅ | ✅ |
+| `run(envelope, options)` / `run_with_options()` | Rust ✅ | ✅ | ✅ | — |
+| per-stage outputs (`result.stages`) | Rust ✅ | ✅ | ✅ | ✅ |
 | `runPipelineStreamingWithOptions()` / `run_pipeline_streaming_with_options()` | Rust ✅ | planned | planned | planned |
 
-> **Note**: The Dart SDK currently uses a single `XybridPipeline` class (no separate `PipelineRef`).
-> The Kotlin spec shows the two-step `PipelineRef` → `Pipeline` pattern which is the target design.
+All foreign SDKs intentionally expose one pipeline handle. Their constructors
+collapse Rust's `PipelineRef` parse/resolve step, avoiding a second opaque FFI
+handle that exists only to return the first one. Dart still returns the final
+stage only, as an `XybridResult` whose `metrics.stageLatenciesMs` lists each
+stage's latency.
 
 ---
 
 ## 5. Envelope
 
 Universal input/output container.
+
+`Envelope.decisionRequestJson(json)` accepts a bounded Liquid SystemOne JSON string;
+`Envelope.decisionRequest(request)` accepts ordered typed builders. Both use the
+existing model `run` surface. JSON content remains text at foreign boundaries to
+preserve order, signed zero and large integers. Decisions are local-only: streaming,
+history, generation options, cloud fallback and pipelines are refused in text/v1.
+See [native decision examples](../guides/decision-bindings.md) for all SDKs.
 
 **Design Note**: Envelope is task-agnostic. Optional metadata parameters (like `voiceId` and `speed`)
 are passed through to pipeline stages that understand them. Stages that don't need these params
@@ -917,9 +1354,23 @@ stages:
 
 ## 7. Result Types
 
+Decision results expose `decisions` (`Decisions` in C#), containing ordered typed
+answers, `passes` and total `inputTokens`. Distribution probabilities remain f64;
+JSON bridges encode a negative-infinite raw score as `"-Infinity"`. `tokensIn`
+and `tokensOut` read envelope usage metadata (`tokensOut` is zero for decisions). These accessors add no fields to frozen result wire
+records. Swift/Kotlin/Python/Unity use an appended decision envelope variant;
+Flutter ships its new internal result carrier and regenerated Rust/Dart bridge
+together. Actual model/package/device qualification remains a release gate.
+
 > **Audio format**: TTS models produce raw PCM audio bytes (16-bit signed, little-endian).
 > Typical sample rate is 24kHz mono (e.g., Kokoro TTS). The audio is returned as raw bytes,
 > not base64-encoded. Convert to WAV or feed directly to platform audio APIs.
+
+A result always carries its output. If a run produces an output the binding has
+no field for, the run fails instead of returning success with empty payload
+fields: `UnsupportedModelCapability` (code 20) on Kotlin, Swift, C# and Python,
+an `Unsupported model capability:` error on Dart. Streams end with that error
+instead of a completion. No shipped model produces such an output today.
 
 ### Dart
 
@@ -975,6 +1426,8 @@ public sealed class InferenceResult : IDisposable
   public string ReasoningContent { get; }
   public bool HasAudio { get; }
   public bool HasEmbedding { get; }
+  public IReadOnlyList<PhonemeTiming> PhonemeTimings { get; }  // Never null
+  public bool HasPhonemeTimings { get; }
 }
 
 public enum OutputType { Text, Audio, Embedding, Unknown }
@@ -1063,6 +1516,71 @@ public sealed class StageLatency
 }
 ```
 
+### Phoneme timings (TTS)
+
+A TTS result says when each phoneme is spoken in its audio if the model
+declares a per-token duration output (`duration`, `durations` or `pred_dur`;
+see [`TTSAudioEncode`](MODEL_METADATA.md#ttsaudioencode)). Use it to drive lip
+sync or word highlighting from the playback clock. KittenTTS 0.8 declares
+`duration`; stock Kokoro-82M needs the output added first, which
+`tools/conformance/expose_tts_duration.py` does without changing the audio.
+For every other model the list is empty.
+
+Each entry is one token the model was fed, named by its symbol in the tokens
+file: a phoneme character, a stress mark (`ˈ`, `ˌ`), a space or a punctuation
+mark. `start` and `end` are seconds from the first sample of `audioBytes`, the
+audio exactly as returned, after silence trimming and the crossfades between
+long-text chunks. Entries are in order, never overlap and stay within the
+audio. Pads and silence tokens are not listed, so there can be gaps between
+entries, and audio after the last one when the model's end pad is audible (up
+to about 0.1 s on KittenTTS 0.8; none on Kokoro-82M).
+
+```rust
+// xybrid_core::ir::PhonemeTiming, also reachable as xybrid_sdk::ir::PhonemeTiming
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhonemeTiming {
+    pub phoneme: String,
+    pub start: f32,  // seconds
+    pub end: f32,    // seconds
+}
+
+impl InferenceResult {
+    /// Empty when the key is absent or malformed.
+    pub fn phoneme_timings(&self) -> Vec<PhonemeTiming>;
+}
+```
+
+```csharp
+public sealed class PhonemeTiming
+{
+  public string Phoneme { get; }
+  public float Start { get; }   // Seconds from the first sample of AudioBytes
+  public float End { get; }
+}
+```
+
+```csharp
+using var result = model.Run(Envelope.Text(line, voiceId, speed));
+result.ThrowIfFailed();
+byte[] pcm = result.AudioBytes;
+foreach (var t in result.PhonemeTimings)
+    Debug.Log($"{t.Phoneme}: {t.Start:F3}-{t.End:F3} s");
+```
+
+The timings travel in the result envelope's metadata under `phoneme_timings`
+(`Envelope::PHONEME_TIMINGS_METADATA_KEY` in Rust) as a JSON array. The key is
+absent, not empty, when there are none:
+
+```json
+[{"phoneme":"h","start":0.0125,"end":0.05},{"phoneme":"ə","start":0.05,"end":0.1}]
+```
+
+Kotlin, Swift and Python have no typed field yet; read that entry from
+`result.envelope.metadata` and parse the JSON. Dart results carry no envelope
+metadata, so Dart has no timings yet. No binding gets timings from streaming
+TTS, the zzz speech engines (Phonon, Kitten TTS 2), codec TTS (NeuTTS) or runs
+answered by the cloud.
+
 ### Implementation Status
 
 | Property | Dart | Kotlin | Swift | C# |
@@ -1082,6 +1600,8 @@ public sealed class StageLatency
 | `metrics.ttftMs` | ✅ | ✅ | ✅ | ✅ |
 | `metrics.tokensPerSecond` | ✅ | ✅ | ✅ | ✅ |
 | `metrics.stageLatenciesMs` | ✅ | ✅ | ✅ | ✅ |
+| `phonemeTimings` | — | — | — | ✅ |
+| `hasPhonemeTimings` | — | — | — | ✅ |
 
 ---
 
@@ -1271,7 +1791,8 @@ final stream = model.runStreaming(
 Per-run controls for cooperative cancellation and resource-driven local abort.
 Rust SDK methods with options are available as model-level `run_with_options`,
 `run_with_context_options`, `run_streaming_with_options`, and
-`run_streaming_with_context_options`, plus pipeline-level `run_with_options`,
+`run_streaming_with_context_options`, `run_tts_streaming` and its async partner,
+plus pipeline-level `run_with_options`,
 `run_async_with_options`, `Xybrid::run_pipeline_with_options`, and
 `Xybrid::run_pipeline_streaming_with_options`.
 
@@ -1299,6 +1820,20 @@ let result = model.run_streaming_with_options(&envelope, &options, |token| {
 layers and platform routing can restart on cloud where supported; local Rust
 streaming abort is cooperative and checked before every emitted token.
 
+TTS checks the same resource policy before synthesis and before audio packet
+delivery. Kitten also polls it while native inference runs, independently of
+the model lock; ONNX can stop only at chunk boundaries. Resource aborts return
+`AbortedForCloudFallback` when the policy permits fallback, or an inference
+error otherwise. `max_grace_tokens` counts additional audio packets on this
+path; polling does not spend that budget. User cancellation returns a cancelled
+TTS summary immediately after the backend drains, without packet grace or cloud
+fallback. These checks preserve the fallback decision; they do not themselves
+start a cloud request.
+Completed and limited backend results remain authoritative if a resource
+signal arrives during finalization. A resource fallback requires the backend
+to confirm that local synthesis was interrupted; late signals do not restart
+speech that has already finished.
+
 **User cancellation (all bindings).** A caller
 can abort an in-flight local streaming run via a `CancellationToken` cancel
 handle. In Rust the token is paired with `RunOptions`
@@ -1309,10 +1844,18 @@ the optional `cancellationToken` parameter. Cancellation is **cooperative**:
 the token's cancelled state is checked before every emitted token, so it takes
 effect at the next token boundary, not mid-token, and surfaces as the
 `AbortSignal::UserCancelled` policy signal. When the token is cancelled — or
-the Dart stream is unsubscribed mid-run (sink-close-as-cancel) — Rust halts
-generation at the next token and **releases the model write lock promptly**, so
-a follow-up run can start. The Dart cancel handle exposes `cancel()` and an
-`isCancelled` getter.
+the Dart stream is unsubscribed mid-run (sink-close-as-cancel, with or without
+a token) — Rust halts generation at the next token and **releases the model
+write lock promptly**, so a follow-up run can start. The Dart cancel handle
+exposes `cancel()` and an `isCancelled` getter.
+
+**Abandoning a stream cancels its run.** Dropping the Rust `run_stream` stream,
+dropping a facade streaming session, closing a Bolt stream (`stream_close`) or
+unsubscribing the Dart stream before its terminal event stops the run at its
+next token, as a cancelled token would. A Rust token callback does the same by
+returning `AbortReason::UserCancelled`. Observability records the run as
+cancelled (`error.type` `cancelled`), not as an error; see
+[run outcomes](observability-coverage.md#run-outcomes).
 
 ```dart
 final cancel = CancellationToken();
@@ -1321,7 +1864,8 @@ final stream = model.runStreaming(
   cancellationToken: cancel,
 );
 final sub = stream.listen((token) { /* ... */ });
-// Later, to stop Rust generation (not just unsubscribe):
+// Later, stop Rust generation at its next token. Either call does it on its
+// own; the token suits code that does not hold the subscription.
 cancel.cancel();
 await sub.cancel();
 ```
@@ -1337,7 +1881,7 @@ cancellation primitive to it.
 | Binding | Cancel a run by |
 |---------|-----------------|
 | Dart | passing a `CancellationToken`, or unsubscribing the stream |
-| Swift | cancelling the `Task` around `runAsync`, or passing a token to `run(envelope:options:cancel:)` |
+| Swift | cancelling the `Task` around `runAsync` / `streamTokens` (or breaking out of the `for try await` loop), or passing a token to `run(envelope:options:cancel:)` |
 | Kotlin | cancelling the coroutine around `runAsync` / `streamTokens`, or passing a token to the generated `run` |
 | C# (Unity) | passing a `System.Threading.CancellationToken` to `Run` / `RunStreaming` |
 
@@ -1346,11 +1890,17 @@ cancellation primitive to it.
 > that is already cancelled when it starts (`check_before_run`), but once the
 > backend is generating, `run_with_options` has no token-aware path to stop it
 > and the call finishes normally. Reach for the streaming surface when a
-> mid-flight stop button matters.
+> mid-flight stop button matters. Decision models are the exception: their
+> batch run polls the token between passes and inside each pass, and ends with
+> `Cancelled` (see [decisions](decisions.md)).
 
 ```swift
-// Swift — structured concurrency drives the native stop button
-let task = Task { try await model.runAsync(envelope: .text("Tell me a long story")) }
+// Swift — cancelling the consuming task stops native generation
+let task = Task {
+    for try await token in model.streamTokens(envelope: .text("Tell me a long story")) {
+        render(token)
+    }
+}
 task.cancel()   // generation stops at the next token
 ```
 
@@ -1393,27 +1943,30 @@ final stream = model.runStreaming(
 );
 ```
 
-**Live mode / frame session (implemented in Rust + Dart, issue 14).** For
+**Live mode / frame session (Rust, Dart, and the Bolt bindings: Swift, Kotlin,
+Python, Unity and React Native through `RunOptions.frame_session_id`).** For
 continuous live-capture loops (e.g. the Flutter vision-live loop), `RunOptions`
-carries an optional `frameSessionId` — a caller-supplied UUID identifying one
-continuous live-capture session — plus a `liveMode` flag. The **caller**
-generates the id (the SDK treats it as an opaque tag);
-`with_frame_session(frameSessionId)` is a convenience that sets the id and
-`liveMode = true`. This is surfaced on the streaming run-options path. On the
-wire, live-mode inferences carry `frame_session_id` and `live_mode` and are
-**rate-limited at the telemetry dispatch funnel to roughly one wire row per
-second per `frame_session_id`** (the intervening per-frame rows are dropped),
-keeping telemetry low-cardinality across a live stream. A true summary/rollup
-row needs a session-end signal the SDK never receives, so the per-session
-rate-limit is the v1 contract (epic Open Decision #5). Defaults are
-`frameSessionId = null` and `liveMode = false` (per-run telemetry, byte-for-byte
-unchanged). In Dart there is no standalone `RunOptions` builder yet; the
-capability is reachable via the optional `frameSessionId` parameter on the
-streaming run methods (`runStreaming` / `runStreamingWithContext`), which wires
-`FfiRunOptions.frame_session_id` → `with_frame_session` under the hood.
+carries an optional `frameSessionId`: a caller-supplied id for one continuous
+live-capture session, opaque to the SDK. `with_frame_session(frameSessionId)`
+sets the id and `liveMode = true`; the facade and Bolt field does the same,
+and ignores a blank id. It applies to batch and streaming model runs alike.
+Pipelines take no frame session.
+
+Every frame of a live session is counted in metrics. Detailed traces are
+sampled per session: a frame is traced when at least the live trace interval
+(`ObservabilityConfig::live_trace_interval`, 1 s by default) has passed since
+the session's last traced frame, and the frames in between record metrics
+only. The SDK remembers at most 1,024 sessions and forgets one 300 s after its
+last frame. A traced live run carries `xybrid.live.session_id`. In-process
+telemetry events for live runs carry `frame_session_id` and `live_mode`.
+Defaults are `frameSessionId = null` and `liveMode = false`, which leaves
+one-shot runs unchanged. In Dart there is no standalone `RunOptions` builder
+yet; the capability is reachable through the optional `frameSessionId`
+parameter of the streaming run methods (`runStreaming` /
+`runStreamingWithContext`).
 
 ```rust
-// Rust — live-capture session tagging on the streaming run-options path.
+// Rust — tag every run of one live-capture session.
 let session_id = uuid::Uuid::new_v4().to_string(); // caller-generated
 let options = RunOptions::new()
     .with_cancellation_token(token.clone())
@@ -1446,6 +1999,11 @@ Rust SDK abort policy, including the selected memory/thermal stop signals,
 `fallbackToCloud`, and grace-token budget, and uses
 `runStreamingWithFallback(...)` for the continuous token stream.
 
+For a resource-triggered retry, Rust's `run_streaming_with_fallback` requests
+the on-device id unless the envelope explicitly names a cloud `model`.
+Flutter's `runStreamingWithFallback` uses `cloudModel` or its existing default,
+`openai/gpt-4o-mini`.
+
 `cloudGatewayUrl` is an optional override for the Xybrid cloud gateway base URL.
 Customer builds accept HTTPS Xybrid gateway hosts with a `/v1` base path. Debug
 builds also accept localhost, private IP, and link-local gateways so apps can
@@ -1474,7 +2032,7 @@ stream stays low-cardinality.
 | `ImagePlane` | ✅ | 📋 | 📋 | 📋 |
 | `YuvColorInfo` | ✅ | 📋 | 📋 | 📋 |
 | `RunOptions` | ✅ | planned | planned | planned |
-| `RunOptions.frameSessionId` / `liveMode` | ✅ | 📋 | 📋 | 📋 |
+| `RunOptions.frameSessionId` (sets live mode) | ✅ | ✅ | ✅ | ✅ |
 | `AbortPolicy` | ✅ | planned | planned | planned |
 | `AbortSignal` | ✅ | planned | planned | planned |
 | `AbortSignal.userCancelled` (Dart surface via CancellationToken) | ✅ | 📋 | 📋 | 📋 |
@@ -1595,50 +2153,21 @@ XybridClient.InitializeTelemetry(config);
 
 ### Rust — `SdkConfig`
 
-The Rust SDK ships a small `SdkConfig` struct consumed by `init_sdk_cache_dir`.
-It carries the `binding` identifier reported in the `X-Xybrid-Client` registry
-telemetry header. Non-Rust bindings register their identifier through the
-platform-specific entry points listed under "Setting `binding` per binding"
-below — they do not expose `SdkConfig` directly.
+The Rust SDK ships a small `SdkConfig` struct that holds the folder set by
+`init_sdk_cache_dir`. Its `binding` field, `with_binding()` and `binding()` are
+deprecated: no API reads a config's binding, so it never reaches a request.
+Register the identifier reported in the `X-Xybrid-Client` registry header
+before the first registry call instead:
 
 ```rust
-pub struct SdkConfig {
-    pub cache_dir: Option<std::path::PathBuf>,
-    /// Reported in the `X-Xybrid-Client` registry header. Defaults to
-    /// `DEFAULT_BINDING` ("rust") when unset.
-    pub binding: Option<&'static str>,
-}
-
-impl SdkConfig {
-    /// Override the binding identifier reported in the registry telemetry header.
-    pub fn with_binding(self, binding: &'static str) -> Self;
-    /// Resolve the configured binding identifier, falling back to `DEFAULT_BINDING`.
-    pub fn binding(&self) -> &'static str;
-}
-
-pub const DEFAULT_BINDING: &str = "rust";
+xybrid_sdk::init().binding("my-tool").run();
+// or
+xybrid_sdk::set_binding("my-tool");
 ```
 
-**Example — explicit Rust binding:**
-
-```rust
-use xybrid_sdk::{SdkConfig, DEFAULT_BINDING};
-
-let config = SdkConfig::default().with_binding("my-tool");
-assert_eq!(config.binding(), "my-tool");
-```
-
-**Setting `binding` per binding:**
-
-| Binding | Resolves to | Set by |
-|---------|-------------|--------|
-| Rust SDK direct | `rust` (default) | `xybrid_sdk::DEFAULT_BINDING`, override with `SdkConfig::with_binding(...)` or `xybrid_sdk::set_binding(...)` |
-| Flutter | `flutter` | Internal: `XybridSdkClient` calls `xybrid_sdk::set_binding("flutter")` from every FRB entry point |
-| Kotlin (Android) | `kotlin` | Internal: `Xybrid.init(context)` calls UniFFI `setBinding("kotlin")` |
-| Swift (iOS / macOS) | `swift` | Internal: `Xybrid.initialize()` calls UniFFI `setBinding(binding: "swift")` |
-| Unity (C#) | `unity` | Internal: `XybridClient.Initialize()` calls native `xybrid_set_binding("unity")` |
-
-The full wire format and the list of enum values for each header field is documented in [`docs/telemetry/registry.md`](../telemetry/registry.md).
+Every binding's identifier, and where each SDK registers it, is listed in
+[`docs/telemetry/registry.md`](../telemetry/registry.md) with the full wire
+format.
 
 ### Implementation Status
 
@@ -1664,8 +2193,8 @@ The full wire format and the list of enum values for each header field is docume
 
 | Method (Rust `SdkConfig`) | Rust |
 |---------------------------|------|
-| `with_binding(binding)` | ✅ |
-| `binding()` | ✅ |
+| `with_binding(binding)` | Deprecated, no effect |
+| `binding()` | Deprecated, no effect |
 
 > **Note**: On Dart, prefer passing `apiKey` (and optional `ingestUrl`) to
 > `Xybrid.init()` — that bundles telemetry startup into initialization.
@@ -1674,9 +2203,9 @@ The full wire format and the list of enum values for each header field is docume
 > both routes share the same process-wide once-guard. Flush / shutdown / batch
 > configuration are not yet exposed on Dart; events flush on the Rust exporter's
 > default 5 s interval. The C# (Unity) SDK remains the reference implementation
-> of the wider telemetry-config surface. `SdkConfig.binding` is Rust-only —
-> non-Rust bindings register their identifier through the platform-specific
-> entry points listed in [`docs/telemetry/registry.md`](../telemetry/registry.md).
+> of the wider telemetry-config surface. Every binding registers its
+> identifier at the entry points listed in
+> [`docs/telemetry/registry.md`](../telemetry/registry.md).
 
 ---
 
@@ -1709,7 +2238,7 @@ The full wire format and the list of enum values for each header field is docume
 ### Swift-specific
 
 - Uses hand-written Swift facades over BoltFFI-generated types
-- Uses `URL` for local bundle and directory model sources
+- Uses `URL` for local bundle, directory, and GGUF file model sources
 - Uses `async throws` for model loading; `loadSync()` is the explicit blocking form
 
 ### Unity/C#-specific

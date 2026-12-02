@@ -6,7 +6,7 @@
 //! | Module | Operations |
 //! |--------|-----------|
 //! | [`decode`] | `CTCDecode`, `BPEDecode`, `WhisperDecode` |
-//! | [`tensor_ops`] | `Argmax`, `Softmax`, `TopK`, `TemperatureSample`, `Threshold`, `MeanPool`, `Denormalize` |
+//! | [`tensor_ops`] | `Argmax`, `Softmax`, `TopK`, `TemperatureSample`, `Threshold`, `MeanPool`, `L2Normalize`, `Denormalize` |
 //! | [`audio`] | `TTSAudioEncode` |
 
 pub mod audio;
@@ -15,6 +15,7 @@ pub mod decode;
 pub mod tensor_ops;
 
 use super::path::resolve_file_path;
+use super::tokenizer_cache::TokenizerCache;
 use super::types::{ExecutorResult, RawOutputs};
 use crate::execution::template::PostprocessingStep;
 
@@ -25,6 +26,7 @@ pub fn apply_postprocessing_step(
     step: &PostprocessingStep,
     data: RawOutputs,
     base_path: &str,
+    tokenizers: &mut TokenizerCache,
 ) -> ExecutorResult<RawOutputs> {
     match step {
         PostprocessingStep::CTCDecode {
@@ -42,7 +44,7 @@ pub fn apply_postprocessing_step(
 
         PostprocessingStep::WhisperDecode { tokenizer_file } => {
             let tokenizer_path = resolve_file_path(base_path, tokenizer_file);
-            decode::whisper_decode_step(data, &tokenizer_path)
+            decode::whisper_decode_step(data, &tokenizer_path, tokenizers)
         }
 
         PostprocessingStep::Argmax { dim } => tensor_ops::argmax_step(data, *dim),
@@ -57,6 +59,8 @@ pub fn apply_postprocessing_step(
         } => tensor_ops::threshold_step(data, *threshold, *return_indices),
 
         PostprocessingStep::MeanPool { dim } => tensor_ops::meanpool_step(data, *dim),
+
+        PostprocessingStep::L2Normalize => tensor_ops::l2_normalize_step(data),
 
         PostprocessingStep::TemperatureSample {
             temperature,
@@ -103,7 +107,8 @@ mod tests {
             top_p: None,
         };
 
-        let result = apply_postprocessing_step(&step, data, "").expect("sampling should succeed");
+        let result = apply_postprocessing_step(&step, data, "", &mut TokenizerCache::default())
+            .expect("sampling should succeed");
 
         assert!(matches!(result, RawOutputs::ClassId(1)));
     }

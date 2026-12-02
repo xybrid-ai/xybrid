@@ -55,6 +55,181 @@ public struct XybridEnvelope: Hashable, Equatable, Sendable {
     }
 }
 
+/// Foreign DecisionOption; field order is frozen.
+public struct XybridDecisionOption: Hashable, Equatable, Sendable {
+    public var key: String
+    public var description: XybridDecisionContent?
+
+    public init(key: String, description: XybridDecisionContent?) {
+        self.key = key
+        self.description = description
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionOption {
+        XybridDecisionOption(key: reader.readString(), description: reader.readOptional { reader in XybridDecisionContent.decode(from: &reader) })
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.key)
+        writer.writeOptional(self.description) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+    }
+}
+
+/// Foreign DecisionLevel; field order is frozen.
+public struct XybridDecisionLevel: Hashable, Equatable, Sendable {
+    public var description: XybridDecisionContent?
+
+    public init(description: XybridDecisionContent?) {
+        self.description = description
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionLevel {
+        XybridDecisionLevel(description: reader.readOptional { reader in XybridDecisionContent.decode(from: &reader) })
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeOptional(self.description) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+    }
+}
+
+/// Foreign DecisionQuestion; field order is frozen.
+public struct XybridDecisionQuestion: Hashable, Equatable, Sendable {
+    public var id: String
+    public var instructions: XybridDecisionContent?
+    public var kind: XybridDecisionQuestionKind
+
+    public init(id: String, instructions: XybridDecisionContent?, kind: XybridDecisionQuestionKind) {
+        self.id = id
+        self.instructions = instructions
+        self.kind = kind
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionQuestion {
+        XybridDecisionQuestion(id: reader.readString(), instructions: reader.readOptional { reader in XybridDecisionContent.decode(from: &reader) }, kind: XybridDecisionQuestionKind.decode(from: &reader))
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.id)
+        writer.writeOptional(self.instructions) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        self.kind.encode(to: &writer)
+    }
+}
+
+/// Foreign DecisionRequest; field order is frozen.
+public struct XybridDecisionRequest: Hashable, Equatable, Sendable {
+    public var state: XybridDecisionContent?
+    public var questions: [XybridDecisionQuestion]
+
+    public init(state: XybridDecisionContent?, questions: [XybridDecisionQuestion]) {
+        self.state = state
+        self.questions = questions
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionRequest {
+        XybridDecisionRequest(state: reader.readOptional { reader in XybridDecisionContent.decode(from: &reader) }, questions: reader.readArray { reader in XybridDecisionQuestion.decode(from: &reader) })
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeOptional(self.state) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        writer.writeArray(self.questions) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+    }
+}
+
+/// Foreign DecisionScore; field order is frozen.
+public struct XybridDecisionScore: Hashable, Equatable, Sendable {
+    public var key: String
+    public var rawScore: Float
+    public var probability: Double
+    public var origin: XybridDecisionOrigin
+
+    public init(
+        key: String,
+        rawScore: Float,
+        probability: Double,
+        origin: XybridDecisionOrigin
+    ) {
+        self.key = key
+        self.rawScore = rawScore
+        self.probability = probability
+        self.origin = origin
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionScore {
+        XybridDecisionScore(
+            key: reader.readString(),
+            rawScore: reader.readF32(),
+            probability: reader.readF64(),
+            origin: XybridDecisionOrigin(rawValue: reader.readI32())!
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.key)
+        writer.writeF32(self.rawScore)
+        writer.writeF64(self.probability)
+        writer.writeI32(self.origin.rawValue)
+    }
+}
+
+/// Foreign DecisionAnswer; field order is frozen.
+public struct XybridDecisionAnswer: Hashable, Equatable, Sendable {
+    public var questionId: String
+    public var distribution: [XybridDecisionScore]
+    public var value: XybridDecisionValue
+    public var confidence: Double?
+
+    public init(
+        questionId: String,
+        distribution: [XybridDecisionScore],
+        value: XybridDecisionValue,
+        confidence: Double?
+    ) {
+        self.questionId = questionId
+        self.distribution = distribution
+        self.value = value
+        self.confidence = confidence
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionAnswer {
+        XybridDecisionAnswer(
+            questionId: reader.readString(),
+            distribution: reader.readArray { reader in XybridDecisionScore.decode(from: &reader) },
+            value: XybridDecisionValue.decode(from: &reader),
+            confidence: reader.readOptional { reader in reader.readF64() }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.questionId)
+        writer.writeArray(self.distribution) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        self.value.encode(to: &writer)
+        writer.writeOptional(self.confidence) { writer, boltffiValue0 in writer.writeF64(boltffiValue0) }
+    }
+}
+
+/// Foreign Decisions; field order is frozen.
+public struct XybridDecisions: Hashable, Equatable, Sendable {
+    public var answers: [XybridDecisionAnswer]
+    public var passes: UInt32
+    public var inputTokens: UInt64
+
+    public init(answers: [XybridDecisionAnswer], passes: UInt32, inputTokens: UInt64) {
+        self.answers = answers
+        self.passes = passes
+        self.inputTokens = inputTokens
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisions {
+        XybridDecisions(answers: reader.readArray { reader in XybridDecisionAnswer.decode(from: &reader) }, passes: reader.readU32(), inputTokens: reader.readU64())
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeArray(self.answers) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        writer.writeU32(self.passes)
+        writer.writeU64(self.inputTokens)
+    }
+}
+
 /// A tool (function) the model may ask to call.
 ///
 /// `parameters_json` is the JSON Schema for the arguments, carried as a JSON
@@ -206,19 +381,43 @@ public struct XybridRunOptions: Hashable, Equatable, Sendable {
     public var fallbackToCloud: Bool
     public var maxGraceTokens: UInt32
     public var correlationId: String?
+    /// W3C `traceparent` of the caller's span: the run becomes its child.
+    public var traceparent: String?
+    /// W3C `tracestate` accompanying `traceparent`.
+    public var tracestate: String?
+    /// Caller-owned conversation id recorded on the run.
+    public var conversationId: String?
+    /// Skip the detailed trace for this run; metrics are still recorded.
+    public var suppressTrace: Bool
+    /// Your id for one continuous live-capture session (a camera or
+    /// microphone loop). Every run of the session is counted in metrics, and
+    /// detailed traces are kept for roughly one run per live trace interval
+    /// per session (`set_live_trace_interval_ms`). Blank values are ignored.
+    /// Applies to model runs: a pipeline run ignores it.
+    public var frameSessionId: String?
 
     public init(
         generationConfig: XybridGenerationConfig?,
         abortOn: [XybridAbortSignal],
         fallbackToCloud: Bool,
         maxGraceTokens: UInt32,
-        correlationId: String?
+        correlationId: String?,
+        traceparent: String?,
+        tracestate: String?,
+        conversationId: String?,
+        suppressTrace: Bool,
+        frameSessionId: String?
     ) {
         self.generationConfig = generationConfig
         self.abortOn = abortOn
         self.fallbackToCloud = fallbackToCloud
         self.maxGraceTokens = maxGraceTokens
         self.correlationId = correlationId
+        self.traceparent = traceparent
+        self.tracestate = tracestate
+        self.conversationId = conversationId
+        self.suppressTrace = suppressTrace
+        self.frameSessionId = frameSessionId
     }
 
     @inlinable static func decode(from reader: inout WireReader) -> XybridRunOptions {
@@ -227,7 +426,12 @@ public struct XybridRunOptions: Hashable, Equatable, Sendable {
             abortOn: reader.readArray { reader in XybridAbortSignal(rawValue: reader.readI32())! },
             fallbackToCloud: reader.readBool(),
             maxGraceTokens: reader.readU32(),
-            correlationId: reader.readOptional { reader in reader.readString() }
+            correlationId: reader.readOptional { reader in reader.readString() },
+            traceparent: reader.readOptional { reader in reader.readString() },
+            tracestate: reader.readOptional { reader in reader.readString() },
+            conversationId: reader.readOptional { reader in reader.readString() },
+            suppressTrace: reader.readBool(),
+            frameSessionId: reader.readOptional { reader in reader.readString() }
         )
     }
 
@@ -237,6 +441,32 @@ public struct XybridRunOptions: Hashable, Equatable, Sendable {
         writer.writeBool(self.fallbackToCloud)
         writer.writeU32(self.maxGraceTokens)
         writer.writeOptional(self.correlationId) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.traceparent) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.tracestate) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.conversationId) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeBool(self.suppressTrace)
+        writer.writeOptional(self.frameSessionId) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+    }
+}
+
+/// Trace and span ids (lowercase hex) of a recorded run, for linking
+/// feedback and evaluation results.
+public struct XybridObservationRef: Hashable, Equatable, Sendable {
+    public var traceId: String
+    public var spanId: String
+
+    public init(traceId: String, spanId: String) {
+        self.traceId = traceId
+        self.spanId = spanId
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridObservationRef {
+        XybridObservationRef(traceId: reader.readString(), spanId: reader.readString())
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.traceId)
+        writer.writeString(self.spanId)
     }
 }
 
@@ -317,8 +547,7 @@ public struct XybridResult: Hashable, Equatable, Sendable {
     public var outputType: XybridOutputType
     public var modelId: String
     public var latencyMs: UInt32
-    /// Where the answer actually came from. Cloud fallback keeps `model_id`
-    /// identical on both legs, so this is the only way to tell them apart.
+    /// Where the answer actually came from, even when both legs requested the same model id.
     public var executionTarget: XybridExecutionTarget
     public var metrics: XybridInferenceMetrics
     /// Tool calls the model emitted this turn. Empty unless the request
@@ -328,6 +557,8 @@ public struct XybridResult: Hashable, Equatable, Sendable {
     /// Model reasoning emitted separately from the final answer text.
     /// Appended last because `#[data]` fields serialize in declaration order.
     public var reasoningContent: String?
+    /// The run's trace reference, when it was traced.
+    public var observation: XybridObservationRef?
 
     public init(
         envelope: XybridEnvelope,
@@ -337,7 +568,8 @@ public struct XybridResult: Hashable, Equatable, Sendable {
         executionTarget: XybridExecutionTarget,
         metrics: XybridInferenceMetrics,
         toolCalls: [XybridToolCall],
-        reasoningContent: String? = nil
+        reasoningContent: String? = nil,
+        observation: XybridObservationRef? = nil
     ) {
         self.envelope = envelope
         self.outputType = outputType
@@ -347,6 +579,7 @@ public struct XybridResult: Hashable, Equatable, Sendable {
         self.metrics = metrics
         self.toolCalls = toolCalls
         self.reasoningContent = reasoningContent
+        self.observation = observation
     }
 
     @inlinable static func decode(from reader: inout WireReader) -> XybridResult {
@@ -360,6 +593,9 @@ public struct XybridResult: Hashable, Equatable, Sendable {
         let reasoningContent = reader.position < reader.data.count
             ? reader.readOptional { reader in reader.readString() }
             : envelope.metadata.first { $0.key == "reasoning_content" }?.value
+        let observation = reader.position < reader.data.count
+            ? reader.readOptional { reader in XybridObservationRef.decode(from: &reader) }
+            : nil
         return XybridResult(
             envelope: envelope,
             outputType: outputType,
@@ -368,7 +604,8 @@ public struct XybridResult: Hashable, Equatable, Sendable {
             executionTarget: executionTarget,
             metrics: metrics,
             toolCalls: toolCalls,
-            reasoningContent: reasoningContent
+            reasoningContent: reasoningContent,
+            observation: observation
         )
     }
 
@@ -381,27 +618,162 @@ public struct XybridResult: Hashable, Equatable, Sendable {
         self.metrics.encode(to: &writer)
         writer.writeArray(self.toolCalls) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
         writer.writeOptional(self.reasoningContent) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.observation) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
     }
 }
 
-/// Download progress + state in one consistent read.
+/// Download progress, bytes and state in one consistent read.
+///
+/// `progress` is aggregated across every artifact the model needs (weights
+/// plus companions such as a vision projector), never moves backwards, and
+/// reaches 1.0 only alongside `Ready`. `totalBytes` is null when the source
+/// declares no size — a Hugging Face repo, or a registry entry without one —
+/// in which case `downloadedBytes` is still exact and `progress` is coarser.
+///
+/// Derives `Copy` because it is carried as a stream item.
 public struct XybridDownloadStatus: Hashable, Equatable, Sendable {
     public var state: XybridDownloadState
     /// 0.0..=1.0.
     public var progress: Float
+    /// Bytes written so far, across every artifact.
+    public var downloadedBytes: UInt64
+    /// Declared total across every artifact, or null when unknown.
+    public var totalBytes: UInt64?
 
-    public init(state: XybridDownloadState, progress: Float) {
+    public init(
+        state: XybridDownloadState,
+        progress: Float,
+        downloadedBytes: UInt64,
+        totalBytes: UInt64?
+    ) {
         self.state = state
         self.progress = progress
+        self.downloadedBytes = downloadedBytes
+        self.totalBytes = totalBytes
     }
 
     @inlinable static func decode(from reader: inout WireReader) -> XybridDownloadStatus {
-        XybridDownloadStatus(state: XybridDownloadState(rawValue: reader.readI32())!, progress: reader.readF32())
+        XybridDownloadStatus(
+            state: XybridDownloadState(rawValue: reader.readI32())!,
+            progress: reader.readF32(),
+            downloadedBytes: reader.readU64(),
+            totalBytes: reader.readOptional { reader in reader.readU64() }
+        )
     }
 
     @inlinable func encode(to writer: inout WireWriter) {
         writer.writeI32(self.state.rawValue)
         writer.writeF32(self.progress)
+        writer.writeU64(self.downloadedBytes)
+        writer.writeOptional(self.totalBytes) { writer, boltffiValue0 in writer.writeU64(boltffiValue0) }
+    }
+}
+
+/// What one stage of a pipeline run produced.
+public struct XybridStageResult: Hashable, Equatable, Sendable {
+    /// Stage identifier from the pipeline YAML (`id:`), or the model ID when
+    /// the stage declares none. Matches [`XybridPipeline::stage_names`].
+    public var stageId: String
+    /// This stage's output, which is also the next stage's input — the
+    /// transcript of an ASR stage, the reply of an LLM stage.
+    public var envelope: XybridEnvelope
+    public var outputType: XybridOutputType
+    public var latencyMs: UInt32
+    /// Where this stage ran. Stages of one pipeline can run in different
+    /// places.
+    public var executionTarget: XybridExecutionTarget
+    /// Generation figures (TTFT, tokens per second) when this stage is a
+    /// language model; `total_ms` is the stage latency.
+    public var metrics: XybridInferenceMetrics
+    /// The logical inference performed by this stage, when observed.
+    public var observation: XybridObservationRef?
+
+    public init(
+        stageId: String,
+        envelope: XybridEnvelope,
+        outputType: XybridOutputType,
+        latencyMs: UInt32,
+        executionTarget: XybridExecutionTarget,
+        metrics: XybridInferenceMetrics,
+        observation: XybridObservationRef? = nil
+    ) {
+        self.stageId = stageId
+        self.envelope = envelope
+        self.outputType = outputType
+        self.latencyMs = latencyMs
+        self.executionTarget = executionTarget
+        self.metrics = metrics
+        self.observation = observation
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridStageResult {
+        XybridStageResult(
+            stageId: reader.readString(),
+            envelope: XybridEnvelope.decode(from: &reader),
+            outputType: XybridOutputType(rawValue: reader.readI32())!,
+            latencyMs: reader.readU32(),
+            executionTarget: XybridExecutionTarget(rawValue: reader.readI32())!,
+            metrics: XybridInferenceMetrics.decode(from: &reader),
+            observation: reader.readOptional { reader in XybridObservationRef.decode(from: &reader) }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.stageId)
+        self.envelope.encode(to: &writer)
+        writer.writeI32(self.outputType.rawValue)
+        writer.writeU32(self.latencyMs)
+        writer.writeI32(self.executionTarget.rawValue)
+        self.metrics.encode(to: &writer)
+        writer.writeOptional(self.observation) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+    }
+}
+
+/// Result of [`XybridPipeline::run`]: the final output plus every stage's own
+/// output, so a voice pipeline can show the transcript and the reply as well
+/// as play the audio.
+public struct XybridPipelineResult: Hashable, Equatable, Sendable {
+    /// The final stage's output — the same envelope as the last entry of
+    /// `stages`.
+    public var envelope: XybridEnvelope
+    public var outputType: XybridOutputType
+    /// Wall-clock time of the whole run.
+    public var latencyMs: UInt32
+    /// Every executed stage, in order.
+    public var stages: [XybridStageResult]
+    /// The workflow enclosing this execution, when observed.
+    public var observation: XybridObservationRef?
+
+    public init(
+        envelope: XybridEnvelope,
+        outputType: XybridOutputType,
+        latencyMs: UInt32,
+        stages: [XybridStageResult],
+        observation: XybridObservationRef? = nil
+    ) {
+        self.envelope = envelope
+        self.outputType = outputType
+        self.latencyMs = latencyMs
+        self.stages = stages
+        self.observation = observation
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridPipelineResult {
+        XybridPipelineResult(
+            envelope: XybridEnvelope.decode(from: &reader),
+            outputType: XybridOutputType(rawValue: reader.readI32())!,
+            latencyMs: reader.readU32(),
+            stages: reader.readArray { reader in XybridStageResult.decode(from: &reader) },
+            observation: reader.readOptional { reader in XybridObservationRef.decode(from: &reader) }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        self.envelope.encode(to: &writer)
+        writer.writeI32(self.outputType.rawValue)
+        writer.writeU32(self.latencyMs)
+        writer.writeArray(self.stages) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        writer.writeOptional(self.observation) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
     }
 }
 
@@ -470,6 +842,42 @@ public struct XybridStreamToken: Hashable, Equatable, Sendable {
     }
 }
 
+/// Owned PCM16 LE packet. Offsets count samples per channel.
+public struct XybridTtsAudioChunk: Hashable, Equatable, Sendable {
+    public var pcm: Data
+    public var sampleRate: UInt32
+    public var channels: UInt32
+    public var firstSample: UInt64
+
+    public init(
+        pcm: Data,
+        sampleRate: UInt32,
+        channels: UInt32,
+        firstSample: UInt64
+    ) {
+        self.pcm = pcm
+        self.sampleRate = sampleRate
+        self.channels = channels
+        self.firstSample = firstSample
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridTtsAudioChunk {
+        XybridTtsAudioChunk(
+            pcm: reader.readBytes(),
+            sampleRate: reader.readU32(),
+            channels: reader.readU32(),
+            firstSample: reader.readU64()
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeBytes(self.pcm)
+        writer.writeU32(self.sampleRate)
+        writer.writeU32(self.channels)
+        writer.writeU64(self.firstSample)
+    }
+}
+
 /// One pull from a streaming inference session.
 ///
 /// This is a flat record instead of a data-carrying enum because the pinned
@@ -481,19 +889,22 @@ public struct XybridStreamToken: Hashable, Equatable, Sendable {
 public struct XybridStreamEvent: Hashable, Equatable, Sendable {
     public var kind: XybridStreamEventKind
     public var token: XybridStreamToken?
+    public var audio: XybridTtsAudioChunk?
 
-    public init(kind: XybridStreamEventKind, token: XybridStreamToken?) {
+    public init(kind: XybridStreamEventKind, token: XybridStreamToken?, audio: XybridTtsAudioChunk?) {
         self.kind = kind
         self.token = token
+        self.audio = audio
     }
 
     @inlinable static func decode(from reader: inout WireReader) -> XybridStreamEvent {
-        XybridStreamEvent(kind: XybridStreamEventKind(rawValue: reader.readI32())!, token: reader.readOptional { reader in XybridStreamToken.decode(from: &reader) })
+        XybridStreamEvent(kind: XybridStreamEventKind(rawValue: reader.readI32())!, token: reader.readOptional { reader in XybridStreamToken.decode(from: &reader) }, audio: reader.readOptional { reader in XybridTtsAudioChunk.decode(from: &reader) })
     }
 
     @inlinable func encode(to writer: inout WireWriter) {
         writer.writeI32(self.kind.rawValue)
         writer.writeOptional(self.token) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        writer.writeOptional(self.audio) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
     }
 }
 
@@ -537,6 +948,571 @@ public struct XybridVoiceInfo: Hashable, Equatable, Sendable {
     }
 }
 
+public struct XybridCacheEntry: Hashable, Equatable, Sendable {
+    public var modelId: String
+    public var location: XybridCacheEntryLocation
+    public var path: String
+    public var sizeBytes: UInt64
+
+    public init(
+        modelId: String,
+        location: XybridCacheEntryLocation,
+        path: String,
+        sizeBytes: UInt64
+    ) {
+        self.modelId = modelId
+        self.location = location
+        self.path = path
+        self.sizeBytes = sizeBytes
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridCacheEntry {
+        XybridCacheEntry(
+            modelId: reader.readString(),
+            location: XybridCacheEntryLocation(rawValue: reader.readI32())!,
+            path: reader.readString(),
+            sizeBytes: reader.readU64()
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.modelId)
+        writer.writeI32(self.location.rawValue)
+        writer.writeString(self.path)
+        writer.writeU64(self.sizeBytes)
+    }
+}
+
+public struct XybridCacheStatus: Hashable, Equatable, Sendable {
+    public var totalSizeBytes: UInt64
+    public var entryCount: UInt32
+    public var modelCount: UInt32
+    public var extractedModelCount: UInt32
+    public var cacheRoot: String
+
+    public init(
+        totalSizeBytes: UInt64,
+        entryCount: UInt32,
+        modelCount: UInt32,
+        extractedModelCount: UInt32,
+        cacheRoot: String
+    ) {
+        self.totalSizeBytes = totalSizeBytes
+        self.entryCount = entryCount
+        self.modelCount = modelCount
+        self.extractedModelCount = extractedModelCount
+        self.cacheRoot = cacheRoot
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridCacheStatus {
+        XybridCacheStatus(
+            totalSizeBytes: reader.readU64(),
+            entryCount: reader.readU32(),
+            modelCount: reader.readU32(),
+            extractedModelCount: reader.readU32(),
+            cacheRoot: reader.readString()
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeU64(self.totalSizeBytes)
+        writer.writeU32(self.entryCount)
+        writer.writeU32(self.modelCount)
+        writer.writeU32(self.extractedModelCount)
+        writer.writeString(self.cacheRoot)
+    }
+}
+
+/// Configuration for a live ASR session.
+///
+/// The model is not named here — it comes from the loaded `XybridModel` the
+/// session is opened on. This only configures *how* the audio is chunked.
+public struct XybridStreamingConfig: Hashable, Equatable, Sendable {
+    /// Sample rate of the audio you will feed. Must be 16000; the ASR
+    /// backends are fixed there, so anything else is rejected rather than
+    /// silently resampled.
+    public var sampleRate: UInt32
+    /// Voice-activity-detection mode.
+    public var vad: XybridVadMode
+    /// VAD sensitivity, 0.0–1.0. Ignored when `vad` is `Off`.
+    public var vadThreshold: Float
+    /// Language hint (e.g. `"en"`); null uses the model default.
+    public var language: String?
+    /// Whisper encoder context in mel frames; null uses the model default.
+    public var audioCtx: UInt32?
+    public var observation: XybridObservationOptions?
+
+    public init(
+        sampleRate: UInt32,
+        vad: XybridVadMode,
+        vadThreshold: Float,
+        language: String?,
+        audioCtx: UInt32?,
+        observation: XybridObservationOptions? = nil
+    ) {
+        self.sampleRate = sampleRate
+        self.vad = vad
+        self.vadThreshold = vadThreshold
+        self.language = language
+        self.audioCtx = audioCtx
+        self.observation = observation
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridStreamingConfig {
+        XybridStreamingConfig(
+            sampleRate: reader.readU32(),
+            vad: XybridVadMode.decode(from: &reader),
+            vadThreshold: reader.readF32(),
+            language: reader.readOptional { reader in reader.readString() },
+            audioCtx: reader.readOptional { reader in reader.readU32() },
+            observation: reader.readOptional { reader in XybridObservationOptions.decode(from: &reader) }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeU32(self.sampleRate)
+        self.vad.encode(to: &writer)
+        writer.writeF32(self.vadThreshold)
+        writer.writeOptional(self.language) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.audioCtx) { writer, boltffiValue0 in writer.writeU32(boltffiValue0) }
+        writer.writeOptional(self.observation) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+    }
+}
+
+/// W3C parent, suppression and conversation controls shared by execution APIs.
+public struct XybridObservationOptions: Hashable, Equatable, Sendable {
+    public var traceparent: String?
+    public var tracestate: String?
+    public var conversationId: String?
+    public var suppressTrace: Bool
+
+    public init(
+        traceparent: String?,
+        tracestate: String?,
+        conversationId: String?,
+        suppressTrace: Bool
+    ) {
+        self.traceparent = traceparent
+        self.tracestate = tracestate
+        self.conversationId = conversationId
+        self.suppressTrace = suppressTrace
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridObservationOptions {
+        XybridObservationOptions(
+            traceparent: reader.readOptional { reader in reader.readString() },
+            tracestate: reader.readOptional { reader in reader.readString() },
+            conversationId: reader.readOptional { reader in reader.readString() },
+            suppressTrace: reader.readBool()
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeOptional(self.traceparent) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.tracestate) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.conversationId) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeBool(self.suppressTrace)
+    }
+}
+
+/// A partial transcript emitted while audio is streaming.
+public struct XybridPartialResult: Hashable, Equatable, Sendable {
+    /// Best-effort transcript so far. Cumulative, not a delta — render it in
+    /// place of the previous partial rather than appending.
+    public var text: String
+    /// `true` once this span is committed and will not change.
+    public var isStable: Bool
+    /// Monotonic chunk sequence number this result corresponds to.
+    public var chunkSequence: UInt64
+    /// Audio covered so far, in milliseconds.
+    public var audioDurationMs: UInt64
+    public var decoderObservation: XybridObservationRef?
+
+    public init(
+        text: String,
+        isStable: Bool,
+        chunkSequence: UInt64,
+        audioDurationMs: UInt64,
+        decoderObservation: XybridObservationRef? = nil
+    ) {
+        self.text = text
+        self.isStable = isStable
+        self.chunkSequence = chunkSequence
+        self.audioDurationMs = audioDurationMs
+        self.decoderObservation = decoderObservation
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridPartialResult {
+        XybridPartialResult(
+            text: reader.readString(),
+            isStable: reader.readBool(),
+            chunkSequence: reader.readU64(),
+            audioDurationMs: reader.readU64(),
+            decoderObservation: reader.readOptional { reader in XybridObservationRef.decode(from: &reader) }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.text)
+        writer.writeBool(self.isStable)
+        writer.writeU64(self.chunkSequence)
+        writer.writeU64(self.audioDurationMs)
+        writer.writeOptional(self.decoderObservation) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+    }
+}
+
+/// Final transcript and its ASR session workflow.
+public struct XybridTranscriptionResult: Hashable, Equatable, Sendable {
+    public var text: String
+    public var durationMs: UInt64
+    public var chunksProcessed: UInt64
+    public var observation: XybridObservationRef?
+
+    public init(
+        text: String,
+        durationMs: UInt64,
+        chunksProcessed: UInt64,
+        observation: XybridObservationRef? = nil
+    ) {
+        self.text = text
+        self.durationMs = durationMs
+        self.chunksProcessed = chunksProcessed
+        self.observation = observation
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridTranscriptionResult {
+        XybridTranscriptionResult(
+            text: reader.readString(),
+            durationMs: reader.readU64(),
+            chunksProcessed: reader.readU64(),
+            observation: reader.readOptional { reader in XybridObservationRef.decode(from: &reader) }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.text)
+        writer.writeU64(self.durationMs)
+        writer.writeU64(self.chunksProcessed)
+        writer.writeOptional(self.observation) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+    }
+}
+
+/// Delivery counts for a single signal. Pending includes queued and in-flight items.
+public struct XybridSignalStats: Hashable, Equatable, Sendable {
+    public var accepted: UInt64
+    public var exported: UInt64
+    public var dropped: UInt64
+    public var failed: UInt64
+    public var pending: UInt64
+
+    public init(
+        accepted: UInt64,
+        exported: UInt64,
+        dropped: UInt64,
+        failed: UInt64,
+        pending: UInt64
+    ) {
+        self.accepted = accepted
+        self.exported = exported
+        self.dropped = dropped
+        self.failed = failed
+        self.pending = pending
+    }
+
+    @usableFromInline init(fromC c: ___XybridSignalStats) {
+        self.init(
+            accepted: c.accepted,
+            exported: c.exported,
+            dropped: c.dropped,
+            failed: c.failed,
+            pending: c.pending
+        )
+    }
+
+    @usableFromInline var cValue: ___XybridSignalStats {
+        ___XybridSignalStats(
+            accepted: accepted,
+            exported: exported,
+            dropped: dropped,
+            failed: failed,
+            pending: pending
+        )
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridSignalStats {
+        XybridSignalStats(
+            accepted: reader.readU64(),
+            exported: reader.readU64(),
+            dropped: reader.readU64(),
+            failed: reader.readU64(),
+            pending: reader.readU64()
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeU64(self.accepted)
+        writer.writeU64(self.exported)
+        writer.writeU64(self.dropped)
+        writer.writeU64(self.failed)
+        writer.writeU64(self.pending)
+    }
+}
+
+/// Delivery counters of the observability pipeline.
+public struct XybridObservabilityStats: Hashable, Equatable, Sendable {
+    public var enabled: Bool
+    public var traces: XybridSignalStats
+    public var logs: XybridSignalStats
+    public var metrics: XybridSignalStats
+
+    public init(
+        enabled: Bool,
+        traces: XybridSignalStats,
+        logs: XybridSignalStats,
+        metrics: XybridSignalStats
+    ) {
+        self.enabled = enabled
+        self.traces = traces
+        self.logs = logs
+        self.metrics = metrics
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridObservabilityStats {
+        XybridObservabilityStats(
+            enabled: reader.readBool(),
+            traces: XybridSignalStats.decode(from: &reader),
+            logs: XybridSignalStats.decode(from: &reader),
+            metrics: XybridSignalStats.decode(from: &reader)
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeBool(self.enabled)
+        self.traces.encode(to: &writer)
+        self.logs.encode(to: &writer)
+        self.metrics.encode(to: &writer)
+    }
+}
+
+/// Typed metadata for manual observations.
+public struct XybridObservationContext: Hashable, Equatable, Sendable {
+    public var traceparent: String
+    public var tracestate: String?
+
+    public init(traceparent: String, tracestate: String?) {
+        self.traceparent = traceparent
+        self.tracestate = tracestate
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridObservationContext {
+        XybridObservationContext(traceparent: reader.readString(), tracestate: reader.readOptional { reader in reader.readString() })
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.traceparent)
+        writer.writeOptional(self.tracestate) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+    }
+}
+
+/// Typed metadata for manual observations.
+public struct XybridInferenceRequest: Hashable, Equatable, Sendable {
+    public var operation: String
+    public var provider: String
+    public var model: String?
+    public var location: XybridExecutionLocation
+    public var runtime: String?
+    public var task: String?
+    public var stream: Bool
+    public var maxTokens: Int64?
+    public var temperature: Double?
+    public var topP: Double?
+    public var serverAddress: String?
+    public var serverPort: Int64?
+
+    public init(
+        operation: String,
+        provider: String,
+        model: String?,
+        location: XybridExecutionLocation,
+        runtime: String?,
+        task: String?,
+        stream: Bool,
+        maxTokens: Int64?,
+        temperature: Double?,
+        topP: Double?,
+        serverAddress: String?,
+        serverPort: Int64?
+    ) {
+        self.operation = operation
+        self.provider = provider
+        self.model = model
+        self.location = location
+        self.runtime = runtime
+        self.task = task
+        self.stream = stream
+        self.maxTokens = maxTokens
+        self.temperature = temperature
+        self.topP = topP
+        self.serverAddress = serverAddress
+        self.serverPort = serverPort
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridInferenceRequest {
+        XybridInferenceRequest(
+            operation: reader.readString(),
+            provider: reader.readString(),
+            model: reader.readOptional { reader in reader.readString() },
+            location: XybridExecutionLocation(rawValue: reader.readI32())!,
+            runtime: reader.readOptional { reader in reader.readString() },
+            task: reader.readOptional { reader in reader.readString() },
+            stream: reader.readBool(),
+            maxTokens: reader.readOptional { reader in reader.readI64() },
+            temperature: reader.readOptional { reader in reader.readF64() },
+            topP: reader.readOptional { reader in reader.readF64() },
+            serverAddress: reader.readOptional { reader in reader.readString() },
+            serverPort: reader.readOptional { reader in reader.readI64() }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.operation)
+        writer.writeString(self.provider)
+        writer.writeOptional(self.model) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeI32(self.location.rawValue)
+        writer.writeOptional(self.runtime) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.task) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeBool(self.stream)
+        writer.writeOptional(self.maxTokens) { writer, boltffiValue0 in writer.writeI64(boltffiValue0) }
+        writer.writeOptional(self.temperature) { writer, boltffiValue0 in writer.writeF64(boltffiValue0) }
+        writer.writeOptional(self.topP) { writer, boltffiValue0 in writer.writeF64(boltffiValue0) }
+        writer.writeOptional(self.serverAddress) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.serverPort) { writer, boltffiValue0 in writer.writeI64(boltffiValue0) }
+    }
+}
+
+/// Typed metadata for manual observations.
+public struct XybridToolCallInfo: Hashable, Equatable, Sendable {
+    public var name: String
+    public var callId: String?
+    public var toolType: String?
+    public var description: String?
+    public var argumentsJson: String?
+
+    public init(
+        name: String,
+        callId: String?,
+        toolType: String?,
+        description: String?,
+        argumentsJson: String?
+    ) {
+        self.name = name
+        self.callId = callId
+        self.toolType = toolType
+        self.description = description
+        self.argumentsJson = argumentsJson
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridToolCallInfo {
+        XybridToolCallInfo(
+            name: reader.readString(),
+            callId: reader.readOptional { reader in reader.readString() },
+            toolType: reader.readOptional { reader in reader.readString() },
+            description: reader.readOptional { reader in reader.readString() },
+            argumentsJson: reader.readOptional { reader in reader.readString() }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.name)
+        writer.writeOptional(self.callId) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.toolType) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.description) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.argumentsJson) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+    }
+}
+
+/// Typed metadata for manual observations.
+public struct XybridUsage: Hashable, Equatable, Sendable {
+    public var inputTokens: UInt64?
+    public var outputTokens: UInt64?
+    public var cacheReadInputTokens: UInt64?
+    public var cacheWriteInputTokens: UInt64?
+    public var reasoningOutputTokens: UInt64?
+
+    public init(
+        inputTokens: UInt64?,
+        outputTokens: UInt64?,
+        cacheReadInputTokens: UInt64?,
+        cacheWriteInputTokens: UInt64?,
+        reasoningOutputTokens: UInt64?
+    ) {
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.cacheReadInputTokens = cacheReadInputTokens
+        self.cacheWriteInputTokens = cacheWriteInputTokens
+        self.reasoningOutputTokens = reasoningOutputTokens
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridUsage {
+        XybridUsage(
+            inputTokens: reader.readOptional { reader in reader.readU64() },
+            outputTokens: reader.readOptional { reader in reader.readU64() },
+            cacheReadInputTokens: reader.readOptional { reader in reader.readU64() },
+            cacheWriteInputTokens: reader.readOptional { reader in reader.readU64() },
+            reasoningOutputTokens: reader.readOptional { reader in reader.readU64() }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeOptional(self.inputTokens) { writer, boltffiValue0 in writer.writeU64(boltffiValue0) }
+        writer.writeOptional(self.outputTokens) { writer, boltffiValue0 in writer.writeU64(boltffiValue0) }
+        writer.writeOptional(self.cacheReadInputTokens) { writer, boltffiValue0 in writer.writeU64(boltffiValue0) }
+        writer.writeOptional(self.cacheWriteInputTokens) { writer, boltffiValue0 in writer.writeU64(boltffiValue0) }
+        writer.writeOptional(self.reasoningOutputTokens) { writer, boltffiValue0 in writer.writeU64(boltffiValue0) }
+    }
+}
+
+/// Typed metadata for manual observations.
+public struct XybridModelLoadInfo: Hashable, Equatable, Sendable {
+    public var model: String
+    public var provider: String?
+    public var runtime: String?
+    public var format: String?
+    public var sizeBytes: UInt64?
+
+    public init(
+        model: String,
+        provider: String?,
+        runtime: String?,
+        format: String?,
+        sizeBytes: UInt64?
+    ) {
+        self.model = model
+        self.provider = provider
+        self.runtime = runtime
+        self.format = format
+        self.sizeBytes = sizeBytes
+    }
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridModelLoadInfo {
+        XybridModelLoadInfo(
+            model: reader.readString(),
+            provider: reader.readOptional { reader in reader.readString() },
+            runtime: reader.readOptional { reader in reader.readString() },
+            format: reader.readOptional { reader in reader.readString() },
+            sizeBytes: reader.readOptional { reader in reader.readU64() }
+        )
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        writer.writeString(self.model)
+        writer.writeOptional(self.provider) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.runtime) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.format) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        writer.writeOptional(self.sizeBytes) { writer, boltffiValue0 in writer.writeU64(boltffiValue0) }
+    }
+}
+
 /// Errors surfaced across the FFI boundary. Variants mirror
 /// [`facade::Error`] — the facade owns the SDK→FFI translation; this enum
 /// only re-decorates it for the BoltFFI generator (proc macros must live
@@ -575,6 +1551,10 @@ public enum XybridError: Hashable, Equatable, Sendable, Error {
     case unsupportedModelCapability(message: String)
     case unsupportedBackendCapability(message: String)
     case invalidImage(message: String)
+    /// The host called `cancel` — today, on a model download.
+    case cancelled(message: String)
+    /// Telemetry delivery is incomplete or unknown; do not rerun inference.
+    case telemetryDelivery(message: String)
 
     @inlinable static func decode(from reader: inout WireReader) -> XybridError {
         let tag = reader.readU32()
@@ -623,6 +1603,10 @@ public enum XybridError: Hashable, Equatable, Sendable, Error {
             return .unsupportedBackendCapability(message: reader.readString())
         case 21:
             return .invalidImage(message: reader.readString())
+        case 22:
+            return .cancelled(message: reader.readString())
+        case 23:
+            return .telemetryDelivery(message: reader.readString())
         default:
             fatalError("Invalid XybridError tag: \(tag)")
         }
@@ -694,6 +1678,12 @@ public enum XybridError: Hashable, Equatable, Sendable, Error {
         case let .invalidImage(message):
             writer.writeU32(21)
             writer.writeString(message)
+        case let .cancelled(message):
+            writer.writeU32(22)
+            writer.writeString(message)
+        case let .telemetryDelivery(message):
+            writer.writeU32(23)
+            writer.writeString(message)
         }
     }
 }
@@ -704,6 +1694,8 @@ public enum XybridEnvelopeKind: Hashable, Equatable, Sendable {
     case embedding(values: [Float])
     case image(bytes: Data, format: String)
     case multiPart(parts: [XybridEnvelope])
+    case decisionRequest(request: XybridDecisionRequest)
+    case decisions(decisions: XybridDecisions)
 
     @inlinable static func decode(from reader: inout WireReader) -> XybridEnvelopeKind {
         let tag = reader.readU32()
@@ -718,6 +1710,10 @@ public enum XybridEnvelopeKind: Hashable, Equatable, Sendable {
             return .image(bytes: reader.readBytes(), format: reader.readString())
         case 4:
             return .multiPart(parts: reader.readArray { reader in XybridEnvelope.decode(from: &reader) })
+        case 5:
+            return .decisionRequest(request: XybridDecisionRequest.decode(from: &reader))
+        case 6:
+            return .decisions(decisions: XybridDecisions.decode(from: &reader))
         default:
             fatalError("Invalid XybridEnvelopeKind tag: \(tag)")
         }
@@ -741,6 +1737,12 @@ public enum XybridEnvelopeKind: Hashable, Equatable, Sendable {
         case let .multiPart(parts):
             writer.writeU32(4)
             writer.writeArray(parts) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        case let .decisionRequest(request):
+            writer.writeU32(5)
+            request.encode(to: &writer)
+        case let .decisions(decisions):
+            writer.writeU32(6)
+            decisions.encode(to: &writer)
         }
     }
 }
@@ -756,6 +1758,135 @@ public enum XybridMessageRole: Int32, Hashable, Sendable, CaseIterable {
 
     @usableFromInline var cValue: Int32 {
         rawValue
+    }
+}
+
+/// Foreign DecisionContent; variants are append-only.
+public enum XybridDecisionContent: Hashable, Equatable, Sendable {
+    case text(text: String)
+    case json(jsonText: String)
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionContent {
+        let tag = reader.readU32()
+        switch tag {
+        case 0:
+            return .text(text: reader.readString())
+        case 1:
+            return .json(jsonText: reader.readString())
+        default:
+            fatalError("Invalid XybridDecisionContent tag: \(tag)")
+        }
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        switch self {
+        case let .text(text):
+            writer.writeU32(0)
+            writer.writeString(text)
+        case let .json(jsonText):
+            writer.writeU32(1)
+            writer.writeString(jsonText)
+        }
+    }
+}
+
+/// Foreign DecisionQuestionKind; variants are append-only.
+public enum XybridDecisionQuestionKind: Hashable, Equatable, Sendable {
+    case choice(options: [XybridDecisionOption])
+    case yesNo(yes: XybridDecisionContent?, no: XybridDecisionContent?)
+    case score(levels: [XybridDecisionLevel])
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionQuestionKind {
+        let tag = reader.readU32()
+        switch tag {
+        case 0:
+            return .choice(options: reader.readArray { reader in XybridDecisionOption.decode(from: &reader) })
+        case 1:
+            return .yesNo(yes: reader.readOptional { reader in XybridDecisionContent.decode(from: &reader) }, no: reader.readOptional { reader in XybridDecisionContent.decode(from: &reader) })
+        case 2:
+            return .score(levels: reader.readArray { reader in XybridDecisionLevel.decode(from: &reader) })
+        default:
+            fatalError("Invalid XybridDecisionQuestionKind tag: \(tag)")
+        }
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        switch self {
+        case let .choice(options):
+            writer.writeU32(0)
+            writer.writeArray(options) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        case let .yesNo(yes, no):
+            writer.writeU32(1)
+            writer.writeOptional(yes) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+            writer.writeOptional(no) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        case let .score(levels):
+            writer.writeU32(2)
+            writer.writeArray(levels) { writer, boltffiValue0 in boltffiValue0.encode(to: &writer) }
+        }
+    }
+}
+
+/// Foreign DecisionOrigin; variants are append-only.
+public enum XybridDecisionOrigin: Int32, Hashable, Sendable, CaseIterable {
+    case caller = 0
+    case fixed = 1
+
+    @usableFromInline init(fromC c: Int32) {
+        self = XybridDecisionOrigin(rawValue: c)!
+    }
+
+    @usableFromInline var cValue: Int32 {
+        rawValue
+    }
+}
+
+/// Foreign ScoreStatistic; variants are append-only.
+public enum XybridScoreStatistic: Int32, Hashable, Sendable, CaseIterable {
+    case median = 0
+    case expected = 1
+
+    @usableFromInline init(fromC c: Int32) {
+        self = XybridScoreStatistic(rawValue: c)!
+    }
+
+    @usableFromInline var cValue: Int32 {
+        rawValue
+    }
+}
+
+/// Foreign DecisionValue; variants are append-only.
+public enum XybridDecisionValue: Hashable, Equatable, Sendable {
+    case choice(key: String)
+    case yesNo(pYes: Double)
+    case score(value: Double, statistic: XybridScoreStatistic)
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridDecisionValue {
+        let tag = reader.readU32()
+        switch tag {
+        case 0:
+            return .choice(key: reader.readString())
+        case 1:
+            return .yesNo(pYes: reader.readF64())
+        case 2:
+            return .score(value: reader.readF64(), statistic: XybridScoreStatistic(rawValue: reader.readI32())!)
+        default:
+            fatalError("Invalid XybridDecisionValue tag: \(tag)")
+        }
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        switch self {
+        case let .choice(key):
+            writer.writeU32(0)
+            writer.writeString(key)
+        case let .yesNo(pYes):
+            writer.writeU32(1)
+            writer.writeF64(pYes)
+        case let .score(value, statistic):
+            writer.writeU32(2)
+            writer.writeF64(value)
+            writer.writeI32(statistic.rawValue)
+        }
     }
 }
 
@@ -779,6 +1910,7 @@ public enum XybridOutputType: Int32, Hashable, Sendable, CaseIterable {
     case audio = 1
     case embedding = 2
     case unknown = 3
+    case decisions = 4
 
     @usableFromInline init(fromC c: Int32) {
         self = XybridOutputType(rawValue: c)!
@@ -803,12 +1935,15 @@ public enum XybridExecutionTarget: Int32, Hashable, Sendable, CaseIterable {
     }
 }
 
-/// Lifecycle of the background download behind a speculative load.
+/// Lifecycle of a model download — a standalone [`XybridDownload`] or
+/// the background download behind a speculative load.
 public enum XybridDownloadState: Int32, Hashable, Sendable, CaseIterable {
     case downloading = 0
     case ready = 1
-    /// Download failed; the cloud keeps serving and `isLoaded` never flips.
+    /// Download failed; a speculative model never becomes local.
     case failed = 2
+    /// The host called `cancel`.
+    case cancelled = 3
 
     @usableFromInline init(fromC c: Int32) {
         self = XybridDownloadState(rawValue: c)!
@@ -822,9 +1957,25 @@ public enum XybridDownloadState: Int32, Hashable, Sendable, CaseIterable {
 public enum XybridStreamEventKind: Int32, Hashable, Sendable, CaseIterable {
     case token = 0
     case complete = 1
+    case audio = 2
 
     @usableFromInline init(fromC c: Int32) {
         self = XybridStreamEventKind(rawValue: c)!
+    }
+
+    @usableFromInline var cValue: Int32 {
+        rawValue
+    }
+}
+
+public enum XybridCacheEntryLocation: Int32, Hashable, Sendable, CaseIterable {
+    case registry = 0
+    case extracted = 1
+    case huggingFace = 2
+    case huggingFaceHub = 3
+
+    @usableFromInline init(fromC c: Int32) {
+        self = XybridCacheEntryLocation(rawValue: c)!
     }
 
     @usableFromInline var cValue: Int32 {
@@ -844,6 +1995,263 @@ public enum XybridThermalState: Int32, Hashable, Sendable, CaseIterable {
 
     @usableFromInline var cValue: Int32 {
         rawValue
+    }
+}
+
+/// How voice-activity detection (VAD) chunking is resolved for a session.
+///
+/// There is deliberately no "on, with the default model" variant: nothing
+/// ships a bundled Silero model, and the core handles VAD-enabled-without-a-
+/// directory by warning and silently falling back to fixed-window chunking.
+/// Enabling VAD therefore requires naming a directory.
+public enum XybridVadMode: Hashable, Equatable, Sendable {
+    /// Fixed time-window chunking; no voice-activity detection.
+    case off
+    /// VAD on, using the Silero model in this directory, which must contain a
+    /// `model.onnx`.
+    case enabled(modelDir: String)
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridVadMode {
+        let tag = reader.readU32()
+        switch tag {
+        case 0:
+            return .off
+        case 1:
+            return .enabled(modelDir: reader.readString())
+        default:
+            fatalError("Invalid XybridVadMode tag: \(tag)")
+        }
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        switch self {
+        case .off:
+            writer.writeU32(0)
+        case let .enabled(modelDir):
+            writer.writeU32(1)
+            writer.writeString(modelDir)
+        }
+    }
+}
+
+/// Model source for the options-enabled load surface.
+public enum XybridModelSource: Hashable, Equatable, Sendable {
+    case registry(id: String, speculative: Bool)
+    case directory(path: String)
+    case bundle(path: String)
+    case huggingFace(repo: String, revision: String?)
+    case modelFile(path: String)
+
+    @inlinable static func decode(from reader: inout WireReader) -> XybridModelSource {
+        let tag = reader.readU32()
+        switch tag {
+        case 0:
+            return .registry(id: reader.readString(), speculative: reader.readBool())
+        case 1:
+            return .directory(path: reader.readString())
+        case 2:
+            return .bundle(path: reader.readString())
+        case 3:
+            return .huggingFace(repo: reader.readString(), revision: reader.readOptional { reader in reader.readString() })
+        case 4:
+            return .modelFile(path: reader.readString())
+        default:
+            fatalError("Invalid XybridModelSource tag: \(tag)")
+        }
+    }
+
+    @inlinable func encode(to writer: inout WireWriter) {
+        switch self {
+        case let .registry(id, speculative):
+            writer.writeU32(0)
+            writer.writeString(id)
+            writer.writeBool(speculative)
+        case let .directory(path):
+            writer.writeU32(1)
+            writer.writeString(path)
+        case let .bundle(path):
+            writer.writeU32(2)
+            writer.writeString(path)
+        case let .huggingFace(repo, revision):
+            writer.writeU32(3)
+            writer.writeString(repo)
+            writer.writeOptional(revision) { writer, boltffiValue0 in writer.writeString(boltffiValue0) }
+        case let .modelFile(path):
+            writer.writeU32(4)
+            writer.writeString(path)
+        }
+    }
+}
+
+public enum XybridExecutionLocation: Int32, Hashable, Sendable, CaseIterable {
+    case local = 0
+    case remote = 1
+
+    @usableFromInline init(fromC c: Int32) {
+        self = XybridExecutionLocation(rawValue: c)!
+    }
+
+    @usableFromInline var cValue: Int32 {
+        rawValue
+    }
+}
+
+public final class XybridDownload {
+    @usableFromInline let handle: UInt64
+
+    @usableFromInline init(handle: UInt64) {
+        self.handle = handle
+    }
+
+    deinit {
+        boltffi_release_class_xybrid_bolt_xybrid_download(handle)
+    }
+
+    /// Start downloading a registry model. Returns immediately.
+    public init(fromRegistry id: String) {
+        let boltffiIdBytes = boltffiEncode { boltffiIdWriter in boltffiIdWriter.writeString(id) }
+        let boltffiHandle = boltffiIdBytes.withUnsafeBufferPointer { boltffiIdBuffer in
+            return boltffi_init_class_xybrid_bolt_xybrid_download_from_registry(boltffiIdBuffer.baseAddress!, UInt(boltffiIdBuffer.count))
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Start downloading a registry model resolved for a specific platform.
+    public init(fromRegistryWithPlatform id: String, platform: String) {
+        let boltffiIdBytes = boltffiEncode { boltffiIdWriter in boltffiIdWriter.writeString(id) }
+        let boltffiHandle = boltffiIdBytes.withUnsafeBufferPointer { boltffiIdBuffer in
+            let boltffiPlatformBytes = boltffiEncode { boltffiPlatformWriter in boltffiPlatformWriter.writeString(platform) }
+            return boltffiPlatformBytes.withUnsafeBufferPointer { boltffiPlatformBuffer in
+                return boltffi_init_class_xybrid_bolt_xybrid_download_from_registry_with_platform(
+                    boltffiIdBuffer.baseAddress!,
+                    UInt(boltffiIdBuffer.count),
+                    boltffiPlatformBuffer.baseAddress!,
+                    UInt(boltffiPlatformBuffer.count)
+                )
+            }
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Current snapshot. Never blocks — safe from a UI thread or a per-frame
+    /// render loop.
+    public func status() -> XybridDownloadStatus {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_download_status(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in XybridDownloadStatus.decode(from: &boltffiReader) }
+    }
+
+    /// Whether the download reached a terminal state.
+    public func isFinished() -> Bool {
+        return boltffi_method_class_xybrid_bolt_xybrid_download_is_finished(self.handle)
+    }
+
+    /// The failure message once the download ended in `Failed` or
+    /// `Cancelled`; null otherwise. The stream carries the terminal *state*,
+    /// this carries the reason.
+    public func error() -> String? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_download_error(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in boltffiReader.readString() } }
+    }
+
+    /// Ask the download to stop. Takes effect within one chunk read, discards
+    /// the partial file, and moves the status to `Cancelled`. Idempotent, and
+    /// a no-op once the download is terminal.
+    public func cancel() {
+        boltffi_method_class_xybrid_bolt_xybrid_download_cancel(self.handle)
+    }
+}
+
+public final class XybridStreamingSession {
+    @usableFromInline let handle: UInt64
+
+    @usableFromInline init(handle: UInt64) {
+        self.handle = handle
+    }
+
+    deinit {
+        boltffi_release_class_xybrid_bolt_xybrid_streaming_session(handle)
+    }
+
+    /// Open a session on an already-loaded ASR model.
+    ///
+    /// Starts a worker thread and warms the weights, so the first spoken
+    /// words do not pay the cold-start cost. Returns an error for a model
+    /// that does not support streaming, or a sample rate other than 16000.
+    public init(forModel model: XybridModel, config: XybridStreamingConfig) throws {
+        let boltffiConfigBytes = boltffiEncode { boltffiConfigWriter in config.encode(to: &boltffiConfigWriter) }
+        let boltffiHandle = try boltffiConfigBytes.withUnsafeBufferPointer { boltffiConfigBuffer in
+            var boltffiResult: UInt64 = UInt64()
+            let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_streaming_session_for_model(
+                model.handle,
+                boltffiConfigBuffer.baseAddress!,
+                UInt(boltffiConfigBuffer.count),
+                &boltffiResult
+            )
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+            return boltffiResult
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Feed PCM f32 mono 16 kHz samples.
+    ///
+    /// Hands the buffer to the worker and returns; transcription happens
+    /// there, never on the caller's thread. Blocks only when the queue is
+    /// full, which back-pressures a producer feeding faster than the model
+    /// can keep up.
+    public func feed(samples: [Float]) throws {
+        try samples.withUnsafeBufferPointer { boltffiSamplesBuffer in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_streaming_session_feed(self.handle, boltffiSamplesBuffer.baseAddress, UInt(boltffiSamplesBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Finalize: drain buffered audio and return the complete transcript.
+    ///
+    /// The session is over afterwards — `feed` fails and the partial stream
+    /// closes. Blocks until the last chunk is transcribed, so call it off the
+    /// UI thread.
+    public func flush() throws -> XybridTranscriptionResult {
+        var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+        let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_streaming_session_flush(self.handle, &boltffiResult)
+        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+            defer { boltffi_free_buf(boltffiError) }
+            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+        }
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in XybridTranscriptionResult.decode(from: &boltffiReader) }
+    }
+
+    /// Reset to transcribe fresh audio without reloading the model.
+    public func reset() throws {
+        let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_streaming_session_reset(self.handle)
+        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+            defer { boltffi_free_buf(boltffiError) }
+            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+        }
+    }
+
+    /// Stop the session and release the model, discarding buffered audio.
+    ///
+    /// Idempotent. Use [`Self::flush`] when you want the transcript — this is
+    /// the "user walked away" path. Named `cancel` rather than `close`
+    /// because BoltFFI already gives every handle a generated `close()` for
+    /// the host's disposal idiom.
+    public func cancel() {
+        boltffi_method_class_xybrid_bolt_xybrid_streaming_session_cancel(self.handle)
+    }
+
+    /// Whether the session is still accepting audio.
+    public func isRunning() -> Bool {
+        return boltffi_method_class_xybrid_bolt_xybrid_streaming_session_is_running(self.handle)
     }
 }
 
@@ -885,6 +2293,30 @@ public final class XybridModel {
         boltffi_release_class_xybrid_bolt_xybrid_model(handle)
     }
 
+    /// Load any supported source with explicit observation controls.
+    public init(load source: XybridModelSource, observation: XybridObservationOptions?) throws {
+        let boltffiSourceBytes = boltffiEncode { boltffiSourceWriter in source.encode(to: &boltffiSourceWriter) }
+        let boltffiHandle = try boltffiSourceBytes.withUnsafeBufferPointer { boltffiSourceBuffer in
+            let boltffiObservationBytes = boltffiEncode { boltffiObservationWriter in boltffiObservationWriter.writeOptional(observation) { boltffiObservationWriter, boltffiValue0 in boltffiValue0.encode(to: &boltffiObservationWriter) } }
+            return try boltffiObservationBytes.withUnsafeBufferPointer { boltffiObservationBuffer in
+                var boltffiResult: UInt64 = UInt64()
+                let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_model_load(
+                    boltffiSourceBuffer.baseAddress!,
+                    UInt(boltffiSourceBuffer.count),
+                    boltffiObservationBuffer.baseAddress!,
+                    UInt(boltffiObservationBuffer.count),
+                    &boltffiResult
+                )
+                if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                    defer { boltffi_free_buf(boltffiError) }
+                    throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                }
+                return boltffiResult
+            }
+        }
+        self.handle = boltffiHandle
+    }
+
     /// Load from the xybrid registry. Recommended path.
     public init(fromRegistry id: String) throws {
         let boltffiIdBytes = boltffiEncode { boltffiIdWriter in boltffiIdWriter.writeString(id) }
@@ -900,13 +2332,15 @@ public final class XybridModel {
         self.handle = boltffiHandle
     }
 
-    /// Load from the registry, serving from the cloud gateway while the weights
-    /// download in the background.
+    /// Try the registry id at the cloud gateway while the weights download.
+    /// Only ids also listed in the gateway catalog can be served remotely.
     ///
     /// Returns almost immediately instead of blocking on the download. Requires
-    /// a resolvable API key and an uncached model; otherwise it behaves exactly
-    /// like `from_registry`. Poll `download_status` for progress and
-    /// `is_cloud_serving` to know which leg is answering. LLM/chat models only.
+    /// a resolvable API key, an uncached model, and a chat model the registry
+    /// serves as a direct download (GGUF or vision-language, not a `.xyb`
+    /// bundle); otherwise it behaves exactly like `from_registry`. Poll
+    /// `download_status` for progress and `is_cloud_serving` to see whether a
+    /// run would try the gateway.
     public init(fromRegistrySpeculative id: String) throws {
         let boltffiIdBytes = boltffiEncode { boltffiIdWriter in boltffiIdWriter.writeString(id) }
         let boltffiHandle = try boltffiIdBytes.withUnsafeBufferPointer { boltffiIdBuffer in
@@ -1006,6 +2440,13 @@ public final class XybridModel {
         self.handle = boltffiHandle
     }
 
+    /// The immutable observation of the load that created this model.
+    public func loadObservationRef() -> XybridObservationRef? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_ref(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationRef.decode(from: &boltffiReader) } }
+    }
+
     public func modelId() -> String {
         let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_model_model_id(self.handle)
         defer { boltffi_free_buf(boltffiResult) }
@@ -1026,8 +2467,7 @@ public final class XybridModel {
         return boltffi_method_class_xybrid_bolt_xybrid_model_is_loaded(self.handle)
     }
 
-    /// Whether runs are currently answered by the cloud because the local
-    /// weights are not ready yet. `false` for ordinary local models.
+    /// Whether a run would try the gateway because the local weights are not ready.
     public func isCloudServing() -> Bool {
         return boltffi_method_class_xybrid_bolt_xybrid_model_is_cloud_serving(self.handle)
     }
@@ -1194,6 +2634,10 @@ public final class XybridModel {
     }
 
     /// Forget a streaming session.
+    ///
+    /// Closing a session before its terminal event cancels its run: the run
+    /// stops at its next token and is recorded as a user cancellation
+    /// (`error.type` `cancelled`), not as an error.
     public func streamClose(streamId: UInt64) {
         boltffi_method_class_xybrid_bolt_xybrid_model_stream_close(self.handle, streamId)
     }
@@ -1291,6 +2735,112 @@ public final class XybridModel {
     }
 }
 
+public final class XybridPipeline {
+    @usableFromInline let handle: UInt64
+
+    @usableFromInline init(handle: UInt64) {
+        self.handle = handle
+    }
+
+    deinit {
+        boltffi_release_class_xybrid_bolt_xybrid_pipeline(handle)
+    }
+
+    /// Parse and load a pipeline from YAML content.
+    public init(fromYaml yaml: String) throws {
+        let boltffiYamlBytes = boltffiEncode { boltffiYamlWriter in boltffiYamlWriter.writeString(yaml) }
+        let boltffiHandle = try boltffiYamlBytes.withUnsafeBufferPointer { boltffiYamlBuffer in
+            var boltffiResult: UInt64 = UInt64()
+            let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_pipeline_from_yaml(boltffiYamlBuffer.baseAddress!, UInt(boltffiYamlBuffer.count), &boltffiResult)
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+            return boltffiResult
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Read, parse, and load a pipeline from a YAML file.
+    public init(fromFile path: String) throws {
+        let boltffiPathBytes = boltffiEncode { boltffiPathWriter in boltffiPathWriter.writeString(path) }
+        let boltffiHandle = try boltffiPathBytes.withUnsafeBufferPointer { boltffiPathBuffer in
+            var boltffiResult: UInt64 = UInt64()
+            let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_pipeline_from_file(boltffiPathBuffer.baseAddress!, UInt(boltffiPathBuffer.count), &boltffiResult)
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+            return boltffiResult
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Load a pipeline bundle.
+    public init(fromBundle path: String) throws {
+        let boltffiPathBytes = boltffiEncode { boltffiPathWriter in boltffiPathWriter.writeString(path) }
+        let boltffiHandle = try boltffiPathBytes.withUnsafeBufferPointer { boltffiPathBuffer in
+            var boltffiResult: UInt64 = UInt64()
+            let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_pipeline_from_bundle(boltffiPathBuffer.baseAddress!, UInt(boltffiPathBuffer.count), &boltffiResult)
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+            return boltffiResult
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Execute every stage, downloading any missing models first, and return
+    /// each stage's output alongside the final one.
+    ///
+    /// Observation controls and `correlation_id` apply to a pipeline run. Setting
+    /// `generation_config` or `abort_on` fails with `ConfigError` rather than
+    /// being ignored; per-stage generation settings belong in the YAML.
+    public func run(envelope: XybridEnvelope, options: XybridRunOptions?) throws -> XybridPipelineResult {
+        let boltffiEnvelopeBytes = boltffiEncode { boltffiEnvelopeWriter in envelope.encode(to: &boltffiEnvelopeWriter) }
+        return try boltffiEnvelopeBytes.withUnsafeBufferPointer { boltffiEnvelopeBuffer in
+            let boltffiOptionsBytes = boltffiEncode { boltffiOptionsWriter in boltffiOptionsWriter.writeOptional(options) { boltffiOptionsWriter, boltffiValue0 in boltffiValue0.encode(to: &boltffiOptionsWriter) } }
+            return try boltffiOptionsBytes.withUnsafeBufferPointer { boltffiOptionsBuffer in
+                var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+                let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_pipeline_run(
+                    self.handle,
+                    boltffiEnvelopeBuffer.baseAddress!,
+                    UInt(boltffiEnvelopeBuffer.count),
+                    boltffiOptionsBuffer.baseAddress!,
+                    UInt(boltffiOptionsBuffer.count),
+                    &boltffiResult
+                )
+                if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                    defer { boltffi_free_buf(boltffiError) }
+                    throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                }
+                defer { boltffi_free_buf(boltffiResult) }
+                return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in XybridPipelineResult.decode(from: &boltffiReader) }
+            }
+        }
+    }
+
+    /// Pipeline name from the YAML definition, if present.
+    public func name() -> String? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_pipeline_name(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in boltffiReader.readString() } }
+    }
+
+    /// Stage identifiers in execution order.
+    public func stageNames() -> [String] {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_pipeline_stage_names(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readArray { boltffiReader in boltffiReader.readString() } }
+    }
+
+    /// Number of stages in the pipeline.
+    public func stageCount() -> UInt32 {
+        return boltffi_method_class_xybrid_bolt_xybrid_pipeline_stage_count(self.handle)
+    }
+}
+
 public final class XybridConversationContext {
     @usableFromInline let handle: UInt64
 
@@ -1376,7 +2926,7 @@ public final class XybridConversationContext {
     }
 }
 
-public final class XybridTelemetryConfig {
+public final class XybridObservabilityConfig {
     @usableFromInline let handle: UInt64
 
     @usableFromInline init(handle: UInt64) {
@@ -1384,49 +2934,82 @@ public final class XybridTelemetryConfig {
     }
 
     deinit {
-        boltffi_release_class_xybrid_bolt_xybrid_telemetry_config(handle)
+        boltffi_release_class_xybrid_bolt_xybrid_observability_config(handle)
     }
 
-    /// A new config bound to the default ingest endpoint and the given API key.
-    public init(apiKey: String) {
+    /// Traces to the Xybrid dashboard, authenticated with `api_key`.
+    public init(xybrid apiKey: String) {
         let boltffiApiKeyBytes = boltffiEncode { boltffiApiKeyWriter in boltffiApiKeyWriter.writeString(apiKey) }
         let boltffiHandle = boltffiApiKeyBytes.withUnsafeBufferPointer { boltffiApiKeyBuffer in
-            return boltffi_init_class_xybrid_bolt_xybrid_telemetry_config_new(boltffiApiKeyBuffer.baseAddress!, UInt(boltffiApiKeyBuffer.count))
+            return boltffi_init_class_xybrid_bolt_xybrid_observability_config_xybrid(boltffiApiKeyBuffer.baseAddress!, UInt(boltffiApiKeyBuffer.count))
         }
         self.handle = boltffiHandle
     }
 
-    /// Override the ingest endpoint (self-hosted collector / non-prod).
-    public func setEndpoint(endpoint: String) {
+    /// Traces, metrics, and logs to an OTLP/HTTP endpoint
+    /// (`http://host:4318`).
+    public init(otlp endpoint: String) {
+        let boltffiEndpointBytes = boltffiEncode { boltffiEndpointWriter in boltffiEndpointWriter.writeString(endpoint) }
+        let boltffiHandle = boltffiEndpointBytes.withUnsafeBufferPointer { boltffiEndpointBuffer in
+            return boltffi_init_class_xybrid_bolt_xybrid_observability_config_otlp(boltffiEndpointBuffer.baseAddress!, UInt(boltffiEndpointBuffer.count))
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Override the full trace endpoint URL (staging, self-hosted).
+    public func setTracesEndpoint(endpoint: String) {
         let boltffiEndpointBytes = boltffiEncode { boltffiEndpointWriter in boltffiEndpointWriter.writeString(endpoint) }
         boltffiEndpointBytes.withUnsafeBufferPointer { boltffiEndpointBuffer -> Void in
-            boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_endpoint(self.handle, boltffiEndpointBuffer.baseAddress!, UInt(boltffiEndpointBuffer.count))
+            boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_traces_endpoint(self.handle, boltffiEndpointBuffer.baseAddress!, UInt(boltffiEndpointBuffer.count))
         }
     }
 
-    /// Set the app version reported with every event.
-    public func setAppVersion(version: String) {
-        let boltffiVersionBytes = boltffiEncode { boltffiVersionWriter in boltffiVersionWriter.writeString(version) }
-        boltffiVersionBytes.withUnsafeBufferPointer { boltffiVersionBuffer -> Void in
-            boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_app_version(self.handle, boltffiVersionBuffer.baseAddress!, UInt(boltffiVersionBuffer.count))
+    /// Add an HTTP header sent with every export request.
+    public func setHeader(name: String, value: String) {
+        let boltffiNameBytes = boltffiEncode { boltffiNameWriter in boltffiNameWriter.writeString(name) }
+        boltffiNameBytes.withUnsafeBufferPointer { boltffiNameBuffer -> Void in
+            let boltffiValueBytes = boltffiEncode { boltffiValueWriter in boltffiValueWriter.writeString(value) }
+            boltffiValueBytes.withUnsafeBufferPointer { boltffiValueBuffer -> Void in
+                boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_header(
+                    self.handle,
+                    boltffiNameBuffer.baseAddress!,
+                    UInt(boltffiNameBuffer.count),
+                    boltffiValueBuffer.baseAddress!,
+                    UInt(boltffiValueBuffer.count)
+                )
+            }
         }
     }
 
-    /// Set the human-friendly device label reported with every event.
-    public func setDeviceLabel(label: String) {
-        let boltffiLabelBytes = boltffiEncode { boltffiLabelWriter in boltffiLabelWriter.writeString(label) }
-        boltffiLabelBytes.withUnsafeBufferPointer { boltffiLabelBuffer -> Void in
-            boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_device_label(self.handle, boltffiLabelBuffer.baseAddress!, UInt(boltffiLabelBuffer.count))
+    /// Send OTLP JSON instead of protobuf.
+    public func setJsonProtocol(json: Bool) {
+        boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_json_protocol(self.handle, json)
+    }
+
+    /// Set the reported service (app) name and version.
+    public func setService(name: String, version: String?) {
+        let boltffiNameBytes = boltffiEncode { boltffiNameWriter in boltffiNameWriter.writeString(name) }
+        boltffiNameBytes.withUnsafeBufferPointer { boltffiNameBuffer -> Void in
+            let boltffiVersionBytes = boltffiEncode { boltffiVersionWriter in boltffiVersionWriter.writeOptional(version) { boltffiVersionWriter, boltffiValue0 in boltffiVersionWriter.writeString(boltffiValue0) } }
+            boltffiVersionBytes.withUnsafeBufferPointer { boltffiVersionBuffer -> Void in
+                boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_service(
+                    self.handle,
+                    boltffiNameBuffer.baseAddress!,
+                    UInt(boltffiNameBuffer.count),
+                    boltffiVersionBuffer.baseAddress!,
+                    UInt(boltffiVersionBuffer.count)
+                )
+            }
         }
     }
 
-    /// Attach an app-provided device attribute (stored under `device.custom`).
-    public func setDeviceAttribute(key: String, value: String) {
+    /// Attach a resource attribute (for example `deployment.environment`).
+    public func setResourceAttribute(key: String, value: String) {
         let boltffiKeyBytes = boltffiEncode { boltffiKeyWriter in boltffiKeyWriter.writeString(key) }
         boltffiKeyBytes.withUnsafeBufferPointer { boltffiKeyBuffer -> Void in
             let boltffiValueBytes = boltffiEncode { boltffiValueWriter in boltffiValueWriter.writeString(value) }
             boltffiValueBytes.withUnsafeBufferPointer { boltffiValueBuffer -> Void in
-                boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_device_attribute(
+                boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_resource_attribute(
                     self.handle,
                     boltffiKeyBuffer.baseAddress!,
                     UInt(boltffiKeyBuffer.count),
@@ -1437,29 +3020,92 @@ public final class XybridTelemetryConfig {
         }
     }
 
-    /// Set the number of events buffered before a flush.
-    public func setBatchSize(batchSize: UInt32) {
-        boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_batch_size(self.handle, batchSize)
+    /// Record metadata only: no prompts, outputs, or tool payloads.
+    public func setMetadataOnly(metadataOnly: Bool) {
+        boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_metadata_only(self.handle, metadataOnly)
     }
 
-    /// Set the background flush interval, in seconds.
-    public func setFlushIntervalSecs(secs: UInt32) {
-        boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_set_flush_interval_secs(self.handle, secs)
+    /// Maximum bytes per captured content attribute, clamped to at most
+    /// 416 KiB (208 KiB when exporting OTLP/JSON, which can double content)
+    /// so that a span's content leaves 64 KiB of the 480 KiB export request
+    /// for its other data.
+    public func setMaxContentBytes(bytes: UInt32) {
+        boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_max_content_bytes(self.handle, bytes)
     }
 
-    /// Start the process-global telemetry exporter from this config.
-    ///
-    /// Consumes the config: subsequent setters no-op and a second `init` on the
-    /// same handle errors. Modeled as a method (not a free `telemetry_init`)
-    /// because boltffi 0.25.3 drops free functions that take a handle
-    /// parameter, but lowers a handle self-method fine (same reason the
-    /// generated `run` lives on `XybridModel`).
+    /// Allows context propagation to one exact third-party HTTP(S) origin.
+    public func allowProviderContext(origin: String) throws {
+        let boltffiOriginBytes = boltffiEncode { boltffiOriginWriter in boltffiOriginWriter.writeString(origin) }
+        try boltffiOriginBytes.withUnsafeBufferPointer { boltffiOriginBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_observability_config_allow_provider_context(self.handle, boltffiOriginBuffer.baseAddress!, UInt(boltffiOriginBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Sets a caller-owned device identifier.
+    public func setDeviceId(id: String) {
+        let boltffiIdBytes = boltffiEncode { boltffiIdWriter in boltffiIdWriter.writeString(id) }
+        boltffiIdBytes.withUnsafeBufferPointer { boltffiIdBuffer -> Void in
+            boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_device_id(self.handle, boltffiIdBuffer.baseAddress!, UInt(boltffiIdBuffer.count))
+        }
+    }
+
+    /// Appends an ordered literal replacement of content string values.
     ///
     /// # Errors
-    /// Errors if this config was already consumed, or if telemetry is already
-    /// initialized without an intervening [`telemetry_shutdown`].
+    /// For an empty search string.
+    public func addLiteralRedaction(find: String, replacement: String) throws {
+        let boltffiFindBytes = boltffiEncode { boltffiFindWriter in boltffiFindWriter.writeString(find) }
+        try boltffiFindBytes.withUnsafeBufferPointer { boltffiFindBuffer -> Void in
+            let boltffiReplacementBytes = boltffiEncode { boltffiReplacementWriter in boltffiReplacementWriter.writeString(replacement) }
+            try boltffiReplacementBytes.withUnsafeBufferPointer { boltffiReplacementBuffer -> Void in
+                let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_observability_config_add_literal_redaction(
+                    self.handle,
+                    boltffiFindBuffer.baseAddress!,
+                    UInt(boltffiFindBuffer.count),
+                    boltffiReplacementBuffer.baseAddress!,
+                    UInt(boltffiReplacementBuffer.count)
+                )
+                if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                    defer { boltffi_free_buf(boltffiError) }
+                    throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                }
+            }
+        }
+    }
+
+    /// Omits an exact governed content attribute key.
+    ///
+    /// # Errors
+    /// For an empty key.
+    public func omitContentAttribute(key: String) throws {
+        let boltffiKeyBytes = boltffiEncode { boltffiKeyWriter in boltffiKeyWriter.writeString(key) }
+        try boltffiKeyBytes.withUnsafeBufferPointer { boltffiKeyBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_observability_config_omit_content_attribute(self.handle, boltffiKeyBuffer.baseAddress!, UInt(boltffiKeyBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Minimum interval between traced frames of one live session.
+    public func setLiveTraceIntervalMs(ms: UInt32) {
+        boltffi_method_class_xybrid_bolt_xybrid_observability_config_set_live_trace_interval_ms(self.handle, ms)
+    }
+
+    /// Start exporting with this configuration, replacing any previous one.
+    /// Consumes the config: later setters no-op and a second `init` errors.
+    /// A method rather than a free function because boltffi drops free
+    /// functions that take a handle parameter.
+    ///
+    /// # Errors
+    /// If this config was already consumed or is rejected.
     public func `init`() throws {
-        let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_telemetry_config_init(self.handle)
+        let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_observability_config_init(self.handle)
         if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
             defer { boltffi_free_buf(boltffiError) }
             throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
@@ -1576,6 +3222,479 @@ public final class XybridBundle {
     }
 }
 
+public final class XybridWorkflowObservation {
+    @usableFromInline let handle: UInt64
+
+    @usableFromInline init(handle: UInt64) {
+        self.handle = handle
+    }
+
+    deinit {
+        boltffi_release_class_xybrid_bolt_xybrid_workflow_observation(handle)
+    }
+
+    /// Starts an operation using the configured SDK session and explicit parent controls.
+    public init(name: String, options: XybridObservationOptions?) throws {
+        let boltffiNameBytes = boltffiEncode { boltffiNameWriter in boltffiNameWriter.writeString(name) }
+        let boltffiHandle = try boltffiNameBytes.withUnsafeBufferPointer { boltffiNameBuffer in
+            let boltffiOptionsBytes = boltffiEncode { boltffiOptionsWriter in boltffiOptionsWriter.writeOptional(options) { boltffiOptionsWriter, boltffiValue0 in boltffiValue0.encode(to: &boltffiOptionsWriter) } }
+            return try boltffiOptionsBytes.withUnsafeBufferPointer { boltffiOptionsBuffer in
+                var boltffiResult: UInt64 = UInt64()
+                let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_workflow_observation_new(
+                    boltffiNameBuffer.baseAddress!,
+                    UInt(boltffiNameBuffer.count),
+                    boltffiOptionsBuffer.baseAddress!,
+                    UInt(boltffiOptionsBuffer.count),
+                    &boltffiResult
+                )
+                if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                    defer { boltffi_free_buf(boltffiError) }
+                    throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                }
+                return boltffiResult
+            }
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Context for child operations, including valid unsampled spans.
+    public func context() -> XybridObservationContext? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_context(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationContext.decode(from: &boltffiReader) } }
+    }
+
+    /// Reference to this operation's own span.
+    public func observationRef() -> XybridObservationRef? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_observation_ref(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationRef.decode(from: &boltffiReader) } }
+    }
+
+    /// Ends successfully. The first terminal call wins.
+    public func complete() {
+        boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_complete(self.handle)
+    }
+
+    /// Ends with a governed error message.
+    public func fail(errorType: String, message: String?) {
+        let boltffiErrorTypeBytes = boltffiEncode { boltffiErrorTypeWriter in boltffiErrorTypeWriter.writeString(errorType) }
+        boltffiErrorTypeBytes.withUnsafeBufferPointer { boltffiErrorTypeBuffer -> Void in
+            let boltffiMessageBytes = boltffiEncode { boltffiMessageWriter in boltffiMessageWriter.writeOptional(message) { boltffiMessageWriter, boltffiValue0 in boltffiMessageWriter.writeString(boltffiValue0) } }
+            boltffiMessageBytes.withUnsafeBufferPointer { boltffiMessageBuffer -> Void in
+                boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_fail(
+                    self.handle,
+                    boltffiErrorTypeBuffer.baseAddress!,
+                    UInt(boltffiErrorTypeBuffer.count),
+                    boltffiMessageBuffer.baseAddress!,
+                    UInt(boltffiMessageBuffer.count)
+                )
+            }
+        }
+    }
+
+    /// Cancels without flushing.
+    public func cancel() {
+        boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_cancel(self.handle)
+    }
+
+    /// Whether any terminal transition has happened.
+    public func isFinished() -> Bool {
+        return boltffi_method_class_xybrid_bolt_xybrid_workflow_observation_is_finished(self.handle)
+    }
+}
+
+public final class XybridToolObservation {
+    @usableFromInline let handle: UInt64
+
+    @usableFromInline init(handle: UInt64) {
+        self.handle = handle
+    }
+
+    deinit {
+        boltffi_release_class_xybrid_bolt_xybrid_tool_observation(handle)
+    }
+
+    /// Starts an operation using the configured SDK session and explicit parent controls.
+    public init(call: XybridToolCallInfo, options: XybridObservationOptions?) throws {
+        let boltffiCallBytes = boltffiEncode { boltffiCallWriter in call.encode(to: &boltffiCallWriter) }
+        let boltffiHandle = try boltffiCallBytes.withUnsafeBufferPointer { boltffiCallBuffer in
+            let boltffiOptionsBytes = boltffiEncode { boltffiOptionsWriter in boltffiOptionsWriter.writeOptional(options) { boltffiOptionsWriter, boltffiValue0 in boltffiValue0.encode(to: &boltffiOptionsWriter) } }
+            return try boltffiOptionsBytes.withUnsafeBufferPointer { boltffiOptionsBuffer in
+                var boltffiResult: UInt64 = UInt64()
+                let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_tool_observation_new(
+                    boltffiCallBuffer.baseAddress!,
+                    UInt(boltffiCallBuffer.count),
+                    boltffiOptionsBuffer.baseAddress!,
+                    UInt(boltffiOptionsBuffer.count),
+                    &boltffiResult
+                )
+                if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                    defer { boltffi_free_buf(boltffiError) }
+                    throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                }
+                return boltffiResult
+            }
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Context for child operations, including valid unsampled spans.
+    public func context() -> XybridObservationContext? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_tool_observation_context(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationContext.decode(from: &boltffiReader) } }
+    }
+
+    /// Reference to this operation's own span.
+    public func observationRef() -> XybridObservationRef? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_tool_observation_observation_ref(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationRef.decode(from: &boltffiReader) } }
+    }
+
+    /// Ends successfully. The first terminal call wins.
+    public func complete() {
+        boltffi_method_class_xybrid_bolt_xybrid_tool_observation_complete(self.handle)
+    }
+
+    /// Ends with a governed error message.
+    public func fail(errorType: String, message: String?) {
+        let boltffiErrorTypeBytes = boltffiEncode { boltffiErrorTypeWriter in boltffiErrorTypeWriter.writeString(errorType) }
+        boltffiErrorTypeBytes.withUnsafeBufferPointer { boltffiErrorTypeBuffer -> Void in
+            let boltffiMessageBytes = boltffiEncode { boltffiMessageWriter in boltffiMessageWriter.writeOptional(message) { boltffiMessageWriter, boltffiValue0 in boltffiMessageWriter.writeString(boltffiValue0) } }
+            boltffiMessageBytes.withUnsafeBufferPointer { boltffiMessageBuffer -> Void in
+                boltffi_method_class_xybrid_bolt_xybrid_tool_observation_fail(
+                    self.handle,
+                    boltffiErrorTypeBuffer.baseAddress!,
+                    UInt(boltffiErrorTypeBuffer.count),
+                    boltffiMessageBuffer.baseAddress!,
+                    UInt(boltffiMessageBuffer.count)
+                )
+            }
+        }
+    }
+
+    /// Cancels without flushing.
+    public func cancel() {
+        boltffi_method_class_xybrid_bolt_xybrid_tool_observation_cancel(self.handle)
+    }
+
+    /// Whether any terminal transition has happened.
+    public func isFinished() -> Bool {
+        return boltffi_method_class_xybrid_bolt_xybrid_tool_observation_is_finished(self.handle)
+    }
+
+    /// Records structured tool output through the content policy.
+    public func recordResult(resultJson: String) throws {
+        let boltffiResultJsonBytes = boltffiEncode { boltffiResultJsonWriter in boltffiResultJsonWriter.writeString(resultJson) }
+        try boltffiResultJsonBytes.withUnsafeBufferPointer { boltffiResultJsonBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_tool_observation_record_result(self.handle, boltffiResultJsonBuffer.baseAddress!, UInt(boltffiResultJsonBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+}
+
+public final class XybridInferenceObservation {
+    @usableFromInline let handle: UInt64
+
+    @usableFromInline init(handle: UInt64) {
+        self.handle = handle
+    }
+
+    deinit {
+        boltffi_release_class_xybrid_bolt_xybrid_inference_observation(handle)
+    }
+
+    /// Starts an operation using the configured SDK session and explicit parent controls.
+    public init(request: XybridInferenceRequest, options: XybridObservationOptions?) throws {
+        let boltffiRequestBytes = boltffiEncode { boltffiRequestWriter in request.encode(to: &boltffiRequestWriter) }
+        let boltffiHandle = try boltffiRequestBytes.withUnsafeBufferPointer { boltffiRequestBuffer in
+            let boltffiOptionsBytes = boltffiEncode { boltffiOptionsWriter in boltffiOptionsWriter.writeOptional(options) { boltffiOptionsWriter, boltffiValue0 in boltffiValue0.encode(to: &boltffiOptionsWriter) } }
+            return try boltffiOptionsBytes.withUnsafeBufferPointer { boltffiOptionsBuffer in
+                var boltffiResult: UInt64 = UInt64()
+                let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_inference_observation_new(
+                    boltffiRequestBuffer.baseAddress!,
+                    UInt(boltffiRequestBuffer.count),
+                    boltffiOptionsBuffer.baseAddress!,
+                    UInt(boltffiOptionsBuffer.count),
+                    &boltffiResult
+                )
+                if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                    defer { boltffi_free_buf(boltffiError) }
+                    throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                }
+                return boltffiResult
+            }
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Context for child operations, including valid unsampled spans.
+    public func context() -> XybridObservationContext? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_inference_observation_context(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationContext.decode(from: &boltffiReader) } }
+    }
+
+    /// Reference to this operation's own span.
+    public func observationRef() -> XybridObservationRef? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_inference_observation_observation_ref(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationRef.decode(from: &boltffiReader) } }
+    }
+
+    /// Ends successfully. The first terminal call wins.
+    public func complete() {
+        boltffi_method_class_xybrid_bolt_xybrid_inference_observation_complete(self.handle)
+    }
+
+    /// Ends with a governed error message.
+    public func fail(errorType: String, message: String?) {
+        let boltffiErrorTypeBytes = boltffiEncode { boltffiErrorTypeWriter in boltffiErrorTypeWriter.writeString(errorType) }
+        boltffiErrorTypeBytes.withUnsafeBufferPointer { boltffiErrorTypeBuffer -> Void in
+            let boltffiMessageBytes = boltffiEncode { boltffiMessageWriter in boltffiMessageWriter.writeOptional(message) { boltffiMessageWriter, boltffiValue0 in boltffiMessageWriter.writeString(boltffiValue0) } }
+            boltffiMessageBytes.withUnsafeBufferPointer { boltffiMessageBuffer -> Void in
+                boltffi_method_class_xybrid_bolt_xybrid_inference_observation_fail(
+                    self.handle,
+                    boltffiErrorTypeBuffer.baseAddress!,
+                    UInt(boltffiErrorTypeBuffer.count),
+                    boltffiMessageBuffer.baseAddress!,
+                    UInt(boltffiMessageBuffer.count)
+                )
+            }
+        }
+    }
+
+    /// Cancels without flushing.
+    public func cancel() {
+        boltffi_method_class_xybrid_bolt_xybrid_inference_observation_cancel(self.handle)
+    }
+
+    /// Whether any terminal transition has happened.
+    public func isFinished() -> Bool {
+        return boltffi_method_class_xybrid_bolt_xybrid_inference_observation_is_finished(self.handle)
+    }
+
+    /// Records governed structured content.
+    public func recordSystemInstructions(partsJson: String) throws {
+        let boltffiPartsJsonBytes = boltffiEncode { boltffiPartsJsonWriter in boltffiPartsJsonWriter.writeString(partsJson) }
+        try boltffiPartsJsonBytes.withUnsafeBufferPointer { boltffiPartsJsonBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_system_instructions(self.handle, boltffiPartsJsonBuffer.baseAddress!, UInt(boltffiPartsJsonBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Records governed structured content.
+    public func recordInputMessages(messagesJson: String) throws {
+        let boltffiMessagesJsonBytes = boltffiEncode { boltffiMessagesJsonWriter in boltffiMessagesJsonWriter.writeString(messagesJson) }
+        try boltffiMessagesJsonBytes.withUnsafeBufferPointer { boltffiMessagesJsonBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_input_messages(self.handle, boltffiMessagesJsonBuffer.baseAddress!, UInt(boltffiMessagesJsonBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Records governed structured content.
+    public func recordOutputMessages(messagesJson: String) throws {
+        let boltffiMessagesJsonBytes = boltffiEncode { boltffiMessagesJsonWriter in boltffiMessagesJsonWriter.writeString(messagesJson) }
+        try boltffiMessagesJsonBytes.withUnsafeBufferPointer { boltffiMessagesJsonBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_output_messages(self.handle, boltffiMessagesJsonBuffer.baseAddress!, UInt(boltffiMessagesJsonBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Records governed structured content.
+    public func recordToolDefinitions(definitionsJson: String) throws {
+        let boltffiDefinitionsJsonBytes = boltffiEncode { boltffiDefinitionsJsonWriter in boltffiDefinitionsJsonWriter.writeString(definitionsJson) }
+        try boltffiDefinitionsJsonBytes.withUnsafeBufferPointer { boltffiDefinitionsJsonBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_tool_definitions(self.handle, boltffiDefinitionsJsonBuffer.baseAddress!, UInt(boltffiDefinitionsJsonBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Records a chunk arrival; this does not estimate first-token time.
+    public func recordChunk() {
+        boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_chunk(self.handle)
+    }
+
+    /// Records a runtime-measured first token (epoch milliseconds, or now).
+    public func recordFirstToken(atEpochMs: UInt64?) throws {
+        let boltffiAtEpochMsBytes = boltffiEncode { boltffiAtEpochMsWriter in boltffiAtEpochMsWriter.writeOptional(atEpochMs) { writer, value in writer.writeU64(value) } }
+        try boltffiAtEpochMsBytes.withUnsafeBufferPointer { boltffiAtEpochMsBuffer -> Void in
+            let boltffiError = boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_first_token(self.handle, boltffiAtEpochMsBuffer.baseAddress!, UInt(boltffiAtEpochMsBuffer.count))
+            if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                defer { boltffi_free_buf(boltffiError) }
+                throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+            }
+        }
+    }
+
+    /// Replaces the cumulative usage snapshot, preserving unknown fields.
+    public func recordUsage(usage: XybridUsage) {
+        let boltffiUsageBytes = boltffiEncode { boltffiUsageWriter in usage.encode(to: &boltffiUsageWriter) }
+        boltffiUsageBytes.withUnsafeBufferPointer { boltffiUsageBuffer -> Void in
+            boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_usage(self.handle, boltffiUsageBuffer.baseAddress!, UInt(boltffiUsageBuffer.count))
+        }
+    }
+
+    /// Records measured finish reasons.
+    public func recordFinishReasons(reasons: [String]) {
+        let boltffiReasonsBytes = boltffiEncode { boltffiReasonsWriter in boltffiReasonsWriter.writeArray(reasons) { boltffiReasonsWriter, boltffiValue0 in boltffiReasonsWriter.writeString(boltffiValue0) } }
+        boltffiReasonsBytes.withUnsafeBufferPointer { boltffiReasonsBuffer -> Void in
+            boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_finish_reasons(self.handle, boltffiReasonsBuffer.baseAddress!, UInt(boltffiReasonsBuffer.count))
+        }
+    }
+
+    /// Records provider-assigned response identifiers.
+    public func recordResponse(responseId: String?, model: String?) {
+        let boltffiResponseIdBytes = boltffiEncode { boltffiResponseIdWriter in boltffiResponseIdWriter.writeOptional(responseId) { boltffiResponseIdWriter, boltffiValue0 in boltffiResponseIdWriter.writeString(boltffiValue0) } }
+        boltffiResponseIdBytes.withUnsafeBufferPointer { boltffiResponseIdBuffer -> Void in
+            let boltffiModelBytes = boltffiEncode { boltffiModelWriter in boltffiModelWriter.writeOptional(model) { boltffiModelWriter, boltffiValue0 in boltffiModelWriter.writeString(boltffiValue0) } }
+            boltffiModelBytes.withUnsafeBufferPointer { boltffiModelBuffer -> Void in
+                boltffi_method_class_xybrid_bolt_xybrid_inference_observation_record_response(
+                    self.handle,
+                    boltffiResponseIdBuffer.baseAddress!,
+                    UInt(boltffiResponseIdBuffer.count),
+                    boltffiModelBuffer.baseAddress!,
+                    UInt(boltffiModelBuffer.count)
+                )
+            }
+        }
+    }
+}
+
+public final class XybridModelLoadObservation {
+    @usableFromInline let handle: UInt64
+
+    @usableFromInline init(handle: UInt64) {
+        self.handle = handle
+    }
+
+    deinit {
+        boltffi_release_class_xybrid_bolt_xybrid_model_load_observation(handle)
+    }
+
+    /// Starts an operation using the configured SDK session and explicit parent controls.
+    public init(info: XybridModelLoadInfo, options: XybridObservationOptions?) throws {
+        let boltffiInfoBytes = boltffiEncode { boltffiInfoWriter in info.encode(to: &boltffiInfoWriter) }
+        let boltffiHandle = try boltffiInfoBytes.withUnsafeBufferPointer { boltffiInfoBuffer in
+            let boltffiOptionsBytes = boltffiEncode { boltffiOptionsWriter in boltffiOptionsWriter.writeOptional(options) { boltffiOptionsWriter, boltffiValue0 in boltffiValue0.encode(to: &boltffiOptionsWriter) } }
+            return try boltffiOptionsBytes.withUnsafeBufferPointer { boltffiOptionsBuffer in
+                var boltffiResult: UInt64 = UInt64()
+                let boltffiError = boltffi_init_class_xybrid_bolt_xybrid_model_load_observation_new(
+                    boltffiInfoBuffer.baseAddress!,
+                    UInt(boltffiInfoBuffer.count),
+                    boltffiOptionsBuffer.baseAddress!,
+                    UInt(boltffiOptionsBuffer.count),
+                    &boltffiResult
+                )
+                if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                    defer { boltffi_free_buf(boltffiError) }
+                    throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                }
+                return boltffiResult
+            }
+        }
+        self.handle = boltffiHandle
+    }
+
+    /// Context for child operations, including valid unsampled spans.
+    public func context() -> XybridObservationContext? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_context(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationContext.decode(from: &boltffiReader) } }
+    }
+
+    /// Reference to this operation's own span.
+    public func observationRef() -> XybridObservationRef? {
+        let boltffiResult = boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_observation_ref(self.handle)
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in XybridObservationRef.decode(from: &boltffiReader) } }
+    }
+
+    /// Ends successfully. The first terminal call wins.
+    public func complete() {
+        boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_complete(self.handle)
+    }
+
+    /// Ends with a governed error message.
+    public func fail(errorType: String, message: String?) {
+        let boltffiErrorTypeBytes = boltffiEncode { boltffiErrorTypeWriter in boltffiErrorTypeWriter.writeString(errorType) }
+        boltffiErrorTypeBytes.withUnsafeBufferPointer { boltffiErrorTypeBuffer -> Void in
+            let boltffiMessageBytes = boltffiEncode { boltffiMessageWriter in boltffiMessageWriter.writeOptional(message) { boltffiMessageWriter, boltffiValue0 in boltffiMessageWriter.writeString(boltffiValue0) } }
+            boltffiMessageBytes.withUnsafeBufferPointer { boltffiMessageBuffer -> Void in
+                boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_fail(
+                    self.handle,
+                    boltffiErrorTypeBuffer.baseAddress!,
+                    UInt(boltffiErrorTypeBuffer.count),
+                    boltffiMessageBuffer.baseAddress!,
+                    UInt(boltffiMessageBuffer.count)
+                )
+            }
+        }
+    }
+
+    /// Cancels without flushing.
+    public func cancel() {
+        boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_cancel(self.handle)
+    }
+
+    /// Whether any terminal transition has happened.
+    public func isFinished() -> Bool {
+        return boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_is_finished(self.handle)
+    }
+
+    /// Records the measured cache outcome.
+    public func recordCacheHit(hit: Bool) {
+        boltffi_method_class_xybrid_bolt_xybrid_model_load_observation_record_cache_hit(self.handle, hit)
+    }
+}
+
+/// Validate ordered typed decision data and build input for the existing run API.
+public func decisionRequestEnvelope(request: XybridDecisionRequest) throws -> XybridEnvelope {
+    let boltffiRequestBytes = boltffiEncode { boltffiRequestWriter in request.encode(to: &boltffiRequestWriter) }
+    return try boltffiRequestBytes.withUnsafeBufferPointer { boltffiRequestBuffer in
+        var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+        let boltffiError = boltffi_function_xybrid_bolt_decision_request_envelope(boltffiRequestBuffer.baseAddress!, UInt(boltffiRequestBuffer.count), &boltffiResult)
+        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+            defer { boltffi_free_buf(boltffiError) }
+            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+        }
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in XybridEnvelope.decode(from: &boltffiReader) }
+    }
+}
+
+/// Decode bounded Liquid SystemOne JSON without foreign dictionary conversion.
+public func decisionRequestJsonEnvelope(json: String) throws -> XybridEnvelope {
+    let boltffiJsonBytes = boltffiEncode { boltffiJsonWriter in boltffiJsonWriter.writeString(json) }
+    return try boltffiJsonBytes.withUnsafeBufferPointer { boltffiJsonBuffer in
+        var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+        let boltffiError = boltffi_function_xybrid_bolt_decision_request_json_envelope(boltffiJsonBuffer.baseAddress!, UInt(boltffiJsonBuffer.count), &boltffiResult)
+        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+            defer { boltffi_free_buf(boltffiError) }
+            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+        }
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in XybridEnvelope.decode(from: &boltffiReader) }
+    }
+}
+
 /// Build the continuation envelope for the turn after the model asked for
 /// tools.
 ///
@@ -1648,27 +3767,23 @@ public func clearBatteryLevel() {
     boltffi_function_xybrid_bolt_clear_battery_level()
 }
 
-/// One-stop SDK initialization: API key + gateway/ingest URL overrides in
-/// one call. Delegates to [`facade::configure_runtime`]; blank strings are
-/// treated as absent. This is the canonical init the Swift
-/// `Xybrid.initialize(apiKey:gatewayUrl:ingestUrl:)` and Kotlin
-/// `Xybrid.init(context, apiKey, gatewayUrl, ingestUrl)` wrappers call.
-public func configureRuntime(apiKey: String?, gatewayUrl: String?, ingestUrl: String?) {
+/// One-stop SDK initialization: API key + gateway URL override in one call.
+/// Delegates to [`facade::configure_runtime`]; blank strings are treated as
+/// absent. This is the canonical init the Swift
+/// `Xybrid.initialize(apiKey:gatewayUrl:)` and Kotlin
+/// `Xybrid.init(context, apiKey, gatewayUrl)` wrappers call. Observability
+/// export is configured separately with [`XybridObservabilityConfig`].
+public func configureRuntime(apiKey: String?, gatewayUrl: String?) {
     let boltffiApiKeyBytes = boltffiEncode { boltffiApiKeyWriter in boltffiApiKeyWriter.writeOptional(apiKey) { boltffiApiKeyWriter, boltffiValue0 in boltffiApiKeyWriter.writeString(boltffiValue0) } }
     boltffiApiKeyBytes.withUnsafeBufferPointer { boltffiApiKeyBuffer -> Void in
         let boltffiGatewayUrlBytes = boltffiEncode { boltffiGatewayUrlWriter in boltffiGatewayUrlWriter.writeOptional(gatewayUrl) { boltffiGatewayUrlWriter, boltffiValue0 in boltffiGatewayUrlWriter.writeString(boltffiValue0) } }
         boltffiGatewayUrlBytes.withUnsafeBufferPointer { boltffiGatewayUrlBuffer -> Void in
-            let boltffiIngestUrlBytes = boltffiEncode { boltffiIngestUrlWriter in boltffiIngestUrlWriter.writeOptional(ingestUrl) { boltffiIngestUrlWriter, boltffiValue0 in boltffiIngestUrlWriter.writeString(boltffiValue0) } }
-            boltffiIngestUrlBytes.withUnsafeBufferPointer { boltffiIngestUrlBuffer -> Void in
-                boltffi_function_xybrid_bolt_configure_runtime(
-                    boltffiApiKeyBuffer.baseAddress!,
-                    UInt(boltffiApiKeyBuffer.count),
-                    boltffiGatewayUrlBuffer.baseAddress!,
-                    UInt(boltffiGatewayUrlBuffer.count),
-                    boltffiIngestUrlBuffer.baseAddress!,
-                    UInt(boltffiIngestUrlBuffer.count)
-                )
-            }
+            boltffi_function_xybrid_bolt_configure_runtime(
+                boltffiApiKeyBuffer.baseAddress!,
+                UInt(boltffiApiKeyBuffer.count),
+                boltffiGatewayUrlBuffer.baseAddress!,
+                UInt(boltffiGatewayUrlBuffer.count)
+            )
         }
     }
 }
@@ -1678,6 +3793,100 @@ public func initSdkCacheDir(cacheDir: String) {
     boltffiCacheDirBytes.withUnsafeBufferPointer { boltffiCacheDirBuffer -> Void in
         boltffi_function_xybrid_bolt_init_sdk_cache_dir(boltffiCacheDirBuffer.baseAddress!, UInt(boltffiCacheDirBuffer.count))
     }
+}
+
+/// Returns aggregate storage usage across every managed model-cache location.
+public func cacheStatus() throws -> XybridCacheStatus {
+    var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+    let boltffiError = boltffi_function_xybrid_bolt_cache_status(&boltffiResult)
+    if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+        defer { boltffi_free_buf(boltffiError) }
+        throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+    }
+    defer { boltffi_free_buf(boltffiResult) }
+    return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in XybridCacheStatus.decode(from: &boltffiReader) }
+}
+
+/// Lists every physical model entry occupying managed cache storage.
+public func cacheEntries() throws -> [XybridCacheEntry] {
+    var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+    let boltffiError = boltffi_function_xybrid_bolt_cache_entries(&boltffiResult)
+    if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+        defer { boltffi_free_buf(boltffiError) }
+        throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+    }
+    defer { boltffi_free_buf(boltffiResult) }
+    return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readArray { boltffiReader in XybridCacheEntry.decode(from: &boltffiReader) } }
+}
+
+/// Returns whether a model occupies any managed cache entry.
+public func cacheIsModelCached(modelId: String) throws -> Bool {
+    let boltffiModelIdBytes = boltffiEncode { boltffiModelIdWriter in boltffiModelIdWriter.writeString(modelId) }
+    return try boltffiModelIdBytes.withUnsafeBufferPointer { boltffiModelIdBuffer in
+        var boltffiResult: Bool = Bool()
+        let boltffiError = boltffi_function_xybrid_bolt_cache_is_model_cached(boltffiModelIdBuffer.baseAddress!, UInt(boltffiModelIdBuffer.count), &boltffiResult)
+        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+            defer { boltffi_free_buf(boltffiError) }
+            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+        }
+        return boltffiResult
+    }
+}
+
+/// Resolves the preferred local cache path for a model, if present.
+public func cacheModelPath(modelId: String) throws -> String? {
+    let boltffiModelIdBytes = boltffiEncode { boltffiModelIdWriter in boltffiModelIdWriter.writeString(modelId) }
+    return try boltffiModelIdBytes.withUnsafeBufferPointer { boltffiModelIdBuffer in
+        var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+        let boltffiError = boltffi_function_xybrid_bolt_cache_model_path(boltffiModelIdBuffer.baseAddress!, UInt(boltffiModelIdBuffer.count), &boltffiResult)
+        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+            defer { boltffi_free_buf(boltffiError) }
+            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+        }
+        defer { boltffi_free_buf(boltffiResult) }
+        return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readOptional { boltffiReader in boltffiReader.readString() } }
+    }
+}
+
+/// Lists model IDs extracted, validated, and ready to run offline.
+public func cacheListExtractedModelIds() throws -> [String] {
+    var boltffiResult: FfiBuf_u8 = FfiBuf_u8()
+    let boltffiError = boltffi_function_xybrid_bolt_cache_list_extracted_model_ids(&boltffiResult)
+    if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+        defer { boltffi_free_buf(boltffiError) }
+        throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+    }
+    defer { boltffi_free_buf(boltffiResult) }
+    return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readArray { boltffiReader in boltffiReader.readString() } }
+}
+
+/// Removes every managed cache entry for one model.
+///
+/// Do not call concurrently with a load of the same model.
+public func cacheRemoveModel(modelId: String) throws -> UInt32 {
+    let boltffiModelIdBytes = boltffiEncode { boltffiModelIdWriter in boltffiModelIdWriter.writeString(modelId) }
+    return try boltffiModelIdBytes.withUnsafeBufferPointer { boltffiModelIdBuffer in
+        var boltffiResult: UInt32 = UInt32()
+        let boltffiError = boltffi_function_xybrid_bolt_cache_remove_model(boltffiModelIdBuffer.baseAddress!, UInt(boltffiModelIdBuffer.count), &boltffiResult)
+        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+            defer { boltffi_free_buf(boltffiError) }
+            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+        }
+        return boltffiResult
+    }
+}
+
+/// Clears all managed model-cache storage.
+///
+/// Do not call concurrently with any model load.
+public func cacheClear() throws -> UInt32 {
+    var boltffiResult: UInt32 = UInt32()
+    let boltffiError = boltffi_function_xybrid_bolt_cache_clear(&boltffiResult)
+    if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+        defer { boltffi_free_buf(boltffiError) }
+        throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+    }
+    return boltffiResult
 }
 
 public func setBinding(binding: String) {
@@ -1718,11 +3927,12 @@ public func setPlatformUrl(url: String) {
     }
 }
 
-/// Enable speculative cloud fallback globally: a registry model that isn't
-/// downloaded yet is served from the gateway while the weights download.
+/// Try the registry chat model's id at the gateway while its weights download.
+/// Only ids also listed in the gateway catalog can be served remotely.
 ///
-/// LLM/chat only — prefer `XybridModel.fromRegistrySpeculative` when the app
-/// also loads ASR/TTS models, which cannot be served this way.
+/// An uncached load asks the registry first, so other models (ASR, TTS,
+/// `.xyb` bundles) download and load as usual.
+/// `XybridModel.fromRegistrySpeculative` opts a single load in instead.
 public func setSpeculativeCloud(enabled: Bool) {
     boltffi_function_xybrid_bolt_set_speculative_cloud(enabled)
 }
@@ -1737,11 +3947,13 @@ public func isSpeculativeCloudEnabled() -> Bool {
     return boltffi_function_xybrid_bolt_is_speculative_cloud_enabled()
 }
 
-/// Whether `XybridModel::from_registry_speculative(model_id)` would actually
-/// speculate: an API key resolves and the model is not already cached.
+/// Whether `XybridModel::from_registry_speculative(model_id)` may speculate:
+/// an API key resolves and the model is not already cached.
 ///
-/// Lets the hand-written Swift/Kotlin loader facades answer "will this
-/// speculate?" before loading. Never touches the network.
+/// Lets the hand-written Swift/Kotlin loader facades answer "can this
+/// speculate?" before loading. Never touches the network, so it cannot know
+/// the model type: the load asks the registry and speculates only for a chat
+/// model.
 public func willSpeculateForModel(modelId: String) -> Bool {
     let boltffiModelIdBytes = boltffiEncode { boltffiModelIdWriter in boltffiModelIdWriter.writeString(modelId) }
     return boltffiModelIdBytes.withUnsafeBufferPointer { boltffiModelIdBuffer in
@@ -1780,21 +3992,431 @@ public func isAutoReleaseEnabled() -> Bool {
     return boltffi_function_xybrid_bolt_is_auto_release_enabled()
 }
 
-/// The SDK's default telemetry ingest endpoint (for display alongside a config).
-public func telemetryDefaultEndpoint() -> String {
-    let boltffiResult = boltffi_function_xybrid_bolt_telemetry_default_endpoint()
+/// The default Xybrid OTLP trace endpoint.
+public func observabilityDefaultTracesEndpoint() -> String {
+    let boltffiResult = boltffi_function_xybrid_bolt_observability_default_traces_endpoint()
     defer { boltffi_free_buf(boltffiResult) }
     return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in boltffiReader.readString() }
 }
 
-/// Flush pending telemetry events. Safe before init / after shutdown.
-public func telemetryFlush() {
-    boltffi_function_xybrid_bolt_telemetry_flush()
+/// Delivery counters: live while export runs, the final ones after shutdown until the next init.
+public func observabilityStats() -> XybridObservabilityStats {
+    let boltffiResult = boltffi_function_xybrid_bolt_observability_stats()
+    defer { boltffi_free_buf(boltffiResult) }
+    return boltffiDecodeOwnedBuf(boltffiResult.ptr, Int(boltffiResult.len)) { boltffiReader in XybridObservabilityStats.decode(from: &boltffiReader) }
 }
 
-/// Shut down the telemetry exporter. Idempotent.
-public func telemetryShutdown() {
-    boltffi_function_xybrid_bolt_telemetry_shutdown()
+/// Export queued telemetry, waiting at most `timeout_ms`.
+///
+/// # Errors
+/// When the bound is exceeded.
+public func observabilityFlush(timeoutMs: UInt32) throws {
+    let boltffiError = boltffi_function_xybrid_bolt_observability_flush(timeoutMs)
+    if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+        defer { boltffi_free_buf(boltffiError) }
+        throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+    }
+}
+
+/// Flush and stop exporting, waiting at most `timeout_ms`. Idempotent.
+///
+/// # Errors
+/// When the bound is exceeded.
+public func observabilityShutdown(timeoutMs: UInt32) throws {
+    let boltffiError = boltffi_function_xybrid_bolt_observability_shutdown(timeoutMs)
+    if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+        defer { boltffi_free_buf(boltffiError) }
+        throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+    }
+}
+
+/// Record end-user feedback on a run (`XybridResult::observation`). Returns
+/// `false` when no logs signal is configured (the Xybrid preset sends traces
+/// only).
+///
+/// # Errors
+/// When `target` is not a valid trace/span id pair.
+public func observabilityRecordFeedback(
+    target: XybridObservationRef,
+    score: Double?,
+    label: String?,
+    comment: String?
+) throws -> Bool {
+    let boltffiTargetBytes = boltffiEncode { boltffiTargetWriter in target.encode(to: &boltffiTargetWriter) }
+    return try boltffiTargetBytes.withUnsafeBufferPointer { boltffiTargetBuffer in
+        let boltffiScoreBytes = boltffiEncode { boltffiScoreWriter in boltffiScoreWriter.writeOptional(score) { writer, value in writer.writeF64(value) } }
+        return try boltffiScoreBytes.withUnsafeBufferPointer { boltffiScoreBuffer in
+            let boltffiLabelBytes = boltffiEncode { boltffiLabelWriter in boltffiLabelWriter.writeOptional(label) { boltffiLabelWriter, boltffiValue0 in boltffiLabelWriter.writeString(boltffiValue0) } }
+            return try boltffiLabelBytes.withUnsafeBufferPointer { boltffiLabelBuffer in
+                let boltffiCommentBytes = boltffiEncode { boltffiCommentWriter in boltffiCommentWriter.writeOptional(comment) { boltffiCommentWriter, boltffiValue0 in boltffiCommentWriter.writeString(boltffiValue0) } }
+                return try boltffiCommentBytes.withUnsafeBufferPointer { boltffiCommentBuffer in
+                    var boltffiResult: Bool = Bool()
+                    let boltffiError = boltffi_function_xybrid_bolt_observability_record_feedback(
+                        boltffiTargetBuffer.baseAddress!,
+                        UInt(boltffiTargetBuffer.count),
+                        boltffiScoreBuffer.baseAddress!,
+                        UInt(boltffiScoreBuffer.count),
+                        boltffiLabelBuffer.baseAddress!,
+                        UInt(boltffiLabelBuffer.count),
+                        boltffiCommentBuffer.baseAddress!,
+                        UInt(boltffiCommentBuffer.count),
+                        &boltffiResult
+                    )
+                    if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                        defer { boltffi_free_buf(boltffiError) }
+                        throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                    }
+                    return boltffiResult
+                }
+            }
+        }
+    }
+}
+
+/// Record an evaluation result on a run. Returns `false` when no logs signal
+/// is configured.
+///
+/// # Errors
+/// When `target` is not a valid trace/span id pair.
+public func observabilityRecordEvaluation(
+    target: XybridObservationRef,
+    name: String,
+    scoreValue: Double?,
+    scoreLabel: String?,
+    explanation: String?
+) throws -> Bool {
+    let boltffiTargetBytes = boltffiEncode { boltffiTargetWriter in target.encode(to: &boltffiTargetWriter) }
+    return try boltffiTargetBytes.withUnsafeBufferPointer { boltffiTargetBuffer in
+        let boltffiNameBytes = boltffiEncode { boltffiNameWriter in boltffiNameWriter.writeString(name) }
+        return try boltffiNameBytes.withUnsafeBufferPointer { boltffiNameBuffer in
+            let boltffiScoreValueBytes = boltffiEncode { boltffiScoreValueWriter in boltffiScoreValueWriter.writeOptional(scoreValue) { writer, value in writer.writeF64(value) } }
+            return try boltffiScoreValueBytes.withUnsafeBufferPointer { boltffiScoreValueBuffer in
+                let boltffiScoreLabelBytes = boltffiEncode { boltffiScoreLabelWriter in boltffiScoreLabelWriter.writeOptional(scoreLabel) { boltffiScoreLabelWriter, boltffiValue0 in boltffiScoreLabelWriter.writeString(boltffiValue0) } }
+                return try boltffiScoreLabelBytes.withUnsafeBufferPointer { boltffiScoreLabelBuffer in
+                    let boltffiExplanationBytes = boltffiEncode { boltffiExplanationWriter in boltffiExplanationWriter.writeOptional(explanation) { boltffiExplanationWriter, boltffiValue0 in boltffiExplanationWriter.writeString(boltffiValue0) } }
+                    return try boltffiExplanationBytes.withUnsafeBufferPointer { boltffiExplanationBuffer in
+                        var boltffiResult: Bool = Bool()
+                        let boltffiError = boltffi_function_xybrid_bolt_observability_record_evaluation(
+                            boltffiTargetBuffer.baseAddress!,
+                            UInt(boltffiTargetBuffer.count),
+                            boltffiNameBuffer.baseAddress!,
+                            UInt(boltffiNameBuffer.count),
+                            boltffiScoreValueBuffer.baseAddress!,
+                            UInt(boltffiScoreValueBuffer.count),
+                            boltffiScoreLabelBuffer.baseAddress!,
+                            UInt(boltffiScoreLabelBuffer.count),
+                            boltffiExplanationBuffer.baseAddress!,
+                            UInt(boltffiExplanationBuffer.count),
+                            &boltffiResult
+                        )
+                        if boltffiError.ptr != nil || Int(boltffiError.len) != 0 {
+                            defer { boltffi_free_buf(boltffiError) }
+                            throw boltffiDecodeOwnedBuf(boltffiError.ptr, Int(boltffiError.len)) { boltffiErrorReader in XybridError.decode(from: &boltffiErrorReader) }
+                        }
+                        return boltffiResult
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+extension XybridDownload {
+    /// Pushed progress updates, closing once the download is terminal.
+    ///
+    /// Generated as an `AsyncStream` in Swift, a `Flow` in Kotlin, an
+    /// `IAsyncEnumerable` in C# and a subscription object in Python.
+    /// Cancelling the consuming task / scope / token unsubscribes; it does
+    /// **not** cancel the download itself — call [`Self::cancel`] for that.
+    ///
+    /// The current snapshot is delivered first, so subscribing late still
+    /// yields a frame, and a download that already finished closes at once
+    /// instead of hanging.
+    public func progress() -> _Concurrency.AsyncStream<XybridDownloadStatus> {
+        _Concurrency.AsyncStream<XybridDownloadStatus>(bufferingPolicy: .unbounded) { continuation in
+            let boltffiSubscription = boltffi_stream_xybrid_bolt_xybrid_download_progress_subscribe(self.handle)
+            guard boltffiSubscription != 0 else {
+                continuation.finish()
+                return
+            }
+            let context = BoltFFIStreamContext<XybridDownloadStatus>(
+                subscription: boltffiSubscription,
+                batchSize: 16,
+                readBatch: { subscription, batchSize in
+                    return boltffiReadWireStreamBatch(
+                        subscription: subscription,
+                        batchSize: batchSize,
+                        popBatch: boltffi_stream_xybrid_bolt_xybrid_download_progress_pop_batch,
+                        freeBuf: boltffi_free_buf
+                    ) { reader in
+                        let boltffiStreamCount = Int(reader.readU32())
+                        var boltffiStreamBatch = [XybridDownloadStatus]()
+                        boltffiStreamBatch.reserveCapacity(boltffiStreamCount)
+                        for _ in 0..<boltffiStreamCount {
+                            boltffiStreamBatch.append(XybridDownloadStatus.decode(from: &reader))
+                        }
+                        return boltffiStreamBatch
+                    }
+                },
+                poll: boltffi_stream_xybrid_bolt_xybrid_download_progress_poll,
+                unsubscribe: boltffi_stream_xybrid_bolt_xybrid_download_progress_unsubscribe,
+                free: boltffi_stream_xybrid_bolt_xybrid_download_progress_free,
+                atomicCompareExchange: boltffi_atomic_u8_cas,
+                yieldItem: { item in _ = continuation.yield(item) },
+                finish: { continuation.finish() }
+            )
+            continuation.onTermination = { @Sendable _ in context.requestTermination() }
+            context.start()
+        }
+    }
+}
+
+
+extension XybridStreamingSession {
+    /// Pushed partial transcripts, closing once the session ends.
+    ///
+    /// Generated as an `AsyncStream` in Swift, a `Flow` in Kotlin, an
+    /// `IAsyncEnumerable` in C# and an iterable subscription in Python.
+    ///
+    /// A partial produced before subscribing is delivered immediately, so
+    /// audio fed before the stream is attached is never silently lost, and
+    /// subscribing to a finished session closes at once instead of hanging.
+    public func partials() -> _Concurrency.AsyncStream<XybridPartialResult> {
+        _Concurrency.AsyncStream<XybridPartialResult>(bufferingPolicy: .unbounded) { continuation in
+            let boltffiSubscription = boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_subscribe(self.handle)
+            guard boltffiSubscription != 0 else {
+                continuation.finish()
+                return
+            }
+            let context = BoltFFIStreamContext<XybridPartialResult>(
+                subscription: boltffiSubscription,
+                batchSize: 16,
+                readBatch: { subscription, batchSize in
+                    return boltffiReadWireStreamBatch(
+                        subscription: subscription,
+                        batchSize: batchSize,
+                        popBatch: boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_pop_batch,
+                        freeBuf: boltffi_free_buf
+                    ) { reader in
+                        let boltffiStreamCount = Int(reader.readU32())
+                        var boltffiStreamBatch = [XybridPartialResult]()
+                        boltffiStreamBatch.reserveCapacity(boltffiStreamCount)
+                        for _ in 0..<boltffiStreamCount {
+                            boltffiStreamBatch.append(XybridPartialResult.decode(from: &reader))
+                        }
+                        return boltffiStreamBatch
+                    }
+                },
+                poll: boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_poll,
+                unsubscribe: boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_unsubscribe,
+                free: boltffi_stream_xybrid_bolt_xybrid_streaming_session_partials_free,
+                atomicCompareExchange: boltffi_atomic_u8_cas,
+                yieldItem: { item in _ = continuation.yield(item) },
+                finish: { continuation.finish() }
+            )
+            continuation.onTermination = { @Sendable _ in context.requestTermination() }
+            context.start()
+        }
+    }
+}
+
+
+extension XybridModel {
+    /// Pushed download updates for a speculatively-loaded model — the stream
+    /// counterpart of [`Self::await_download`], and what issue #504 asks for.
+    ///
+    /// Emits the current snapshot first, then every update, then closes on
+    /// the terminal state. An ordinary local model is already `Ready`, so its
+    /// stream yields one frame and ends.
+    public func downloadProgress() -> _Concurrency.AsyncStream<XybridDownloadStatus> {
+        _Concurrency.AsyncStream<XybridDownloadStatus>(bufferingPolicy: .unbounded) { continuation in
+            let boltffiSubscription = boltffi_stream_xybrid_bolt_xybrid_model_download_progress_subscribe(self.handle)
+            guard boltffiSubscription != 0 else {
+                continuation.finish()
+                return
+            }
+            let context = BoltFFIStreamContext<XybridDownloadStatus>(
+                subscription: boltffiSubscription,
+                batchSize: 16,
+                readBatch: { subscription, batchSize in
+                    return boltffiReadWireStreamBatch(
+                        subscription: subscription,
+                        batchSize: batchSize,
+                        popBatch: boltffi_stream_xybrid_bolt_xybrid_model_download_progress_pop_batch,
+                        freeBuf: boltffi_free_buf
+                    ) { reader in
+                        let boltffiStreamCount = Int(reader.readU32())
+                        var boltffiStreamBatch = [XybridDownloadStatus]()
+                        boltffiStreamBatch.reserveCapacity(boltffiStreamCount)
+                        for _ in 0..<boltffiStreamCount {
+                            boltffiStreamBatch.append(XybridDownloadStatus.decode(from: &reader))
+                        }
+                        return boltffiStreamBatch
+                    }
+                },
+                poll: boltffi_stream_xybrid_bolt_xybrid_model_download_progress_poll,
+                unsubscribe: boltffi_stream_xybrid_bolt_xybrid_model_download_progress_unsubscribe,
+                free: boltffi_stream_xybrid_bolt_xybrid_model_download_progress_free,
+                atomicCompareExchange: boltffi_atomic_u8_cas,
+                yieldItem: { item in _ = continuation.yield(item) },
+                finish: { continuation.finish() }
+            )
+            continuation.onTermination = { @Sendable _ in context.requestTermination() }
+            context.start()
+        }
+    }
+}
+
+private enum BoltFFIStreamPollResult: Int8 {
+    case ready = 0
+    case closed = 1
+}
+
+@inline(__always)
+private func boltffiReadDirectStreamBatch<Element, Item>(
+    subscription: UInt64,
+    batchSize: UInt,
+    popBatch: (UInt64, UnsafeMutablePointer<Element>?, UInt) -> UInt,
+    mapItems: (UnsafeBufferPointer<Element>) -> [Item]
+) -> [Item] {
+    if batchSize == 0 {
+        return []
+    }
+    let items = UnsafeMutablePointer<Element>.allocate(capacity: Int(batchSize))
+    defer { items.deallocate() }
+    let count = popBatch(subscription, items, batchSize)
+    if count == 0 {
+        return []
+    }
+    return mapItems(UnsafeBufferPointer(start: items, count: Int(count)))
+}
+
+private class BoltFFIStreamPollContext: @unchecked Sendable {
+    func handlePoll(_ result: Int8) {
+        preconditionFailure("invalid BoltFFI stream poll context")
+    }
+}
+
+private let boltffiStreamPollCallback: @convention(c) (UInt64, Int8) -> Void = { data, result in
+    Unmanaged<BoltFFIStreamPollContext>.fromOpaque(UnsafeRawPointer(bitPattern: UInt(data))!).takeRetainedValue().handlePoll(result)
+}
+
+private final class BoltFFIStreamContext<Item>: BoltFFIStreamPollContext, @unchecked Sendable {
+    private let subscription: UInt64
+    private let batchSize: UInt
+    private let readBatch: (UInt64, UInt) -> [Item]
+    private let poll: (UInt64, UInt64, StreamContinuationCallback?) -> Void
+    private let unsubscribe: (UInt64) -> Void
+    private let free: (UInt64) -> Void
+    private let atomicCompareExchange: (UnsafeMutablePointer<UInt8>?, UInt8, UInt8) -> Bool
+    private let yieldItem: (Item) -> Void
+    private let finish: () -> Void
+    private var lifecycle = UInt8(0)
+    private var processing = UInt8(0)
+
+    init(
+        subscription: UInt64,
+        batchSize: UInt,
+        readBatch: @escaping (UInt64, UInt) -> [Item],
+        poll: @escaping (UInt64, UInt64, StreamContinuationCallback?) -> Void,
+        unsubscribe: @escaping (UInt64) -> Void,
+        free: @escaping (UInt64) -> Void,
+        atomicCompareExchange: @escaping (UnsafeMutablePointer<UInt8>?, UInt8, UInt8) -> Bool,
+        yieldItem: @escaping (Item) -> Void,
+        finish: @escaping () -> Void
+    ) {
+        self.subscription = subscription
+        self.batchSize = batchSize
+        self.readBatch = readBatch
+        self.poll = poll
+        self.unsubscribe = unsubscribe
+        self.free = free
+        self.atomicCompareExchange = atomicCompareExchange
+        self.yieldItem = yieldItem
+        self.finish = finish
+    }
+
+    func start() {
+        registerPoll()
+    }
+
+    func requestTermination() {
+        let started = withUnsafeMutablePointer(to: &lifecycle) {
+            atomicCompareExchange($0, 0, 1)
+        }
+        if started {
+            unsubscribe(subscription)
+            _ = withUnsafeMutablePointer(to: &lifecycle) {
+                atomicCompareExchange($0, 1, 2)
+            }
+        }
+        finalizeIfIdle()
+    }
+
+    private func registerPoll() {
+        guard withUnsafeMutablePointer(to: &lifecycle, { atomicCompareExchange($0, 0, 0) }) else {
+            finalizeIfIdle()
+            return
+        }
+        let data = UInt64(UInt(bitPattern: Unmanaged.passRetained(self).toOpaque()))
+        poll(subscription, data, boltffiStreamPollCallback)
+    }
+
+    override func handlePoll(_ result: Int8) {
+        guard withUnsafeMutablePointer(to: &processing, { atomicCompareExchange($0, 0, 1) }) else {
+            finalizeIfIdle()
+            return
+        }
+        let reschedule = processPoll(result)
+        _ = withUnsafeMutablePointer(to: &processing) { atomicCompareExchange($0, 1, 0) }
+        finalizeIfIdle()
+        if reschedule {
+            schedulePoll()
+        }
+    }
+
+    private func processPoll(_ result: Int8) -> Bool {
+        guard withUnsafeMutablePointer(to: &lifecycle, { atomicCompareExchange($0, 0, 0) }) else {
+            return false
+        }
+        drain()
+        if result == BoltFFIStreamPollResult.closed.rawValue {
+            requestTermination()
+            return false
+        }
+        return withUnsafeMutablePointer(to: &lifecycle) { atomicCompareExchange($0, 0, 0) }
+    }
+
+    private func drain() {
+        while true {
+            let items = readBatch(subscription, batchSize)
+            if items.isEmpty {
+                return
+            }
+            for item in items {
+                yieldItem(item)
+            }
+        }
+    }
+
+    private func schedulePoll() {
+        _Concurrency.Task { [self] in
+            await _Concurrency.Task.yield()
+            registerPoll()
+        }
+    }
+
+    private func finalizeIfIdle() {
+        guard withUnsafeMutablePointer(to: &processing, { atomicCompareExchange($0, 0, 0) }) else {
+            return
+        }
+        guard withUnsafeMutablePointer(to: &lifecycle, { atomicCompareExchange($0, 2, 3) }) else {
+            return
+        }
+        free(subscription)
+        finish()
+    }
 }
 
 @usableFromInline struct WireReader {
@@ -2169,5 +4791,22 @@ func boltffiEncodeUnexpectedCallbackError(_ error: Error) -> [UInt8] {
     writer.writeU8(boltffiUnexpectedCallbackErrorVersion)
     writer.writeString(String(describing: error))
     return [UInt8](writer.finalize())
+}
+
+@inline(__always)
+private func boltffiReadWireStreamBatch<Item>(
+    subscription: UInt64,
+    batchSize: UInt,
+    popBatch: (UInt64, UInt) -> FfiBuf_u8,
+    freeBuf: (FfiBuf_u8) -> Void,
+    decodeItems: (inout WireReader) -> [Item]
+) -> [Item] {
+    let buffer = popBatch(subscription, batchSize)
+    defer { freeBuf(buffer) }
+    guard buffer.len > 0, let pointer = buffer.ptr else {
+        return []
+    }
+    var reader = WireReader(ptr: pointer, len: Int(buffer.len))
+    return decodeItems(&reader)
 }
 

@@ -17,6 +17,7 @@
 //! | [`preprocessing`] | Preprocessing step implementations |
 //! | [`postprocessing`] | Postprocessing step implementations |
 //! | [`modes`] | Execution mode implementations (SingleShot, Autoregressive, Whisper, TTS, BERT) |
+//! | [`choice`] | Choice-scoring primitives (candidates, byte encoding, score math, ONNX scorer) |
 //!
 //! ## Execution Flow
 //!
@@ -61,6 +62,12 @@
 // Template types (model_metadata.json schema)
 pub mod template;
 
+// Choice-scoring primitives (decision models)
+pub mod choice;
+
+// Versioned typed decision inference.
+pub mod decision;
+
 // Chat template formatting for LLM prompts
 pub mod chat_template;
 pub use chat_template::{ChatTemplateFormat, ChatTemplateFormatter};
@@ -91,8 +98,17 @@ pub(crate) use session_factory::{InferenceSession, OnnxSessionFactory, SessionFa
 // Base-path file resolution (internal)
 pub(crate) mod path;
 
+// Loaded tokenizer.json cache, one per executor (internal)
+pub(crate) mod tokenizer_cache;
+
+// Last executor-built ONNX session, one per executor (internal)
+pub(crate) mod session_cache;
+
 // TTS text chunking (internal)
 pub(crate) mod text_chunking;
+
+// TTS per-phoneme timing arithmetic (internal)
+pub(crate) mod tts_timing;
 
 // LLM telemetry span stampers (internal, LLM features only)
 #[cfg(any(feature = "llm-mistral", feature = "llm-llamacpp"))]
@@ -127,3 +143,6 @@ pub mod listener;
 pub(crate) mod strategies;
 #[allow(unused_imports)]
 pub(crate) use strategies::{ExecutionContext, ExecutionStrategy};
+
+pub mod tts_stream;
+pub use tts_stream::{TtsAudioChunk, TtsStatus, TtsStreamResult};
