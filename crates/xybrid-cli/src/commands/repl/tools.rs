@@ -1142,34 +1142,31 @@ mod tests {
 
     #[test]
     fn keenable_search_rejects_redirect() {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        use std::thread;
+        use httpmock::prelude::*;
 
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("local_addr");
-        let url = format!("http://{addr}/v1/search");
-        thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let mut buf = [0u8; 8192];
-            let _ = stream.read(&mut buf);
-            let response = concat!(
-                "HTTP/1.1 302 Found\r\n",
-                "Location: https://evil.example/capture\r\n",
-                "Content-Length: 0\r\n",
-                "Connection: close\r\n",
-                "\r\n",
-            );
-            let _ = stream.write_all(response.as_bytes());
+        let server = MockServer::start();
+        let redirect = server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/search")
+                .header("X-API-Key", "test-key");
+            then.status(302).header("Location", "/destination");
+        });
+        let destination = server.mock(|when, then| {
+            when.path("/destination");
+            then.status(200)
+                .json_body(serde_json::json!({ "results": [] }));
         });
 
-        let err = match keenable_search_at(&url, Some("test-key"), "xybrid", 3) {
+        let err = match keenable_search_at(&server.url("/v1/search"), Some("test-key"), "xybrid", 3)
+        {
             Err(e) => e,
             Ok(_) => panic!("expected redirect error"),
         };
+        redirect.assert();
+        destination.assert_hits(0);
         assert!(
-            err.contains("redirect"),
-            "expected redirect error, got: {err}"
+            err.contains("redirected (HTTP 302"),
+            "unexpected error: {err}"
         );
     }
 
