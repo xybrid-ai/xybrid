@@ -239,27 +239,49 @@ test('a failing pull still disposes the stream and rethrows', async () => {
   assert.deepEqual(calls.at(-1), ['dispose', 'stream:3']);
 });
 
-test('model info decodes the default generation config', async () => {
-  installFakeNative({
+test('model info and loaded state use the opaque handle and preserve native metadata', async () => {
+  const metadata = {
+    modelId: 'fixture-model',
+    version: '1.2.3',
+    outputType: 'audio',
+    isLlm: false,
+    supportsStreaming: true,
+    supportsTokenStreaming: false,
+    supportsToolCalling: null,
+    hasVoices: true,
+    loadObservationRef: null,
+  };
+  const calls = installFakeNative({
     modelInfo: () => ({
-      modelId: 'qwen',
-      version: '1',
-      outputType: 'text',
-      isLlm: true,
-      supportsStreaming: true,
-      supportsTokenStreaming: true,
-      supportsToolCalling: null,
-      hasVoices: false,
+      ...metadata,
       defaultGenerationConfig: {
         maxTokens: 256,
         stopSequences: [],
         tools: [{ name: 'f', description: 'd', parametersJson: '{}' }],
       },
     }),
+    isLoaded: () => false,
   });
-  const info = await new Model('model:1').info();
-  assert.equal(info.supportsToolCalling, null);
-  assert.deepEqual(info.defaultGenerationConfig.tools, [{ name: 'f', description: 'd', parameters: '{}' }]);
+  const model = new Model('model:7');
+  assert.deepEqual(await model.info(), {
+    ...metadata,
+    defaultGenerationConfig: {
+      maxTokens: 256,
+      stopSequences: [],
+      tools: [{ name: 'f', description: 'd', parameters: '{}' }],
+    },
+  });
+  assert.equal(await model.isLoaded(), false);
+  assert.deepEqual(calls, [['modelInfo', 'model:7'], ['isLoaded', 'model:7']]);
+});
+
+test('model queries propagate the native handle error', async () => {
+  const failure = Object.assign(new Error('unknown or released model handle'), { code: 'xybrid_handle' });
+  const rejectHandle = () => { throw failure; };
+  installFakeNative({ modelInfo: rejectHandle, isLoaded: rejectHandle });
+  const model = new Model('missing');
+  await assert.rejects(model.info(), (error) => error === failure);
+  await assert.rejects(model.isLoaded(), (error) => error === failure);
 });
 
 test('download progress polls until a terminal state and yields changes only', async () => {
