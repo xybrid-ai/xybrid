@@ -134,6 +134,7 @@ llm-llamacpp = ["xybrid-core/llm-llamacpp"]
 # In every `platform-*` preset above; kept as a standalone forwarder so
 # tools/scripts/measure-binary-size.sh can build the with/without delta.
 asr-whispercpp = ["xybrid-core/asr-whispercpp"]
+asr-transcribecpp = ["xybrid-core/asr-transcribecpp"]
 
 # Phonon and Kitten TTS 2 via the pinned zzz engine slice. Per-target: enabled builds
 # fail on targets whose slice is not pinned (Windows, iOS).

@@ -1,0 +1,68 @@
+[package]
+name = "xybrid-transcribe-sys"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+repository.workspace = true
+description = "Raw FFI bindings to transcribe.cpp. Compiles the transcribe library against the ggml that xybrid-llama-sys already builds — never a second copy."
+# Declares the native library this crate links. Cargo permits exactly one
+# package per dependency graph to claim a given `links` name, so a consumer
+# that also pulls upstream's `transcribe-cpp-sys` (which claims `transcribe`
+# and builds its OWN vendored ggml through cmake) fails resolution instead of
+# silently static-linking two copies of ggml into one binary. Same reasoning
+# as `xybrid-whisper-sys`'s `links = "whisper"`.
+links = "transcribe"
+
+# Cargo follows the native/src and native/include links to the pinned
+# submodule and embeds those files in the published crate.
+
+[lib]
+name = "xybrid_transcribe_sys"
+path = "src/lib.rs"
+
+[features]
+# Default: empty crate that compiles on any target. Consumers opt in with
+# `bindings`, which pulls in the extern declarations and compiles the library.
+# Mirrors `xybrid-whisper-sys`.
+default = []
+bindings = ["xybrid-llama-sys/bindings"]
+# Compile against the committed `src/bindings.rs` snapshot instead of fresh
+# bindgen output in $OUT_DIR. Exists for the Bazel path, which has no build
+# script and therefore no bindgen/libclang.
+committed-bindings = ["bindings"]
+# Spike only: the `coexist` example links whisper.cpp and transcribe.cpp into
+# one binary on the single llama.cpp ggml.
+coexist = ["bindings", "dep:xybrid-whisper-sys", "xybrid-whisper-sys/bindings"]
+
+[dependencies]
+# Not for its Rust API — for its ggml. `links = "llama"` metadata
+# (DEP_LLAMA_SRC / DEP_LLAMA_ROOT) tells the build script where llama.cpp's
+# ggml headers and archives are, so transcribe.cpp compiles and links against
+# them instead of configuring its own vendored copy.
+xybrid-llama-sys = { path = "../llama-cpp-sys", version = "0.21.0" }
+xybrid-whisper-sys = { path = "../whisper-cpp-sys", version = "0.21.0", optional = true }
+
+[build-dependencies]
+# transcribe.cpp's library is ~150 translation units plus vendored miniz, with
+# no configure-time generated sources (see `src/CMakeLists.txt` upstream). So
+# `cc` is sufficient and `cmake` is deliberately absent: running transcribe's
+# CMake would `add_subdirectory(ggml)` and build its vendored copy.
+cc = { version = "1.0", features = ["parallel"] }
+bindgen = "0.72.1"
+
+[dev-dependencies]
+hound = "3.5"
+
+# The examples need the native library, so a featureless
+# `cargo clippy --workspace --all-targets` (CI) skips them.
+[[example]]
+name = "transcribe_spike"
+required-features = ["bindings"]
+
+[[example]]
+name = "coexist"
+required-features = ["coexist"]
+
+[[test]]
+name = "bindings_snapshot"
+required-features = ["committed-bindings"]

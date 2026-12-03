@@ -16,6 +16,9 @@ candle = ["xybrid-core/candle"]
 # multilingual model is downloaded only by ci.yml's whisper.cpp lane.
 asr-whispercpp = ["xybrid-core/asr-whispercpp"]
 
+# Timestamped batch ASR through the public SDK on a local Parakeet GGUF bundle.
+asr-transcribecpp = ["xybrid-sdk/asr-transcribecpp"]
+
 # Native Apple Core ML adapter and its real-model integration test.
 coreml = ["xybrid-core/coreml"]
 

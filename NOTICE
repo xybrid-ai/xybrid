@@ -26,6 +26,27 @@ crates/llama-cpp-sys/NOTICE. Native redistributions must carry those texts.
 
 --------------------------------------------------------------------------------
 
+transcribe.cpp
+Copyright (c) 2026 The transcribe.cpp authors
+Licensed under the MIT License
+https://github.com/handy-computer/transcribe.cpp
+
+miniz
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Licensed under the MIT License
+https://github.com/richgel999/miniz
+
+Silero VAD (offline segmentation port in transcribe.cpp)
+Copyright (c) 2020-present Silero Team
+Licensed under the MIT License
+https://github.com/snakers4/silero-vad
+
+Native redistributions that include transcribe.cpp must also carry the complete
+license texts in crates/transcribe-cpp-sys/NOTICE.
+
+--------------------------------------------------------------------------------
+
 ONNX Runtime
 Copyright (c) Microsoft Corporation
 Licensed under the MIT License

@@ -1,5 +1,6 @@
 """Offline checks for the trusted Apple SDK candidate producer."""
 
+import configparser
 import copy
 import importlib.util
 import io
@@ -302,7 +303,7 @@ class ExactSourceTreeTests(unittest.TestCase):
     def verify(self):
         return STAGE.verify_materialized_source(self.source, self.source, self.commit)
 
-    def test_exact_source_and_both_submodule_contents_pass_without_execution(self):
+    def test_exact_source_and_all_submodule_contents_pass_without_execution(self):
         result = self.verify()
         self.assertEqual(set(result), set(STAGE.SUBMODULES))
 
@@ -402,7 +403,7 @@ class MaterializationTests(unittest.TestCase):
     setUp = ExactSourceTreeTests.setUp
     git = ExactSourceTreeTests.git
     init = ExactSourceTreeTests.init
-    def test_raw_materialization_preserves_exact_bytes_and_two_submodules_without_checkout_filters(self):
+    def test_raw_materialization_preserves_exact_bytes_and_all_submodules_without_checkout_filters(self):
         output = self.root / "materialized"
         private = self.root / "private"
         private.mkdir()
@@ -468,6 +469,12 @@ class FunctionalPhaseTests(unittest.TestCase):
             for mirror in ["user:password@mirror.example/sdk", "mirror.example/sdk\nbuild --remote_cache=evil", "https://mirror.example/sdk"]:
                 with self.subTest(mirror=mirror), self.assertRaises(STAGE.Error):
                     STAGE.configure_sdk_mirror(command, root, mirror)
+
+    def test_reviewed_submodule_origins_match_the_repository(self):
+        modules = configparser.ConfigParser()
+        modules.read(ROOT / ".gitmodules")
+        origins = {modules[name]["path"]: modules[name]["url"] for name in modules.sections()}
+        self.assertEqual(origins, STAGE.SUBMODULES)
 
     def test_closed_six_target_set_is_exactly_the_actual_module_repositories(self):
         import re

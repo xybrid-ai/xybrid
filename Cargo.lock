@@ -6490,6 +6490,7 @@ dependencies = [
  "windows-sys 0.59.0",
  "xybrid-llama",
  "xybrid-llama-sys",
+ "xybrid-transcribe-sys",
  "xybrid-whisper",
  "xybrid-zzz-sys",
  "yuvutils-rs",
@@ -6589,6 +6590,17 @@ dependencies = [
  "xybrid-core",
  "xybrid-macros",
  "xybrid-observability",
+]
+
+[[package]]
+name = "xybrid-transcribe-sys"
+version = "0.21.0"
+dependencies = [
+ "bindgen",
+ "cc",
+ "hound",
+ "xybrid-llama-sys",
+ "xybrid-whisper-sys",
 ]
 
 [[package]]
