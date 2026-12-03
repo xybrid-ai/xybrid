@@ -23,7 +23,7 @@ Releases before 0.16.0 require API 24.
 Apps that shrink with R8 (`isMinifyEnabled = true`, and Expo or React Native
 release builds) need no rules of their own: the AAR ships
 [`consumer-rules.pro`](consumer-rules.pro) as its `proguard.txt`. Releases up to
-0.21.0 shipped none, so R8 removed the Java names `libxybrid_bolt.so` looks up
+0.22.0 shipped none, so R8 removed the Java names `libxybrid_bolt.so` looks up
 through JNI and the SDK failed to load (`JNI_ERR`, then `NoSuchMethodError` in
 `ai.xybrid.Native.<clinit>`). On those releases, add the two `-keep` rules from
 that file to your app's `proguard-rules.pro`.
