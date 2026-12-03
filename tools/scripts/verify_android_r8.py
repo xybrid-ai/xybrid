@@ -108,7 +108,7 @@ def jni_references(glue: str) -> References:
                 cls, name, _, descriptor, _ = literals
                 refs.classes.add(cls)
                 refs.methods.add((cls, name, descriptor))
-            elif literals:
+            else:
                 raise ValueError(f"unrecognized JNI lookup helper {helper}({args.strip()})")
 
         # Raw JNI lookups with literal names.
@@ -117,8 +117,8 @@ def jni_references(glue: str) -> References:
         for match in re.finditer(r"\(\*env\)->(" + "|".join(JNI_LOOKUPS) + r")\s*\(([^;]*)\)", body):
             call, args = match.group(1), match.group(2)
             literals = re.findall(STRING, args)
-            if not literals:
-                continue  # inside a helper: names arrive as parameters
+            if not literals and defining_name in (CLASS_HELPER, STATIC_METHOD_HELPER):
+                continue  # inside a known helper: names arrive as parameters
             if call == "FindClass" and len(literals) == 1:
                 if _app_class(literals[0]):
                     found_classes.append(literals[0])

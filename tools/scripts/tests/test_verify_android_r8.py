@@ -106,7 +106,10 @@ class JniReferencesTest(unittest.TestCase):
         for extra in (
             '(*env)->GetFieldID(env, cls, "handle", "J");',
             '(*env)->GetStaticMethodID(env, cls, "callback", "()V");',
+            '(*env)->FindClass(env, class_name);',
+            '(*env)->RegisterNatives(env, cls, methods, count);',
             'boltffi_jni_lookup_instance_method_with_diagnostic(env, cls, "ai/xybrid/X", "m", "()V");',
+            'boltffi_jni_lookup_instance_method_with_diagnostic(env, cls, name, sig);',
         ):
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "unrecognized"):
                 r8.jni_references(GLUE + "\nstatic void f(JNIEnv *env) {\n    " + extra + "\n}\n")
