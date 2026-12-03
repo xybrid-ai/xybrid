@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generates the metadata from the GGUF header and writes it next to the file
   unless one is there. `ModelSource` gains a `ModelFile` case, so a `when` over
   it without an `else` needs one more branch (#812).
+- **CLI: Keenable web search in the REPL.** `XYBRID_SEARCH_PROVIDER=keenable`
+  searches the open web with no API key; set `KEENABLE_API_KEY` to use the
+  authenticated endpoint instead (#735).
 
 ### Changed
 
