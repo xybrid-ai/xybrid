@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.22.0
+
+* Updated the native llama.cpp runtime to v1.0.0.
+* Fixed Whisper prompt tokenization. The runtime trims the prompt and adds a
+  leading space before tokenization. It treats blank prompts as absent.
+
 ## 0.21.0
 
 * Added: `XybridModelLoader.fromModelFile(path)` loads a raw llama.cpp GGUF

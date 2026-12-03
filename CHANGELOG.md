@@ -7,20 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-02
+
 ### Added
 
+- **Batch speech recognition with timestamps in Rust.** Enable
+  `asr-transcribecpp` to run GGUF speech models on the CPU through the
+  `TranscribeCpp` template. `InferenceResult::transcript_timestamps()` returns
+  model-provided alignment in milliseconds from the start of the recording.
+  Parakeet supplies segment, word and token timings when available. The
+  transcript remains available if alignment fails (#864).
 - **Kotlin: load a local GGUF file.** `ModelLoader.fromModelFile(path)` and
   `Xybrid.model(ModelSource.modelFile(path))` load a raw GGUF with no
   `model_metadata.json`, as Swift, React Native and Unity already do: `load()`
   generates the metadata from the GGUF header and writes it next to the file
   unless one is there. `ModelSource` gains a `ModelFile` case, so a `when` over
   it without an `else` needs one more branch (#812).
+- **CLI: Keenable web search in the REPL.** `XYBRID_SEARCH_PROVIDER=keenable`
+  searches the open web with no API key; set `KEENABLE_API_KEY` to use the
+  authenticated endpoint instead (#735).
 
 ### Changed
 
 - **llama.cpp:** update to [v1.0.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0) (commit `b1b770d90d94cad9e9ea5b993bdbc383a522fb28`).
+- **React Native release verification.** An Expo 58 consumer smoke test
+  exercises the published SDK on the Android emulator and iOS Simulator (#862).
 
-- **llama.cpp:** update to [v0.9.0](https://github.com/ggml-org/llama.cpp/releases/tag/v0.9.0) (commit `cd959bae99ff4bed22bef2604f45241c09bbb8c8`).
+### Fixed
+
+- **Whisper transcription prompts** now have surrounding whitespace trimmed
+  and a single leading space added before tokenization. Blank prompts are
+  treated as absent, and prompts containing an embedded NUL byte return an
+  error (#674).
 
 ### Fixed
 
