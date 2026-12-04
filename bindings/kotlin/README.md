@@ -20,6 +20,14 @@ Releases 0.16.0 and later require Android 10 (API 29): set `minSdk = 29` or
 higher in your app's `defaultConfig`, or the build fails at the manifest merge.
 Releases before 0.16.0 require API 24.
 
+Apps that shrink with R8 (`isMinifyEnabled = true`, and Expo or React Native
+release builds) need no rules of their own: the AAR ships
+[`consumer-rules.pro`](consumer-rules.pro) as its `proguard.txt`. Releases up to
+0.22.0 shipped none, so R8 removed the Java names `libxybrid_bolt.so` looks up
+through JNI and the SDK failed to load (`JNI_ERR`, then `NoSuchMethodError` in
+`ai.xybrid.Native.<clinit>`). On those releases, add the two `-keep` rules from
+that file to your app's `proguard-rules.pro`.
+
 Downloading models from the registry needs network access, and the SDK
 declares no permissions. Add this to your app's `AndroidManifest.xml`:
 
@@ -415,6 +423,17 @@ It runs `boltffi generate kotlin`, commits the generated `jni_glue.c` and C
 header used by the AAR's Bazel link, and applies the Kotlin post-processes the
 output needs. The `--check` form compares all three outputs so JVM declarations
 cannot drift away from their native implementations.
+
+The glue also resolves Java names from C (the `ai.xybrid.Native` class, its
+`boltffiFutureContinuationCallback` and `BoltFfiErrorBufferException`'s
+constructor) that no Java code calls, so a consumer's R8 would remove them.
+[`consumer-rules.pro`](consumer-rules.pro) keeps them and ships in both AAR
+builds as `proguard.txt`. When a regenerated glue resolves a new name, add it
+there: build-android.yml's dlopen gate shrinks the consumer smoke
+(`consumer-smoke/`, its release build) and `tools/scripts/verify_android_r8.py`
+fails on any name the glue resolves that the APK lost, and
+`verify_zzz_android.py aar` fails on an AAR whose `proguard.txt` differs from
+the file.
 
 ## Building Native Libraries
 

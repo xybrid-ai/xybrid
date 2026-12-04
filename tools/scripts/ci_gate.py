@@ -142,6 +142,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/android-dlopen-gate.sh",
         "tools/scripts/android-dlopen-probe.c",
         "tools/scripts/verify_android_jni.py",
+        "tools/scripts/verify_android_r8.py",
         "tools/scripts/verify_android_api_level.py",
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
