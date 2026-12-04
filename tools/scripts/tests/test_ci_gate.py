@@ -250,7 +250,7 @@ class ChangeSelectionTests(unittest.TestCase):
 class LaneTests(unittest.TestCase):
     """Each row reproduces the `paths:` filter of the workflow it replaced."""
 
-    BACKEND = {"candle", "whispercpp", "policy_routing", "llamacpp"}
+    BACKEND = {"candle", "whispercpp", "transcribecpp", "policy_routing", "llamacpp"}
     SDK = {"android", "apple", "flutter", "react_native", "unity_editor"}
     CONFORMANCE = {"choice", "choice_gguf"}
 
@@ -291,16 +291,19 @@ class LaneTests(unittest.TestCase):
     def test_each_lane_runs_on_its_own_inputs(self):
         cases = {
             "crates/xybrid-core/src/runtime_adapter/candle/whisper.rs": {"candle", "policy_routing"},
-            "crates/xybrid-sdk/Cargo.toml": {"candle", "policy_routing"},
+            "crates/xybrid-sdk/Cargo.toml": {"candle", "policy_routing", "transcribecpp"},
+            "crates/transcribe-cpp-sys/build.rs": {"transcribecpp"},
+            "vendor/transcribe-cpp": {"transcribecpp"},
+            "integration-tests/tests/transcribecpp_batch.rs": {"candle", "whispercpp", "policy_routing", "transcribecpp"},
             "crates/whisper-cpp-sys/build.rs": {"whispercpp"},
             "vendor/whisper-cpp": {"whispercpp"},
             "crates/xybrid-core/src/runtime_adapter/whisper_cpp/mod.rs": {"whispercpp", "policy_routing"},
             "crates/xybrid-cli/src/main.rs": {"policy_routing"},
             ".cargo/config.toml": {"policy_routing"},
             "Cargo.toml": {"policy_routing"},
-            "Cargo.lock": {"candle", "whispercpp", "policy_routing"},
+            "Cargo.lock": {"candle", "whispercpp", "policy_routing", "transcribecpp"},
             "integration-tests/tests/llamacpp_release.rs": {"candle", "whispercpp", "policy_routing", "llamacpp"},
-            "crates/llama-cpp-sys/build.rs": {"whispercpp", "policy_routing", "llamacpp"},
+            "crates/llama-cpp-sys/build.rs": {"whispercpp", "policy_routing", "llamacpp", "transcribecpp"},
             ".github/llamacpp-version.json": {"llamacpp"},
             "tools/scripts/llamacpp_update.py": {"llamacpp"},
             "crates/xybrid-core/src/runtime_adapter/streaming_postprocess.rs": {"policy_routing", "llamacpp"},
@@ -319,7 +322,7 @@ class LaneTests(unittest.TestCase):
 
     def test_a_llama_cpp_submodule_bump_runs_every_llama_lane(self):
         # Policy routing listed `vendor/llama-cpp/**`, which no submodule bump matches.
-        self.assertEqual(self.lanes("vendor/llama-cpp"), {"whispercpp", "policy_routing", "llamacpp"})
+        self.assertEqual(self.lanes("vendor/llama-cpp"), {"whispercpp", "policy_routing", "llamacpp", "transcribecpp"})
 
     def test_the_natives_manifest_push_runs_every_check_the_llama_cpp_release_waits_on(self):
         # build-natives.yml's manifest PR is the last merge before a llama.cpp
@@ -350,6 +353,8 @@ class LaneTests(unittest.TestCase):
             ".github/workflows/build-android.yml": {"android"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
+            # Only verify-react-native-published.yml runs the published-package app.
+            "bindings/react-native/consumer-smoke/qualify.ts": set(),
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -387,7 +392,8 @@ class BazelGateTests(unittest.TestCase):
         for path in (
             "MODULE.bazel", "crates/xybrid-core/src/lib.rs", "bazel/ggml/android.bzl",
             "crates/xybrid-core/BUILD.bazel", "spike/BUILD.bazel", "tools/scripts/ci_gate.py",
-            "vendor/llama-cpp", "vendor/whisper-cpp", "integration-tests/fixtures/models/models.json",
+            "vendor/llama-cpp", "vendor/whisper-cpp", "vendor/transcribe-cpp",
+            "integration-tests/fixtures/models/models.json",
             "xtask/src/main.rs", "bindings/flutter/rust/src/lib.rs", "tools/windows-smoke/Program.cs",
             "bindings/unity/Runtime/Bolt/XybridBolt.cs", "bindings/web/test/fixtures/rust-metadata-gguf.json",
             ".github/actions/free-disk-space/action.yml", ".github/workflows/bazel.yml",

@@ -324,6 +324,21 @@ jobs:
           mkdir -p bindings/kotlin/consumer-smoke/app/libs
           cp dlopen-gate/xybrid-kotlin.aar bindings/kotlin/consumer-smoke/app/libs/
 
+      # libxybrid_bolt.so resolves Java names through JNI that no Java code
+      # calls, so an app that shrinks with R8 removes them unless the AAR's
+      # proguard.txt (bindings/kotlin/consumer-rules.pro) keeps them; JNI_OnLoad
+      # then fails and the SDK cannot load (every Expo 58 release build of
+      # 0.20.0). Shrink the consumer the way a release app is and check that
+      # every name jni_glue.c resolves survived. Before the emulator, so a
+      # missing rule fails in minutes.
+      - name: Shrink the consumer with R8 and check the JNI names survive
+        run: |
+          bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke :app:assembleRelease --no-daemon --console=plain
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          python3 tools/scripts/verify_android_r8.py --dexdump "${build_tools}dexdump" \
+            --glue bindings/kotlin/bazel/jni/jni_glue.c \
+            bindings/kotlin/consumer-smoke/app/build/outputs/apk/release/app-release-unsigned.apk
+
       # `android-emulator-runner` installs the "latest emulator" with a single,
       # un-retried `sdkmanager --install emulator` call. That download
       # intermittently lands corrupt on the runner and fails the whole job with

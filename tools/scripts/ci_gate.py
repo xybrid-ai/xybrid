@@ -85,6 +85,27 @@ LANE_PATHS: Dict[str, List[str]] = {
         "Cargo.lock",
         "!**.md",
     ],
+    "transcribecpp": [
+        "vendor/transcribe-cpp",
+        "vendor/llama-cpp",
+        "crates/transcribe-cpp-sys/**",
+        "crates/llama-cpp-sys/**",
+        "crates/xybrid-core/src/execution/**",
+        "crates/xybrid-core/src/audio/**",
+        "crates/xybrid-core/src/ir/**",
+        "crates/xybrid-core/src/runtime_adapter/transcribe_cpp.rs",
+        "crates/xybrid-core/src/runtime_adapter/mod.rs",
+        "crates/xybrid-core/Cargo.toml",
+        "crates/xybrid-sdk/**",
+        "integration-tests/Cargo.toml",
+        "integration-tests/tests/transcribecpp_*.rs",
+        "integration-tests/src/fixtures.rs",
+        "integration-tests/download.sh",
+        "integration-tests/fixtures/input/jfk.wav",
+        "integration-tests/fixtures/models/models.json",
+        "Cargo.lock",
+        "!**.md",
+    ],
     "policy_routing": [
         "crates/xybrid-core/**",
         "crates/xybrid-cli/**",
@@ -121,6 +142,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/android-dlopen-gate.sh",
         "tools/scripts/android-dlopen-probe.c",
         "tools/scripts/verify_android_jni.py",
+        "tools/scripts/verify_android_r8.py",
         "tools/scripts/verify_android_api_level.py",
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
@@ -189,6 +211,9 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-bolt/**",
         "crates/xybrid-ffi-facade/**",
         ".github/workflows/build-react-native.yml",
+        # The published-package app; verify-react-native-published.yml runs
+        # it, and no job here builds it.
+        "!bindings/react-native/consumer-smoke/**",
         "!**.md",
     ],
     "unity_editor": [
@@ -289,12 +314,13 @@ BAZEL_PATHS = [
     "Cargo.toml",
     "Cargo.lock",
     "tools/unity-runtime-smoke/**",
-    # Also built or read by the jobs: //:whisper's sources,
+    # Also built or read by the jobs: the whisper.cpp and transcribe.cpp sources,
     # //integration-tests:all and the fixtures crate tests read,
     # //xtask:xtask_test, the Flutter cdylib, the Windows bolt smoke, the C#
     # the DLL audit reads its required exports from, and the Rust metadata
     # fixtures xybrid-core's inline tests read.
     "vendor/whisper-cpp",
+    "vendor/transcribe-cpp",
     "integration-tests/**",
     "xtask/**",
     "bindings/flutter/rust/**",
@@ -322,6 +348,7 @@ OPTIONAL_JOBS = {
     "python-sdk": "python_sdk",
     "test-candle": "candle",
     "test-whispercpp-integration": "whispercpp",
+    "test-transcribecpp-batch": "transcribecpp",
     "test-policy-routing": "policy_routing",
     "llamacpp-validate": "llamacpp",
     "android": "android",

@@ -257,6 +257,9 @@ jobs:
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
 
+      - name: Populate native sources for the transcribe.cpp crate
+        run: git submodule update --init --depth 1 -- vendor/transcribe-cpp
+
       - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
         with:
           toolchain: stable
@@ -317,6 +320,7 @@ jobs:
           # whisper-sys depends on llama-sys (it compiles against that crate's
           # ggml via DEP_LLAMA_*), so it follows llama, and both precede core.
           publish_crate xybrid-whisper-sys
+          publish_crate xybrid-transcribe-sys
           publish_crate xybrid-whisper
           publish_crate xybrid-zzz-sys
           publish_crate xybrid-observability
@@ -647,6 +651,23 @@ jobs:
           DIST_TAG=latest
           case "$VERSION" in *-*) DIST_TAG=next ;; esac
           npm stage publish --provenance --access public --tag "$DIST_TAG"
+
+      # The staged version is private until a maintainer approves it, so the
+      # published-package smoke cannot start from here. Point at it instead.
+      - name: Point at the published-package smoke
+        env:
+          VERSION: ${{ needs.publish-release.outputs.version }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### Qualify @xybrid/react-native ${VERSION} after approving it on npm
+
+          Once the staged version is approved on npmjs.com, run the Expo
+          consumer smoke against it (Android emulator + iOS Simulator):
+
+          \`\`\`
+          gh workflow run verify-react-native-published.yml -f version=${VERSION}
+          \`\`\`
+          EOF
 
   # =========================================================================
   # Stage the shared JS instrumentation before its web consumer. Enabling web

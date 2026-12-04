@@ -156,6 +156,7 @@ fn runtime(label: &str) -> &str {
         "llamacpp" | "llama.cpp" => "llama.cpp",
         "mistralrs" | "mistral" => "mistral.rs",
         "whispercpp" => "whisper.cpp",
+        "transcribecpp" => "transcribe.cpp",
         "cloud" | "gateway" => "http",
         other => other,
     }
@@ -169,7 +170,8 @@ fn request(metadata: &ModelMetadata, input: &Envelope) -> InferenceRequest {
     let task_lower = task.unwrap_or_default().to_ascii_lowercase();
     let operation = match &metadata.execution_template {
         ExecutionTemplate::Gguf { .. } | ExecutionTemplate::VisionLanguage { .. } => "chat",
-        ExecutionTemplate::GgmlWhisper { .. }
+        ExecutionTemplate::TranscribeCpp { .. }
+        | ExecutionTemplate::GgmlWhisper { .. }
         | ExecutionTemplate::ZzzEmbed { .. }
         | ExecutionTemplate::ZzzPhonon { .. } => "generate_content",
         _ if task_lower.contains("embed") => "embeddings",

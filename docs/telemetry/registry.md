@@ -115,6 +115,7 @@ Source: `xybrid_sdk::current_platform()` (`crates/xybrid-sdk/src/platform.rs`). 
 
 | Value | Cargo feature | Notes |
 |-------|---------------|-------|
+| `asr-transcribecpp` | `asr-transcribecpp` | Opt-in CPU batch speech recognition with transcribe.cpp. Enabled builds include this capability in the registry header and the resolve request’s `backends` parameter so they can receive compatible speech GGUFs. |
 | `asr-whispercpp` | `asr-whispercpp` | whisper.cpp speech recognition; in every `platform-*` preset. Pulls `llm-llamacpp` transitively — whisper.cpp links the ggml that llama.cpp builds |
 | `asr-whispercpp-coreml` | `asr-whispercpp` + `coreml`, iOS only | The build can run whisper.cpp's encoder through Core ML (iOS 16 and later). The registry serves the `ios-arm64` Whisper bundles, which carry the encoder, only to clients that list it, so `resolve` also sends it in its query (see [When the header is sent](#when-the-header-is-sent)) |
 | `candle-cuda` | `candle-cuda` | Candle backend with CUDA acceleration. Opt-in only — no `platform-*` preset enables it |
@@ -178,7 +179,7 @@ The SDK adds `X-Xybrid-Client` to the three metadata calls:
 | `RegistryClient::get_model` | `GET /v1/models/{mask}` | Fetch metadata for one model |
 | `RegistryClient::resolve` | `GET /v1/models/{mask}/resolve?platform=…` | Resolve a model+platform to a bundle URL |
 
-`resolve` also lists, as `&backends=` in its query, the backends that decide which file the registry serves; today those are `asr-whispercpp-coreml`, `llamacpp-lfm3`, `llamacpp-lfm3vl` and `zzz-phonon-31m`. Unlike the header, it is sent when telemetry is opted out too: without it, an opted-out iOS client would get the plain `.bin` instead of the bundle with the Core ML encoder, an opted-out `tts-zzz` client could not resolve `phonon-31m-en`, and an opted-out llama.cpp client could not resolve the LFM3 models. An optional `&os=` supplies the runtime version for OS compatibility. The registry does not record either query parameter's value in analytics.
+`resolve` also lists, as `&backends=` in its query, the backends that decide which file the registry serves; today those are `asr-transcribecpp`, `asr-whispercpp-coreml`, `llamacpp-lfm3`, `llamacpp-lfm3vl` and `zzz-phonon-31m`. Unlike the header, it is sent when telemetry is opted out too: without it, an opted-out iOS client would get the plain `.bin` instead of the bundle with the Core ML encoder, an opted-out `tts-zzz` client could not resolve `phonon-31m-en`, and an opted-out llama.cpp client could not resolve the LFM3 models. An optional `&os=` supplies the runtime version for OS compatibility. The registry does not record either query parameter's value in analytics.
 
 Bundle download requests are intentionally **not** instrumented in this version. They are downloads, not metadata calls, and a per-byte header is not interesting in aggregate.
 

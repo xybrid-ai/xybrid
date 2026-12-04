@@ -337,6 +337,7 @@ pub(crate) fn pending_load_label(runtime: &dyn ModelRuntime, path: &Path) -> Opt
     }
     let label = match runtime.name() {
         "whispercpp" => "whispercpp",
+        "transcribecpp" => "transcribecpp",
         "zzz" => "zzz",
         "candle" => "candle",
         _ => return None,
@@ -417,6 +418,11 @@ impl TemplateExecutor {
         runtimes.insert(
             "whispercpp".to_string(),
             Box::new(crate::runtime_adapter::WhisperCppRuntime::new()),
+        );
+        #[cfg(feature = "asr-transcribecpp")]
+        runtimes.insert(
+            "transcribecpp".to_string(),
+            Box::new(crate::runtime_adapter::TranscribeCppRuntime::default()),
         );
         #[cfg(feature = "tts-zzz")]
         runtimes.insert(
@@ -603,6 +609,8 @@ impl TemplateExecutor {
             ExecutionTemplate::TfLite { model_file } => ("tflite", model_file),
             #[cfg(feature = "asr-whispercpp")]
             ExecutionTemplate::GgmlWhisper { model_file, .. } => ("whispercpp", model_file),
+            #[cfg(feature = "asr-transcribecpp")]
+            ExecutionTemplate::TranscribeCpp { model_file } => ("transcribecpp", model_file),
             #[cfg(feature = "tts-zzz")]
             ExecutionTemplate::ZzzEmbed { model_file, .. } => ("zzz", model_file),
             #[cfg(feature = "tts-zzz")]
@@ -1051,6 +1059,16 @@ impl TemplateExecutor {
                     "GGML Whisper execution requires the 'asr-whispercpp' feature".to_string(),
                 ));
             }
+            #[cfg(feature = "asr-transcribecpp")]
+            ExecutionTemplate::TranscribeCpp { model_file } => {
+                ("transcribecpp", model_file.clone())
+            }
+            #[cfg(not(feature = "asr-transcribecpp"))]
+            ExecutionTemplate::TranscribeCpp { .. } => {
+                return Err(AdapterError::RuntimeError(
+                    "TranscribeCpp execution requires the 'asr-transcribecpp' feature".to_string(),
+                ));
+            }
             #[cfg(feature = "tts-zzz")]
             ExecutionTemplate::ZzzEmbed { .. } => {
                 // The four asset paths are bundle-declared and resolved
@@ -1104,7 +1122,7 @@ impl TemplateExecutor {
         let preprocessed = self.run_preprocessing(metadata, input)?;
 
         // Check if this is BERT-style inference with token IDs
-        let result_envelope = if preprocessed.is_token_ids() {
+        let mut result_envelope = if preprocessed.is_token_ids() {
             debug!(target: "xybrid_core", "Detected BERT-style inference (token IDs)");
             // BERT-style models need input_ids, attention_mask, and token_type_ids as int64
             let (ids, attention_mask, token_type_ids) = preprocessed
@@ -1176,28 +1194,23 @@ impl TemplateExecutor {
 
         // Run Postprocessing
         let raw_outputs = RawOutputs::from_envelope(&result_envelope)?;
-        let result = self.run_postprocessing(metadata, raw_outputs)?;
+        let mut result = self.run_postprocessing(metadata, raw_outputs)?;
 
-        // `RawOutputs` intentionally carries only model payloads, so the
-        // postprocessing round-trip above rebuilds the envelope. Preserve the
-        // whisper.cpp language signal explicitly: StreamSession needs it to
-        // avoid auto-detecting again on every rolling window.
-        #[cfg(feature = "asr-whispercpp")]
-        let result = {
-            let mut result = result;
-            if runtime_type == "whispercpp" {
-                if let Some(language) = result_envelope
-                    .metadata
-                    .get(Envelope::DETECTED_LANGUAGE_METADATA_KEY)
-                {
-                    result.metadata.insert(
-                        Envelope::DETECTED_LANGUAGE_METADATA_KEY.to_string(),
-                        language.clone(),
-                    );
-                }
-            }
-            result
+        // RawOutputs carries only the payload. Keep the runtime-specific ASR
+        // metadata alongside the postprocessed text.
+        let metadata_keys: &[&str] = match runtime_type {
+            "whispercpp" => &[Envelope::DETECTED_LANGUAGE_METADATA_KEY],
+            "transcribecpp" => &[
+                Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY,
+                Envelope::TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY,
+            ],
+            _ => &[],
         };
+        for &key in metadata_keys {
+            if let Some(value) = result_envelope.metadata.remove(key) {
+                result.metadata.insert(key.to_string(), value);
+            }
+        }
 
         info!(
             target: "xybrid_core",
@@ -5708,6 +5721,22 @@ mod tests {
             }
             other => panic!("expected MissingArtifact for missing mmproj, got {other:?}"),
         }
+    }
+
+    #[cfg(not(feature = "asr-transcribecpp"))]
+    #[test]
+    fn transcribe_cpp_bundle_requires_the_opt_in_backend() {
+        let metadata = test_model_metadata(ExecutionTemplate::TranscribeCpp {
+            model_file: "parakeet.gguf".into(),
+        });
+        let input = Envelope::new(EnvelopeKind::Audio(Vec::new()));
+        let mut executor = TemplateExecutor::new(".");
+
+        assert!(!executor.is_model_loaded(&metadata));
+        let error = executor.execute(&metadata, &input, None).unwrap_err();
+        assert!(
+            matches!(error, AdapterError::RuntimeError(message) if message.contains("asr-transcribecpp"))
+        );
     }
 
     #[cfg(any(feature = "llm-mistral", feature = "llm-llamacpp"))]

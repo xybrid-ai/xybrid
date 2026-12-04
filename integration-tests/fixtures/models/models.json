@@ -27,6 +27,62 @@
       "task": "speech-recognition",
       "feature_gate": "asr-whispercpp"
     },
+    "parakeet-tdt-ctc-110m": {
+      "description": "Parakeet TDT-CTC 110M Q4_K_M for timestamped English transcription",
+      "source": "url",
+      "size_mb": 90,
+      "task": "speech-recognition",
+      "feature_gate": "asr-transcribecpp",
+      "files": [
+        {
+          "url": "https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf/resolve/1c3f0d5378fdd358905cc410a93ed9e64f52d170/parakeet-tdt_ctc-110m-Q4_K_M.gguf",
+          "output": "model.gguf",
+          "sha256": "486414fd90185a8c8a4ced7c123cfb133ff4f7958426c6b8bd9049946b56b448"
+        }
+      ],
+      "model_metadata": {
+        "model_id": "parakeet-tdt-ctc-110m",
+        "version": "1.0",
+        "execution_template": {
+          "type": "TranscribeCpp",
+          "model_file": "model.gguf"
+        },
+        "files": ["model.gguf"],
+        "metadata": {
+          "task": "speech-recognition",
+          "language": "en",
+          "license": "CC-BY-4.0"
+        }
+      }
+    },
+    "moonshine-streaming-tiny": {
+      "description": "Moonshine Streaming Tiny F32 for English batch transcription",
+      "source": "url",
+      "size_mb": 178,
+      "task": "speech-recognition",
+      "feature_gate": "asr-transcribecpp",
+      "files": [
+        {
+          "url": "https://huggingface.co/handy-computer/moonshine-streaming-tiny-gguf/resolve/4125c28c22a76494162094ab3566387cd92fb2f5/moonshine-streaming-tiny-F32.gguf",
+          "output": "model.gguf",
+          "sha256": "38ad83ec7a9db0b23be02f71fea1615ef8403eb28e79a915668d26026415d5f6"
+        }
+      ],
+      "model_metadata": {
+        "model_id": "moonshine-streaming-tiny",
+        "version": "1.0",
+        "execution_template": {
+          "type": "TranscribeCpp",
+          "model_file": "model.gguf"
+        },
+        "files": ["model.gguf"],
+        "metadata": {
+          "task": "speech-recognition",
+          "language": "en",
+          "license": "MIT"
+        }
+      }
+    },
     "whisper-ggml-tiny-en": {
       "description": "Whisper tiny.en, GGML Q5_1 - fast English ASR via whisper.cpp on the shared ggml",
       "source": "url",
@@ -1071,27 +1127,27 @@
       "files": [
         {
           "output": "Qwen3.5-0.8B-F16.gguf",
-          "sha256": "3c483d57dd2d78672f29218c5d933e6fa4025f8e91db1e31cb5c16260794fba4"
+          "sha256": "2c7155aea546db6830d24fa68f42c6700cc713052f85d7cb778aa291f36a6270"
         }
       ]
     },
     "qwen3.5-0.8b-q4km-cf": {
       "description": "Qwen3.5 0.8B Q4_K_M GGUF quantized from qwen3.5-0.8b-f16-cf with vendor/llama-cpp (choice-scoring conformance; regenerated, not downloaded)",
       "source": "derived",
-      "size_mb": 505,
+      "size_mb": 510,
       "task": "text-generation",
       "feature_gate": "llm-llamacpp",
       "inputs": [
         {
           "model": "qwen3.5-0.8b-f16-cf",
           "output": "Qwen3.5-0.8B-F16.gguf",
-          "sha256": "3c483d57dd2d78672f29218c5d933e6fa4025f8e91db1e31cb5c16260794fba4"
+          "sha256": "2c7155aea546db6830d24fa68f42c6700cc713052f85d7cb778aa291f36a6270"
         }
       ],
       "files": [
         {
           "output": "Qwen3.5-0.8B-Q4_K_M.gguf",
-          "sha256": "3dde4a34fc13354fa15a9931dc29025de48cc5ecd9515224b14e8d1cfbbed684"
+          "sha256": "1a359e5caec49df203a9a199d45c9ad854540bb804f50b0452f692b91494bf76"
         }
       ]
     },

@@ -178,6 +178,52 @@ fn an_uncached_chat_model_speculates_after_one_resolve_and_downloads_that_varian
     download.assert_hits(1);
 }
 
+#[test]
+fn downloaded_speech_gguf_cannot_replace_a_speculative_chat_handle() {
+    let id = "speech-with-stale-sidecar";
+    let registry = MockServer::start();
+    let mut stale = gguf_metadata(id);
+    stale["metadata"]["auto_generated"] = json!(true);
+
+    // A v3 GGUF with no tensors and one string property. The header identifies
+    // the real architecture only after the download finishes.
+    let mut weights = b"GGUF".to_vec();
+    weights.extend(3u32.to_le_bytes());
+    weights.extend(0u64.to_le_bytes());
+    weights.extend(1u64.to_le_bytes());
+    let key = b"general.architecture";
+    weights.extend((key.len() as u64).to_le_bytes());
+    weights.extend(key);
+    weights.extend(8u32.to_le_bytes());
+    let arch = b"parakeet";
+    weights.extend((arch.len() as u64).to_le_bytes());
+    weights.extend(arch);
+
+    let mut body = resolve_body(&registry, id, "model.gguf", true, Some(stale));
+    body["resolved"]["size_bytes"] = json!(weights.len());
+    let resolve = mock_resolve(&registry, id, body);
+    let download = mock_file(&registry, "model.gguf", &weights);
+    let temp = tempfile::TempDir::new().unwrap();
+    let client = client(&registry.base_url(), &temp);
+    let model = load_with_speculation(client.clone(), id, |_| {}).unwrap();
+    assert_eq!(
+        model.await_download(DOWNLOAD_TIMEOUT_MS).state,
+        DownloadState::Failed
+    );
+    assert!(model.is_cloud_serving() && model.is_llm());
+    resolve.assert_hits(1);
+    download.assert_hits(1);
+
+    let refreshed: ModelMetadata = serde_json::from_slice(
+        &std::fs::read(client.extraction_dir(id).join("model_metadata.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        refreshed.execution_template,
+        ExecutionTemplate::TranscribeCpp { .. }
+    ));
+}
+
 /// Before this check every uncached registry model was speculated, so a TTS or
 /// ASR model got a chat placeholder and its requests went to the gateway's
 /// chat endpoint.

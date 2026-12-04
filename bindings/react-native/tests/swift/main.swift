@@ -143,6 +143,15 @@ expectInvalidArgument("number where a boolean belongs") {
 
 // MARK: - Results
 
+let outputTypes: [XybridOutputType: String] = [
+  .text: "text", .audio: "audio", .embedding: "embedding",
+  .unknown: "unknown", .decisions: "decisions",
+]
+check(Set(outputTypes.keys) == Set(XybridOutputType.allCases), "every output type has a wire test")
+for (type, wire) in outputTypes {
+  check(XybridCodec.encodeOutputType(type) == wire, "output type \(type) encodes as \(wire)")
+}
+
 let metrics = XybridInferenceMetrics(
   totalMs: 120, ttftMs: 18, tokensPerSecond: 42.5, prefillTps: nil, decodeTps: 39.75, tokensOut: 24,
   stageLatenciesMs: [XybridStageLatency(stageId: "a", latencyMs: 7), XybridStageLatency(stageId: "b", latencyMs: 108)]

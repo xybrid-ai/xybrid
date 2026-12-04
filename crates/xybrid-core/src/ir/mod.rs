@@ -17,7 +17,10 @@ pub use decision::{
     DecisionUsage, DecisionValue, Decisions, JsonErrorKind, JsonKind, JsonNumber, JsonView,
     OrderedJson, ScoreStatistic,
 };
-pub use envelope::{AudioSamples, Envelope, EnvelopeKind, PhonemeTiming, ToolCallResult};
+pub use envelope::{
+    AudioSamples, Envelope, EnvelopeKind, PhonemeTiming, TimestampGranularity, ToolCallResult,
+    TranscriptSpan, TranscriptTimestamps,
+};
 pub use envelope::{
     ImageDimensions, ImageFormat, ImagePlane, ImageSource, ImageSummary, ImageSummarySource,
     ImageValidationLimits, PixelFormat, RawImageRef, YuvColorInfo, YuvColorMatrix, YuvColorRange,

@@ -14,7 +14,8 @@ Subcommands:
   aar <file.aar> (--speech | --no-speech) [--min-sdk 29] [--readelf R]
       A Bazel- or Gradle-built AAR. Checks: zip safety (no absolute or `..`
       paths, duplicates, links or unexpected top-level entries); the text
-      AndroidManifest.xml declares minSdkVersion == --min-sdk; jni/<abi>/
+      AndroidManifest.xml declares minSdkVersion == --min-sdk; proguard.txt is
+      bindings/kotlin/consumer-rules.pro byte for byte; jni/<abi>/
       holds exactly the expected libraries for arm64-v8a, armeabi-v7a and
       x86_64 (the arm64 llama.cpp set comes from bazel/ggml/android.bzl);
       machine, NEEDED closure, 16 KB LOAD alignment, the generated JNI
@@ -167,6 +168,10 @@ GLUE = ROOT / "bindings/kotlin/bazel/jni/jni_glue.c"
 NOTICE_ROOT = "assets/xybrid/zzz/"
 LLAMA_NOTICE = "assets/xybrid/llama/NOTICE"
 LLAMA_NOTICE_SOURCE = ROOT / "crates/llama-cpp-sys/NOTICE"
+# The keep rules for consumers that shrink with R8 (the names jni_glue.c
+# resolves from Java); both AAR builds ship them unchanged as proguard.txt.
+PROGUARD = "proguard.txt"
+PROGUARD_SOURCE = ROOT / "bindings/kotlin/consumer-rules.pro"
 MARKER = b"zzz engine unavailable"
 ENGINE_PREFIX = "zzz_embed_"
 # Staged engine inputs (zzz_pull.py's slice layout), the isolated engine
@@ -605,6 +610,17 @@ def check_manifest(package: Package, min_sdk: int, report: Report) -> None:
         report.ok(f"AndroidManifest.xml: minSdkVersion {min_sdk}")
 
 
+def check_proguard(package: Package, report: Report) -> None:
+    info = package.files.get(PROGUARD)
+    if info is None:
+        report.fail(f"{PROGUARD}: missing; an app that shrinks with R8 strips the names "
+                    f"libxybrid_bolt.so resolves through JNI and the SDK cannot load")
+    elif info.file_size > MAX_MANIFEST or package.read(info, MAX_MANIFEST) != PROGUARD_SOURCE.read_bytes():
+        report.fail(f"{PROGUARD}: bytes differ from bindings/kotlin/consumer-rules.pro")
+    else:
+        report.ok(f"{PROGUARD}: ships bindings/kotlin/consumer-rules.pro")
+
+
 def check_library(abi: str, name: str, path: Path, shipped: FrozenSet[str], speech: bool,
                   readelf: Readelf, glue: str, report: Report) -> None:
     """ELF checks for one shipped library; `speech` means it must carry the engine."""
@@ -724,6 +740,7 @@ def verify_package(path: Path, layout: str, speech: bool, readelf: Readelf,
         check_private_names(package, report)
         if layout == "aar":
             check_manifest(package, min_sdk if min_sdk is not None else API_LEVELS[SPEECH_ABI], report)
+            check_proguard(package, report)
         natives = classify(package, layout, report)
         check_notices(package, speech, report)
         check_natives(package, natives, speech, readelf, glue, report)

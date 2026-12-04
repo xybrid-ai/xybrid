@@ -12,13 +12,21 @@ Add to your `build.gradle.kts`:
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.21.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.22.0")
 }
 ```
 
 Releases 0.16.0 and later require Android 10 (API 29): set `minSdk = 29` or
 higher in your app's `defaultConfig`, or the build fails at the manifest merge.
 Releases before 0.16.0 require API 24.
+
+Apps that shrink with R8 (`isMinifyEnabled = true`, and Expo or React Native
+release builds) need no rules of their own: the AAR ships
+[`consumer-rules.pro`](consumer-rules.pro) as its `proguard.txt`. Releases up to
+0.22.0 shipped none, so R8 removed the Java names `libxybrid_bolt.so` looks up
+through JNI and the SDK failed to load (`JNI_ERR`, then `NoSuchMethodError` in
+`ai.xybrid.Native.<clinit>`). On those releases, add the two `-keep` rules from
+that file to your app's `proguard-rules.pro`.
 
 Downloading models from the registry needs network access, and the SDK
 declares no permissions. Add this to your app's `AndroidManifest.xml`:
@@ -80,6 +88,25 @@ import ai.xybrid.Xybrid
 // Load from a local bundle path
 val model = Xybrid.model(ModelSource.bundle("/path/to/model/bundle")).load()
 ```
+
+### Loading a Local GGUF File
+
+For text generation with a local llama.cpp GGUF, no `model_metadata.json` is
+needed:
+
+```kotlin
+import ai.xybrid.ModelLoader
+
+val model = ModelLoader.fromModelFile(ggufFile.path).load()
+```
+
+`load()` writes `model_metadata.json` beside the GGUF if it does not already
+exist. The generated context is capped at 4,096 tokens; raise `context_length`
+in the metadata for longer chats. Copy a GGUF from APK assets or a `content://`
+URI to a writable directory such as one under `context.noBackupFilesDir`.
+Use one directory per GGUF: an existing metadata file is used as is, so a
+second GGUF in the same directory would load the first model. Vision GGUFs
+with an mmproj still use `ModelSource.directory`.
 
 ### Speech (Phonon / Kitten TTS 2)
 
@@ -294,7 +321,7 @@ try {
 
 | Type | Description |
 |------|-------------|
-| `ModelSource` | Registry, bundle, directory, or Hugging Face model location |
+| `ModelSource` | Registry, bundle, directory, local GGUF file, or Hugging Face model location |
 | `ModelLoader` / `XybridModelLoader` | Cheap model reference; call `load()` to perform I/O |
 | `XybridModel` | Loaded model ready for inference |
 | `Envelope` | Factory for `XybridEnvelope` inputs (`text`, `audio`, `embedding`, `image`, `userMessage`) |
@@ -311,6 +338,7 @@ try {
 | `ModelLoader.fromBundle(path: String)` | Describe a local `.xyb` bundle |
 | `ModelLoader.fromDirectory(path: String)` | Describe an extracted directory |
 | `ModelLoader.fromHuggingFace(repo: String)` | Describe a Hugging Face repository |
+| `ModelLoader.fromModelFile(path: String)` | Describe a raw llama.cpp GGUF file; `load()` writes `model_metadata.json` next to it if absent |
 | `loader.load()` | Resolve, download if needed, and load without blocking the caller's thread |
 | `loader.loadBlocking()` | Explicit synchronous load for an existing worker thread |
 
@@ -395,6 +423,17 @@ It runs `boltffi generate kotlin`, commits the generated `jni_glue.c` and C
 header used by the AAR's Bazel link, and applies the Kotlin post-processes the
 output needs. The `--check` form compares all three outputs so JVM declarations
 cannot drift away from their native implementations.
+
+The glue also resolves Java names from C (the `ai.xybrid.Native` class, its
+`boltffiFutureContinuationCallback` and `BoltFfiErrorBufferException`'s
+constructor) that no Java code calls, so a consumer's R8 would remove them.
+[`consumer-rules.pro`](consumer-rules.pro) keeps them and ships in both AAR
+builds as `proguard.txt`. When a regenerated glue resolves a new name, add it
+there: build-android.yml's dlopen gate shrinks the consumer smoke
+(`consumer-smoke/`, its release build) and `tools/scripts/verify_android_r8.py`
+fails on any name the glue resolves that the APK lost, and
+`verify_zzz_android.py aar` fails on an AAR whose `proguard.txt` differs from
+the file.
 
 ## Building Native Libraries
 
