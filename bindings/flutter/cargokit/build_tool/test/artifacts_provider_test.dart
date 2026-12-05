@@ -1,190 +1,155 @@
-// Drives the real ArtifactProvider against a local HTTP server that plays the
-// part of the GitHub release, so the whole consumer path is exercised: request
-// order, signature checks, decompression, the per-app copy and the shared
-// cache.
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:build_tool/src/artifact_compression.dart';
 import 'package:build_tool/src/artifacts_provider.dart';
 import 'package:build_tool/src/builder.dart';
-import 'package:build_tool/src/cargo.dart';
-import 'package:build_tool/src/crate_hash.dart';
 import 'package:build_tool/src/options.dart';
 import 'package:build_tool/src/shared_artifact_cache.dart';
 import 'package:build_tool/src/target.dart';
-import 'package:ed25519_edwards/ed25519_edwards.dart';
+import 'package:logging/logging.dart';
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
-const rawName = 'aarch64-linux-android_libfake_crate.so';
-const rawSig = '$rawName.sig';
-const gzName = '$rawName.gz';
-const gzSig = '$gzName.sig';
+import 'native_fixture.dart';
 
 void main() {
-  late Directory temp;
+  late NativeFixture fixture;
   late HttpServer server;
-  late KeyPair keys;
-  late String crateHash;
-  late String appDir;
-  late SharedArtifactCache sharedCache;
-  late Map<String, List<int>> published;
-  late List<String> requests;
-  late Uint8List payload;
-
-  final target = Target.forRustTriple('aarch64-linux-android')!;
+  late SharedArtifactCache shared;
+  late List<String> messages;
+  final linux = Target.forRustTriple(NativeFixture.linux)!;
+  final windows = Target.forRustTriple(NativeFixture.windows)!;
 
   setUp(() async {
-    temp = Directory.systemTemp.createTempSync('artifacts_provider_test');
-    final manifestDir = Directory(path.join(temp.path, 'rust'))..createSync();
-    Directory(path.join(manifestDir.path, 'src')).createSync();
-    File(path.join(manifestDir.path, 'src', 'lib.rs')).writeAsStringSync('');
-    // `workspace = true` with no workspace root above: like the published
-    // package, this crate cannot be built from source, so a test that finds no
-    // binary fails fast instead of reaching for rustup.
-    File(path.join(manifestDir.path, 'Cargo.toml')).writeAsStringSync(
-        '[package]\nname = "fake_crate"\nedition.workspace = true\n');
-    crateHash = CrateHash.compute(manifestDir.path);
-
-    appDir = path.join(temp.path, 'app_build');
-    Directory(appDir).createSync();
-    sharedCache = SharedArtifactCache(path.join(temp.path, 'shared'));
-    keys = generateKey();
-    payload = Uint8List.fromList(List.generate(200000, (i) => (i ~/ 7) % 251));
-    published = {};
-    requests = [];
-
-    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.listen((request) {
-      final name = request.uri.pathSegments.last;
-      requests.add(name);
-      final body = request.uri.pathSegments.first == 'precompiled_$crateHash'
-          ? published[name]
-          : null;
-      if (body == null) {
-        request.response.statusCode = HttpStatus.notFound;
-      } else {
-        request.response.contentLength = body.length;
-        request.response.add(body);
-      }
-      request.response.close();
-    });
+    fixture = NativeFixture();
+    server = await fixture.serve();
+    fixture.writeCrate(prefix: 'http://127.0.0.1:${server.port}/download/');
+    fixture.sign();
+    shared = SharedArtifactCache(path.join(fixture.root.path, 'shared'));
+    messages = [];
+    Logger.root.level = Level.INFO;
+    final subscription =
+        Logger.root.onRecord.listen((record) => messages.add(record.message));
+    addTearDown(subscription.cancel);
   });
 
   tearDown(() async {
     await server.close(force: true);
-    temp.deleteSync(recursive: true);
+    fixture.root.deleteSync(recursive: true);
   });
 
-  void publish(String name, List<int> bytes, {String? signatureName}) {
-    published[name] = bytes;
-    published[signatureName ?? '$name.sig'] =
-        sign(keys.privateKey, Uint8List.fromList(bytes));
-  }
-
-  ArtifactProvider provider() => ArtifactProvider(
+  ArtifactProvider provider(String app, {bool useSharedCache = true}) =>
+      ArtifactProvider(
         environment: BuildEnvironment(
-          configuration: BuildConfiguration.release,
-          crateOptions: CargokitCrateOptions(
-            precompiledBinaries: PrecompiledBinaries(
-              uriPrefix: 'http://127.0.0.1:${server.port}/precompiled_',
-              publicKey: keys.publicKey,
-            ),
-          ),
-          targetTempDir: appDir,
-          manifestDir: path.join(temp.path, 'rust'),
-          crateInfo: CrateInfo(packageName: 'fake_crate'),
+          configuration: BuildConfiguration.debug,
+          crateOptions:
+              CargokitCrateOptions.load(manifestDir: fixture.rust.path),
+          targetTempDir: path.join(fixture.root.path, app),
+          manifestDir: fixture.rust.path,
+          crateInfo: fixture.crate,
           isAndroid: false,
         ),
         userOptions: CargokitUserOptions(
-          usePrecompiledBinaries: true,
-          verboseLogging: false,
-        ),
-        resolveSharedCache: () => sharedCache,
+            usePrecompiledBinaries: null, verboseLogging: false),
+        resolveSharedCache: () => useSharedCache ? shared : null,
       );
 
-  Future<Uint8List> fetch() async {
-    final artifacts = await provider().getArtifacts([target]);
-    return File(artifacts[target]!.single.path).readAsBytesSync();
-  }
+  String linuxAsset() => fixture.assets.keys
+      .singleWhere((name) => name.endsWith('${linux.rust}.so.gz'));
 
-  Set<String> sharedEntries() {
-    final dir = Directory(path.join(sharedCache.rootDir, crateHash));
-    if (!dir.existsSync()) {
-      return {};
-    }
-    return dir.listSync().map((e) => path.basename(e.path)).toSet()
-      ..remove('.last-used');
-  }
+  Matcher failsWith(String reason) =>
+      throwsA(isA<SourceBuildUnavailableException>()
+          .having((error) => error.toString(), 'message', contains(reason)));
 
-  test('downloads only the compressed form when it is published', () async {
-    publish(rawName, payload);
-    publish(gzName, compressArtifact(payload));
-
-    expect(await fetch(), payload);
-    expect(requests, [gzSig, gzName]);
-    expect(sharedEntries(), {gzName, gzSig});
-  });
-
-  test('falls back to the uncompressed form for an older release', () async {
-    publish(rawName, payload);
-
-    expect(await fetch(), payload);
-    expect(requests, [gzSig, rawSig, rawName]);
-    expect(sharedEntries(), {rawName, rawSig});
-  });
-
-  test('falls back when the compressed asset fails verification', () async {
-    publish(rawName, payload);
-    published[gzName] = compressArtifact(payload);
-    published[gzSig] = sign(keys.privateKey, Uint8List.fromList([1, 2, 3]));
-
-    expect(await fetch(), payload);
-    expect(requests, [gzSig, gzName, rawSig, rawName]);
-    expect(sharedEntries(), {rawName, rawSig});
-  });
-
-  test('falls back when the compressed signature is malformed', () async {
-    publish(rawName, payload);
-    published[gzName] = compressArtifact(payload);
-    published[gzSig] = [1, 2, 3];
-
-    expect(await fetch(), payload);
-    expect(requests, [gzSig, gzName, rawSig, rawName]);
-    expect(sharedEntries(), {rawName, rawSig});
-  });
-
-  test('falls back when a signed compressed asset is not valid gzip', () async {
-    publish(rawName, payload);
-    publish(gzName, [0, 1, 2, 3, 4, 5, 6, 7]);
-
-    expect(await fetch(), payload);
-    expect(sharedEntries(), {rawName, rawSig});
-  });
-
-  test('restores from the compressed shared entry without any request',
+  test('downloads once and reuses the verified shared cache without requests',
       () async {
-    publish(gzName, compressArtifact(payload));
-    await fetch();
-    Directory(path.join(appDir, 'precompiled')).deleteSync(recursive: true);
-    requests.clear();
+    final first = await provider('first').getArtifacts([linux]);
+    expect(File(first[linux]!.single.path).readAsStringSync(),
+        'libxybrid_flutter_ffi.so');
+    expect(fixture.requests, [
+      '/download/v${fixture.crate.version}/${fixture.name}',
+      '/download/v${fixture.crate.version}/${fixture.name}.sig',
+      '/download/v${fixture.crate.version}/${linuxAsset()}',
+    ]);
+    expect(messages, contains(endsWith('(downloaded)')));
 
-    expect(await fetch(), payload);
-    expect(requests, isEmpty);
+    fixture.requests.clear();
+    final second = await provider('second').getArtifacts([linux]);
+    expect(fixture.requests, isEmpty);
+    expect(messages, contains(endsWith('(shared cache)')));
+    expect(second[linux]!.single.path, isNot(first[linux]!.single.path));
+    expect(File(second[linux]!.single.path).readAsBytesSync(),
+        File(first[linux]!.single.path).readAsBytesSync());
+
+    await provider('second', useSharedCache: false).getArtifacts([linux]);
+    expect(fixture.requests, isEmpty);
+    expect(messages, contains(endsWith('(cached)')));
   });
 
-  test('uses the per-app copy on a rebuild', () async {
-    publish(gzName, compressArtifact(payload));
-    await fetch();
-    requests.clear();
-    Directory(sharedCache.rootDir).deleteSync(recursive: true);
-
-    expect(await fetch(), payload);
-    expect(requests, isEmpty);
+  test('repairs a damaged per-app copy using verified compressed bytes',
+      () async {
+    final first = await provider('app').getArtifacts([linux]);
+    final file = File(first[linux]!.single.path)..writeAsStringSync('corrupt');
+    fixture.requests.clear();
+    await provider('app', useSharedCache: false).getArtifacts([linux]);
+    expect(file.readAsStringSync(), 'libxybrid_flutter_ffi.so');
+    expect(fixture.requests, isEmpty);
   });
 
-  test('refuses a source build when nothing is published', () async {
-    expect(fetch, throwsA(isA<SourceBuildUnavailableException>()));
+  test('provides both Windows files only when both have verified', () async {
+    final importLib =
+        fixture.assets.keys.singleWhere((name) => name.endsWith('.dll.lib.gz'));
+    final original = fixture.assets.remove(importLib)!;
+    await expectLater(
+        provider('app').getArtifacts([windows]), failsWith('HTTP 404'));
+    final appDir = Directory(
+        path.join(fixture.root.path, 'app', 'precompiled', fixture.hash));
+    expect(
+        appDir.listSync().where((file) => file.path.endsWith('.dll')), isEmpty);
+
+    fixture.assets[importLib] = original;
+    final result = await provider('app').getArtifacts([windows]);
+    expect(result[windows]!.map((file) => file.finalFileName),
+        ['xybrid_flutter_ffi.dll', 'xybrid_flutter_ffi.dll.lib']);
+  });
+
+  test('rejects corrupted bytes even at the signed size', () async {
+    fixture.assets[linuxAsset()]![0] ^= 1;
+    await expectLater(provider('app').getArtifacts([linux]),
+        failsWith('size or SHA-256 mismatch'));
+  });
+
+  test('rejects a signed asset mapped to the wrong target', () async {
+    final json = fixture.manifestJson();
+    final assets = json['artifacts'] as List<Map<String, Object>>;
+    assets.singleWhere((row) => row['target'] == linux.rust)['target'] =
+        windows.rust;
+    fixture.sign(json);
+    await expectLater(provider('app').getArtifacts([linux]),
+        failsWith('Unexpected or invalid Flutter native asset'));
+  });
+
+  test('rejects a signed manifest for a different version', () async {
+    fixture.sign(fixture.manifestJson()..['version'] = '0.22.0');
+    await expectLater(provider('app').getArtifacts([linux]),
+        failsWith('package or version differs'));
+  });
+
+  test('rejects a signed manifest for a different checkout', () async {
+    fixture.sign(fixture.manifestJson()..['crate_hash'] = 'e' * 32);
+    await expectLater(provider('app').getArtifacts([linux]),
+        failsWith('Local Flutter crate differs'));
+  });
+
+  test('rejects a bad signature before requesting any library', () async {
+    fixture.assets['${fixture.name}.sig']![0] ^= 1;
+    await expectLater(provider('app').getArtifacts([linux]),
+        failsWith('Manifest signature verification failed'));
+    expect(fixture.requests, hasLength(2));
+  });
+
+  test('reports an unpublished version', () async {
+    fixture.assets.clear();
+    await expectLater(provider('app').getArtifacts([linux]),
+        failsWith('No precompiled Flutter natives published'));
   });
 }

@@ -11,6 +11,7 @@ WORKFLOW = ROOT / ".github/workflows/release-publish.yml"
 
 # The post-publish check every package publish waits for.
 GATE = "verify-spm-checksum"
+FLUTTER_GATE = "verify-flutter-natives"
 # Jobs after publish-release that may run without GATE, and why.
 UNGATED = {
     "dispatch-unity-natives": "builds Unity natives from the tag; never reads the XybridFFI zip",
@@ -95,7 +96,7 @@ class ChecksumGateTests(unittest.TestCase):
     def test_every_publisher_needs_the_checksum_gate(self):
         downstream = {job for job, body in self.jobs.items() if "publish-release" in needs(body)}
         self.assertLessEqual(PUBLISHERS | set(UNGATED), downstream)
-        for job in sorted(downstream - {GATE} - set(UNGATED)):
+        for job in sorted(downstream - {GATE, FLUTTER_GATE} - set(UNGATED)):
             with self.subTest(job=job):
                 self.assertIn(GATE, needs(self.jobs[job]), f"{job} must need {GATE}")
                 preamble = self.jobs[job].split("\n    steps:\n", 1)[0]
@@ -108,7 +109,7 @@ class ChecksumGateTests(unittest.TestCase):
         self.assertNotRegex(self.jobs[GATE], r"(?m)^    if:")
 
     def test_no_failure_in_the_checks_is_ignored(self):
-        for job in (GATE, "publish-release"):
+        for job in (GATE, FLUTTER_GATE, "publish-release"):
             with self.subTest(job=job):
                 self.assertNotRegex(self.jobs[job], IGNORE_FAILURE)
 
@@ -138,6 +139,58 @@ class ChecksumGateTests(unittest.TestCase):
         # Both scripts run so both report; a failure in either must still fail.
         self.assertEqual(re.findall(r"\bok=true\b", step), ["ok=true"], "only the initial ok=true")
         self.assertLess(step.index("ok=true"), first_check)
+
+    def test_publish_release_checks_the_flutter_assets_before_publishing(self):
+        job = steps(self.jobs["publish-release"])
+        xcframework = next(i for i, step in enumerate(job) if "sync-spm-checksum.sh --check" in step)
+        flutter = next(i for i, step in enumerate(job)
+                       if "verify-binaries" in step and '--dir "$DRAFT"' in step)
+        publish = next(i for i, step in enumerate(job) if re.search(r"gh release edit .*--draft=false", step))
+        self.assertLess(xcframework, flutter)
+        self.assertLess(flutter, publish)
+        step = job[flutter]
+        self.assertIn(step_if(step), {None, step_if(job[publish])})
+        self.assertIn('gh release download "$TAG"', step)
+        self.assertIn('--pattern "xybrid-flutter-${TAG}*"', step)
+        checkout = step.index('git checkout --quiet --detach "$MERGE_SHA"')
+        digest = step.index('flutter_native_inputs.py "$MERGE_SHA"')
+        verify = step.index("verify-binaries")
+        self.assertLess(checkout, digest)
+        self.assertLess(digest, verify)
+        self.assertIn('--expect-native-inputs-digest "$DIGEST"', step)
+        self.assertIn("exit 1", step[verify:])
+
+    def test_release_metadata_accepts_only_commits_on_master(self):
+        job = steps(self.jobs["publish-release"])
+        self.assertIn("ref: master", job[0])
+        self.assertIn("fetch-depth: 0", job[0])
+        meta = next(step for step in job if "id: meta" in step)
+        tag = meta.index('git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"')
+        ancestor = meta.index('git merge-base --is-ancestor "$MERGE_SHA" HEAD')
+        outputs = meta.index('echo "merge_sha=${MERGE_SHA}"')
+        self.assertLess(tag, ancestor)
+        self.assertLess(ancestor, outputs)
+        self.assertIn("exit 1", meta[ancestor:outputs])
+
+    def test_flutter_publisher_waits_for_anonymous_verification_on_the_tag(self):
+        gate = self.jobs[FLUTTER_GATE]
+        self.assertEqual(needs(gate), {"publish-release"})
+        self.assertNotRegex(gate, r"(?m)^    if:")
+        self.assertIn("ref: ${{ github.workflow_sha }}", gate)
+        self.assertIn("persist-credentials: false", gate)
+        self.assertNotIn("ref: ${{ needs.publish-release.outputs.tag }}", gate)
+        self.assertNotRegex(gate, r"\bgit (?:checkout|switch|reset|restore)\b")
+        self.assertIn('git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"', gate)
+        self.assertIn('archive "$MERGE_SHA" bindings/flutter/rust', gate)
+        self.assertIn('flutter_native_inputs.py" "$MERGE_SHA"', gate)
+        self.assertIn('verify-binaries --manifest-dir "$SNAPSHOT/bindings/flutter/rust"', gate)
+        self.assertIn("--expect-native-inputs-digest", gate)
+        self.assertNotIn("--dir", gate)
+        self.assertNotIn("--target", gate)
+        self.assertNotIn("GH_TOKEN", gate)
+        self.assertNotIn("secrets.", gate)
+        self.assertIn(FLUTTER_GATE, needs(self.jobs["publish-flutter"]))
+        self.assertIn(FLUTTER_GATE, needs(self.jobs["dispatch-flutter-publish"]))
 
 
 class ObservabilityReleaseTests(unittest.TestCase):

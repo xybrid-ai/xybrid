@@ -80,7 +80,7 @@ class AndroidMinSdkTests(unittest.TestCase):
                 workflow_step("Verify Flutter payloads"), "API level gate"),
             "release-prep's cargokit i686 build": only(
                 r"--android-min-sdk-version (\d+)",
-                workflow_step("Sign and upload Flutter linux/android binaries (cargokit)"),
+                workflow_step("Stage Flutter linux/android binaries (cargokit)"),
                 "cargokit min SDK"),
         }
         for what, level in pins.items():
