@@ -202,6 +202,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "xtask/**",
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
+        "tools/scripts/flutter-consumer-check.sh",
+        "tools/scripts/flutter_native_inputs.py",
         ".github/workflows/build-flutter.yml",
         "!**.md",
     ],

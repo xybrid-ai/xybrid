@@ -1,13 +1,8 @@
 [package]
 name = "xybrid_flutter"
-version = "0.22.0"  # Hardcoded (not workspace) — cargokit hashes this file to detect changes
-# The hash covers only this directory, not the workspace crates or the
-# vendored llama.cpp this library links. If native code changes on a release
-# branch after the version bump, or the branch is rebased or re-cut after
-# release-prep ran, change a line of this file too (blank lines do not count),
-# or release-prep reuses precompiled binaries built before the change.
-# tools/scripts/check_flutter_precompiled_inputs.py fails release-prep when
-# it can tell, and its docstring says when it cannot.
+# Cargokit reads the literal package version to find the v<version> release.
+# version-sync.sh keeps it aligned with the workspace and the Flutter package.
+version = "0.22.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
