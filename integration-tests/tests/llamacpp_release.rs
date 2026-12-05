@@ -18,6 +18,7 @@ use xybrid_core::{
     execution::{ModelMetadata, TemplateExecutor},
     ir::{Envelope, EnvelopeKind},
     runtime_adapter::{
+        grammar::json_schema_str_to_gbnf,
         llama_cpp::LlamaCppBackend,
         llm::{GenerationOutput, LlmBackend},
         ChatMessage, GenerationConfig, LlmConfig, PartialToken, StreamingCallback,
@@ -257,4 +258,43 @@ fn chat_answers_keep_a_final_e() {
         .last()
         .expect("the stream ends with a terminal token");
     assert_eq!(terminal.cumulative_text, "true");
+}
+
+/// A grammar converted from a JSON Schema leaves room for the whitespace the
+/// model writes. FunctionGemma writes `"day": "Friday"` as `":` then ` "`; when
+/// the converter allowed no whitespace at all, that token was banned, greedy
+/// decoding picked tokens the model gave almost no probability, and the values
+/// filled with junk such as `{"day":": ","task":": "}`, or with special-token
+/// text like `<escape>`.
+#[test]
+fn json_schema_grammar_extracts_fields() {
+    let Some(model_dir) = functiongemma_dir() else {
+        return;
+    };
+    let grammar = json_schema_str_to_gbnf(
+        r#"{"type":"object","properties":{"task":{"type":"string"},"day":{"type":"string"}}}"#,
+    )
+    .expect("schema converts");
+    let messages = [
+        ChatMessage::system(
+            r#"Extract the task and the day from the note. Reply with JSON: {"task": string, "day": string}."#,
+        ),
+        ChatMessage::user("Dentist appointment on Friday"),
+    ];
+
+    let output = functiongemma(&model_dir, false)
+        .generate(&messages, &constrained(&grammar, 64, &[]))
+        .expect("constrained chat generation succeeds");
+
+    assert_eq!(output.finish_reason, "stop", "{:?}", output.text);
+    assert!(
+        !output.text.contains('<'),
+        "special-token text: {:?}",
+        output.text
+    );
+    let fields: serde_json::Value =
+        serde_json::from_str(&output.text).expect("the grammar admits only JSON");
+    assert_eq!(fields["day"], "Friday", "{}", output.text);
+    let task = fields["task"].as_str().expect("task is a string");
+    assert!(task.to_lowercase().contains("dentist"), "{}", output.text);
 }
