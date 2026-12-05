@@ -1,0 +1,112 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:http/http.dart';
+import 'package:logging/logging.dart';
+
+import 'download_progress.dart';
+import 'natives_manifest.dart';
+
+final _log = Logger('release_downloads');
+
+class NativeReleaseDownloads {
+  NativeReleaseDownloads(this.prefix, this.version);
+
+  final String prefix;
+  final String version;
+
+  Future<Uint8List> read(String name) async {
+    final url = releaseAssetUri(prefix, version, name);
+    final response = await _download(url, label: name);
+    if (response.statusCode == 200) {
+      return response.bodyBytes;
+    }
+    if (response.statusCode == 404 && name == manifestName(version)) {
+      throw FormatException(
+          'No precompiled Flutter natives published for v$version.');
+    }
+    throw FormatException(
+        'Failed to download $name (HTTP ${response.statusCode}).');
+  }
+
+  /// Streams [url] so its size can be announced before the body arrives and
+  /// progress reported while it does (xybrid addition).
+  ///
+  /// A precompiled static library can exceed 100 MB. Upstream fetched it with
+  /// a buffered `get` and logged at FINE, so the build step sat silent for
+  /// minutes and read as "the Rust engine is compiling". A non-200 response
+  /// comes back with an empty body and is logged by the caller.
+  static Future<({int statusCode, Uint8List bodyBytes})> _download(
+    Uri url, {
+    required String label,
+  }) {
+    return _withRetry(url, () async {
+      final client = Client();
+      try {
+        final response = await client.send(Request('GET', url));
+        if (response.statusCode != 200) {
+          await response.stream.drain<void>();
+          return (statusCode: response.statusCode, bodyBytes: Uint8List(0));
+        }
+
+        final total = response.contentLength;
+        final size = total == null ? 'size unknown' : formatByteSize(total);
+        _log.info('Downloading precompiled $label ($size) from $url');
+
+        final progress = DownloadProgress(label: label, totalBytes: total);
+        final stopwatch = Stopwatch()..start();
+        final body = BytesBuilder(copy: false);
+        await for (final chunk in response.stream) {
+          body.add(chunk);
+          final line = progress.add(chunk.length, stopwatch.elapsed);
+          if (line != null) {
+            _log.info(line);
+          }
+        }
+        _log.info(progress.summary(stopwatch.elapsed));
+        return (statusCode: response.statusCode, bodyBytes: body.takeBytes());
+      } finally {
+        client.close();
+      }
+    });
+  }
+
+  /// Runs [attempt], retrying the transport failures the release host is
+  /// known to produce. A retried download starts over from the first byte.
+  static Future<T> _withRetry<T>(
+    Uri url,
+    Future<T> Function() attempt,
+  ) async {
+    int attempts = 0;
+    const maxAttempts = 10;
+    while (true) {
+      try {
+        return await attempt();
+      } on SocketException catch (e) {
+        // Try to detect reset by peer error and retry.
+        if (attempts++ < maxAttempts &&
+            (e.osError?.errorCode == 54 || e.osError?.errorCode == 10054)) {
+          _log.severe(
+              'Failed to download $url: $e, attempt $attempts of $maxAttempts, will retry...');
+          await Future.delayed(Duration(seconds: 1));
+          continue;
+        } else {
+          rethrow;
+        }
+      } on ClientException catch (e) {
+        // The release host sometimes drops the connection mid-response
+        // ("Connection closed before full header was received"). That is a
+        // transport hiccup, not a verdict on whether the artifact exists,
+        // so retry instead of failing the build on it.
+        if (attempts++ < maxAttempts) {
+          _log.severe(
+              'Failed to download $url: $e, attempt $attempts of $maxAttempts, will retry...');
+          await Future.delayed(Duration(seconds: 1));
+          continue;
+        } else {
+          rethrow;
+        }
+      }
+    }
+  }
+}
