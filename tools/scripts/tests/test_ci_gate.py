@@ -351,6 +351,7 @@ class LaneTests(unittest.TestCase):
             "crates/xybrid-observability/src/lib.rs": {"android", "apple", "flutter", "unity_editor"},
             "vendor/ort-ios/README.txt": {"apple"},
             "tools/scripts/stage_unity_native.py": {"unity_editor"},
+            "tools/scripts/write-buildbuddy-rc.sh": {"apple", "unity_editor"},
             ".github/workflows/build-android.yml": {"android"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
