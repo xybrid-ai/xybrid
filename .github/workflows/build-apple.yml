@@ -58,6 +58,18 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
+      # A fresh simulator spends about two minutes in data migration, which
+      # the Swift unit tests used to wait out after the build. Starting it here
+      # overlaps that with Bazel. Best effort: when this fails or runs out of
+      # time, SIM_ID stays unset and the test step creates and boots one itself.
+      - name: Start the test simulator
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh --start-only)"
+          echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
       # must exercise the LTO'd build that ships, not a differently-linked one.
@@ -147,15 +159,26 @@ jobs:
 
       - name: Run Swift unit tests (iOS Simulator)
         # The generic build above can't execute tests (no bootable device).
-        # boot-ci-simulator.sh creates an iPhone on the newest available iOS
-        # runtime and boots it, rather than naming a pre-created device (see the
-        # script for why). Timeout guards against a simulator/test hang.
+        # This waits for the simulator "Start the test simulator" began booting.
+        # Without one, or when it never finishes booting, boot-ci-simulator.sh
+        # creates an iPhone on the newest available iOS runtime and boots it,
+        # rather than naming a pre-created device (see the script for why).
+        # Timeout guards against a simulator/test hang.
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"
-          # The observability scenario below runs on the same simulator.
-          echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+          if [ -n "${SIM_ID:-}" ] && xcrun simctl bootstatus "$SIM_ID" -b; then
+            echo "Pre-started simulator $SIM_ID ready after ${SECONDS}s in this step"
+          else
+            if [ -n "${SIM_ID:-}" ]; then
+              echo "::warning::Pre-started simulator $SIM_ID did not boot; creating another"
+            fi
+            SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"
+            # Replaces any pre-started SIM_ID: the observability scenario
+            # below runs on the same simulator as these tests.
+            echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+            echo "Simulator $SIM_ID ready after ${SECONDS}s in this step"
+          fi
           xcodebuild test \
             -scheme Xybrid \
             -destination "platform=iOS Simulator,id=$SIM_ID" \
