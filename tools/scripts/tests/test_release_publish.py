@@ -140,7 +140,6 @@ class ChecksumGateTests(unittest.TestCase):
         self.assertEqual(re.findall(r"\bok=true\b", step), ["ok=true"], "only the initial ok=true")
         self.assertLess(step.index("ok=true"), first_check)
 
-
     def test_publish_release_checks_the_flutter_assets_before_publishing(self):
         job = steps(self.jobs["publish-release"])
         xcframework = next(i for i, step in enumerate(job) if "sync-spm-checksum.sh --check" in step)
@@ -161,12 +160,30 @@ class ChecksumGateTests(unittest.TestCase):
         self.assertIn('--expect-native-inputs-digest "$DIGEST"', step)
         self.assertIn("exit 1", step[verify:])
 
+    def test_release_metadata_accepts_only_commits_on_master(self):
+        job = steps(self.jobs["publish-release"])
+        self.assertIn("ref: master", job[0])
+        self.assertIn("fetch-depth: 0", job[0])
+        meta = next(step for step in job if "id: meta" in step)
+        tag = meta.index('git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"')
+        ancestor = meta.index('git merge-base --is-ancestor "$MERGE_SHA" HEAD')
+        outputs = meta.index('echo "merge_sha=${MERGE_SHA}"')
+        self.assertLess(tag, ancestor)
+        self.assertLess(ancestor, outputs)
+        self.assertIn("exit 1", meta[ancestor:outputs])
+
     def test_flutter_publisher_waits_for_anonymous_verification_on_the_tag(self):
         gate = self.jobs[FLUTTER_GATE]
         self.assertEqual(needs(gate), {"publish-release"})
         self.assertNotRegex(gate, r"(?m)^    if:")
-        self.assertIn("ref: ${{ needs.publish-release.outputs.tag }}", gate)
-        self.assertIn("verify-binaries --manifest-dir", gate)
+        self.assertIn("ref: ${{ github.workflow_sha }}", gate)
+        self.assertIn("persist-credentials: false", gate)
+        self.assertNotIn("ref: ${{ needs.publish-release.outputs.tag }}", gate)
+        self.assertNotRegex(gate, r"\bgit (?:checkout|switch|reset|restore)\b")
+        self.assertIn('git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"', gate)
+        self.assertIn('archive "$MERGE_SHA" bindings/flutter/rust', gate)
+        self.assertIn('flutter_native_inputs.py" "$MERGE_SHA"', gate)
+        self.assertIn('verify-binaries --manifest-dir "$SNAPSHOT/bindings/flutter/rust"', gate)
         self.assertIn("--expect-native-inputs-digest", gate)
         self.assertNotIn("--dir", gate)
         self.assertNotIn("--target", gate)

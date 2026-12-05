@@ -116,16 +116,27 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="$INPUT_TAG"
-            # In dispatch mode the tag should already exist (manual recovery
-            # path). Resolve the commit SHA the tag points at so downstream
-            # jobs that need merge_sha still have something meaningful.
-            MERGE_SHA=$(gh api "repos/${{ github.repository }}/git/refs/tags/${TAG}" --jq .object.sha 2>/dev/null || echo "")
-            if [ -z "$MERGE_SHA" ]; then
+          else
+            TAG="${HEAD_REF#release/}"
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Expected a versioned release tag, for example v0.22.0."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # The full checkout above includes tags. Peel annotated tags to
+            # their commits as well as resolving lightweight tags.
+            if ! MERGE_SHA=$(git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"); then
               echo "::error::Tag ${TAG} not found on origin. Create it (or publish the draft release for ${TAG}) before dispatching."
               exit 1
             fi
-          else
-            TAG="${HEAD_REF#release/}"
+          fi
+          # The checkout is master. Release jobs may execute the selected
+          # revision, so require it to be part of master's history.
+          if [ -z "$MERGE_SHA" ] || ! git merge-base --is-ancestor "$MERGE_SHA" HEAD; then
+            echo "::error::Release ${TAG} must point to a commit on master."
+            exit 1
           fi
           VERSION="${TAG#v}"
 
@@ -276,16 +287,29 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ needs.publish-release.outputs.tag }}
+          # Use the verifier pinned by the workflow. Read the released
+          # crate files and Git tree as data for the two digest checks.
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
 
       - name: Download and verify all Flutter assets anonymously
         working-directory: bindings/flutter/cargokit/build_tool
+        env:
+          TAG: ${{ needs.publish-release.outputs.tag }}
+          MERGE_SHA: ${{ needs.publish-release.outputs.merge_sha }}
         run: |
           set -euo pipefail
+          if [ "$(git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}")" != "$MERGE_SHA" ]; then
+            echo "::error::Published tag ${TAG} does not match release commit ${MERGE_SHA}."
+            exit 1
+          fi
+          SNAPSHOT=$(mktemp -d)
+          git -C "$GITHUB_WORKSPACE" archive "$MERGE_SHA" bindings/flutter/rust | tar -x -C "$SNAPSHOT"
           dart pub get
-          DIGEST=$(python3 "$GITHUB_WORKSPACE/tools/scripts/flutter_native_inputs.py" HEAD)
-          dart run bin/build_tool.dart verify-binaries --manifest-dir ../../rust \
+          DIGEST=$(python3 "$GITHUB_WORKSPACE/tools/scripts/flutter_native_inputs.py" "$MERGE_SHA")
+          dart run bin/build_tool.dart verify-binaries --manifest-dir "$SNAPSHOT/bindings/flutter/rust" \
             --expect-native-inputs-digest "$DIGEST"
 
   # =========================================================================
