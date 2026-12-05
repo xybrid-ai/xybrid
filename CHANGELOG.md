@@ -35,6 +35,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NoSuchMethodError` in `ai.xybrid.Native.<clinit>`. The AAR now ships
   `bindings/kotlin/consumer-rules.pro` as its `proguard.txt`. On 0.22.0 and
   earlier, add that file's two `-keep` rules to the app's `proguard-rules.pro`.
+- **`jsonSchemaToGbnf` grammars no longer force small models into junk JSON.**
+  The converter allowed no whitespace anywhere (#310), but models write
+  `"key": "value"` with a space, and Gemma's tokenizer puts that space in the
+  same token as the next quote. The grammar banned the one token the model
+  wanted, so greedy decoding filled values with junk such as
+  `{"day":": ","task":": "}` or special-token text, on FunctionGemma 270M
+  among others. Grammars now allow a bounded amount of whitespace between
+  tokens: at most two newlines and twenty spaces or tabs per position, as
+  llama.cpp's own converter does, so #310's whitespace loop cannot return.
+  String values now reject raw control characters, which JSON allows only
+  escaped. Properties keep the order the schema lists them in: every SDK's
+  `jsonSchemaToGbnf` and Rust's `json_schema_str_to_gbnf` used to sort them
+  alphabetically. Rust's `json_schema_to_gbnf(&Value)` follows the `Value`'s
+  own key order.
 - **Changing a model's `reasoning` (or new `reasoning_effort`) metadata
   reloads its cached LLM adapter.** The executor reused an adapter loaded for
   the same GGUF under other thinking settings, so prompts kept rendering with
