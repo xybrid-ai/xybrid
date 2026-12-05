@@ -148,13 +148,21 @@ Releases 0.16.0 and later require Android 10 (API 29): set `minSdk = 29` or high
 
 Downloading models from the registry needs network access, and the SDK declares no permissions: add `<uses-permission android:name="android.permission.INTERNET" />` to your app's `AndroidManifest.xml`.
 
-**Run a model:**
+Call `Xybrid.init(context)` once in `Application.onCreate()`, then run Phonon
+from a coroutine on an `arm64-v8a` device.
 
 ```kotlin
-val model = Xybrid.model("kokoro-82m").load()
-val result = model.runAsync(Envelope.text("Hello world"))
-// result → 24kHz WAV audio
+import ai.xybrid.Envelope
+import ai.xybrid.Xybrid
+import ai.xybrid.audioBytes
+import ai.xybrid.runAsync
+
+val phonon = Xybrid.model("phonon-31m-en").load()
+val result = phonon.runAsync(Envelope.text("Hello from Phonon.", voiceId = "easton"))
+val pcm = result.audioBytes // 24 kHz mono PCM16, little-endian
 ```
+
+[Kotlin speech example](bindings/kotlin/README.md#speech-phonon--kitten-tts-2)
 
 ### Swift
 
@@ -280,7 +288,7 @@ name: voice-assistant
 stages:
   - id: asr
     model: whisper-tiny-ggml  # Speech → text
-  - model: qwen2.5-0.5b       # Process with LLM
+  - model: qwen3.5-0.8b       # Process with LLM
   - model: kokoro-82m         # Text → speech
 ```
 
@@ -327,61 +335,81 @@ let result = pipeline.run(&Envelope::audio(audio_bytes))?;
 
 ---
 
-## Supported Models
+## Featured model families
 
-All models run entirely on-device. No cloud, no API keys required. Browse the
-full catalogue at **[xybrid.ai/models](https://www.xybrid.ai/models)**, or run
-`xybrid models list`.
+These are the flagship models in the [model registry](https://www.xybrid.ai/models), each loaded by its ID.
+The registry lists more (`xybrid models list`), and each backend also runs models from outside it.
 
-### Speech-to-Text
+### Language models
 
-| Model | Params | Description |
-|-------|--------|-------------|
-| [Whisper Tiny](https://www.xybrid.ai/models/whisper-tiny-ggml) | 39M | Multilingual transcription on whisper.cpp — in every platform preset |
-| [Wav2Vec2 Base](https://www.xybrid.ai/models/wav2vec2-base-960h) | 95M | English ASR with CTC decoding |
+| Family | Registry IDs | Highlights |
+|--------|--------------|------------|
+| **Qwen 3.5** · Alibaba | [`qwen3.5-0.8b`](https://www.xybrid.ai/models/qwen3.5-0.8b) · [`qwen3.5-2b`](https://www.xybrid.ai/models/qwen3.5-2b) | 201 languages, [thinking mode](https://docs.xybrid.dev/en/docs/guides/reasoning) |
+| **Gemma 4** · Google | [`gemma-4-e2b`](https://www.xybrid.ai/models/gemma-4-e2b) · [`gemma-4-e4b`](https://www.xybrid.ai/models/gemma-4-e4b) | [Tool calling](https://docs.xybrid.dev/en/docs/guides/tool-calling); 2.3B and 4.5B effective parameters |
+| **LFM3** · Liquid AI | [`lfm3-1.7b`](https://www.xybrid.ai/models/lfm3-1.7b) | Reasoning, tool calling, 16 languages |
+| **LFM2.5** · Liquid AI | [`lfm2.5-230m`](https://www.xybrid.ai/models/lfm2.5-230m) · [`lfm2.5-350m`](https://www.xybrid.ai/models/lfm2.5-350m) | Tool calling at 230M and 350M parameters |
+| **Bonsai 27B** · PrismML | [`bonsai-27b`](https://www.xybrid.ai/models/bonsai-27b) | 1-bit weights, 27B parameters; text and image input; macOS on Apple Silicon |
 
-### Text-to-Speech
+**Plus virtually any GGUF.** If llama.cpp can load it, Xybrid runs it, with no registry
+entry and no metadata to write: Llama, Mistral, Phi, DeepSeek, or your own fine-tune.
 
-| Model | Params | Description |
-|-------|--------|-------------|
-| [Kokoro 82M](https://www.xybrid.ai/models/kokoro-82m) | 82M | High-quality, 24 natural voices |
-| [KittenTTS Nano](https://www.xybrid.ai/models/kitten-tts-nano-0.8) | 15M | Ultra-lightweight, 8 voices |
-| [NeuTTS Nano](https://www.xybrid.ai/models/neutts-nano-q4) | 120M | Codec TTS with voice cloning |
+```sh
+xybrid run --huggingface "unsloth/Qwen3.5-4B-GGUF:Q4_K_M" --input-text "Hello"  # from Hugging Face
+xybrid run --model-file ./my-model.gguf --input-text "Hello"                     # from disk
+```
 
-### LLM
+In an app, `fromModelFile` loads the same file in Flutter, Swift, Kotlin and React Native;
+Unity has `FromModelFile` and Python `from_model_file`.
 
-| Model | Params | Description |
-|-------|--------|-------------|
-| [LFM2.5 230M](https://www.xybrid.ai/models/lfm2.5-230m) | 230M | Liquid AI's smallest hybrid conv+attention LLM — 9 languages, tool calling |
-| [LFM2.5 350M](https://www.xybrid.ai/models/lfm2.5-350m) | 354M | Same architecture, more headroom — 9 languages, tool calling |
-| [LFM2.5 1.2B Instruct](https://www.xybrid.ai/models/lfm2.5-1.2b-instruct) | 1.2B | Agentic tasks and data extraction |
-| [LFM2.5 1.2B Thinking](https://www.xybrid.ai/models/lfm2.5-1.2b-thinking) | 1.2B | Reasoning model — chain-of-thought via `reasoningContent` ([guide](https://docs.xybrid.dev/en/docs/guides/reasoning)) |
-| [SmolLM2 360M](https://www.xybrid.ai/models/smollm2-360m) | 360M | Best tiny LLM, excellent quality/size ratio |
-| [FunctionGemma 270M](https://www.xybrid.ai/models/functiongemma-270m-it) | 270M | Purpose-built for function calling |
-| [Gemma 3 1B](https://www.xybrid.ai/models/gemma-3-1b) | 1B | Google's mobile-optimized LLM, 32K context |
-| [Gemma 4 E2B](https://www.xybrid.ai/models/gemma-4-e2b) | 5.1B | Google's compact multimodal LLM, 2.3B effective params |
-| [Gemma 4 E4B](https://www.xybrid.ai/models/gemma-4-e4b) | 8B | Google's mid-range multimodal LLM, 4.5B effective params |
-| [Llama 3.2 1B](https://www.xybrid.ai/models/llama-3.2-1b) | 1B | Meta's general purpose, 128K context |
-| [Qwen 3.5 0.8B](https://www.xybrid.ai/models/qwen3.5-0.8b) | 800M | Reasoning (thinking mode), 201 languages |
-| [Qwen 3.5 2B](https://www.xybrid.ai/models/qwen3.5-2b) | 2B | Larger Qwen 3.5 with extended reasoning |
-| [Bonsai 27B](https://www.xybrid.ai/models/bonsai-27b) | 27B | PrismML's 1-bit multimodal LLM (text + vision), hybrid attention |
+### Vision-language models
 
-### Vision-Language
+| Model | Registry ID | Highlights |
+|-------|-------------|------------|
+| **LFM3-VL 2B** · Liquid AI | [`lfm3-vl-2b`](https://www.xybrid.ai/models/lfm3-vl-2b) | Documents, charts, app screens, object grounding; tool calling |
+| **LFM2-VL 450M** · Liquid AI | [`lfm2-vl-450m`](https://www.xybrid.ai/models/lfm2-vl-450m) | About 308 MB with its projector |
+| **Bonsai 27B** · PrismML | [`bonsai-27b`](https://www.xybrid.ai/models/bonsai-27b) | 27B parameters with 1-bit weights; macOS on Apple Silicon |
 
-| Model | Params | Description |
-|-------|--------|-------------|
-| [LFM2-VL 450M](https://www.xybrid.ai/models/lfm2-vl-450m) | 450M | Liquid AI's compact VLM (SigLIP2 vision) |
-| [LFM2.5-VL 3B](https://www.xybrid.ai/models/lfm2.5-vl-3b) | 3B | Larger Liquid VLM for local inference |
+**Plus** any llama.cpp vision GGUF paired with its `mmproj` projector, such as Gemma 4,
+whose registry IDs load text only: [vision model setup](https://docs.xybrid.dev/en/docs/guides/vision-models).
 
-**Tool calling:** see the
-[Tool Calling guide](https://docs.xybrid.dev/en/docs/guides/tool-calling).
+### Speech-to-text
+
+| Model | Registry IDs | Highlights |
+|-------|--------------|------------|
+| **Whisper Tiny / Base** · OpenAI | [`whisper-tiny-ggml`](https://www.xybrid.ai/models/whisper-tiny-ggml) · [`whisper-base-ggml`](https://www.xybrid.ai/models/whisper-base-ggml) · [`whisper-tiny-en-ggml`](https://www.xybrid.ai/models/whisper-tiny-en-ggml) · [`whisper-base-en-ggml`](https://www.xybrid.ai/models/whisper-base-en-ggml) | 39M and 74M parameters; the `-en` IDs are English-only; Core ML encoder on iOS |
+| **Whisper Small / Medium** · OpenAI | [`whisper-small-ggml`](https://www.xybrid.ai/models/whisper-small-ggml) · [`whisper-medium-ggml`](https://www.xybrid.ai/models/whisper-medium-ggml) | 244M and 769M parameters |
+| **Whisper Large v3 Turbo** · OpenAI | [`whisper-large-v3-turbo-ggml`](https://www.xybrid.ai/models/whisper-large-v3-turbo-ggml) | 809M parameters, the most accurate |
+
+**Plus NVIDIA Parakeet** from a GGUF you supply: batch transcription with segment, word and
+token timestamps on transcribe.cpp. Rust only for now, behind the opt-in `asr-transcribecpp`
+feature ([`TranscribeCpp` template](docs/sdk/MODEL_METADATA.md#transcribecpp)).
+
+### Text-to-speech
+
+| Model | Registry IDs | Highlights |
+|-------|--------------|------------|
+| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | English, streaming, 38 voices; Android arm64 in the Kotlin and React Native SDKs |
+| **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | 24 American and British English voices; all platforms |
+| **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M and about 500M parameters; English, 6 and 2 preset voices |
+
+Xybrid worked with Gradium to bring Phonon text-to-speech to Android. `phonon-31m-en` runs
+on-device in Kotlin and React Native apps on arm64 devices with Android 10 or later. The
+[Phonon guide](docs/sdk/PHONON.md) covers voices, streaming, and custom builds for macOS and Linux.
+
+### Bring your own model
+
+Outside the registry, the format decides what you need:
+
+- **GGUF** (llama.cpp): nothing. Xybrid reads the settings from the GGUF header.
+- **ONNX** (ONNX Runtime): a `model_metadata.json` that describes the model's inputs, preprocessing and outputs.
+- **SafeTensors** (Candle): an architecture Xybrid implements, which today is Whisper.
+
+[Custom model guide](docs/guides/custom-models.md)
 
 <details>
-<summary><h3>Bring Your Own Model (Experimental)</h3></summary>
+<summary>Model setup</summary>
 
 > **Note**: BYM support is experimental. The `model_metadata.json` schema is stable, but the AI-assisted tooling (`/xybrid-init`) is under active development and may not handle all model types yet.
-
-Xybrid works with **any** ONNX, GGUF, or SafeTensors model. You just need a `model_metadata.json` that tells xybrid how to run it.
 
 **With an AI assistant** (Claude Code, Codex, etc.):
 
@@ -390,7 +418,7 @@ Xybrid works with **any** ONNX, GGUF, or SafeTensors model. You just need a `mod
 curl -sSL https://raw.githubusercontent.com/xybrid-ai/xybrid/master/tools/scripts/install-skills.sh | bash
 
 # Generate model_metadata.json from a HuggingFace model
-claude /xybrid-init hexgrad/Kokoro-82M-v1.0-ONNX
+claude /xybrid-init onnx-community/Kokoro-82M-v1.0-ONNX
 ```
 
 Skills are agent-agnostic and live in [`agents/skills/`](agents/skills/). The installer symlinks them for Claude Code (`.claude/skills`) and Codex (`.codex/skills`).
@@ -450,7 +478,7 @@ Registry models are coming.
   network after the first model download.
 - **One API, five platforms** — iOS, Android, macOS, Linux, Windows.
 - **Many backends, one API** — ONNX Runtime, llama.cpp (GGUF), whisper.cpp,
-  Candle and CoreML.
+  Candle, CoreML, the zzz speech engine, and transcribe.cpp.
 - **Multi-model pipelines** — chain ASR → LLM → TTS in one call.
 - **Tool calling** — local models call functions you define, on every SDK.
 - **Swap models without shipping an app** — models resolve from the registry at
