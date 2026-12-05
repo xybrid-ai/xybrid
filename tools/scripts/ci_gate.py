@@ -125,6 +125,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-llama/**",
         "crates/xybrid-core/src/runtime_adapter/llama_cpp/**",
         "crates/xybrid-core/src/runtime_adapter/streaming_postprocess.rs",
+        "crates/xybrid-core/src/runtime_adapter/grammar.rs",
         ".github/llamacpp-version.json",
         "tools/scripts/llamacpp_update.py",
         "integration-tests/tests/llamacpp_release.rs",
