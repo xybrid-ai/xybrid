@@ -187,6 +187,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "Cargo.toml",
         # The shared observability scenario the runtime job runs and checks.
         "tools/scripts/observability_capture/**",
+        # Writes the BuildBuddy cache config the XCFramework build reads.
+        "tools/scripts/write-buildbuddy-rc.sh",
         ".github/workflows/build-apple.yml",
         "!**.md",
     ],
