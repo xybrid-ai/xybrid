@@ -51,6 +51,7 @@
 //! assert!(gbnf.starts_with("root ::="));
 //! ```
 
+use std::collections::hash_map::{Entry, HashMap};
 use std::fmt;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -233,11 +234,18 @@ impl<'de> Visitor<'de> for NodeVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Node, A::Error> {
-        let mut entries: Vec<(String, Node)> = Vec::with_capacity(map.size_hint().unwrap_or(0));
+        let capacity = map.size_hint().unwrap_or(0);
+        let mut entries: Vec<(String, Node)> = Vec::with_capacity(capacity);
+        // Each key's index in `entries`, so finding a repeated key stays
+        // constant-time however wide the object is.
+        let mut positions: HashMap<String, usize> = HashMap::with_capacity(capacity);
         while let Some((key, value)) = map.next_entry::<String, Node>()? {
-            match entries.iter_mut().find(|(existing, _)| *existing == key) {
-                Some(entry) => entry.1 = value,
-                None => entries.push((key, value)),
+            match positions.entry(key) {
+                Entry::Occupied(position) => entries[*position.get()].1 = value,
+                Entry::Vacant(position) => {
+                    entries.push((position.key().clone(), value));
+                    position.insert(entries.len() - 1);
+                }
             }
         }
         Ok(Node::Object(entries))
@@ -688,6 +696,32 @@ mod tests {
             root_rule(&gbnf),
             r#""{" space "\"a\"" space ":" space integer "," space "\"b\"" space ":" space string space "}""#
         );
+    }
+
+    #[test]
+    fn wide_string_schema_keeps_order_and_replaces_repeated_keys() {
+        // Declared in descending order, so neither alphabetical nor numeric
+        // sorting could produce it; `p0` is repeated last with a new type.
+        const WIDTH: usize = 2_000;
+        let mut props: Vec<String> = (0..WIDTH)
+            .rev()
+            .map(|i| format!(r#""p{i}":{{"type":"string"}}"#))
+            .collect();
+        props.push(r#""p0":{"type":"integer"}"#.to_string());
+        let schema = format!(
+            r#"{{"type":"object","properties":{{{}}}}}"#,
+            props.join(",")
+        );
+
+        let gbnf = json_schema_str_to_gbnf(&schema).unwrap();
+        let root = root_rule(&gbnf);
+        let positions: Vec<usize> = (0..WIDTH)
+            .rev()
+            .map(|i| key_at(root, &format!("p{i}")))
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(root.matches(r#""\"p0\"""#).count(), 1);
+        assert!(root.ends_with(r#""\"p0\"" space ":" space integer space "}""#));
     }
 
     #[test]
