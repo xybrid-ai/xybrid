@@ -713,6 +713,8 @@ jobs:
     needs: tooling-changes
     if: needs.tooling-changes.outputs.apple == 'true'
     uses: ./.github/workflows/build-apple.yml
+    secrets:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
 
   flutter:
     name: Flutter

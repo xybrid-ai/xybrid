@@ -1,5 +1,6 @@
 # Purpose: Build and verify the Apple XCFramework, then unit-test the Swift wrapper and run the observability runtime scenario on an iOS Simulator.
 name: "SDK: Apple"
+run-name: ${{ inputs.cache_phase != '' && format('Apple cache benchmark / {0}', inputs.cache_phase) || 'Apple SDK' }}
 
 # A lane: ci.yml's `Apple` job calls this file when one of the paths in
 # LANE_PATHS["apple"] (tools/scripts/ci_gate.py) changes, on pull requests and
@@ -7,7 +8,24 @@ name: "SDK: Apple"
 # checks are named `Apple / <job>`. Dispatch it here to run it alone.
 on:
   workflow_call:
+    secrets:
+      BUILDBUDDY_API_KEY:
+        required: false
   workflow_dispatch:
+    inputs:
+      cache_phase:
+        description: Cache benchmark phase
+        type: choice
+        options: [baseline, seed, warm, repeat]
+        required: true
+      source_sha:
+        description: Full source commit SHA to check out
+        type: string
+        required: true
+      cache_namespace:
+        description: BuildBuddy instance name for this round
+        type: string
+        required: true
 
 permissions: read-all
 
@@ -24,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
+          ref: ${{ inputs.source_sha }}
           # Bazel's //:llama_src globs the vendored llama.cpp submodule
           # (vendor/llama-cpp); without this the cmake source dir is empty and the
           # build fails "does not contain CMakeLists.txt". The old cargo path
@@ -42,6 +61,12 @@ jobs:
           which pkg-config >/dev/null || brew install pkg-config
           which xz >/dev/null || brew install xz   # decodes the fetched sim ORT slice
 
+      # Reuse compiled actions across Mac runners. Xcode actions execute locally.
+      - name: Configure BuildBuddy remote cache
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: tools/scripts/write-buildbuddy-rc.sh remote-cache
+
       # Without this the macOS SDK is re-fetched from Apple's CDN every run, and
       # that pinned URL now 403s — see the action for the full failure mode.
       - name: Cache the pinned macOS SDK
@@ -49,13 +74,46 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
+      - name: Record Apple benchmark environment
+        if: inputs.cache_phase != ''
+        env:
+          CACHE_PHASE: ${{ inputs.cache_phase }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CACHE_NAMESPACE: ${{ inputs.cache_namespace }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          [[ "$CACHE_NAMESPACE" =~ ^xybrid/apple-bench/[A-Za-z0-9-]+$ ]]
+          [[ "${REMOTE:-}" == "--config=remote-cache" ]]
+          printf 'Benchmark phase=%s source=%s namespace=%s\n' "$CACHE_PHASE" "$SOURCE_SHA" "$CACHE_NAMESPACE"
+          printf 'Runner image=%s version=%s arch=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_ARCH"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
       # must exercise the LTO'd build that ships, not a differently-linked one.
       - name: Build XCFramework (Bazel)
-        run: bazelisk build --config=ios --config=rust-lto //bindings/apple:XybridFFI
+        env:
+          CACHE_PHASE: ${{ inputs.cache_phase }}
+          CACHE_NAMESPACE: ${{ inputs.cache_namespace }}
+        run: |
+          set -euo pipefail
+          args=(--config=ios --config=rust-lto)
+          if [[ -n "${REMOTE:-}" ]]; then
+            args+=("$REMOTE")
+          fi
+          if [[ -n "$CACHE_PHASE" ]]; then
+            args+=(--disk_cache= "--remote_instance_name=$CACHE_NAMESPACE")
+          fi
+          if [[ "$CACHE_PHASE" == baseline ]]; then
+            args+=(--remote_cache=)
+          fi
+          bazelisk build "${args[@]}" //bindings/apple:XybridFFI
 
       - name: Stage XCFramework
+        if: inputs.cache_phase != 'seed'
         # Unzip the Bazel output to the path Package.swift's local-natives mode +
         # the artifact upload expect. apple_static_xcframework's zip root is
         # already XybridFFI.xcframework/, so this lands
@@ -68,6 +126,7 @@ jobs:
           unzip -q -o bazel-bin/bindings/apple/XybridFFI.xcframework.zip -d "$DEST"
 
       - name: Verify XCFramework
+        if: inputs.cache_phase != 'seed'
         run: |
           set -euo pipefail
           XCFW="bindings/apple/XCFrameworks/XybridFFI.xcframework"
@@ -100,6 +159,7 @@ jobs:
           echo "XCFramework verify: device + simulator slices OK"
 
       - name: Compile Swift binding wrapper (iOS Simulator)
+        if: inputs.cache_phase != 'seed'
         # Compiles the hand-written Xybrid.swift + the bolt-generated
         # xybrid_bolt.swift into the SPM `Xybrid` library, so a wrapper break
         # (non-exhaustive errorDescription switch, a missing import, an
@@ -137,6 +197,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Run Swift unit tests (iOS Simulator)
+        if: inputs.cache_phase != 'seed'
         # The generic build above can't execute tests (no bootable device).
         # boot-ci-simulator.sh creates an iPhone on the newest available iOS
         # runtime and boots it, rather than naming a pre-created device (see the
@@ -155,6 +216,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Upload XCFramework artifact
+        if: inputs.cache_phase != 'seed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: XybridFFI-xcframework
@@ -179,6 +241,7 @@ jobs:
       # below. The simulator reaches the receiver on the host as 127.0.0.1 and
       # reads and writes host paths.
       - name: Run observability scenario (iOS Simulator)
+        if: inputs.cache_phase != 'seed'
         id: scenario
         timeout-minutes: 10
         run: |
@@ -201,7 +264,7 @@ jobs:
               CODE_SIGNING_ALLOWED=NO
 
       - name: Upload scenario report
-        if: ${{ !cancelled() && steps.scenario.outcome != 'skipped' }}
+        if: ${{ inputs.cache_phase != 'seed' && !cancelled() && steps.scenario.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: observability-runtime-swift
@@ -215,6 +278,7 @@ jobs:
       # (#807). It reuses the local-natives flip from the wrapper build; its own
       # DerivedData leaves the simulator builds alone. No device, no signing.
       - name: Link the device slice (iOS, no signing)
+        if: inputs.cache_phase != 'seed'
         run: |
           set -euo pipefail
           xcodebuild build-for-testing \
