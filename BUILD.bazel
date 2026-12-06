@@ -163,9 +163,11 @@ genrule(
         ".github/llamacpp-version.json",
         "vendor/llama-cpp/CMakeLists.txt",
         "vendor/llama-cpp/ggml/CMakeLists.txt",
+        "vendor/llama-cpp/ggml/src/ggml-version.h.in",
+        "vendor/llama-cpp/src/llama-version.h.in",
     ],
     outs = ["browser_version/llama-version.h", "browser_version/ggml-version.h"],
-    cmd = "$(execpath :browser_version_tool) $(location vendor/llama-cpp/CMakeLists.txt) $(location vendor/llama-cpp/ggml/CMakeLists.txt) $(location .github/llamacpp-version.json) $(RULEDIR)/browser_version",
+    cmd = "$(execpath :browser_version_tool) $(location vendor/llama-cpp/CMakeLists.txt) $(location vendor/llama-cpp/src/llama-version.h.in) $(location vendor/llama-cpp/ggml/CMakeLists.txt) $(location vendor/llama-cpp/ggml/src/ggml-version.h.in) $(location .github/llamacpp-version.json) $(RULEDIR)/browser_version",
     tools = [":browser_version_tool"],
 )
 
