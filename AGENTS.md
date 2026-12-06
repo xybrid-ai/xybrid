@@ -686,6 +686,13 @@ is generated from the workflow files, and these rules keep it true:
   configurations (CodeQL `codeql.yml:analyze`, Scorecard `scorecard.yml:analysis`)
   to the path, and `release-publish.yml` and the docs call
   `gh workflow run <file>`. Change `name:` instead.
+- **A `ci.yml` job runs only when its inputs change.** `PATH_FILTERS` and
+  `LANE_PATHS` in `tools/scripts/ci_gate.py` list them. The cargo jobs (`fmt`,
+  both clippy jobs, the `check-*` jobs, `test-llm`) run on `rust`, the Cargo
+  workspace; `test` runs on `rust_tests`, which adds the binding sources a
+  facade test scans. A Rust test or build script that starts reading a file
+  outside the workspace (a fixture under `bindings/`, a script, a doc) adds
+  that path to the flag, or the job skips the change that breaks it.
 - **Add CI by extending `ci.yml`, never with a new workflow file.**
   `gen_workflow_index.py --check` fails on a file missing from its
   `WORKFLOW_FILES`, and on a `pull_request` / `pull_request_target` trigger

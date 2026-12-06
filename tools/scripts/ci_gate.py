@@ -30,6 +30,16 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
 
+# What a cargo invocation over the workspace compiles or reads: every member
+# (the crates, macros, xtask, integration-tests with its fixtures, the Flutter
+# and web runtime crates), the vendored sources the sys crates build, the
+# manifests, lockfile and cargo config, rustfmt's config, and the web
+# metadata fixtures xybrid-core's inline tests compare against.
+_RUST_WORKSPACE = (
+    r"crates/|macros/|xtask/|integration-tests/|bindings/flutter/rust/|bindings/web/runtime/"
+    r"|bindings/web/test/fixtures/rust-metadata-|vendor/|Cargo\.(toml|lock)$|\.cargo/|rustfmt\.toml$"
+)
+
 PATH_FILTERS = {
     # The ONNX Runtime staging legs download and load the archives the script
     # pins; nothing else in the tree changes what they do.
@@ -62,6 +72,16 @@ PATH_FILTERS = {
     # lib test with `test-util`, which compiles xybrid-sdk over xybrid-core
     # and the macros (`cargo tree -p xybrid-sdk --features test-util`).
     "observability": r"^(crates/xybrid-(observability|sdk|core)/|macros/|bindings/observability-js/|(.*/)?Cargo\.toml$|Cargo\.lock$|\.cargo/|NOTICE$)",
+    # The cargo jobs: Format, both Clippy jobs, the platform and feature checks
+    # (macOS, desktop, Windows vision, Vulkan) and test-llm. A change to a
+    # binding's own sources, a script or a lane file gives them nothing to
+    # compile.
+    "rust": rf"^({_RUST_WORKSPACE})",
+    # Test runs the whole workspace's tests, and one of them
+    # (xybrid-ffi-facade's every_name_a_binding_registers_is_accepted) scans
+    # every binding's sources for the name it registers. A workspace test that
+    # starts reading a file outside these paths adds it here.
+    "rust_tests": rf"^({_RUST_WORKSPACE}|bindings/.*\.(cs|java|kt|py|rs|swift|ts)$)",
 }
 
 # Lane -> paths, in GitHub's `on.<event>.paths` syntax: `*` stays within a
@@ -414,6 +434,15 @@ PIPELINE_PATHS = [
 # that flag is false. Every other job it needs runs on any change that is not
 # docs-only (`full_ci`), except ALWAYS_JOBS, which run on every change.
 OPTIONAL_JOBS = {
+    "fmt": "rust",
+    "clippy": "rust",
+    "check-platform-macos": "rust",
+    "check-platform-desktop": "rust",
+    "check-vision-platforms": "rust",
+    "check-llamacpp-vulkan": "rust",
+    "clippy-llm": "rust",
+    "test-llm": "rust",
+    "test": "rust_tests",
     "tooling-tests": "ort_staging",
     "bindings-drift": "bindings_drift",
     "python-sdk": "python_sdk",
