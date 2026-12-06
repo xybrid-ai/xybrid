@@ -207,6 +207,32 @@ class ChangeSelectionTests(unittest.TestCase):
         # A docs-only change skips it whatever the path.
         self.assertEqual(classify("pull_request", pr_files("bindings/web/README.md", "README.md"))["web"], "false")
 
+    def test_the_observability_job_runs_on_both_packages_and_the_sdk_it_compiles(self):
+        for path in (
+            "crates/xybrid-observability/src/exporter.rs",
+            # The fixtures the Rust and JS suites both read.
+            "crates/xybrid-observability/contract/catalog.json",
+            "bindings/observability-js/src/version.ts", "bindings/observability-js/package.json",
+            # The SDK lib test with `test-util`, over core and the macros.
+            "crates/xybrid-sdk/src/observability.rs", "crates/xybrid-core/src/tracing.rs",
+            "macros/src/lib.rs", "Cargo.toml", "Cargo.lock", "crates/xybrid-bolt/Cargo.toml",
+            ".cargo/config.toml", "NOTICE",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(classify("pull_request", pr_files(path))["observability"], "true")
+        for path in (
+            "crates/xybrid-bolt/src/lib.rs", "crates/xybrid-ffi-facade/src/lib.rs",
+            "crates/xybrid-cli/src/main.rs", "crates/llama-cpp-sys/wrapper.cpp", "vendor/llama-cpp",
+            "bindings/web/src/index.ts", "bindings/kotlin/build.gradle.kts",
+            "integration-tests/tests/decision_conformance.rs",
+            # The bindings' lanes run the shared scenario, not this job.
+            "tools/scripts/observability_capture/check_capture.py",
+            ".github/workflows/build-apple.yml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["full_ci"], outputs["observability"]), ("true", "false"))
+
     def test_only_the_staging_script_runs_the_onnx_runtime_legs(self):
         self.assertEqual(
             classify("pull_request", pr_files("tools/scripts/stage_unity_desktop_ort.py"))["ort_staging"], "true"
