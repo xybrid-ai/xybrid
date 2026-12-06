@@ -147,6 +147,11 @@ pub use llama_cpp::LlamaCppBackend;
 #[cfg(feature = "llm-llamacpp")]
 pub use llama_cpp::{llama_log_get_verbosity, llama_log_set_verbosity};
 
+#[cfg(feature = "asr-transcribecpp")]
+mod transcribe_cpp;
+#[cfg(feature = "asr-transcribecpp")]
+pub use transcribe_cpp::TranscribeCppRuntime;
+
 // whisper.cpp ASR export.
 #[cfg(feature = "asr-whispercpp")]
 pub use whisper_cpp::WhisperCppRuntime;
@@ -158,7 +163,7 @@ pub use traits::ModelRuntime;
 // Always-available streaming and chat types (NOT feature-gated)
 pub use types::{
     encode_stop_sequences, parse_stop_sequences, ChatMessage, GenerationConfig, LlmConfig,
-    PartialToken, StreamingCallback, StreamingError, STOP_SEQUENCES_METADATA_KEY,
+    PartialToken, ReasoningEffort, StreamingCallback, StreamingError, STOP_SEQUENCES_METADATA_KEY,
 };
 pub use types::{MultimodalChatMessage, MultimodalImagePart, MultimodalMessagePart};
 pub use vision::{VisionEmbeddings, VisionEncoder, VisionTokenId};

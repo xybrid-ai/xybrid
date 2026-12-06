@@ -139,7 +139,7 @@ xybrid run --model kokoro-82m --input-text "国破山河在，城春草木深" -
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.21.0
+  xybrid_flutter: ^0.22.0
 ```
 
 **运行模型：**
@@ -156,7 +156,7 @@ final result = await model.run(XybridEnvelope.text('国破山河在，城春草�
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.21.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.22.0")
 }
 ```
 
@@ -164,13 +164,20 @@ dependencies {
 
 从注册表下载模型需要网络访问，而 SDK 不声明任何权限：请在应用的 `AndroidManifest.xml` 中添加 `<uses-permission android:name="android.permission.INTERNET" />`。
 
-**运行模型：**
+在 `Application.onCreate()` 中调用一次 `Xybrid.init(context)`，然后在 `arm64-v8a` 设备上从协程中运行 Phonon。
 
 ```kotlin
-val model = Xybrid.model("kokoro-82m").load()
-val result = model.runAsync(Envelope.text("国破山河在，城春草木深"))
-// 输出 → 24kHz WAV 音频
+import ai.xybrid.Envelope
+import ai.xybrid.Xybrid
+import ai.xybrid.audioBytes
+import ai.xybrid.runAsync
+
+val phonon = Xybrid.model("phonon-31m-en").load()
+val result = phonon.runAsync(Envelope.text("Hello from Phonon.", voiceId = "easton"))
+val pcm = result.audioBytes // 24 kHz 单声道 PCM16，小端序
 ```
+
+[Kotlin 语音示例](bindings/kotlin/README.md#speech-phonon--kitten-tts-2)
 
 ### Swift
 
@@ -178,7 +185,7 @@ val result = model.runAsync(Envelope.text("国破山河在，城春草木深"))
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.21.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.22.0")
 ]
 ```
 
@@ -227,7 +234,7 @@ var result = model.Run(Envelope.Text("国破山河在，城春草木深"));
 
 ```toml
 [dependencies]
-xybrid = "0.21.0"
+xybrid = "0.22.0"
 ```
 
 **运行模型：**
@@ -251,7 +258,7 @@ name: voice-assistant
 stages:
   - id: asr
     model: whisper-tiny-ggml  # 语音 → 文本
-  - model: qwen2.5-0.5b       # 用 LLM 处理
+  - model: qwen3.5-0.8b       # 用 LLM 处理
   - model: kokoro-82m         # 文本 → 语音
 ```
 
@@ -298,60 +305,77 @@ let result = pipeline.run(&Envelope::audio(audio_bytes))?;
 
 ---
 
-## 支持的模型
+## 精选模型系列
 
-所有模型完全在设备端运行。无需云端，无需 API 密钥。完整目录请浏览
-**[xybrid.ai/models](https://www.xybrid.ai/models)**，或运行 `xybrid models list`。
+以下是[模型注册表](https://www.xybrid.ai/models)中的旗舰模型，均可通过 ID 直接加载。
+注册表中还有更多模型（`xybrid models list`），每个后端也能运行注册表之外的模型。
+
+### 语言模型
+
+| 系列 | 注册表 ID | 亮点 |
+|------|-----------|------|
+| **Qwen 3.5** · 阿里巴巴 | [`qwen3.5-0.8b`](https://www.xybrid.ai/models/qwen3.5-0.8b) · [`qwen3.5-2b`](https://www.xybrid.ai/models/qwen3.5-2b) | 201 种语言，[思考模式](https://docs.xybrid.dev/zh/docs/guides/reasoning) |
+| **Gemma 4** · Google | [`gemma-4-e2b`](https://www.xybrid.ai/models/gemma-4-e2b) · [`gemma-4-e4b`](https://www.xybrid.ai/models/gemma-4-e4b) | [工具调用](https://docs.xybrid.dev/zh/docs/guides/tool-calling)；有效参数分别为 2.3B 和 4.5B |
+| **LFM3** · Liquid AI | [`lfm3-1.7b`](https://www.xybrid.ai/models/lfm3-1.7b) | 推理、工具调用，16 种语言 |
+| **LFM2.5** · Liquid AI | [`lfm2.5-230m`](https://www.xybrid.ai/models/lfm2.5-230m) · [`lfm2.5-350m`](https://www.xybrid.ai/models/lfm2.5-350m) | 仅 230M 和 350M 参数即支持工具调用 |
+| **Bonsai 27B** · PrismML | [`bonsai-27b`](https://www.xybrid.ai/models/bonsai-27b) | 1-bit 权重，27B 参数；支持文本和图像输入；仅限 Apple Silicon Mac |
+
+**此外，几乎所有 GGUF 模型都能运行。** 只要 llama.cpp 能加载，就无需注册表条目，也无需编写元数据：Llama、Mistral、Phi、DeepSeek，或你自己微调的模型都可以。
+
+```sh
+xybrid run --huggingface "unsloth/Qwen3.5-4B-GGUF:Q4_K_M" --input-text "Hello"  # 从 Hugging Face 加载
+xybrid run --model-file ./my-model.gguf --input-text "Hello"                     # 从本地文件加载
+```
+
+在应用中，Flutter、Swift、Kotlin 和 React Native 用 `fromModelFile` 加载同一个文件；Unity 用 `FromModelFile`，Python 用 `from_model_file`。
+
+### 视觉语言模型
+
+| 模型 | 注册表 ID | 亮点 |
+|------|-----------|------|
+| **LFM3-VL 2B** · Liquid AI | [`lfm3-vl-2b`](https://www.xybrid.ai/models/lfm3-vl-2b) | 文档、图表、应用界面、目标定位；工具调用 |
+| **LFM2-VL 450M** · Liquid AI | [`lfm2-vl-450m`](https://www.xybrid.ai/models/lfm2-vl-450m) | 连同投影器约 308 MB |
+| **Bonsai 27B** · PrismML | [`bonsai-27b`](https://www.xybrid.ai/models/bonsai-27b) | 27B 参数，1-bit 权重；仅限 Apple Silicon Mac |
+
+**此外**，任何搭配 `mmproj` 投影器的 llama.cpp 视觉 GGUF 都能运行，例如 Gemma 4（其注册表 ID 只加载文本）。
+详见[视觉模型配置指南](https://docs.xybrid.dev/zh/docs/guides/vision-models)。
 
 ### 语音转文本
 
-| 模型 | 参数量 | 说明 |
-|------|--------|------|
-| [Whisper Tiny](https://www.xybrid.ai/models/whisper-tiny-ggml) | 39M | 基于 whisper.cpp 的多语言转写——已包含在所有平台预设中 |
-| [Wav2Vec2 Base](https://www.xybrid.ai/models/wav2vec2-base-960h) | 95M | 英语 ASR，使用 CTC 解码 |
+| 模型 | 注册表 ID | 亮点 |
+|------|-----------|------|
+| **Whisper Tiny / Base** · OpenAI | [`whisper-tiny-ggml`](https://www.xybrid.ai/models/whisper-tiny-ggml) · [`whisper-base-ggml`](https://www.xybrid.ai/models/whisper-base-ggml) · [`whisper-tiny-en-ggml`](https://www.xybrid.ai/models/whisper-tiny-en-ggml) · [`whisper-base-en-ggml`](https://www.xybrid.ai/models/whisper-base-en-ggml) | 39M 和 74M 参数；带 `-en` 的 ID 仅支持英语；iOS 上使用 Core ML 编码器 |
+| **Whisper Small / Medium** · OpenAI | [`whisper-small-ggml`](https://www.xybrid.ai/models/whisper-small-ggml) · [`whisper-medium-ggml`](https://www.xybrid.ai/models/whisper-medium-ggml) | 244M 和 769M 参数 |
+| **Whisper Large v3 Turbo** · OpenAI | [`whisper-large-v3-turbo-ggml`](https://www.xybrid.ai/models/whisper-large-v3-turbo-ggml) | 809M 参数，准确率最高 |
+
+**此外还支持 NVIDIA Parakeet**（GGUF 需自行提供）：基于 transcribe.cpp 批量转写，并提供句段、单词和 token 级时间戳。
+目前仅支持 Rust，需启用可选的 `asr-transcribecpp` 特性（[`TranscribeCpp` 模板](docs/sdk/MODEL_METADATA.md#transcribecpp)）。
 
 ### 文本转语音
 
-| 模型 | 参数量 | 说明 |
-|------|--------|------|
-| [Kokoro 82M](https://www.xybrid.ai/models/kokoro-82m) | 82M | 高质量，24 种自然音色 |
-| [KittenTTS Nano](https://www.xybrid.ai/models/kitten-tts-nano-0.8) | 15M | 超轻量，8 种音色 |
-| [NeuTTS Nano](https://www.xybrid.ai/models/neutts-nano-q4) | 120M | 编解码器 TTS，支持声音克隆 |
+| 模型 | 注册表 ID | 亮点 |
+|------|-----------|------|
+| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英语，流式合成，38 种音色；Kotlin 和 React Native SDK 的 Android arm64 版本 |
+| **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | 24 种美式和英式英语音色；全平台 |
+| **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M 和约 500M 参数；英语，分别有 6 种和 2 种预设音色 |
 
-### LLM
+Xybrid 与 Gradium 合作，将 Phonon 文本转语音带到 Android。在搭载 Android 10 或更高版本的 arm64 设备上，Kotlin 和 React Native 应用可以在本地运行 `phonon-31m-en`。
+[Phonon 指南](docs/sdk/PHONON.md)介绍了音色、流式合成，以及 macOS 和 Linux 的自定义构建。
 
-| 模型 | 参数量 | 说明 |
-|------|--------|------|
-| [LFM2.5 230M](https://www.xybrid.ai/models/lfm2.5-230m) | 230M | Liquid AI 最小的混合 conv+attention 模型——9 种语言，支持工具调用 |
-| [LFM2.5 350M](https://www.xybrid.ai/models/lfm2.5-350m) | 354M | 同架构，容量更大——9 种语言，支持工具调用 |
-| [LFM2.5 1.2B Instruct](https://www.xybrid.ai/models/lfm2.5-1.2b-instruct) | 1.2B | 面向 Agent 任务与数据抽取 |
-| [LFM2.5 1.2B Thinking](https://www.xybrid.ai/models/lfm2.5-1.2b-thinking) | 1.2B | 推理模型——通过 `reasoningContent` 输出思维链（[指南](https://docs.xybrid.dev/zh/docs/guides/reasoning)） |
-| [SmolLM2 360M](https://www.xybrid.ai/models/smollm2-360m) | 360M | 最佳超小型 LLM，质量与体积比出色 |
-| [FunctionGemma 270M](https://www.xybrid.ai/models/functiongemma-270m-it) | 270M | 专为函数调用打造 |
-| [Gemma 3 1B](https://www.xybrid.ai/models/gemma-3-1b) | 1B | Google 面向移动端优化的 LLM，32K 上下文 |
-| [Gemma 4 E2B](https://www.xybrid.ai/models/gemma-4-e2b) | 5.1B | Google 紧凑型多模态 LLM，有效参数 2.3B |
-| [Gemma 4 E4B](https://www.xybrid.ai/models/gemma-4-e4b) | 8B | Google 中端多模态 LLM，有效参数 4.5B |
-| [Llama 3.2 1B](https://www.xybrid.ai/models/llama-3.2-1b) | 1B | Meta 通用模型，128K 上下文 |
-| [Qwen 3.5 0.8B](https://www.xybrid.ai/models/qwen3.5-0.8b) | 800M | 支持推理（thinking 模式），201 种语言 |
-| [Qwen 3.5 2B](https://www.xybrid.ai/models/qwen3.5-2b) | 2B | 更大的 Qwen 3.5，推理能力更强 |
-| [Bonsai 27B](https://www.xybrid.ai/models/bonsai-27b) | 27B | PrismML 的 1-bit 多模态 LLM（文本 + 视觉），混合注意力 |
+### 自定义模型
 
-### 视觉语言模型（VLM）
+在注册表之外，所需内容取决于模型格式：
 
-| 模型 | 参数量 | 说明 |
-|------|--------|------|
-| [LFM2-VL 450M](https://www.xybrid.ai/models/lfm2-vl-450m) | 450M | Liquid AI 紧凑型 VLM（SigLIP2 视觉编码器） |
-| [LFM2.5-VL 3B](https://www.xybrid.ai/models/lfm2.5-vl-3b) | 3B | 更大的 Liquid VLM，用于本地推理 |
+- **GGUF**（llama.cpp）：无需任何额外文件。Xybrid 从 GGUF 文件头读取设置。
+- **ONNX**（ONNX Runtime）：需要一个 `model_metadata.json`，描述模型的输入、预处理和输出。
+- **SafeTensors**（Candle）：仅支持 Xybrid 已实现的架构，目前为 Whisper。
 
-**工具调用：** 参见
-[工具调用指南](https://docs.xybrid.dev/zh/docs/guides/tool-calling)。
+[自定义模型指南](docs/guides/custom-models.zh.md)
 
 <details>
-<summary><h3>自定义模型（实验性）</h3></summary>
+<summary>模型设置</summary>
 
 > **注意**：自定义模型支持为实验性功能。`model_metadata.json` schema 已稳定，但 AI 辅助工具（`/xybrid-init`）仍在积极开发中，可能尚不支持所有模型类型。
-
-Xybrid 支持**任意** ONNX、GGUF 或 SafeTensors 模型，只需提供一个 `model_metadata.json` 告诉 xybrid 如何运行它。
 
 **使用 AI 助手**（Claude Code、Codex 等）：
 
@@ -360,7 +384,7 @@ Xybrid 支持**任意** ONNX、GGUF 或 SafeTensors 模型，只需提供一个 
 curl -sSL https://raw.githubusercontent.com/xybrid-ai/xybrid/master/tools/scripts/install-skills.sh | bash
 
 # 从 HuggingFace 模型生成 model_metadata.json
-claude /xybrid-init hexgrad/Kokoro-82M-v1.0-ONNX
+claude /xybrid-init onnx-community/Kokoro-82M-v1.0-ONNX
 ```
 
 Skills 与 agent 无关，位于 [`agents/skills/`](agents/skills/)。安装脚本会为 Claude Code（`.claude/skills`）和 Codex（`.codex/skills`）创建符号链接。
@@ -415,7 +439,7 @@ Skills 与 agent 无关，位于 [`agents/skills/`](agents/skills/)。安装脚�
 
 - **私密 / 离线** — 推理在设备端运行，首次下载模型后即使无网络也能继续使用。
 - **一套 API，五个平台** — iOS、Android、macOS、Linux、Windows。
-- **多后端，统一 API** — ONNX Runtime、llama.cpp（GGUF）、whisper.cpp、Candle 与 CoreML。
+- **多后端，统一 API** — ONNX Runtime、llama.cpp（GGUF）、whisper.cpp、Candle、CoreML、zzz 语音引擎和 transcribe.cpp。
 - **多模型流水线** — 在单次调用中串联 ASR → LLM → TTS。
 - **工具调用** — 本地模型调用你定义的函数，所有 SDK 均支持。
 - **无需发版即可更换模型** — 模型在运行时从注册表解析并缓存在设备上。

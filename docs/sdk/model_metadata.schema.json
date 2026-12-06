@@ -609,6 +609,24 @@
           ]
         },
         {
+          "description": "GGUF speech recognition with the transcribe.cpp batch runtime.",
+          "type": "object",
+          "properties": {
+            "model_file": {
+              "description": "Path to the speech model GGUF relative to the bundle root.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "TranscribeCpp"
+            }
+          },
+          "required": [
+            "type",
+            "model_file"
+          ]
+        },
+        {
           "description": "Vision-language model execution for image+text LLM inputs.",
           "type": "object",
           "properties": {

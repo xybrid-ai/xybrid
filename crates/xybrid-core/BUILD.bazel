@@ -96,6 +96,9 @@ rust_library(
         "//bazel/zzz:android_without_slice": [],
         "//:tts_zzz_enabled": ["tts-zzz"],
         "//conditions:default": [],
+    }) + select({
+        "//:asr_transcribecpp_enabled": ["asr-transcribecpp"],
+        "//conditions:default": [],
     }),
     # Vulkan lane (--//:vulkan=true): `local_execution_provider` decides between
     # "vulkan" and "cpu" with `option_env!("XYBRID_LLAMA_CPP_VULKAN")`
@@ -117,6 +120,9 @@ rust_library(
         # Speech: identical at every tts-zzz forwarder (bazel/zzz/BUILD.bazel).
         "//bazel/zzz:android_without_slice": [],
         "//:tts_zzz_enabled": ["//crates/zzz-sys:xybrid_zzz_sys"],
+        "//conditions:default": [],
+    }) + select({
+        "//:asr_transcribecpp_enabled": ["//crates/transcribe-cpp-sys:xybrid_transcribe_sys"],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],

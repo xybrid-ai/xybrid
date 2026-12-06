@@ -9,20 +9,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Inkling chat protocol on llama.cpp.** Thinking Machines' Inkling 2 models
+  write each part of a turn as its own message block. xybrid now splits their
+  turns by block on every chat, streaming and tool-continuation path: `text`
+  holds the answer, `reasoningContent` the thinking blocks, and text inside a
+  block (a literal `<think>`, or another model's tool-call notation) stays
+  text. Tool calls come only from Inkling's call blocks (JSON in
+  `<|content_invoke_tool_json|>`): they are parsed, suppressed from streams and
+  continued with their results, and the backend reports them on the new
+  `GenerationOutput::tool_calls`. Prompts render through the model's own
+  template, where `reasoning: false` sets the thinking effort to `"none"` and
+  the new optional `reasoning_effort` model metadata (a level such as `"low"`,
+  or a number) sets it for a reasoning model. The template engine now accepts
+  `tojson(sort_keys=…, separators=…)` and `raise_exception`, which Inkling's
+  template uses. Loading an Inkling GGUF also needs a llama.cpp with the
+  `inkling2` / `inkling2_loop` architectures, which the pinned v1.0.0
+  predates.
+
+### Changed
+
+- **llama.cpp:** update to [v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) (commit `171527522610996f5f0acf12334e185156ca8f44`).
+
+### Fixed
+
+- **Android, React Native and Expo: the SDK loads in apps that shrink with R8.**
+  The Kotlin AAR shipped no keep rules, so a minified release build (Expo 58's
+  default among them) removed the Java names `libxybrid_bolt.so` looks up
+  through JNI; `JNI_OnLoad` returned `JNI_ERR` and every call failed with
+  `NoSuchMethodError` in `ai.xybrid.Native.<clinit>`. The AAR now ships
+  `bindings/kotlin/consumer-rules.pro` as its `proguard.txt`. On 0.22.0 and
+  earlier, add that file's two `-keep` rules to the app's `proguard-rules.pro`.
+- **`jsonSchemaToGbnf` grammars no longer force small models into junk JSON.**
+  The converter allowed no whitespace anywhere (#310), but models write
+  `"key": "value"` with a space, and Gemma's tokenizer puts that space in the
+  same token as the next quote. The grammar banned the one token the model
+  wanted, so greedy decoding filled values with junk such as
+  `{"day":": ","task":": "}` or special-token text, on FunctionGemma 270M
+  among others. Grammars now allow a bounded amount of whitespace between
+  tokens: at most two newlines and twenty spaces or tabs per position, as
+  llama.cpp's own converter does, so #310's whitespace loop cannot return.
+  String values now reject raw control characters, which JSON allows only
+  escaped. Properties keep the order the schema lists them in: every SDK's
+  `jsonSchemaToGbnf` and Rust's `json_schema_str_to_gbnf` used to sort them
+  alphabetically. Rust's `json_schema_to_gbnf(&Value)` follows the `Value`'s
+  own key order.
+- **Changing a model's `reasoning` (or new `reasoning_effort`) metadata
+  reloads its cached LLM adapter.** The executor reused an adapter loaded for
+  the same GGUF under other thinking settings, so prompts kept rendering with
+  the first ones.
+
+## [0.22.0] - 2026-12-02
+
+### Added
+
+- **Batch speech recognition with timestamps in Rust.** Enable
+  `asr-transcribecpp` to run GGUF speech models on the CPU through the
+  `TranscribeCpp` template. `InferenceResult::transcript_timestamps()` returns
+  model-provided alignment in milliseconds from the start of the recording.
+  Parakeet supplies segment, word and token timings when available. The
+  transcript remains available if alignment fails (#864).
 - **Kotlin: load a local GGUF file.** `ModelLoader.fromModelFile(path)` and
   `Xybrid.model(ModelSource.modelFile(path))` load a raw GGUF with no
   `model_metadata.json`, as Swift, React Native and Unity already do: `load()`
   generates the metadata from the GGUF header and writes it next to the file
   unless one is there. `ModelSource` gains a `ModelFile` case, so a `when` over
   it without an `else` needs one more branch (#812).
+- **CLI: Keenable web search in the REPL.** `XYBRID_SEARCH_PROVIDER=keenable`
+  searches the open web with no API key; set `KEENABLE_API_KEY` to use the
+  authenticated endpoint instead (#735).
 
 ### Changed
 
-- **llama.cpp:** update to [v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) (commit `171527522610996f5f0acf12334e185156ca8f44`).
-
 - **llama.cpp:** update to [v1.0.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0) (commit `b1b770d90d94cad9e9ea5b993bdbc383a522fb28`).
+- **React Native release verification.** An Expo 58 consumer smoke test
+  exercises the published SDK on the Android emulator and iOS Simulator (#862).
 
-- **llama.cpp:** update to [v0.9.0](https://github.com/ggml-org/llama.cpp/releases/tag/v0.9.0) (commit `cd959bae99ff4bed22bef2604f45241c09bbb8c8`).
+### Fixed
+
+- **Whisper transcription prompts** now have surrounding whitespace trimmed
+  and a single leading space added before tokenization. Blank prompts are
+  treated as absent, and prompts containing an embedded NUL byte return an
+  error (#674).
 
 ## [0.21.0] - 2026-11-22
 

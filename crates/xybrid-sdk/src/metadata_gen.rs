@@ -150,18 +150,10 @@ pub fn write_metadata(dir: &Path, metadata: &ModelMetadata) -> SdkResult<()> {
     Ok(())
 }
 
-/// Turns a sidecar generated before decision models existed into a decision
-/// sidecar, when the GGUF it names is a decision artifact.
-///
-/// An SDK without decision support generated a chat template for every GGUF.
-/// Such a sidecar can never load now: the chat loader refuses the artifact,
-/// and it would stay that way until someone deleted the file by hand. Only a
-/// sidecar marked `auto_generated` is touched, and only its execution template
-/// and task change. A sidecar a person wrote is theirs.
-///
-/// Returns the new metadata and replaces the file in `dir`. A directory that
-/// cannot be written still gets the new metadata for this load.
-pub(crate) fn refresh_generated_decision_sidecar(
+/// Refresh a previously generated chat sidecar when its GGUF header identifies a
+/// decision or speech model. Preserve authored metadata and use the corrected
+/// template in memory even if the cache directory is read-only.
+pub(crate) fn refresh_generated_gguf_sidecar(
     dir: &Path,
     metadata: &ModelMetadata,
 ) -> Option<ModelMetadata> {
@@ -176,17 +168,19 @@ pub(crate) fn refresh_generated_decision_sidecar(
         return None;
     }
     let info = read_gguf_metadata(&dir.join(model_file)).ok().flatten()?;
-    if !info.decision_marked {
+    let mut refreshed = metadata.clone();
+    if info.decision_marked {
+        refreshed.execution_template = ExecutionTemplate::Decision(
+            xybrid_core::execution::template::DecisionTemplate::new(model_file.clone()),
+        );
+        refreshed
+            .metadata
+            .insert("task".into(), serde_json::json!("decision"));
+    } else if info.transcribe_asr() {
+        set_transcribe_template(&mut refreshed, model_file);
+    } else {
         return None;
     }
-
-    let mut refreshed = metadata.clone();
-    refreshed.execution_template = ExecutionTemplate::Decision(
-        xybrid_core::execution::template::DecisionTemplate::new(model_file.clone()),
-    );
-    refreshed
-        .metadata
-        .insert("task".to_string(), serde_json::json!("decision"));
     if let Err(error) = replace_metadata(dir, &refreshed) {
         log::warn!(
             target: "xybrid_sdk",
@@ -503,6 +497,31 @@ pub(crate) struct GgufInfo {
     /// A named decision template or decision calibration metadata is present,
     /// and the decision type is not one that also generates text.
     pub decision_marked: bool,
+}
+
+impl GgufInfo {
+    // These are the two speech architectures exercised by the integration spike.
+    // Other families can opt in through an explicit TranscribeCpp sidecar.
+    fn transcribe_asr(&self) -> bool {
+        matches!(
+            self.architecture.as_deref(),
+            Some("parakeet" | "moonshine_streaming")
+        )
+    }
+}
+
+fn set_transcribe_template(metadata: &mut ModelMetadata, model_file: &str) {
+    metadata.execution_template = ExecutionTemplate::TranscribeCpp {
+        model_file: model_file.into(),
+    };
+    metadata
+        .metadata
+        .insert("backend".into(), serde_json::json!("transcribecpp"));
+    metadata
+        .metadata
+        .insert("task".into(), serde_json::json!("speech-recognition"));
+    metadata.metadata.remove("context_length");
+    metadata.metadata.remove("max_context_length");
 }
 
 fn is_vision_projector_filename(filename: &str) -> bool {
@@ -1103,9 +1122,10 @@ fn build_metadata(
         .unwrap_or_else(|| "unknown".to_string());
 
     match primary.format {
-        ModelFormat::Gguf if gguf_info.is_some_and(|info| info.decision_marked) => {
-            // A companion projector cannot turn a decision checkpoint into
-            // a generative VLM. Text/v1 validates and loads only the model.
+        ModelFormat::Gguf
+            if gguf_info.is_some_and(|info| info.decision_marked || info.transcribe_asr()) =>
+        {
+            // Decision and speech checkpoints each use a single model file.
             build_gguf_metadata(model_id, model_id, primary, &task, card, gguf_info)
         }
         ModelFormat::Gguf => model_files
@@ -1306,7 +1326,7 @@ fn build_gguf_metadata(
     if decision_marked {
         metadata_map.insert("task".to_string(), serde_json::json!("decision"));
     }
-    ModelMetadata {
+    let mut metadata = ModelMetadata {
         model_id: model_id.to_string(),
         version: "1.0".to_string(),
         execution_template: if decision_marked {
@@ -1330,7 +1350,11 @@ fn build_gguf_metadata(
         voices: None,
         max_chunk_chars: None,
         trim_trailing_samples: None,
+    };
+    if !decision_marked && gguf_info.is_some_and(GgufInfo::transcribe_asr) {
+        set_transcribe_template(&mut metadata, &primary.filename);
     }
+    metadata
 }
 
 fn build_qwen3vl_metadata(
@@ -2461,6 +2485,42 @@ mod tests {
     }
 
     #[test]
+    fn speech_ggufs_select_batch_transcription_even_with_old_generated_chat_metadata() {
+        use std::io::Write;
+        for arch in ["parakeet", "moonshine_streaming"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("model.gguf");
+            let mut f = std::fs::File::create(&path).unwrap();
+            f.write_all(b"GGUF").unwrap();
+            f.write_all(&3u32.to_le_bytes()).unwrap();
+            f.write_all(&0u64.to_le_bytes()).unwrap();
+            f.write_all(&1u64.to_le_bytes()).unwrap();
+            write_gguf_test_string(&mut f, "general.architecture");
+            f.write_all(&8u32.to_le_bytes()).unwrap();
+            write_gguf_test_string(&mut f, arch);
+            drop(f);
+            let generated = generate_metadata_for_gguf_file(&path).unwrap();
+            assert!(matches!(
+                generated.execution_template,
+                ExecutionTemplate::TranscribeCpp { .. }
+            ));
+            assert_eq!(generated.metadata["task"], "speech-recognition");
+            let mut stale = generated.clone();
+            stale.execution_template = ExecutionTemplate::Gguf {
+                model_file: "model.gguf".into(),
+                chat_template: None,
+                context_length: 4096,
+                generation_params: None,
+            };
+            let refreshed = refresh_generated_gguf_sidecar(dir.path(), &stale).unwrap();
+            assert!(matches!(
+                refreshed.execution_template,
+                ExecutionTemplate::TranscribeCpp { .. }
+            ));
+        }
+    }
+
+    #[test]
     fn test_read_gguf_metadata_valid() {
         let dir = TempDir::new().unwrap();
         let gguf_path = dir.path().join("test.gguf");
@@ -2955,7 +3015,7 @@ mod tests {
         write_metadata(dir.path(), &stale).unwrap();
         write_minimal_gguf(&path, true);
 
-        let refreshed = refresh_generated_decision_sidecar(dir.path(), &stale).unwrap();
+        let refreshed = refresh_generated_gguf_sidecar(dir.path(), &stale).unwrap();
 
         // The template a fresh generation gives, on the old sidecar's identity.
         let fresh = generate_metadata_for_gguf_file(&path).unwrap();
@@ -2975,7 +3035,7 @@ mod tests {
             on_disk.execution_template,
             ExecutionTemplate::Decision(_)
         ));
-        assert!(refresh_generated_decision_sidecar(dir.path(), &on_disk).is_none());
+        assert!(refresh_generated_gguf_sidecar(dir.path(), &on_disk).is_none());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
@@ -2986,13 +3046,13 @@ mod tests {
         write_minimal_gguf(&path, false);
         let generated = generate_metadata_for_gguf_file(&path).unwrap();
         // A chat model keeps its generated sidecar.
-        assert!(refresh_generated_decision_sidecar(dir.path(), &generated).is_none());
+        assert!(refresh_generated_gguf_sidecar(dir.path(), &generated).is_none());
 
         // A sidecar a person wrote is theirs, even for a decision artifact.
         write_minimal_gguf(&path, true);
         let mut authored = generated;
         authored.metadata.remove("auto_generated");
-        assert!(refresh_generated_decision_sidecar(dir.path(), &authored).is_none());
+        assert!(refresh_generated_gguf_sidecar(dir.path(), &authored).is_none());
         assert!(!dir.path().join("model_metadata.json").exists());
     }
 

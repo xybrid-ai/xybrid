@@ -10,7 +10,9 @@ import {
   type InferenceMetrics,
   type InferenceResult,
   type Model,
+  type ModelInfo,
   type ObservationRef,
+  type OutputType,
   type RunOptions,
   type StreamToken,
   Xybrid,
@@ -21,6 +23,13 @@ declare const model: Model;
 declare const signal: AbortSignal;
 
 async function usage(): Promise<void> {
+  const info: ModelInfo = await model.info();
+  const outputTypes = ['text', 'audio', 'embedding', 'unknown', 'decisions'] as const satisfies readonly OutputType[];
+  const outputType: (typeof outputTypes)[number] = info.outputType;
+  const loaded: boolean = await model.isLoaded();
+  void outputType;
+  void loaded;
+
   const result: InferenceResult = await model.run(Envelope.text('hi'), {
     generationConfig: GenerationConfigs.greedy({ maxTokens: 32 }),
     abortOn: ['thermalCritical'],

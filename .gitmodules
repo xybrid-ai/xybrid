@@ -6,3 +6,7 @@
 	path = vendor/whisper-cpp
 	url = https://github.com/ggml-org/whisper.cpp
 	shallow = true
+[submodule "vendor/transcribe-cpp"]
+	path = vendor/transcribe-cpp
+	url = https://github.com/handy-computer/transcribe.cpp
+	shallow = true

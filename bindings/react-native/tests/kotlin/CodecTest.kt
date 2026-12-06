@@ -161,6 +161,18 @@ fun main() {
   expectInvalidArgument("string where a boolean belongs") { XybridCodec.decodeRunRequest(js("fallbackToCloud" to "yes")) }
 
   // -- Results
+  val outputTypes = mapOf(
+    XybridOutputType.TEXT to "text",
+    XybridOutputType.AUDIO to "audio",
+    XybridOutputType.EMBEDDING to "embedding",
+    XybridOutputType.UNKNOWN to "unknown",
+    XybridOutputType.DECISIONS to "decisions",
+  )
+  check(outputTypes.keys == XybridOutputType.values().toSet(), "every output type has a wire test")
+  for ((type, wire) in outputTypes) {
+    check(XybridCodec.encodeOutputType(type) == wire, "output type $type encodes as $wire")
+  }
+
   val metrics = XybridInferenceMetrics(
     totalMs = 120u,
     ttftMs = 18u,

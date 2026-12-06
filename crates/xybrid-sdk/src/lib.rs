@@ -293,7 +293,9 @@ pub use xybrid_core::ir::{
     OrderedJson, ScoreStatistic,
 };
 // Per-phoneme timings a TTS result carries (`InferenceResult::phoneme_timings`).
-pub use xybrid_core::ir::PhonemeTiming;
+pub use xybrid_core::ir::{
+    PhonemeTiming, TimestampGranularity, TranscriptSpan, TranscriptTimestamps,
+};
 // FFI streaming types for platform bindings (Flutter, Kotlin, Swift)
 pub use observability::{
     flush_observability, flush_observability_async, init_observability, shutdown_observability,

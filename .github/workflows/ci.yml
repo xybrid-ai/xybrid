@@ -14,7 +14,7 @@ on:
     inputs:
       lanes:
         description: >-
-          Lanes to run, comma-separated: candle, whispercpp, policy_routing,
+          Lanes to run, comma-separated: candle, whispercpp, transcribecpp, policy_routing,
           llamacpp, android, apple, flutter, react_native, unity_editor,
           choice. Empty runs every lane.
         type: string
@@ -47,6 +47,7 @@ jobs:
       python_sdk: ${{ steps.filter.outputs.python_sdk }}
       candle: ${{ steps.filter.outputs.candle }}
       whispercpp: ${{ steps.filter.outputs.whispercpp }}
+      transcribecpp: ${{ steps.filter.outputs.transcribecpp }}
       policy_routing: ${{ steps.filter.outputs.policy_routing }}
       llamacpp: ${{ steps.filter.outputs.llamacpp }}
       android: ${{ steps.filter.outputs.android }}
@@ -343,6 +344,10 @@ jobs:
         env:
           XYBRID_LLAMA_CPP_VULKAN: "1"
         run: cargo check -p xybrid-sdk --features platform-desktop
+      - name: Test transcribe.cpp with Vulkan-enabled ggml
+        env:
+          XYBRID_LLAMA_CPP_VULKAN: "1"
+        run: cargo test --locked -p xybrid-transcribe-sys --features bindings,xybrid-llama-sys/vision --lib
 
   clippy-llm:
     needs: tooling-changes
@@ -514,6 +519,51 @@ jobs:
           cargo test -p integration-tests --features asr-whispercpp \
             --test whispercpp_integration -- --nocapture
 
+  test-transcribecpp-batch:
+    name: Test transcribe.cpp batch timestamps (real model)
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.transcribecpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: transcribecpp-batch
+          components: clippy
+      - name: Lint the enabled transcription backend and SDK
+        run: cargo clippy -p xybrid-core -p xybrid-sdk --all-targets --features asr-transcribecpp -- -D warnings
+      - name: Test the transcription adapter and native ABI
+        run: |
+          cargo test -p xybrid-core --features asr-transcribecpp --lib runtime_adapter::transcribe_cpp
+          cargo test --locked -p xybrid-transcribe-sys --features committed-bindings --lib --test bindings_snapshot
+      - name: Check the Cargo package includes the pinned native sources
+        run: |
+          cargo package --offline --list -p xybrid-transcribe-sys > "$RUNNER_TEMP/package-files"
+          grep -qx NOTICE "$RUNNER_TEMP/package-files"
+          git -C vendor/transcribe-cpp ls-files -- src include | LC_ALL=C sort > "$RUNNER_TEMP/expected-sources"
+          sed -n 's|^native/||p' "$RUNNER_TEMP/package-files" | LC_ALL=C sort | diff -u "$RUNNER_TEMP/expected-sources" -
+      - name: Check speculative loading with the speech backend enabled
+        run: cargo test -p xybrid-sdk --features asr-transcribecpp --lib downloaded_speech_gguf_cannot_replace
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: parakeet-tdt-ctc-110m
+          file: model.gguf
+          sha256: 486414fd90185a8c8a4ced7c123cfb133ff4f7958426c6b8bd9049946b56b448
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: moonshine-streaming-tiny
+          file: model.gguf
+          sha256: 38ad83ec7a9db0b23be02f71fea1615ef8403eb28e79a915668d26026415d5f6
+      - name: Check batch transcription through the Rust SDK
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          cargo test -p integration-tests --features asr-transcribecpp \
+            --test transcribecpp_batch --test transcribecpp_moonshine
+
   # Drives the real `xybrid` binary through a policy-routed hybrid stage: the
   # local leg is a real GGUF model (FunctionGemma 270M), the cloud leg is a
   # local fake DeepSeek endpoint. Compile-only lanes cannot prove that a policy
@@ -624,6 +674,7 @@ jobs:
         run: |
           LIST="$(cargo test -p integration-tests --features llm-llamacpp --test llamacpp_release -- --list)"
           printf '%s\n' "$LIST" | grep -qx 'text_generation_obeys_grammar: test'
+          printf '%s\n' "$LIST" | grep -qx 'json_schema_grammar_extracts_fields: test'
           cargo test -p integration-tests --features llm-llamacpp --test llamacpp_release -- --nocapture
 
       - name: Test streamed text across token boundaries
@@ -927,6 +978,7 @@ jobs:
       - web
       - test-candle
       - test-whispercpp-integration
+      - test-transcribecpp-batch
       - test-policy-routing
       - llamacpp-validate
       - android

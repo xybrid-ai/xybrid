@@ -38,8 +38,11 @@ STAGING_REPOSITORIES = {
     "zzz_ios_sim": "aarch64-apple-ios-sim", "zzz_linux_arm64": "aarch64-unknown-linux-gnu",
 }
 STAGING_TARGETS = tuple(STAGING_REPOSITORIES.values())
-SUBMODULES = {"vendor/llama-cpp": "https://github.com/ggml-org/llama.cpp",
-              "vendor/whisper-cpp": "https://github.com/ggml-org/whisper.cpp"}
+SUBMODULES = {
+    "vendor/llama-cpp": "https://github.com/ggml-org/llama.cpp",
+    "vendor/whisper-cpp": "https://github.com/ggml-org/whisper.cpp",
+    "vendor/transcribe-cpp": "https://github.com/handy-computer/transcribe.cpp",
+}
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # Reserve >12 MiB for the 512 MiB Actions ZIP wrapper.
 MAX_BINDING = 16 * 1024
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
@@ -480,7 +483,7 @@ def prepare(tooling, repo, candidate, version, release_date, environment, privat
     (private_root / "git").mkdir(mode=0o700)
     stores = source_stores(private_root)
     links = {path: entry for path, entry in SOURCE.Git(repo).entries(candidate).items() if entry[0] == "160000"}
-    require(set(links) == set(SUBMODULES), "only the exact two reviewed submodule origins are allowed")
+    require(set(links) == set(SUBMODULES), "unexpected or missing reviewed submodule paths")
     for path, store in stores.items():
         git = initialize_repository(store)
         fetch_objects(store, links[path][2], SUBMODULES[path])

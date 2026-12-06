@@ -24,6 +24,20 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# Opt in to the transcribe.cpp batch ASR runtime on the target platform.
+bool_flag(
+    name = "asr_transcribecpp",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "asr_transcribecpp_enabled",
+    flag_values = {":asr_transcribecpp": "true"},
+    visibility = ["//visibility:public"],
+)
+
 # The macOS GPU lane toggle (Flip 2). Both darwin lanes share the SAME Rust
 # feature set (CoreML/vision are bindings — pure Rust, cross-
 # compilable, so keeping features identical maximizes rlib cache overlap
@@ -862,6 +876,130 @@ cc_library(
     }) + select({
         "@platforms//os:ios": [":whisper_coreml"],
         "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+)
+
+# transcribe.cpp (spike), built on the ggml //:llama already produced — the same
+# single-ggml design as //:whisper above. transcribe.cpp vendors ggml with six
+# downstream patches and its CMake add_subdirectory()s it, so its CMake is never
+# run. Upstream's src/CMakeLists.txt lists exactly the files under src/ (143
+# today, miniz.c included), so a glob matches it; the cargo build script parses
+# that list instead. :transcribe_stock_ggml adapts src/transcribe.cpp for
+# the stock ggml registration and device info APIs (see
+# tools/scripts/transcribe_stock_ggml.py, kept equal to the cargo build's
+# STOCK_GGML_REWRITES).
+py_binary(
+    name = "transcribe_stock_ggml_tool",
+    srcs = ["//tools/scripts:transcribe_stock_ggml.py"],
+    main = "//tools/scripts:transcribe_stock_ggml.py",
+)
+
+genrule(
+    name = "transcribe_stock_ggml",
+    srcs = ["vendor/transcribe-cpp/src/transcribe.cpp"],
+    outs = ["transcribe_stock_ggml/transcribe.cpp"],
+    cmd = "$(execpath :transcribe_stock_ggml_tool) $< $@",
+    tools = [":transcribe_stock_ggml_tool"],
+)
+
+# Defines that reach both miniz.c and its consumer (arch/whisper/model.cpp):
+# compress-only, no stdio, no time, no zlib-compatible names.
+_TRANSCRIBE_MINIZ_DEFINES = [
+    "MINIZ_NO_INFLATE_APIS",
+    "MINIZ_NO_STDIO",
+    "MINIZ_NO_TIME",
+    "MINIZ_NO_ZLIB_COMPATIBLE_NAMES",
+]
+
+cc_library(
+    name = "transcribe_miniz",
+    srcs = [
+        "vendor/transcribe-cpp/src/third_party/miniz/miniz.c",
+        "vendor/transcribe-cpp/src/third_party/miniz/miniz.h",
+    ],
+    copts = [
+        "-w",
+        "-fvisibility=hidden",
+    ],
+    local_defines = _TRANSCRIBE_MINIZ_DEFINES,
+)
+
+cc_library(
+    name = "transcribe",
+    srcs = glob(
+        [
+            "vendor/transcribe-cpp/src/**/*.cpp",
+            "vendor/transcribe-cpp/src/**/*.h",
+        ],
+        exclude = ["vendor/transcribe-cpp/src/transcribe.cpp"],
+    ) + [":transcribe_stock_ggml"],
+    hdrs = glob(["vendor/transcribe-cpp/include/**/*.h"]),
+    copts = [
+        "-std=c++17",
+        # The rewritten transcribe.cpp lives in bazel-out, so its quoted
+        # includes of src/-internal headers need the directory spelled out.
+        "-Ivendor/transcribe-cpp/src",
+        # Upstream builds with hidden visibility; keeps non-API symbols out of
+        # any cdylib that links this archive.
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-Wno-unused-parameter",
+        "-Wno-unused-variable",
+        "-Wno-unused-but-set-variable",
+        "-Wno-unused-function",
+        "-Wno-deprecated-declarations",
+        "-Wno-missing-field-initializers",
+    ],
+    # Static archive posture: drops Windows dllimport/export decoration. PUBLIC
+    # upstream too, so consumers of transcribe.h see the same API macro.
+    defines = ["TRANSCRIBE_STATIC"],
+    includes = ["vendor/transcribe-cpp/include"],
+    local_defines = [
+        "TRANSCRIBE_BUILD",
+        'TRANSCRIBE_COMMIT=\\"af4ea6d\\"',
+    ] + _TRANSCRIBE_MINIZ_DEFINES + select({
+        # Upstream links Accelerate on Apple for the host decoder's cblas calls.
+        "@platforms//os:macos": ["TRANSCRIBE_HAS_BLAS=1"],
+        "@platforms//os:ios": ["TRANSCRIBE_HAS_BLAS=1"],
+        "//conditions:default": [],
+    }) + select({
+        # Gates the Metal capability query that keeps pre-Apple7 GPUs (Intel,
+        # AMD Macs, pre-A14 iPhones) off Metal, where ggml's fallback matmul
+        # gives garbage. Keyed on "this ggml has Metal", not on whisper's
+        # GPU-lane selects: macOS gets Metal only with --//:metal=true, while
+        # every iOS //:llama build carries it without the flag.
+        # Two selects, not one: both keys can match (an iOS build with
+        # --//:metal=true), which a single select rejects as ambiguous.
+        "//:metal_enabled": ["TRANSCRIBE_HAS_METAL=1"],
+        "//conditions:default": [],
+    }) + select({
+        "@platforms//os:ios": ["TRANSCRIBE_HAS_METAL=1"],
+        "//conditions:default": [],
+    }) + select({
+        "@platforms//os:windows": [
+            "_USE_MATH_DEFINES",
+            "_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR",
+        ],
+        "//conditions:default": [],
+    }),
+    linkopts = select({
+        "@platforms//os:macos": [
+            "-framework",
+            "Accelerate",
+        ],
+        "@platforms//os:ios": [
+            "-framework",
+            "Accelerate",
+        ],
+        "//conditions:default": [],
+    }),
+    # Same GPU-lane selects as //:whisper: never link a second ggml.
+    deps = [":transcribe_miniz"] + select({
+        "//:metal_enabled": ["//:llama_metal"],
+        "//:vulkan_enabled": ["//:llama_vulkan"],
+        "//bazel/ggml:cpu_variants_enabled": ["//:llama_android_dl"],
+        "//conditions:default": ["//:llama"],
     }),
     visibility = ["//visibility:public"],
 )

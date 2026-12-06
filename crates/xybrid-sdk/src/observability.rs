@@ -505,6 +505,7 @@ pub(crate) fn runtime_name(label: &str) -> &'static str {
         "llamacpp" | "llama.cpp" => "llama.cpp",
         "mistralrs" | "mistral" => "mistral.rs",
         "whispercpp" => "whisper.cpp",
+        "transcribecpp" => "transcribe.cpp",
         "candle" => "candle",
         "zzz" => "zzz",
         "coreml" => "coreml",
@@ -546,6 +547,15 @@ impl RunSubject {
                     None,
                     Some("gguf"),
                     true,
+                ),
+                ExecutionTemplate::TranscribeCpp { .. } => (
+                    "generate_content",
+                    Some("speech_to_text".into()),
+                    vec![Modality::Audio],
+                    vec![Modality::Text],
+                    None,
+                    Some("gguf"),
+                    false,
                 ),
                 ExecutionTemplate::GgmlWhisper { .. } => (
                     "generate_content",
@@ -1953,6 +1963,7 @@ pub fn stage_metadata_value(key: &str, value: &str) -> Option<String> {
                 | "mistralrs"
                 | "mistral"
                 | "whispercpp"
+                | "transcribecpp"
                 | "candle"
                 | "zzz"
                 | "coreml"
