@@ -264,6 +264,37 @@ LANE_PATHS: Dict[str, List[str]] = {
         ".github/workflows/test-choice-conformance.yml",
         "!**.md",
     ],
+    # Decision conformance builds the pinned upstream llama.cpp, collects a
+    # fresh reference and compares xybrid's decision path with it bit for bit
+    # (about 27 minutes). Its inputs: the decision fixtures and tooling, the
+    # d1 model entry and its downloader, the fixtures crate and the suite, the
+    # llama.cpp gitlink and wrapper, and every workspace crate the suite and
+    # the CLI boundary tests compile (`cargo tree -p xybrid-cli --features
+    # llm-llamacpp`). A change elsewhere cannot move the numbers; the lane's
+    # nightly schedule covers what this list misses.
+    "decision": [
+        "integration-tests/fixtures/decision/**",
+        "integration-tests/fixtures/models/models.json",
+        "integration-tests/fixtures/models/d1-2b-q4km/**",
+        "integration-tests/download.sh",
+        "integration-tests/Cargo.toml",
+        "integration-tests/src/**",
+        "integration-tests/tests/decision_conformance.rs",
+        "tools/conformance/decision/**",
+        "vendor/llama-cpp",
+        "crates/llama-cpp-sys/**",
+        "crates/xybrid-llama/**",
+        "crates/xybrid-core/**",
+        "crates/xybrid-sdk/**",
+        "crates/xybrid-cli/**",
+        "crates/xybrid-observability/**",
+        "macros/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".cargo/**",
+        ".github/workflows/test-decision-conformance.yml",
+        "!**.md",
+    ],
     # Not a job of its own: ci.yml passes it to the choice lane as `gguf`,
     # which gates the Qwen GGUF job (a macOS runner). That job rebuilds or
     # re-verifies the GGUFs from what these paths hold: the recipe and
@@ -360,6 +391,7 @@ OPTIONAL_JOBS = {
     "react-native": "react_native",
     "unity-editor": "unity_editor",
     "choice-conformance": "choice",
+    "decision-conformance": "decision",
 }
 ALWAYS_JOBS = {"tooling-changes", "repo-checks"}
 

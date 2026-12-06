@@ -16,7 +16,7 @@ on:
         description: >-
           Lanes to run, comma-separated: candle, whispercpp, transcribecpp, policy_routing,
           llamacpp, android, apple, flutter, react_native, unity_editor,
-          choice. Empty runs every lane.
+          choice, decision. Empty runs every lane.
         type: string
         required: false
         default: ''
@@ -57,6 +57,7 @@ jobs:
       unity_editor: ${{ steps.filter.outputs.unity_editor }}
       choice: ${{ steps.filter.outputs.choice }}
       choice_gguf: ${{ steps.filter.outputs.choice_gguf }}
+      decision: ${{ steps.filter.outputs.decision }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - name: Check changed paths
@@ -763,11 +764,12 @@ jobs:
     with:
       gguf: ${{ needs.tooling-changes.outputs.choice_gguf }}
 
-  # Runs on every change that is not docs-only, and reports skipped on one.
+  # About 27 minutes, so it runs only when one of its inputs changes
+  # (LANE_PATHS["decision"]) and reports skipped otherwise.
   decision-conformance:
     name: Decision conformance
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.decision == 'true'
     uses: ./.github/workflows/test-decision-conformance.yml
 
   # (Retired) The cargo linux-CLI build lived here. The required Bazel check

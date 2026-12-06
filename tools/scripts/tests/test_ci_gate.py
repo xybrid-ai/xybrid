@@ -252,7 +252,7 @@ class LaneTests(unittest.TestCase):
 
     BACKEND = {"candle", "whispercpp", "transcribecpp", "policy_routing", "llamacpp"}
     SDK = {"android", "apple", "flutter", "react_native", "unity_editor"}
-    CONFORMANCE = {"choice", "choice_gguf"}
+    CONFORMANCE = {"choice", "choice_gguf", "decision"}
 
     def lanes(self, *paths: str, among: set = BACKEND) -> set:
         outputs = classify("pull_request", pr_files(*paths))
@@ -278,7 +278,51 @@ class LaneTests(unittest.TestCase):
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
-                self.assertEqual(self.lanes(path, among=self.CONFORMANCE), expected)
+                self.assertEqual(self.lanes(path, among=self.CONFORMANCE - {"decision"}), expected)
+
+    def test_the_decision_lane_runs_on_what_its_suite_reads_and_compiles(self):
+        selected = (
+            "integration-tests/fixtures/decision/oracle.json",
+            "integration-tests/fixtures/models/models.json",
+            "integration-tests/fixtures/models/d1-2b-q4km/model_metadata.json",
+            "integration-tests/download.sh",
+            "integration-tests/src/fixtures.rs",
+            "integration-tests/tests/decision_conformance.rs",
+            "tools/conformance/decision/oracle.py",
+            "vendor/llama-cpp",
+            # The generated manifest's merge is the commit a llama.cpp release
+            # is cut from: its push must run the lane the release waits on.
+            "crates/llama-cpp-sys/natives-manifest.txt",
+            "crates/xybrid-llama/src/lib.rs",
+            "crates/xybrid-core/src/execution/decision.rs",
+            "crates/xybrid-sdk/src/model.rs",
+            "crates/xybrid-cli/tests/decision_cli_test.rs",
+            "crates/xybrid-observability/src/lib.rs",
+            "macros/src/lib.rs",
+            "Cargo.lock",
+            ".github/workflows/test-decision-conformance.yml",
+        )
+        skipped = (
+            # Bindings, other backends' suites and the choice tooling build
+            # nothing the suite links.
+            "bindings/flutter/lib/xybrid.dart",
+            "bindings/kotlin/build.gradle.kts",
+            "crates/xybrid-bolt/src/lib.rs",
+            "crates/xybrid-ffi-facade/src/lib.rs",
+            "crates/whisper-cpp-sys/build.rs",
+            "integration-tests/tests/transcribecpp_batch.rs",
+            "integration-tests/fixtures/choice/provenance.json",
+            "tools/conformance/convert_gguf.sh",
+            "tools/scripts/version-sync.sh",
+            ".github/workflows/build-apple.yml",
+            "tools/conformance/decision/README.md",
+        )
+        for path in selected:
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path, among={"decision"}), {"decision"})
+        for path in skipped:
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path, among={"decision"}), set())
 
     def test_the_gguf_row_only_narrows_the_choice_lane(self):
         for pattern in LANE_PATHS["choice_gguf"]:
@@ -522,9 +566,9 @@ class PipelineShapeTests(unittest.TestCase):
         self.assertEqual(lane["label-token"].condition, "inputs.gguf != 'false'")
         self.assertTrue(lane["label-token"].runs_on.startswith("macos"))
 
-    def test_decision_conformance_runs_on_every_change_that_is_not_docs_only(self):
-        self.assertEqual(ci_jobs()["decision-conformance"].condition, "needs.tooling-changes.outputs.full_ci == 'true'")
-        self.assertNotIn("decision-conformance", OPTIONAL_JOBS)
+    def test_decision_conformance_runs_on_its_own_row(self):
+        self.assertEqual(ci_jobs()["decision-conformance"].condition, "needs.tooling-changes.outputs.decision == 'true'")
+        self.assertEqual(OPTIONAL_JOBS["decision-conformance"], "decision")
 
     def test_the_unity_lane_may_publish_its_check(self):
         caller = job_text("ci.yml", "unity-editor")
