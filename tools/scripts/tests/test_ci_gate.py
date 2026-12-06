@@ -168,6 +168,38 @@ class ChangeSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(classify("pull_request", pr_files(path))["full_ci"], "true")
 
+    def test_the_web_job_runs_on_its_package_and_runtime_graph(self):
+        for path in (
+            "bindings/web/src/index.ts", "bindings/web/package.json",
+            "bindings/web/runtime/bridge.cpp",
+            # Packed next to it as @xybrid/observability.
+            "bindings/observability-js/src/version.ts",
+            # //bindings/web/runtime:runtime links xybrid-llama over the wrapper
+            # and the pinned llama.cpp.
+            "crates/xybrid-llama/src/lib.rs", "crates/llama-cpp-sys/wrapper.cpp",
+            "crates/llama-cpp-sys/NOTICE", "vendor/llama-cpp",
+            "tools/scripts/llama_browser_version.py",
+            # Toolchains, patches and the crates Bazel resolves.
+            "MODULE.bazel", "BUILD.bazel", ".bazelrc", ".bazelversion", "emsdk.patch",
+            "rules_rust.patch", "bazel/cargo_version.bzl", "Cargo.toml", "Cargo.lock",
+            "crates/xybrid-core/Cargo.toml", "NOTICE",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(classify("pull_request", pr_files(path))["web"], "true")
+        for path in (
+            "crates/xybrid-core/src/lib.rs", "crates/xybrid-sdk/src/model.rs",
+            "crates/xybrid-bolt/src/lib.rs", "crates/xybrid-cli/src/main.rs",
+            "bindings/kotlin/build.gradle.kts", "bindings/flutter/lib/xybrid.dart",
+            "bindings/react-native/src/index.ts", "integration-tests/tests/decision_conformance.rs",
+            "tools/scripts/version-sync.sh", "vendor/whisper-cpp",
+            ".github/workflows/build-apple.yml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["full_ci"], outputs["web"]), ("true", "false"))
+        # A docs-only change skips it whatever the path.
+        self.assertEqual(classify("pull_request", pr_files("bindings/web/README.md", "README.md"))["web"], "false")
+
     def test_only_the_staging_script_runs_the_onnx_runtime_legs(self):
         self.assertEqual(
             classify("pull_request", pr_files("tools/scripts/stage_unity_desktop_ort.py"))["ort_staging"], "true"

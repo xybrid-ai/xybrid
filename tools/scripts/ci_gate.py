@@ -44,6 +44,14 @@ PATH_FILTERS = {
     # scenario (tools/scripts/observability_capture/) end to end, so it also
     # covers the SDK and the observability crate that export it.
     "python_sdk": r"^(bindings/python/|tools/scripts/(gen_python_bolt\.py|build-python-bolt\.sh)$|tools/scripts/observability_capture/|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|crates/xybrid-sdk/|crates/xybrid-observability/)",
+    # The Web SDK job lints, tests and packs bindings/web with its sibling
+    # @xybrid/observability, and has Bazel build //bindings/web/runtime:runtime
+    # for CPU and WebGPU: xybrid-llama over llama-cpp-sys and the pinned
+    # llama.cpp (//:llama_browser, stamped by llama_browser_version.py), with
+    # the module's toolchains and patches, crates resolved from the workspace's
+    # manifests and lockfile, and the notices the package copies. No other
+    # workspace crate is in that graph.
+    "web": r"^(bindings/web/|bindings/observability-js/|crates/(xybrid-llama|llama-cpp-sys)/|vendor/llama-cpp$|MODULE\.bazel$|BUILD\.bazel$|\.bazel(rc|version|ignore)$|bazel/|[^/]+\.patch$|tools/scripts/(llama_browser_version\.py|BUILD\.bazel)$|(.*/)?Cargo\.toml$|Cargo\.lock$|NOTICE$)",
 }
 
 # Lane -> paths, in GitHub's `on.<event>.paths` syntax: `*` stays within a
@@ -399,6 +407,7 @@ OPTIONAL_JOBS = {
     "tooling-tests": "ort_staging",
     "bindings-drift": "bindings_drift",
     "python-sdk": "python_sdk",
+    "web": "web",
     "test-candle": "candle",
     "test-whispercpp-integration": "whispercpp",
     "test-transcribecpp-batch": "transcribecpp",
