@@ -27,7 +27,9 @@ class Comparison(unittest.TestCase):
         }
         self.native_case = {
             "request_sha256": "request", "upstream": {
-                "prepare": {"passes": [{"question": "q", "prompt": "same", "token_ids": [1], "select": [2, 3]}]},
+                "prepare": {"passes": [{"questions": ["q"], "texts": ["same"], "token_ids": [1], "token_groups": [1],
+                                        "select": [2, 3]}],
+                            "answers": [{"question": "q", "pass": 0, "output_index": 0}]},
                 "evaluate": {"raw_scores": [["0x40000000", "0x00000000"]]},
                 "finalize": {"answers": {"q": {"type": "choice", "choice": "b", "probabilities": {"a": 0.4, "b": 0.6}}}},
             },
@@ -66,6 +68,34 @@ class Comparison(unittest.TestCase):
         self.assertEqual(report["counts"]["preparation_differences"], 1)
         self.assertNotIn("max_observed_abs_logit", report["cases"][0]["questions"][0])
         self.assertEqual(report["counts"]["changed_selected_answers"], 1)
+
+    def test_packed_upstream_questions_compare_answers_but_not_preparation_or_logits(self):
+        second = json.loads(json.dumps(self.hf_case["passes"][0]))
+        second["question"] = "r"
+        second["result"] = {"answers": {"r": {"type": "choice", "choice": "a", "probabilities": {"a": 0.6, "b": 0.4}}}}
+        self.hf_case["passes"].append(second)
+        upstream = self.native_case["upstream"]
+        upstream["prepare"] = {
+            "passes": [{"questions": ["q", "r"], "texts": ["same", "QUESTION:\nmore"], "token_ids": [1, 4],
+                        "token_groups": [1, 2], "select": [2, 3, 2, 3]}],
+            "answers": [{"question": "q", "pass": 0, "output_index": 0}, {"question": "r", "pass": 0, "output_index": 1}],
+        }
+        upstream["evaluate"] = {"raw_scores": [["0x40000000", "0x00000000", "0x3f800000", "0x00000000"]]}
+        upstream["finalize"]["answers"]["r"] = {"type": "choice", "choice": "a", "probabilities": {"a": 0.6, "b": 0.4}}
+        self.stage()
+        report = comparison.compare(self.hf, self.native, 1)
+        self.assertEqual(report["counts"]["packed_preparations"], 1)
+        self.assertEqual(report["counts"]["preparation_differences"], 0)
+        self.assertEqual(report["counts"]["changed_selected_answers"], 1)
+        questions = report["cases"][0]["questions"]
+        self.assertTrue(all(q["packed_upstream"] and "max_observed_abs_logit" not in q for q in questions))
+        self.assertEqual(report["matching_preparation_maxima"]["absolute_selected_logit"], 0.0)
+
+    def test_question_order_must_match(self):
+        self.hf_case["passes"][0]["question"] = "other"
+        self.stage()
+        with self.assertRaisesRegex(ValueError, "question order differs"):
+            comparison.compare(self.hf, self.native, 1)
 
     def test_hf_refusals_are_explicit_case_results(self):
         self.hf_case.update(status="failed", error_type="ValueError", error="fixture refusal", passes=[])

@@ -62,32 +62,42 @@ absent.
 |---|---|---|
 | `load` | `server_decision_context::init` on the artifact (and its `metadata` edits) | present only as a refusal: `llama-server` would not start |
 | `parse` | `common_json::parse`, `parse_questions`, `parse_state`, `prepare_state`, the media check | `questions`: id, type and option keys of each question, in model order |
-| `prepare` | `fill_task` per question (`render`, `d1_break`, `d1_labels`, `common_tokenize`), `get_temperature` | `passes` and `answers`, below |
-| `evaluate` | one decode per pass as a server slot runs it: whole prompt in one batch, sequence 0, positions 0..n-1, output on the last token; `send_decision` reads the select logits and takes each group's max | `source`, `raw_scores`, `scores` |
-| `finalize` | `format_answer` per question | `answers`, `usage` |
+| `prepare` | `fill_task_set` per set of up to 16 questions (`fill_task`, `render`, `d1_break`, `d1_labels`, `common_tokenize`), `get_temperature` | `passes` and `answers`, below |
+| `evaluate` | one decode per pass as a server slot runs it: whole prompt in one batch, sequence 0, positions 0..n-1, each token in its question group, outputs on the last token and at each question's last token; `send_decision` reads each question's select logits at its position and takes each group's max | `source`, `raw_scores`, `scores` |
+| `finalize` | `format_answer` per question, on its slice of its pass's scores | `answers`, `usage` |
 | `server` | the stock `llama-server` given `request_text` | `status`, `agrees` (and `body` when it does not agree) |
 
 `prepare`:
 
-- `passes[i]`: `question`, the exact `prompt`, its `token_ids`, the
-  `output_index` whose logits are read (the last prompt token), and `select`,
-  the label tokens of every group, concatenated.
-- `answers[j]`: `question`, `type`, `pass` (the pass it reads), `groups` (one
-  per option in model order: the requested `key`, unescaped; the `code`, the
-  label text, which for noul and score is the key; `range`, a half-open interval
-  of `select`), `temperature` (the metadata string it was read from, as
-  `llama_model_meta_val_str` returns it, e.g. `"1.337398"`; null when no key
-  applies and T = 1) and `temperature_f32` (the value used).
+- `passes[i]`: one model evaluation, which packs up to 16 questions after the
+  state. `questions`, their ids in request order; `texts`, the exact texts
+  tokenized, each on its own: the first question's prompt, then each later
+  question's prompt rendered with no state, without the prompt head, after a
+  `QUESTION:\n` header when the state is not null; `token_ids`, their tokens
+  concatenated; `token_groups`, each token's question group (0 the state, `k`
+  the pass's `k`-th question: the last tokens of the first prompt, as many as
+  its question's text has on its own, are group 1); and `select`, the label
+  tokens of every group of every question, concatenated.
+- `answers[j]`: `question`, `type`, `pass` (the pass it reads), `output_index`
+  (the prompt position its labels are read at: the question's last token),
+  `groups` (one per option in model order: the requested `key`, unescaped; the
+  `code`, the label text, which for noul and score is the key; `range`, a
+  half-open interval of its pass's `select`), `temperature` (the metadata
+  string it was read from, as `llama_model_meta_val_str` returns it, e.g.
+  `"1.337398"`; null when no key applies and T = 1) and `temperature_f32` (the
+  value used).
 
 `evaluate.source` is `model` (the artifact under `settings`) or `synthetic`
 (scores given to test the answer arithmetic). `raw_scores[i]` are pass i's
-select logits in `select` order; `scores[i]` the max of each group, which is
-what `format_answer` receives.
+select logits in `select` order, each label's read at its question's
+`output_index`; `scores[i]` the max of each group, which `format_answer`
+receives, each question its own slice.
 
 `finalize.answers` is the SystemOne answers object in request order:
 choice `{type, choice, probabilities, confidence}`, noul `{type, noul}`, score
 `{type, score, legend, probabilities, confidence}`. `usage` is
-`{input_tokens, output_tokens: 0}`; `input_tokens` sums every pass's tokens.
+`{input_tokens, output_tokens: 0}`; `input_tokens` counts each pass's tokens
+once.
 
 A refusal is `{"refusal": {question?, exception, status, type, message}}`:
 `status` and `type` are what `llama-server` answers (400
@@ -116,14 +126,15 @@ consumer that tokenizes needs that copy's vocabulary when the edits change token
 types.
 
 Stage isolation: `prepare` is checked from the parsed request and the artifact;
-`evaluate` from upstream's `token_ids` and `select`; `finalize` from upstream's
-`raw_scores`, not xybrid's own logits. A wrong stage cannot hide behind another,
-and the answer arithmetic is checked exactly even where logits differ.
+`evaluate` from upstream's `token_ids`, `token_groups`, `select` and output
+indices; `finalize` from upstream's `raw_scores`, not xybrid's own logits. A
+wrong stage cannot hide behind another, and the answer arithmetic is checked
+exactly even where logits differ.
 
 ### Comparing values
 
-- Strings (`prompt`, keys, codes, `request_text`) compare as exact UTF-8 bytes.
-  The prompt holds the U+200B that `d1_break` inserts, and whatever the request
+- Strings (`texts`, keys, codes, `request_text`) compare as exact UTF-8 bytes.
+  The texts hold the U+200B that `d1_break` inserts, and whatever the request
   carried, U+0000 included.
 - f32 values are their bit pattern, `"0x3fab2fdc"`. Rust:
   `f32::from_bits(u32::from_str_radix(&s[2..], 16)?)`.
@@ -207,6 +218,7 @@ missing:
 | Noul criteria: partial, all null | `noul-partial-true`, `noul-partial-false`, `noul-empty-string-description`, `noul-all-null`, `noul-criteria-null`, `noul-criteria-empty-object`, `noul-false-first` |
 | Score with 2 and 10 levels | `score-2-levels`, `score-10-levels` |
 | Null state against empty text | `state-null`, `state-empty-string` |
+| Questions packed into one pass, with and without a state; a packed set over budget | `multi-question-order`, `instructions-scalars`, `math-neg-inf-some` (null state, no header); `budget-second-question-over` |
 | Malformed requests | the `parse-*` cases, `instructions-null`, `instructions-missing`, `choice-criteria-*`, `choice-256-options`, `score-1-level`, `score-11-levels`, `score-criteria-object`, `noul-criteria-array`, `depth-*-over-limit`, `budget-over-limit` |
 | Nesting depth | `depth-*`: upstream's limit depends on the field (below) |
 | Media fields present but empty | `parse-files-empty`, `parse-files-null`, `parse-images-empty`, `parse-videos-null`: upstream answers, xybrid refuses on presence |

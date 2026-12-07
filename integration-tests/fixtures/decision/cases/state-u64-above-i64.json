@@ -21,10 +21,10 @@
     "prepare": {
       "passes": [
         {
-          "question": "q",
-          "prompt": "<|startoftext|><|im_start|>user\n{\n  \"u64_max\": -1,\n  \"two_63\": -9223372036854775808\n}\n\n\nQUESTION:\nIs the account flagged?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+          "questions": ["q"],
+          "texts": ["<|startoftext|><|im_start|>user\n{\n  \"u64_max\": -1,\n  \"two_63\": -9223372036854775808\n}\n\n\nQUESTION:\nIs the account flagged?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
           "token_ids": [124894, 124899, 5922, 207, 2718, 229, 496, 93, 2251, 52979, 6380, 640, 25, 920, 229, 496, 25583, 71, 4946, 6380, 640, 25680, 26689, 12350, 25416, 32357, 27952, 32, 207, 64024, 63509, 833, 4439, 278, 3362, 11483, 4062, 64929, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 51,
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
           "select": [11683, 12447, 2243, 4547, 19598]
         }
       ],
@@ -33,6 +33,7 @@
           "question": "q",
           "type": "noul",
           "pass": 0,
+          "output_index": 51,
           "groups": [
             {
               "key": "true",

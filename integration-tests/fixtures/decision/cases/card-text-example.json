@@ -30,25 +30,11 @@
     "prepare": {
       "passes": [
         {
-          "question": "refund",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nIs the customer asking for a refund?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 4439, 278, 13107, 13564, 374, 267, 52966, 64929, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 40,
-          "select": [11683, 12447, 2243, 4547, 19598]
-        },
-        {
-          "question": "team",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich team should handle this?\n\nOptions:\nA Charges, refunds, invoices\nB App or site faults\nC Suspected unauthorised use\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 2909, 1252, 9435, 532, 64929, 13314, 833, 41, 120315, 20, 52966, 91, 20, 60326, 1363, 207, 42, 4634, 432, 2974, 49521, 207, 43, 11130, 7436, 58505, 2350, 1016, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 62,
-          "select": [41, 334, 42, 378, 43, 340]
-        },
-        {
-          "question": "urgency",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nHow urgent is this?\n\n0 Can wait\n1 Today\n2 Blocking the customer now\n\nReply with a single digit 0-2 only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 3522, 30648, 355, 532, 64929, 24, 2076, 6997, 207, 25, 10767, 207, 26, 18077, 299, 278, 13107, 1665, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 26, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 55,
-          "select": [24, 25, 26]
+          "questions": ["refund", "team", "urgency"],
+          "texts": ["<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nIs the customer asking for a refund?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nWhich team should handle this?\n\nOptions:\nA Charges, refunds, invoices\nB App or site faults\nC Suspected unauthorised use\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nHow urgent is this?\n\n0 Can wait\n1 Today\n2 Blocking the customer now\n\nReply with a single digit 0-2 only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
+          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 4439, 278, 13107, 13564, 374, 267, 52966, 64929, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 28327, 2909, 1252, 9435, 532, 64929, 13314, 833, 41, 120315, 20, 52966, 91, 20, 60326, 1363, 207, 42, 4634, 432, 2974, 49521, 207, 43, 11130, 7436, 58505, 2350, 1016, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 3522, 30648, 355, 532, 64929, 24, 2076, 6997, 207, 25, 10767, 207, 26, 18077, 299, 278, 13107, 1665, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 26, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
+          "select": [11683, 12447, 2243, 4547, 19598, 41, 334, 42, 378, 43, 340, 24, 25, 26]
         }
       ],
       "answers": [
@@ -56,6 +42,7 @@
           "question": "refund",
           "type": "noul",
           "pass": 0,
+          "output_index": 40,
           "groups": [
             {
               "key": "true",
@@ -74,22 +61,23 @@
         {
           "question": "team",
           "type": "choice",
-          "pass": 1,
+          "pass": 0,
+          "output_index": 86,
           "groups": [
             {
               "key": "billing",
               "code": "A",
-              "range": [0, 2]
+              "range": [5, 7]
             },
             {
               "key": "technical",
               "code": "B",
-              "range": [2, 4]
+              "range": [7, 9]
             },
             {
               "key": "fraud",
               "code": "C",
-              "range": [4, 6]
+              "range": [9, 11]
             }
           ],
           "temperature": "1.337398",
@@ -98,22 +86,23 @@
         {
           "question": "urgency",
           "type": "score",
-          "pass": 2,
+          "pass": 0,
+          "output_index": 125,
           "groups": [
             {
               "key": "0",
               "code": "0",
-              "range": [0, 1]
+              "range": [11, 12]
             },
             {
               "key": "1",
               "code": "1",
-              "range": [1, 2]
+              "range": [12, 13]
             },
             {
               "key": "2",
               "code": "2",
-              "range": [2, 3]
+              "range": [13, 14]
             }
           ],
           "temperature": "1.337398",
@@ -124,31 +113,27 @@
     "evaluate": {
       "source": "model",
       "raw_scores": [
-        ["0x41286a29", "0x41739c63", "0x4041c28e", "0x40e91546", "0x3fbbba6d"],
-        ["0x4151fb66", "0x4104ad4c", "0x40f4a71f", "0x4021911a", "0x40faf2e0", "0x4040c0e9"],
-        ["0x413b8d62", "0x411e248c", "0x40dc2496"]
+        ["0x4129b18a", "0x41736236", "0x403e7342", "0x40e40bf3", "0x3faec202", "0x415bd091", "0x4109760f", "0x40f0b17c", "0x40015fa1", "0x40fab614", "0x402b87e6", "0x4146a14c", "0x4118cf0a", "0x40c2fc29"]
       ],
       "scores": [
-        ["0x41739c63", "0x40e91546"],
-        ["0x4151fb66", "0x40f4a71f", "0x40faf2e0"],
-        ["0x413b8d62", "0x411e248c", "0x40dc2496"]
+        ["0x41736236", "0x40e40bf3", "0x415bd091", "0x40f0b17c", "0x40fab614", "0x4146a14c", "0x4118cf0a", "0x40c2fc29"]
       ]
     },
     "finalize": {
       "answers": {
         "refund": {
           "type": "noul",
-          "noul": 0.9973703517289787
+          "noul": 0.99763671014390154
         },
         "team": {
           "type": "choice",
           "choice": "billing",
           "probabilities": {
-            "billing": 0.96534230924195019,
-            "technical": 0.016056498667205623,
-            "fraud": 0.018601192090844064
+            "billing": 0.97878020800688981,
+            "technical": 0.0093737427303505969,
+            "fraud": 0.011846049262759568
           },
-          "confidence": 0.96534230924195019
+          "confidence": 0.97878020800688981
         },
         "urgency": {
           "type": "score",
@@ -159,15 +144,15 @@
             "2": "Blocking the customer now"
           },
           "probabilities": {
-            "0": 0.78139934648288145,
-            "1": 0.19769099249323435,
-            "2": 0.020909661023884071
+            "0": 0.88781978421807506,
+            "1": 0.10431575441784506,
+            "2": 0.0078644613640798458
           },
-          "confidence": 0.78139934648288145
+          "confidence": 0.88781978421807506
         }
       },
       "usage": {
-        "input_tokens": 160,
+        "input_tokens": 126,
         "output_tokens": 0
       }
     },
