@@ -22,9 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new optional `reasoning_effort` model metadata (a level such as `"low"`,
   or a number) sets it for a reasoning model. The template engine now accepts
   `tojson(sort_keys=…, separators=…)` and `raise_exception`, which Inkling's
-  template uses. Loading an Inkling GGUF also needs a llama.cpp with the
-  `inkling2` / `inkling2_loop` architectures, which the pinned v1.0.0
-  predates.
+  template uses. Loading an Inkling GGUF also needs the `inkling2` /
+  `inkling2_loop` architectures, which llama.cpp v1.1.0 adds (below).
 
 ### Changed
 
