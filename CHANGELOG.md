@@ -29,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **llama.cpp:** update to [v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) (commit `171527522610996f5f0acf12334e185156ca8f44`).
+- **Liquid d1 decisions answer every question of a request in one pass.** As
+  in llama.cpp v1.1.0's server, the questions are packed after the state,
+  each attending to the state but not to the others: a request takes one
+  model evaluation, `usage.passes` is 1 and `evaluated_tokens` counts the
+  packed prompt. Answers to requests with several questions differ from
+  0.22.0's, at times markedly, and match `llama-server`'s; single-question
+  answers are unchanged. The 4,096-token budget covers the whole packed
+  prompt, so questions that fit one at a time can be refused together.
 
 ### Fixed
 

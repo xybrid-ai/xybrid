@@ -151,7 +151,7 @@ mod tests {
             })
             .collect();
         PreparedQuestion {
-            tokens: vec![1],
+            output_index: 0,
             select: vec![0; cursor],
             plan: AnswerPlan {
                 question: "q".into(),

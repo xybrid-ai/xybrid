@@ -1262,8 +1262,10 @@ unsafe extern "C" {
     pub fn llama_decision_evaluate_c(
         ctx: *mut ::std::os::raw::c_void,
         tokens: *const i32,
+        groups: *const i32,
         n_tokens: ::std::os::raw::c_int,
         labels: *const i32,
+        positions: *const i32,
         n_labels: ::std::os::raw::c_int,
         selected: *mut f32,
         abort_callback: llama_decision_abort_c,
