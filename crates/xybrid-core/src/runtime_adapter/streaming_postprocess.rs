@@ -25,9 +25,9 @@ use std::borrow::Cow;
 
 use crate::gateway::{Tool, ToolCall};
 use crate::runtime_adapter::tool_call::{
-    decode_inkling_blocks, is_inkling_prompt, parse_tool_calls, parse_tool_calls_in,
-    parse_tool_calls_with_tools, InklingBlockDecoder, ToolCallProtocol, INKLING_TOOL_BLOCK_MARKERS,
-    INKLING_TURN_END_MARKERS, TOOL_BLOCK_MARKERS,
+    decode_inkling_blocks, is_inkling_prompt, is_qwen4_prompt, parse_qwen4_turn_tool_calls,
+    parse_tool_calls, parse_tool_calls_in, parse_tool_calls_with_tools, InklingBlockDecoder,
+    ToolCallProtocol, INKLING_TOOL_BLOCK_MARKERS, INKLING_TURN_END_MARKERS, TOOL_BLOCK_MARKERS,
 };
 
 /// Stop markers emitted by common chat templates:
@@ -86,11 +86,17 @@ pub(crate) const CHAT_STOP_PATTERNS_BROKEN: &[&str] =
 /// notation. Inkling writes each part as its own message block: its turn is
 /// split by those blocks ([`InklingBlockDecoder`]), so `<think>` or another
 /// family's call notation inside a block is plain text, and only its own call
-/// blocks are calls.
+/// blocks are calls. A Qwen4 turn is plain output whose call blocks need the
+/// family to be read in full, and the prompt says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OutputFraming {
     /// Answer text with inline reasoning and tool-call blocks.
     Plain,
+    /// [`Self::Plain`] after a Qwen4 prompt. It differs in one thing: its
+    /// `<tool_call>` blocks also spell a boolean and a null the way Python
+    /// does (`True`, `False`, `None`), which only a parse that knows the
+    /// family types.
+    Qwen4,
     /// Inkling message blocks.
     Inkling,
 }
@@ -100,6 +106,8 @@ impl OutputFraming {
     pub(crate) fn of_prompt(prompt: &str) -> Self {
         if is_inkling_prompt(prompt) {
             Self::Inkling
+        } else if is_qwen4_prompt(prompt) {
+            Self::Qwen4
         } else {
             Self::Plain
         }
@@ -108,14 +116,14 @@ impl OutputFraming {
     /// Whether output in this framing can start inside a primed `<think>`.
     /// Inkling opens its own thinking blocks and is never primed.
     pub(crate) fn allows_think_priming(self) -> bool {
-        self == Self::Plain
+        self != Self::Inkling
     }
 
     /// Stop patterns this framing adds to [`CHAT_STOP_PATTERNS`]: Inkling's
     /// end-of-turn markers, which other families' output may quote.
     pub(crate) fn stop_patterns(self) -> &'static [&'static str] {
         match self {
-            Self::Plain => &[],
+            Self::Plain | Self::Qwen4 => &[],
             Self::Inkling => INKLING_TURN_END_MARKERS,
         }
     }
@@ -135,8 +143,10 @@ impl OutputFraming {
         suppress_tools: bool,
     ) -> StreamingTextFilter {
         let filter = match self {
-            Self::Plain if primed => StreamingTextFilter::new_reasoning_primed(stop_patterns),
-            Self::Plain => StreamingTextFilter::new(stop_patterns),
+            Self::Plain | Self::Qwen4 if primed => {
+                StreamingTextFilter::new_reasoning_primed(stop_patterns)
+            }
+            Self::Plain | Self::Qwen4 => StreamingTextFilter::new(stop_patterns),
             Self::Inkling => StreamingTextFilter::new(stop_patterns).for_inkling_blocks(),
         };
         if suppress_tools {
@@ -159,7 +169,7 @@ impl OutputFraming {
         truncated_by_budget: bool,
     ) -> (String, Option<String>) {
         match self {
-            Self::Plain => {
+            Self::Plain | Self::Qwen4 => {
                 strip_and_capture_thinking_tags_primed(text, primed, truncated_by_budget)
             }
             Self::Inkling => {
@@ -172,10 +182,12 @@ impl OutputFraming {
     }
 
     /// The tool calls in an answer from [`Self::split_reasoning`]: every
-    /// family's for plain output, only Inkling's call blocks for Inkling's.
+    /// family's for plain output (a Qwen4 turn's with the scalars it spells
+    /// Python's way typed), only Inkling's call blocks for Inkling's.
     pub(crate) fn parse_tool_calls(self, text: &str, tools: &[Tool]) -> Vec<ToolCall> {
         match self {
             Self::Plain => parse_tool_calls_with_tools(text, tools),
+            Self::Qwen4 => parse_qwen4_turn_tool_calls(text, tools),
             Self::Inkling => parse_tool_calls_in(ToolCallProtocol::Inkling, text, tools),
         }
     }
@@ -183,10 +195,13 @@ impl OutputFraming {
     /// The calls to record on the turn's output for callers that only see
     /// its text (`GenerationOutput::tool_calls`). `None` for plain output,
     /// whose text any caller can parse; Inkling's are parsed here, where the
-    /// framing is known.
+    /// framing is known. So are a Qwen4 turn's, whose text does not say that
+    /// `True` is a boolean, when the request offered tools: without tools no
+    /// caller reads calls, and the output stays what plain output is.
     pub(crate) fn output_tool_calls(self, text: &str, tools: &[Tool]) -> Option<Vec<ToolCall>> {
         match self {
             Self::Plain => None,
+            Self::Qwen4 => (!tools.is_empty()).then(|| self.parse_tool_calls(text, tools)),
             Self::Inkling => Some(self.parse_tool_calls(text, tools)),
         }
     }
@@ -194,7 +209,7 @@ impl OutputFraming {
     /// A decoder for one streamed turn.
     pub(crate) fn decoder(self) -> FramingDecoder {
         FramingDecoder(match self {
-            Self::Plain => None,
+            Self::Plain | Self::Qwen4 => None,
             Self::Inkling => Some(InklingBlockDecoder::new()),
         })
     }
@@ -1589,6 +1604,65 @@ mod tests {
             None,
             "plain output is parsed by whoever reads its text"
         );
+    }
+
+    /// A Qwen4 prompt's framing is plain output in everything but how its
+    /// call blocks are read: there `True` is a boolean.
+    #[test]
+    fn qwen4_framing_is_plain_output_that_types_its_own_calls() {
+        let prompt = "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>";
+        let framing = OutputFraming::of_prompt(prompt);
+
+        assert_eq!(framing, OutputFraming::Qwen4);
+        assert!(framing.allows_think_priming());
+        assert!(framing.stop_patterns().is_empty());
+        let turn = "weighing it</think>Done.";
+        assert_eq!(
+            framing.split_reasoning(turn, true, false),
+            OutputFraming::Plain.split_reasoning(turn, true, false)
+        );
+        let chunks = ["<think>weighing", " it</think>Do", "ne.", LFM3_EXAMPLE];
+        for suppress_tools in [false, true] {
+            assert_eq!(
+                stream(framing, suppress_tools, &chunks).0,
+                stream(OutputFraming::Plain, suppress_tools, &chunks).0
+            );
+        }
+
+        let tools = [Tool::function(
+            "set_alarm",
+            "Set an alarm",
+            serde_json::json!({
+                "type": "object",
+                "properties": {"vibrate": {"type": "boolean"}}
+            }),
+        )];
+        let answer = "<tool_call>\n<function=set_alarm>\n<parameter=vibrate>\nTrue\n</parameter>\n</function>\n</tool_call>";
+        let arguments = |calls: &[ToolCall]| calls[0].function.arguments.clone();
+
+        assert_eq!(
+            arguments(&framing.parse_tool_calls(answer, &tools)),
+            r#"{"vibrate":true}"#
+        );
+        assert_eq!(
+            framing
+                .output_tool_calls(answer, &tools)
+                .as_deref()
+                .map(arguments),
+            Some(r#"{"vibrate":true}"#.to_string())
+        );
+        assert!(
+            framing.output_tool_calls(answer, &[]).is_none(),
+            "without tools no caller reads calls"
+        );
+        // Any other plain turn keeps the text and records nothing.
+        assert_eq!(
+            arguments(&OutputFraming::Plain.parse_tool_calls(answer, &tools)),
+            r#"{"vibrate":"True"}"#
+        );
+        assert!(OutputFraming::Plain
+            .output_tool_calls(answer, &tools)
+            .is_none());
     }
 
     /// Other families' output may quote Inkling's role markers as plain

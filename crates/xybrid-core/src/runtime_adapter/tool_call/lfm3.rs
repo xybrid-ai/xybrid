@@ -123,8 +123,9 @@ fn write_content_part(part: &Value, out: &mut String) {
 }
 
 /// JSON with Python `json.dumps` separators (`", "` and `": "`), the form
-/// LFM3's template writes through `tojson` in Hugging Face transformers.
-fn write_python_json(value: &Value, out: &mut String) {
+/// LFM3's and Qwen4's templates write through `tojson` in Hugging Face
+/// transformers.
+pub(super) fn write_python_json(value: &Value, out: &mut String) {
     match value {
         Value::Array(items) => {
             out.push('[');
@@ -157,6 +158,16 @@ fn write_python_json(value: &Value, out: &mut String) {
 /// lines. Anything else in the block makes it malformed, and malformed
 /// blocks parse to nothing.
 pub(super) fn parse_lfm3_block(content: &str, tools: &[Tool]) -> Option<ParsedCall> {
+    parse_block(content, tools, ScalarSpelling::Json)
+}
+
+/// [`parse_lfm3_block`] for a family whose values spell scalars as `spelling`
+/// says.
+pub(super) fn parse_block(
+    content: &str,
+    tools: &[Tool],
+    spelling: ScalarSpelling,
+) -> Option<ParsedCall> {
     let rest = content.trim().strip_prefix(FUNCTION_OPEN)?;
     let name_end = rest.find('>')?;
     let name = rest[..name_end].trim();
@@ -186,7 +197,7 @@ pub(super) fn parse_lfm3_block(content: &str, tools: &[Tool]) -> Option<ParsedCa
         let value_end = parameter_value_end(value_and_rest)?;
         let raw = strip_one_newline(&value_and_rest[..value_end]);
         let schema = properties.and_then(|properties| properties.get(key));
-        arguments.insert(key.to_string(), typed_value(raw, schema));
+        arguments.insert(key.to_string(), typed_value(raw, schema, spelling));
         body = &value_and_rest[value_end + PARAMETER_CLOSE.len()..];
     }
 }
@@ -229,19 +240,49 @@ fn parameter_properties<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Map<Str
         .as_object()
 }
 
+/// How a family spells the booleans and the null of its parameter values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScalarSpelling {
+    /// JSON's `true`, `false` and `null`: LFM3's, and what the cross-family
+    /// scan reads.
+    Json,
+    /// Python's `True`, `False` and `None` beside JSON's: Qwen4's.
+    Python,
+}
+
+impl ScalarSpelling {
+    /// The JSON value `raw` spells, if it spells one.
+    fn decode(self, raw: &str) -> Option<Value> {
+        if self == Self::Python {
+            // Trimmed of the whitespace JSON allows around a value, so `True`
+            // reads wherever `true` would.
+            match raw.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r')) {
+                "True" => return Some(Value::Bool(true)),
+                "False" => return Some(Value::Bool(false)),
+                "None" => return Some(Value::Null),
+                _ => {}
+            }
+        }
+        serde_json::from_str(raw).ok()
+    }
+}
+
 /// Types one raw parameter value the way llama.cpp's parser for this
 /// notation does: a string-only parameter keeps the raw text, and any other
 /// parameter takes the JSON value the text spells if its schema admits that
 /// type. Without a schema the text is JSON-decoded when it spells a
 /// non-string JSON value. Anything else stays the raw text, so a value that
-/// does not fit its schema reaches the caller unchanged.
-fn typed_value(raw: &str, schema: Option<&Value>) -> Value {
+/// does not fit its schema reaches the caller unchanged. A scalar the family
+/// spells its own way (`spelling`) is typed exactly as its JSON spelling is.
+fn typed_value(raw: &str, schema: Option<&Value>, spelling: ScalarSpelling) -> Value {
     let types = schema.and_then(JsonTypes::of_schema);
     if types.is_some_and(JsonTypes::is_string_only) {
         return Value::String(raw.to_string());
     }
-    match serde_json::from_str::<Value>(raw) {
-        Ok(value) if !value.is_string() && types.is_none_or(|types| types.admits(&value)) => value,
+    match spelling.decode(raw) {
+        Some(value) if !value.is_string() && types.is_none_or(|types| types.admits(&value)) => {
+            value
+        }
         _ => Value::String(raw.to_string()),
     }
 }

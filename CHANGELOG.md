@@ -54,6 +54,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/scripts/verify_zzz_apple.py --speech`; pull-request builds of
   `//bindings/apple:XybridFFI` stay speech-free. Flutter and Unity are
   unchanged and ship no speech. See `docs/sdk/PHONON.md` (#921, #922).
+- **Qwen4 chat protocol on llama.cpp.** Qwen4 (Qwen4-35B-A3B) opens every
+  prompt with a system turn that states the reasoning effort, and starts
+  each answer inside a `<think>` channel. xybrid now renders its prompts
+  through the model's own template, with or without tools: `reasoning: false`
+  sets the effort to `off` and closes the channel before the answer, and for
+  a reasoning model the optional `reasoning_effort` metadata picks `xhigh`,
+  `high` (the default) or `low`. Any other level is an error from the
+  template. Tools are listed in the wrapper shape the template expects, calls
+  are read from the `<tool_call>` notation Qwen4 shares with LFM3, and tool
+  results continue the conversation as `tool` turns. Qwen4 spells a boolean
+  or null argument the way Python does (`True`, `False`, `None`); those are
+  typed against the tool's schema like JSON's `true`, `false` and `null`.
+  Other families' calls are read as before. Images work through the
+  existing `VisionLanguage` template with the model's `qwen3vl_merger`
+  projector. Loading a Qwen4 GGUF needs llama.cpp v1.1.1 or later, the
+  version pinned since 0.23.0: earlier releases know neither the `qwen4exp`
+  architecture nor the `qwen4` pre-tokenizer.
 
 ### Changed
 
