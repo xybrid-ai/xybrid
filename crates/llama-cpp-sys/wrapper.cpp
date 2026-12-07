@@ -1684,10 +1684,18 @@ int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, const i
         // at each question's last token, where its labels are read.
         std::vector<char> output(static_cast<size_t>(n_tokens), 0);
         output.back() = 1;
+        uint32_t n_outputs = 1;
         for (int i = 0; i < n_labels; ++i) {
             if (labels[i] < 0 || labels[i] >= n_vocab || positions[i] < 0 || positions[i] >= n_tokens) return -1;
-            output[static_cast<size_t>(positions[i])] = 1;
+            char& marked = output[static_cast<size_t>(positions[i])];
+            if (!marked) {
+                marked = 1;
+                ++n_outputs;
+            }
         }
+        // llama.cpp aborts the process (GGML_ASSERT in output_reserve) when a
+        // batch asks for more outputs than the context holds: refuse instead.
+        if (n_outputs > decision_max_outputs) return -1;
         if (abort_callback && abort_callback(abort_data)) return -3;
         std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
             llama_batch_ext_init(ctx), llama_batch_ext_free);

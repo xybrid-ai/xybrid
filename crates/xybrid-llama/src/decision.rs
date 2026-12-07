@@ -18,6 +18,11 @@ use crate::{LlamaError, LlamaModel, LlamaResult};
 pub const DECISION_CONTEXT_TOKENS: usize = 4096;
 /// Maximum bytes exchanged with the pinned renderer.
 pub const DECISION_RENDER_BYTES: usize = 8 * 1024 * 1024;
+/// Distinct prompt positions one pass may read, the last token included: one
+/// per packed question (llama.cpp's `COMMON_DECISION_LFM3_D1_SET_SIZE`). The
+/// context holds this many outputs (`decision_max_outputs` in `wrapper.cpp`),
+/// and llama.cpp aborts the process on a batch that asks for more.
+const DECISION_OUTPUTS: usize = 16;
 const METADATA_BYTES: usize = 1024 * 1024;
 const METADATA_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 
@@ -385,7 +390,8 @@ pub struct DecisionPass<'a> {
     pub groups: &'a [i32],
     /// The label tokens whose logits are copied, in order.
     pub labels: &'a [i32],
-    /// One entry per label: the prompt position its logit is read at.
+    /// One entry per label: the prompt position its logit is read at. With
+    /// the last token, at most 16 distinct positions: one per packed question.
     pub positions: &'a [usize],
 }
 
@@ -477,8 +483,10 @@ impl DecisionContext {
     /// # Errors
     ///
     /// An empty or over-long prompt, a group list that does not match the
-    /// prompt, a label or position outside the vocabulary or the prompt, a
-    /// cancelled pass and a native failure are errors.
+    /// prompt, a label or position outside the vocabulary or the prompt, more
+    /// than 16 distinct positions with the last token, a cancelled pass and a
+    /// native failure are errors. A pass refused before compute leaves the
+    /// context as it was.
     pub fn evaluate(
         &mut self,
         pass: &DecisionPass<'_>,
@@ -568,7 +576,7 @@ fn validate_pass(pass: &DecisionPass<'_>, n_vocab: usize) -> LlamaResult<Vec<i32
     {
         return Err(invalid("decision token is outside the vocabulary"));
     }
-    positions
+    let native = positions
         .iter()
         .map(|&position| {
             if position < tokens.len() {
@@ -578,7 +586,18 @@ fn validate_pass(pass: &DecisionPass<'_>, n_vocab: usize) -> LlamaResult<Vec<i32
                 Err(invalid("decision label position is outside the prompt"))
             }
         })
-        .collect()
+        .collect::<LlamaResult<Vec<i32>>>()?;
+    // The last token is always an output; labels sharing a position share it.
+    let mut outputs: Vec<usize> = positions.to_vec();
+    outputs.push(tokens.len() - 1);
+    outputs.sort_unstable();
+    outputs.dedup();
+    if outputs.len() > DECISION_OUTPUTS {
+        return Err(invalid(
+            "decision pass reads more positions than the context outputs",
+        ));
+    }
+    Ok(native)
 }
 impl Drop for DecisionContext {
     fn drop(&mut self) {
@@ -721,6 +740,23 @@ mod tests {
         assert!(validate_pass(&pass(&tokens, &[0, 1, -1, 2], &[2], &[3]), 3).is_err());
         assert!(validate_pass(&pass(&tokens, &[], &[2, 2], &[3]), 3).is_err());
         assert!(validate_pass(&pass(&tokens, &[], &[2], &[4]), 3).is_err());
+    }
+
+    #[test]
+    fn a_pass_reads_at_most_sixteen_positions_with_the_last_token() {
+        let tokens = [1; 32];
+        let labels = [2; 16];
+        // 16 positions, the last token among them: 16 outputs.
+        let positions: Vec<usize> = (16..32).collect();
+        assert!(validate_pass(&pass(&tokens, &[], &labels, &positions), 3).is_ok());
+        // 16 positions before the last token, which is always read: 17
+        // outputs, which llama.cpp would abort on.
+        let positions: Vec<usize> = (0..16).collect();
+        assert!(validate_pass(&pass(&tokens, &[], &labels, &positions), 3).is_err());
+        // Labels that share a position share its output.
+        let labels = [2; 64];
+        let positions: Vec<usize> = (0..64).map(|i| 16 + i % 16).collect();
+        assert!(validate_pass(&pass(&tokens, &[], &labels, &positions), 3).is_ok());
     }
 
     #[test]
