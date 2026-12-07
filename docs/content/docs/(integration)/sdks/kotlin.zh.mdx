@@ -24,18 +24,24 @@ val envelope: XybridEnvelope = when (inputType) {
 ### 错误处理
 
 ```kotlin
+import ai.xybrid.XybridError
+
 val result = try {
     model.run(envelope)
-} catch (e: XybridException) {
+} catch (e: XybridError) {
     when (e) {
-        is XybridException.ModelNotFound -> showError("Model ${e.modelId} not found")
-        is XybridException.InferenceFailed -> showError("Failed: ${e.message}")
-        is XybridException.InvalidInput -> showError("Bad input: ${e.message}")
-        is XybridException.IoException -> showError("I/O error: ${e.message}")
+        is XybridError.ModelNotFound -> showError("Model ${e.id} not found")
+        is XybridError.InferenceError -> showError("Failed: ${e.message}")
+        is XybridError.ConfigError -> showError("Bad input: ${e.message}")
+        is XybridError.IoError -> showError("I/O error: ${e.message}")
+        else -> showError(e.message ?: "Inference failed")
     }
     return
 }
 ```
+
+`XybridException` 是 `XybridError` 的类型别名。引用其子类型时请使用
+`XybridError`，因为 Kotlin 不会通过类型别名解析嵌套类型。
 
 ## 协程集成
 

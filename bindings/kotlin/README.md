@@ -71,12 +71,9 @@ val model = Xybrid.model("kokoro-82m").load()
 val envelope = Envelope.text("Hello, world!", voiceId = "af_bella", speed = 1.0)
 val result = model.runAsync(envelope)
 
-if (result.success) {
-    val audioBytes = result.audioBytes
-    // Play audio...
-} else {
-    println("Error: ${result.error}")
-}
+val audioBytes = result.audioBytes
+// Play audio...
+// Failures throw XybridError; see Error Handling below.
 ```
 
 ### Loading a Model from Bundle
@@ -300,20 +297,23 @@ fails with the label `application_error` (never the exception text) otherwise.
 ### Error Handling
 
 ```kotlin
-import ai.xybrid.XybridException
+import ai.xybrid.XybridError
 
 try {
     val model = Xybrid.model("unknown-model").load()
-} catch (e: XybridException.ModelNotFound) {
+} catch (e: XybridError.ModelNotFound) {
     println("Model not found: ${e.id}")
-} catch (e: XybridException.LoadError) {
+} catch (e: XybridError.LoadError) {
     println("Load error: ${e.message}")
-} catch (e: XybridException.InferenceError) {
+} catch (e: XybridError.InferenceError) {
     println("Inference failed: ${e.message}")
-} catch (e: XybridException.IoError) {
+} catch (e: XybridError.IoError) {
     println("I/O error: ${e.message}")
 }
 ```
+
+`XybridException` is a typealias for `XybridError`; use `XybridError` when
+catching a subtype directly.
 
 ## API Reference
 
@@ -326,8 +326,9 @@ try {
 | `XybridModel` | Loaded model ready for inference |
 | `Envelope` | Factory for `XybridEnvelope` inputs (`text`, `audio`, `embedding`, `image`, `userMessage`) |
 | `XybridEnvelope` | Input data container |
-| `XybridResult` | Inference output with success/error and result data |
-| `XybridException` | Error types (ModelNotFound, InferenceError, etc.) |
+| `XybridResult` | Inference output; failed runs throw `XybridError` |
+| `XybridError` | Sealed error hierarchy (ModelNotFound, InferenceError, etc.) |
+| `XybridException` | Typealias for `XybridError`; use `XybridError` for subtype catches |
 
 ### ModelLoader
 
