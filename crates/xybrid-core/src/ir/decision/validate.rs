@@ -24,8 +24,8 @@ pub const DEFAULT_MAX_REQUEST_JSON_NODES: usize = 1 << 16;
 /// before its protocol's own checks (token budgets, cardinalities) run, and
 /// a protocol may accept less. The defaults:
 ///
-/// - [`DEFAULT_MAX_QUESTIONS`] (16): a product ceiling on the passes one run
-///   may take, not a model capacity;
+/// - [`DEFAULT_MAX_QUESTIONS`] (16): a product ceiling on the questions one
+///   run answers, not a model capacity;
 /// - [`DEFAULT_MAX_OPTIONS`] (255): llama.cpp's option ceiling for most
 ///   decision model families, LFM3 d1 included;
 /// - [`DEFAULT_MAX_REQUEST_BYTES`] (1 MiB) and

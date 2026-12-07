@@ -20,10 +20,10 @@
     "prepare": {
       "passes": [
         {
-          "question": "q",
-          "prompt": "<|startoftext|><|im_start|>user\ncaf\u00e9 \ud83d\ude00 \u4e2d\u6587 / \b\f\n\n\nQUESTION:\n{\"caf\u00e9\": \"\ud83d\ude00\"}\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+          "questions": ["q"],
+          "texts": ["<|startoftext|><|im_start|>user\ncaf\u00e9 \ud83d\ude00 \u4e2d\u6587 / \b\f\n\n\nQUESTION:\n{\"caf\u00e9\": \"\ud83d\ude00\"}\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
           "token_ids": [124894, 124899, 5922, 207, 75, 1804, 359, 53841, 231, 50525, 4966, 1406, 229, 205, 209, 7, 63509, 833, 38184, 75, 1804, 359, 6380, 496, 71778, 231, 10, 63894, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 41,
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
           "select": [11683, 12447, 2243, 4547, 19598]
         }
       ],
@@ -32,6 +32,7 @@
           "question": "q",
           "type": "noul",
           "pass": 0,
+          "output_index": 41,
           "groups": [
             {
               "key": "true",

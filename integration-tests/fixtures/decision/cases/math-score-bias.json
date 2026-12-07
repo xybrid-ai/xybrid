@@ -32,18 +32,11 @@
     "prepare": {
       "passes": [
         {
-          "question": "s3",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nx\n\n0 0\n1 1\n2 2\n\nReply with a single digit 0-2 only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 96, 8, 24, 229, 24, 207, 25, 229, 25, 207, 26, 229, 26, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 26, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 50,
-          "select": [24, 25, 26]
-        },
-        {
-          "question": "s2",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nx\n\n0 0\n1 1\n\nReply with a single digit 0-1 only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 96, 8, 24, 229, 24, 207, 25, 229, 25, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 25, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 46,
-          "select": [24, 25]
+          "questions": ["s3", "s2"],
+          "texts": ["<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nx\n\n0 0\n1 1\n2 2\n\nReply with a single digit 0-2 only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nx\n\n0 0\n1 1\n\nReply with a single digit 0-1 only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
+          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 96, 8, 24, 229, 24, 207, 25, 229, 25, 207, 26, 229, 26, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 26, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 96, 8, 24, 229, 24, 207, 25, 229, 25, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 25, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+          "select": [24, 25, 26, 24, 25]
         }
       ],
       "answers": [
@@ -51,6 +44,7 @@
           "question": "s3",
           "type": "score",
           "pass": 0,
+          "output_index": 50,
           "groups": [
             {
               "key": "0",
@@ -74,17 +68,18 @@
         {
           "question": "s2",
           "type": "score",
-          "pass": 1,
+          "pass": 0,
+          "output_index": 80,
           "groups": [
             {
               "key": "0",
               "code": "0",
-              "range": [0, 1]
+              "range": [3, 4]
             },
             {
               "key": "1",
               "code": "1",
-              "range": [1, 2]
+              "range": [4, 5]
             }
           ],
           "temperature": "1.337398",
@@ -95,12 +90,10 @@
     "evaluate": {
       "source": "synthetic",
       "raw_scores": [
-        ["0x3e99999a", "0x40000000", "0x3f8ccccd"],
-        ["0x00000000", "0x3e800000"]
+        ["0x3e99999a", "0x40000000", "0x3f8ccccd", "0x00000000", "0x3e800000"]
       ],
       "scores": [
-        ["0x3e99999a", "0x40000000", "0x3f8ccccd"],
-        ["0x00000000", "0x3e800000"]
+        ["0x3e99999a", "0x40000000", "0x3f8ccccd", "0x00000000", "0x3e800000"]
       ]
     },
     "finalize": {
@@ -135,7 +128,7 @@
         }
       },
       "usage": {
-        "input_tokens": 98,
+        "input_tokens": 81,
         "output_tokens": 0
       }
     }

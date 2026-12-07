@@ -18,6 +18,11 @@ use crate::{LlamaError, LlamaModel, LlamaResult};
 pub const DECISION_CONTEXT_TOKENS: usize = 4096;
 /// Maximum bytes exchanged with the pinned renderer.
 pub const DECISION_RENDER_BYTES: usize = 8 * 1024 * 1024;
+/// Distinct prompt positions one pass may read, the last token included: one
+/// per packed question (llama.cpp's `COMMON_DECISION_LFM3_D1_SET_SIZE`). The
+/// context holds this many outputs (`decision_max_outputs` in `wrapper.cpp`),
+/// and llama.cpp aborts the process on a batch that asks for more.
+const DECISION_OUTPUTS: usize = 16;
 const METADATA_BYTES: usize = 1024 * 1024;
 const METADATA_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 
@@ -371,6 +376,36 @@ pub struct DecisionContextSettings {
     pub has_memory: bool,
 }
 
+/// One whole decision prompt and the label logits to read from it.
+///
+/// A prompt may pack several questions after their shared state: `groups`
+/// gives each token's question (0 for the state, `k` for the `k`-th
+/// question), so full-attention layers hide the questions from each other,
+/// and each label is read at its question's last token.
+#[derive(Clone, Copy)]
+pub struct DecisionPass<'a> {
+    /// The whole prompt.
+    pub tokens: &'a [i32],
+    /// One entry per token, or empty when the prompt packs no questions.
+    pub groups: &'a [i32],
+    /// The label tokens whose logits are copied, in order.
+    pub labels: &'a [i32],
+    /// One entry per label: the prompt position its logit is read at. With
+    /// the last token, at most 16 distinct positions: one per packed question.
+    pub positions: &'a [usize],
+}
+
+impl std::fmt::Debug for DecisionPass<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Token ids encode caller text: report sizes only.
+        f.debug_struct("DecisionPass")
+            .field("tokens", &self.tokens.len())
+            .field("groups", &self.groups.len())
+            .field("labels", &self.labels.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A dedicated full-attention context that evaluates one complete prompt at a time.
 pub struct DecisionContext {
     ptr: Option<NonNull<c_void>>,
@@ -436,20 +471,31 @@ impl DecisionContext {
         })
     }
 
-    /// Evaluate exactly one whole prompt and copy only requested label logits.
+    /// Evaluate exactly one whole prompt and copy only the requested label logits.
+    ///
+    /// The prompt runs as llama-server runs a decision prompt: one batch at
+    /// positions `0..n`, each token in its question group, with outputs on
+    /// the last token and at every label position.
     ///
     /// Cancellation checks run before compute and in llama.cpp's CPU abort
     /// callback. Native failure/abort replaces context state before reuse.
+    ///
+    /// # Errors
+    ///
+    /// An empty or over-long prompt, a group list that does not match the
+    /// prompt, a label or position outside the vocabulary or the prompt, more
+    /// than 16 distinct positions with the last token, a cancelled pass and a
+    /// native failure are errors. A pass refused before compute leaves the
+    /// context as it was.
     pub fn evaluate(
         &mut self,
-        tokens: &[i32],
-        labels: &[i32],
+        pass: &DecisionPass<'_>,
         abort: Option<&AtomicBool>,
     ) -> LlamaResult<Vec<f32>> {
         if abort.is_some_and(|flag| flag.load(Ordering::Acquire)) {
             return Err(LlamaError::DecisionCancelled);
         }
-        validate_pass(tokens, labels, self.n_vocab)?;
+        let positions = validate_pass(pass, self.n_vocab)?;
         let ptr = match self.ptr {
             Some(ptr) => ptr,
             None => {
@@ -458,17 +504,23 @@ impl DecisionContext {
                 ptr
             }
         };
-        let mut selected = vec![0.0; labels.len()];
+        let mut selected = vec![0.0; pass.labels.len()];
         // SAFETY: all lengths/IDs validated, self owns exclusive context access,
         // atomic is shared for the synchronous duration; C clears its callback
         // and synchronizes before returning, retaining no borrowed pointer.
         let status = unsafe {
             sys::llama_decision_evaluate_c(
                 ptr.as_ptr(),
-                tokens.as_ptr(),
-                tokens.len() as i32,
-                labels.as_ptr(),
-                labels.len() as i32,
+                pass.tokens.as_ptr(),
+                if pass.groups.is_empty() {
+                    std::ptr::null()
+                } else {
+                    pass.groups.as_ptr()
+                },
+                pass.tokens.len() as i32,
+                pass.labels.as_ptr(),
+                positions.as_ptr(),
+                pass.labels.len() as i32,
                 selected.as_mut_ptr(),
                 abort.map(|_| abort_requested as unsafe extern "C" fn(*mut c_void) -> bool),
                 abort.map_or(std::ptr::null_mut(), |flag| {
@@ -498,11 +550,23 @@ unsafe extern "C" fn abort_requested(data: *mut c_void) -> bool {
     unsafe { &*data.cast::<AtomicBool>() }.load(Ordering::Acquire)
 }
 
-fn validate_pass(tokens: &[i32], labels: &[i32], n_vocab: usize) -> LlamaResult<()> {
+/// Checks a pass and returns its label positions as the native call takes them.
+fn validate_pass(pass: &DecisionPass<'_>, n_vocab: usize) -> LlamaResult<Vec<i32>> {
+    let DecisionPass {
+        tokens,
+        groups,
+        labels,
+        positions,
+    } = *pass;
     if tokens.is_empty() || tokens.len() > DECISION_CONTEXT_TOKENS {
         return Err(invalid("decision prompt token limit exceeded"));
     }
-    if labels.is_empty() || labels.len() > n_vocab || labels.len() > i32::MAX as usize {
+    if !groups.is_empty() && (groups.len() != tokens.len() || groups.iter().any(|&g| g < 0)) {
+        return Err(invalid("decision question groups are invalid"));
+    }
+    // Labels repeat across packed questions, so they are bounded by the
+    // native index type, not by the vocabulary.
+    if labels.is_empty() || labels.len() > i32::MAX as usize || positions.len() != labels.len() {
         return Err(invalid("decision labels are invalid"));
     }
     if tokens
@@ -512,7 +576,28 @@ fn validate_pass(tokens: &[i32], labels: &[i32], n_vocab: usize) -> LlamaResult<
     {
         return Err(invalid("decision token is outside the vocabulary"));
     }
-    Ok(())
+    let native = positions
+        .iter()
+        .map(|&position| {
+            if position < tokens.len() {
+                // The prompt has at most DECISION_CONTEXT_TOKENS tokens.
+                Ok(position as i32)
+            } else {
+                Err(invalid("decision label position is outside the prompt"))
+            }
+        })
+        .collect::<LlamaResult<Vec<i32>>>()?;
+    // The last token is always an output; labels sharing a position share it.
+    let mut outputs: Vec<usize> = positions.to_vec();
+    outputs.push(tokens.len() - 1);
+    outputs.sort_unstable();
+    outputs.dedup();
+    if outputs.len() > DECISION_OUTPUTS {
+        return Err(invalid(
+            "decision pass reads more positions than the context outputs",
+        ));
+    }
+    Ok(native)
 }
 impl Drop for DecisionContext {
     fn drop(&mut self) {
@@ -619,14 +704,59 @@ mod tests {
         assert!(metadata_budget(1, usize::MAX).is_err());
     }
 
+    fn pass<'a>(
+        tokens: &'a [i32],
+        groups: &'a [i32],
+        labels: &'a [i32],
+        positions: &'a [usize],
+    ) -> DecisionPass<'a> {
+        DecisionPass {
+            tokens,
+            groups,
+            labels,
+            positions,
+        }
+    }
+
     #[test]
     fn full_context_is_accepted_without_a_next_token_slot() {
-        assert!(validate_pass(&[1; 4096], &[2], 3).is_ok());
-        assert!(validate_pass(&[1; 4097], &[2], 3).is_err());
-        assert!(validate_pass(&[], &[2], 3).is_err());
-        assert!(validate_pass(&[1], &[], 3).is_err());
-        assert!(validate_pass(&[-1], &[2], 3).is_err());
-        assert!(validate_pass(&[1], &[3], 3).is_err());
+        assert!(validate_pass(&pass(&[1; 4096], &[], &[2], &[4095]), 3).is_ok());
+        assert!(validate_pass(&pass(&[1; 4097], &[], &[2], &[4096]), 3).is_err());
+        assert!(validate_pass(&pass(&[], &[], &[2], &[0]), 3).is_err());
+        assert!(validate_pass(&pass(&[1], &[], &[], &[]), 3).is_err());
+        assert!(validate_pass(&pass(&[-1], &[], &[2], &[0]), 3).is_err());
+        assert!(validate_pass(&pass(&[1], &[], &[3], &[0]), 3).is_err());
+    }
+
+    #[test]
+    fn packed_passes_need_one_group_per_token_and_positions_inside_the_prompt() {
+        let tokens = [1, 1, 1, 1];
+        // Labels repeat across packed questions, each read at its own position.
+        assert_eq!(
+            validate_pass(&pass(&tokens, &[0, 1, 2, 2], &[2, 2], &[1, 3]), 3).unwrap(),
+            vec![1, 3]
+        );
+        assert!(validate_pass(&pass(&tokens, &[0, 1, 2], &[2], &[3]), 3).is_err());
+        assert!(validate_pass(&pass(&tokens, &[0, 1, -1, 2], &[2], &[3]), 3).is_err());
+        assert!(validate_pass(&pass(&tokens, &[], &[2, 2], &[3]), 3).is_err());
+        assert!(validate_pass(&pass(&tokens, &[], &[2], &[4]), 3).is_err());
+    }
+
+    #[test]
+    fn a_pass_reads_at_most_sixteen_positions_with_the_last_token() {
+        let tokens = [1; 32];
+        let labels = [2; 16];
+        // 16 positions, the last token among them: 16 outputs.
+        let positions: Vec<usize> = (16..32).collect();
+        assert!(validate_pass(&pass(&tokens, &[], &labels, &positions), 3).is_ok());
+        // 16 positions before the last token, which is always read: 17
+        // outputs, which llama.cpp would abort on.
+        let positions: Vec<usize> = (0..16).collect();
+        assert!(validate_pass(&pass(&tokens, &[], &labels, &positions), 3).is_err());
+        // Labels that share a position share its output.
+        let labels = [2; 64];
+        let positions: Vec<usize> = (0..64).map(|i| 16 + i % 16).collect();
+        assert!(validate_pass(&pass(&tokens, &[], &labels, &positions), 3).is_ok());
     }
 
     #[test]
