@@ -58,6 +58,14 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
+      # Before the simulator: its data migration can starve a starting Bazel
+      # server's JVM, and the client gives up after 120 seconds ("couldn't
+      # connect to server"), which failed a run of this lane. The build below
+      # reuses this server, since no startup option differs between the two.
+      - name: Start the Bazel server
+        timeout-minutes: 5
+        run: bazelisk info release
+
       # A fresh simulator spends about two minutes in data migration, which
       # the Swift unit tests used to wait out after the build. Starting it here
       # overlaps that with Bazel. Best effort: when this fails or runs out of
@@ -160,18 +168,41 @@ jobs:
       - name: Run Swift unit tests (iOS Simulator)
         # The generic build above can't execute tests (no bootable device).
         # This waits for the simulator "Start the test simulator" began booting.
-        # Without one, or when it never finishes booting, boot-ci-simulator.sh
-        # creates an iPhone on the newest available iOS runtime and boots it,
-        # rather than naming a pre-created device (see the script for why).
-        # Timeout guards against a simulator/test hang.
-        timeout-minutes: 10
+        # Without one, or when it does not finish booting in time,
+        # boot-ci-simulator.sh creates an iPhone on the newest available iOS
+        # runtime and boots it, rather than naming a pre-created device (see
+        # the script for why). Timeout guards against a simulator/test hang;
+        # it covers the bounded wait, a fresh boot and the tests.
+        timeout-minutes: 12
         run: |
           set -euo pipefail
-          if [ -n "${SIM_ID:-}" ] && xcrun simctl bootstatus "$SIM_ID" -b; then
+          # The pre-started simulator has been booting for the whole build, at
+          # least eight minutes, and a fresh boot takes about two and a half.
+          # One still booting after three more has stalled: replace it while
+          # this step still has time for a fresh boot and the tests.
+          PRESTARTED_BOOT_WAIT=180
+          # Succeeds when simulator $1 finishes booting within $2 seconds.
+          booted_within() {
+            xcrun simctl bootstatus "$1" -b >&2 &
+            local waiter=$!
+            local deadline=$((SECONDS + $2))
+            while kill -0 "$waiter" 2>/dev/null; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                kill "$waiter" 2>/dev/null || true
+                wait "$waiter" 2>/dev/null || true
+                return 1
+              fi
+              sleep 1
+            done
+            wait "$waiter"
+          }
+          if [ -n "${SIM_ID:-}" ] && booted_within "$SIM_ID" "$PRESTARTED_BOOT_WAIT"; then
             echo "Pre-started simulator $SIM_ID ready after ${SECONDS}s in this step"
           else
             if [ -n "${SIM_ID:-}" ]; then
-              echo "::warning::Pre-started simulator $SIM_ID did not boot; creating another"
+              echo "::warning::Pre-started simulator $SIM_ID did not boot within ${PRESTARTED_BOOT_WAIT}s; creating another"
+              # Frees the stalled device's CPU and memory for its replacement.
+              xcrun simctl shutdown "$SIM_ID" >&2 || true
             fi
             SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"
             # Replaces any pre-started SIM_ID: the observability scenario
