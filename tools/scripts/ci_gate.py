@@ -33,11 +33,15 @@ from typing import Dict, Iterable, List, Sequence, Tuple
 # What a cargo invocation over the workspace compiles or reads: every member
 # (the crates, macros, xtask, integration-tests with its fixtures, the Flutter
 # and web runtime crates), the vendored sources the sys crates build, the
-# manifests, lockfile and cargo config, rustfmt's config, and the web
-# metadata fixtures xybrid-core's inline tests compare against.
+# manifests, lockfile and cargo config, the web metadata fixtures
+# xybrid-core's inline tests compare against, and rustfmt's and clippy's
+# configs. Both tools take theirs from the nearest directory above a member,
+# so outside the member prefixes that means the root, bindings/,
+# bindings/flutter/ and bindings/web/, each with or without a leading dot.
 _RUST_WORKSPACE = (
     r"crates/|macros/|xtask/|integration-tests/|bindings/flutter/rust/|bindings/web/runtime/"
-    r"|bindings/web/test/fixtures/rust-metadata-|vendor/|Cargo\.(toml|lock)$|\.cargo/|rustfmt\.toml$"
+    r"|bindings/web/test/fixtures/rust-metadata-|vendor/|Cargo\.(toml|lock)$|\.cargo/"
+    r"|(bindings/((flutter|web)/)?)?\.?(rustfmt|clippy)\.toml$"
 )
 
 PATH_FILTERS = {
@@ -74,9 +78,10 @@ PATH_FILTERS = {
     "observability": r"^(crates/xybrid-(observability|sdk|core)/|macros/|bindings/observability-js/|(.*/)?Cargo\.toml$|Cargo\.lock$|\.cargo/|NOTICE$)",
     # The cargo jobs: Format, both Clippy jobs, the platform and feature checks
     # (macOS, desktop, Windows vision, Vulkan) and test-llm. A change to a
-    # binding's own sources, a script or a lane file gives them nothing to
-    # compile.
-    "rust": rf"^({_RUST_WORKSPACE})",
+    # binding's own sources or a lane file gives them nothing to compile. The
+    # Vulkan check installs the SDK it builds against with the one script here
+    # (through the setup-vulkan-sdk action).
+    "rust": rf"^({_RUST_WORKSPACE}|tools/scripts/install-vulkan-sdk-linux\.sh$)",
     # Test runs the whole workspace's tests, and one of them
     # (xybrid-ffi-facade's every_name_a_binding_registers_is_accepted) scans
     # every binding's sources for the name it registers. A workspace test that

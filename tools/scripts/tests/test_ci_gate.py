@@ -256,11 +256,23 @@ class ChangeSelectionTests(unittest.TestCase):
             "bindings/flutter/rust/src/lib.rs", "bindings/web/runtime/src/lib.rs",
             # Sources the sys crates build.
             "vendor/llama-cpp", "vendor/whisper-cpp", "vendor/transcribe-cpp",
-            "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rustfmt.toml",
+            "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
+            # rustfmt and clippy read the config nearest each member, so a
+            # directory above one counts too.
+            "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml", "bindings/rustfmt.toml",
+            "bindings/flutter/.rustfmt.toml", "bindings/web/clippy.toml",
         ):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))
                 self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "true"))
+
+    def test_the_vulkan_check_runs_on_the_sdk_installer_it_uses(self):
+        action = (REPO / ".github/actions/setup-vulkan-sdk/action.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/scripts/install-vulkan-sdk-linux.sh", action)
+        self.assertIn("./.github/actions/setup-vulkan-sdk", job_text("ci.yml", "check-llamacpp-vulkan"))
+        self.assertEqual(OPTIONAL_JOBS["check-llamacpp-vulkan"], "rust")
+        outputs = classify("pull_request", pr_files("tools/scripts/install-vulkan-sdk-linux.sh"))
+        self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "false"))
 
     def test_changes_outside_the_workspace_skip_the_cargo_jobs(self):
         for path in (
@@ -269,7 +281,7 @@ class ChangeSelectionTests(unittest.TestCase):
             "bindings/web/package.json", "bindings/web/test/fixtures/hf-tree-smollm2-gguf.json",
             "tools/scripts/version-sync.sh", "tools/conformance/decision/oracle.py",
             ".github/workflows/build-apple.yml", "MODULE.bazel", "bazel/ggml/android.bzl",
-            "Package.swift", "justfile",
+            "Package.swift", "justfile", "bindings/kotlin/clippy.toml", "tools/rustfmt.toml",
         ):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))
