@@ -1525,7 +1525,7 @@ int llama_generate_streaming_c(
 // include path. Declared here with the header's C++ linkage instead; a
 // parameter change upstream fails the link.
 LLAMA_API int32_t llama_model_n_devices(const struct llama_model * model);
-LLAMA_API bool llama_batch_ext_set_decision_group(struct llama_batch_ext * batch, int32_t idx, int32_t group);
+LLAMA_API bool llama_batch_ext_set_attn_scope(struct llama_batch_ext * batch, int32_t idx, int32_t scope);
 
 namespace {
 constexpr uint32_t decision_context_size = 4096;
@@ -1706,8 +1706,9 @@ int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, const i
             if (idx != i || !llama_batch_ext_set_pos(batch.get(), idx, &pos) ||
                 !llama_batch_ext_set_output_logits(batch.get(), idx, output[static_cast<size_t>(i)] != 0)) return -1;
             // Questions packed after a shared state: full attention hides
-            // each question from the others (group 0, the state, is the default).
-            if (groups && groups[i] != 0 && !llama_batch_ext_set_decision_group(batch.get(), idx, groups[i])) return -1;
+            // each question from the others. A group is llama.cpp's attention
+            // scope (scope 0, the state, is the default and is seen by all).
+            if (groups && groups[i] != 0 && !llama_batch_ext_set_attn_scope(batch.get(), idx, groups[i])) return -1;
         }
         llama_set_abort_callback(ctx, abort_callback, abort_data);
         decision_abort_scope clear_callback{ctx};
