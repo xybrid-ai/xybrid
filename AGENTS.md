@@ -261,8 +261,9 @@ an `EnvelopeKind::DecisionRequest` on the ordinary `run` / `run_async` /
 - **`Decision conformance / Decision CPU conformance` gates llama.cpp releases.**
   `ci.yml` calls `test-decision-conformance.yml` when one of its inputs changes
   (`LANE_PATHS["decision"]` in `tools/scripts/ci_gate.py`; a new input of the
-  suite goes there), its nightly schedule covers the rest, and
-  `tools/scripts/llamacpp_update.py` waits on that check name.
+  suite goes there), its nightly schedule covers what no commit changes (the
+  runner image, a Rust release), and `tools/scripts/llamacpp_update.py` waits
+  on that check name.
   It collects a fresh upstream reference on the runner and compares bit for
   bit. Never loosen the comparison to make it pass. A release commit whose push
   skipped the lane inherits the newest run on master's history when no input

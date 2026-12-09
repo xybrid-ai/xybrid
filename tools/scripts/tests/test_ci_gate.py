@@ -291,10 +291,15 @@ class LaneTests(unittest.TestCase):
             "integration-tests/fixtures/models/models.json",
             "integration-tests/fixtures/models/d1-2b-q4km/model_metadata.json",
             "integration-tests/download.sh",
+            "integration-tests/build.rs",
             "integration-tests/src/fixtures.rs",
             "integration-tests/tests/decision_conformance.rs",
             "tools/conformance/decision/oracle.py",
             "vendor/llama-cpp",
+            # Its checkout fetches every submodule: a gitlink it cannot fetch
+            # fails the job.
+            "vendor/whisper-cpp",
+            "vendor/transcribe-cpp",
             # The generated manifest's merge is the commit a llama.cpp release
             # is cut from: its push must run the lane the release waits on.
             "crates/llama-cpp-sys/natives-manifest.txt",
@@ -305,6 +310,13 @@ class LaneTests(unittest.TestCase):
             "crates/xybrid-observability/src/lib.rs",
             "macros/src/lib.rs",
             "Cargo.lock",
+            # The suite builds with --locked, and the lockfile covers every
+            # member: an edit to any manifest can leave it stale.
+            "Cargo.toml",
+            "integration-tests/Cargo.toml",
+            "xtask/Cargo.toml",
+            "crates/xybrid-bolt/Cargo.toml",
+            "bindings/flutter/rust/Cargo.toml",
             ".github/workflows/test-decision-conformance.yml",
         )
         skipped = (

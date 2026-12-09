@@ -270,18 +270,25 @@ LANE_PATHS: Dict[str, List[str]] = {
     # d1 model entry and its downloader, the fixtures crate and the suite, the
     # llama.cpp gitlink and wrapper, and every workspace crate the suite and
     # the CLI boundary tests compile (`cargo tree -p xybrid-cli --features
-    # llm-llamacpp`). A change elsewhere cannot move the numbers; the lane's
-    # nightly schedule covers what this list misses.
+    # llm-llamacpp`). Every member's manifest too: the suite builds with
+    # `--locked`, and a manifest edit that leaves the workspace's lockfile
+    # stale fails it. And the other gitlinks, which its checkout fetches.
+    # No other change can move the numbers, so the release
+    # inherits a skipped run (GATED_CHECKS in llamacpp_update.py); the
+    # nightly schedule covers what no commit changes, such as the runner
+    # image or the Rust release.
     "decision": [
         "integration-tests/fixtures/decision/**",
         "integration-tests/fixtures/models/models.json",
         "integration-tests/fixtures/models/d1-2b-q4km/**",
         "integration-tests/download.sh",
-        "integration-tests/Cargo.toml",
+        "integration-tests/build.rs",
         "integration-tests/src/**",
         "integration-tests/tests/decision_conformance.rs",
         "tools/conformance/decision/**",
         "vendor/llama-cpp",
+        "vendor/whisper-cpp",
+        "vendor/transcribe-cpp",
         "crates/llama-cpp-sys/**",
         "crates/xybrid-llama/**",
         "crates/xybrid-core/**",
@@ -289,7 +296,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-cli/**",
         "crates/xybrid-observability/**",
         "macros/**",
-        "Cargo.toml",
+        "**/Cargo.toml",
         "Cargo.lock",
         ".cargo/**",
         ".github/workflows/test-decision-conformance.yml",
