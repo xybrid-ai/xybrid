@@ -448,14 +448,14 @@ bool evaluate_task(const oracle_model & m, const server_task & task, std::vector
         return false;
     }
 
-    // update_slots: each prompt token in its question group, output on the last token and at the
-    // answer of each packed question
+    // update_slots: each prompt token in its question group (set_batch_decision: the token's
+    // attention scope), output on the last token and at the answer of each packed question
     const auto & decision = task.decision;
     common_batch batch(m.ctx);
     for (int32_t i = 0; i < n_tokens; i++) {
         batch.add(tokens[i], i, 0, false);
-        if (!decision.group.empty()) {
-            batch.tokens.back().decision_group = decision.group[i];
+        if (!decision.attn_scope.empty()) {
+            batch.tokens.back().attn_scope = decision.attn_scope[i];
         }
     }
     batch.set_output(n_tokens - 1, true);
@@ -695,7 +695,7 @@ void run_case(json_writer & w, oracle_model & m, const oracle_case & c) {
             if (!decision.label_pos.empty() && decision.label_pos.size() != sizes.size()) {
                 throw std::runtime_error("case " + c.id + ": the task reads its labels at an unexpected number of positions");
             }
-            if (!decision.group.empty() && decision.group.size() != tokens.size()) {
+            if (!decision.attn_scope.empty() && decision.attn_scope.size() != tokens.size()) {
                 throw std::runtime_error("case " + c.id + ": the task's question groups do not cover its tokens");
             }
 
@@ -743,7 +743,7 @@ void run_case(json_writer & w, oracle_model & m, const oracle_case & c) {
             w.key("token_ids");
             w.int_array(tokens);
             w.key("token_groups");
-            w.int_array(decision.group);
+            w.int_array(decision.attn_scope);
             w.key("select");
             w.int_array(decision.labels);
             w.key("label_groups");
