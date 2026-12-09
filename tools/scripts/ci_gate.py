@@ -47,11 +47,15 @@ PATH_FILTERS = {
     # The Web SDK job lints, tests and packs bindings/web with its sibling
     # @xybrid/observability, and has Bazel build //bindings/web/runtime:runtime
     # for CPU and WebGPU: xybrid-llama over llama-cpp-sys and the pinned
-    # llama.cpp (//:llama_browser, stamped by llama_browser_version.py), with
-    # the module's toolchains and patches, crates resolved from the workspace's
-    # manifests and lockfile, and the notices the package copies. No other
-    # workspace crate is in that graph.
-    "web": r"^(bindings/web/|bindings/observability-js/|crates/(xybrid-llama|llama-cpp-sys)/|vendor/llama-cpp$|MODULE\.bazel$|BUILD\.bazel$|\.bazel(rc|version|ignore)$|bazel/|[^/]+\.patch$|tools/scripts/(llama_browser_version\.py|BUILD\.bazel)$|(.*/)?Cargo\.toml$|Cargo\.lock$|NOTICE$)",
+    # llama.cpp (//:llama_browser, stamped by llama_browser_version.py from
+    # the commit .github/llamacpp-version.json records), with the module's
+    # toolchains and patches, crates resolved from the workspace's manifests
+    # and lockfile, and the notices the package copies. No other workspace
+    # crate is in that graph. Loading it also loads the root package, whose
+    # globs and labels reach into the whisper.cpp and transcribe.cpp
+    # submodules, and the //bindings/kotlin package, which holds a toolchain
+    # MODULE.bazel registers. A unit test reads the MNIST metadata fixture.
+    "web": r"^(bindings/web/|bindings/observability-js/|crates/(xybrid-llama|llama-cpp-sys)/|vendor/(llama|whisper|transcribe)-cpp$|MODULE\.bazel$|BUILD\.bazel$|bindings/kotlin/(.*/)?BUILD(\.bazel)?$|\.bazel(rc|version|ignore)$|bazel/|[^/]+\.patch$|tools/scripts/(llama_browser_version\.py|BUILD\.bazel)$|(.*/)?Cargo\.toml$|Cargo\.lock$|NOTICE$|\.github/llamacpp-version\.json$|integration-tests/fixtures/models/mnist/model_metadata\.json$)",
 }
 
 # Lane -> paths, in GitHub's `on.<event>.paths` syntax: `*` stays within a
