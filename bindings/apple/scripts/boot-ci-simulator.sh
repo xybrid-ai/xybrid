@@ -64,7 +64,8 @@ done
 read -r RUNTIME_ID DEVICE_TYPE <<<"$PICK"
 SIM_ID="$(xcrun simctl create "$NAME" "$DEVICE_TYPE" "$RUNTIME_ID")"
 if [ "$START_ONLY" -eq 1 ]; then
-    # Returns once the device reports Booted; data migration carries on.
+    # Requests the boot and returns within seconds, before data migration
+    # ends. A caller that needs the device ready waits with `bootstatus`.
     xcrun simctl boot "$SIM_ID" >&2
 else
     xcrun simctl bootstatus "$SIM_ID" -b >&2

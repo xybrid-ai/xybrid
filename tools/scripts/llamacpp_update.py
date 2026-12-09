@@ -448,6 +448,12 @@ def covering_runs(repository: str, head: str, names: Iterable[str],
     gate that skipped it. A failed or unfinished run, a changed input, a
     comparison too large to list, or no run in the last HISTORY_DEPTH commits
     leaves it uncovered.
+
+    The history page lists every commit reachable from HEAD, so on a branch
+    with merge commits their second parents take slots from the walk, which
+    stops at the first first-parent ancestor the page lacks: the release then
+    waits, it never inherits more. Master is squash-merged, so the page is the
+    first-parent chain.
     """
     pending = set(names)
     covered: dict[str, str] = {}
