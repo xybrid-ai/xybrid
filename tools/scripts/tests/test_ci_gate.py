@@ -232,6 +232,12 @@ class ChangeSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))
                 self.assertEqual((outputs["full_ci"], outputs["observability"]), ("true", "false"))
+        # A docs-only change skips it whatever the path, the contract included.
+        outputs = classify("pull_request", pr_files(
+            "crates/xybrid-observability/README.md", "crates/xybrid-observability/CONTRACT.md",
+            "bindings/observability-js/README.md",
+        ))
+        self.assertEqual((outputs["full_ci"], outputs["observability"]), ("false", "false"))
 
     def test_only_the_staging_script_runs_the_onnx_runtime_legs(self):
         self.assertEqual(
