@@ -128,6 +128,30 @@ jobs:
           done
           echo "XCFramework verify: device + simulator slices OK"
 
+      # The default XCFramework ships without speech. This is the same gate
+      # release-prep runs with --speech on the speech-enabled one: no
+      # zzz_embed_* name, no tts-zzz runtime, no engine notices, and no
+      # external memcpy/strlen/expf/... definition that would serve the app
+      # instead of libSystem (with the libc canary as the scan's control).
+      - name: Gate the XCFramework (speech-free, libc canary)
+        run: |
+          python3 tools/scripts/verify_zzz_apple.py xcframework \
+            bazel-bin/bindings/apple/XybridFFI.xcframework.zip --nm nm --no-speech
+
+      # The speech engine reaches the XCFramework only through
+      # //bazel/zzz:ios_engine and :ios_sim_engine, which prelink it with
+      # Xcode's ld (bazel/zzz/isolate_engine_macho.sh) so its bundled libc
+      # copies cannot serve the customer's app. PRs have no engine, so this
+      # proves the mechanism on a fake one with the same rule and toolchain:
+      # the build fails unless only the API stays external, a dylib linked
+      # from it imports memcpy, strlen and expf from libSystem, and
+      # -dead_strip still drops a dead member (bazel/zzz/selftest).
+      - name: Self-test the Mach-O speech engine isolation (fake engine)
+        run: |
+          set -euo pipefail
+          bazelisk build --config=ios-sim //bazel/zzz/selftest:apple_selftest
+          cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt
+
       - name: Compile Swift binding wrapper (iOS Simulator)
         # Compiles the hand-written Xybrid.swift + the bolt-generated
         # xybrid_bolt.swift into the SPM `Xybrid` library, so a wrapper break

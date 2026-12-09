@@ -1132,7 +1132,7 @@ class WorkflowHygieneTests(unittest.TestCase):
 
     def test_ci_environments_stay_master_only(self):
         # Comments may name zzz-release; no YAML line outside them may.
-        for name in ("test-zzz-engine.yml", "trusted-zzz-sdk.yml"):
+        for name in ("test-zzz-engine.yml", "trusted-zzz-sdk.yml", "test-zzz-apple.yml"):
             with self.subTest(name=name):
                 code = "\n".join(line for line in workflow(name).splitlines()
                                  if not line.lstrip().startswith("#"))

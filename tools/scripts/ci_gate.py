@@ -228,6 +228,11 @@ LANE_PATHS: Dict[str, List[str]] = {
         "vendor/ort-ios/**",
         "Cargo.lock",
         "Cargo.toml",
+        # The speech engine's Bazel wiring (its iOS arms select the isolated
+        # engine) and the XCFramework gate, which reads zzz_pull.py's notice
+        # contract.
+        "crates/zzz-sys/**",
+        "tools/scripts/verify_zzz_apple.py",
         # The shared observability scenario the runtime job runs and checks.
         "tools/scripts/observability_capture/**",
         # Writes the BuildBuddy cache config the XCFramework build reads.

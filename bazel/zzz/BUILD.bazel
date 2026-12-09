@@ -92,12 +92,39 @@ selects.config_setting_group(
 # zzz-sys's android_enabled arm names it. No target_compatible_with: rules_rust
 # also configures zzz-sys's deps in the exec configuration (proc_macro_deps,
 # never built from there), and an incompatible dep would make every flag-on
-# AAR build incompatible. The other slices still link their archive as is
+# AAR build incompatible. The desktop slices still link their archive as is
 # (see crates/zzz-sys/README.md).
 zzz_isolated_engine(
     name = "android_engine",
     api = ZZZ_EMBED_API,
     engine = "@zzz_android//:zzz",
+    tags = ["manual"],
+    visibility = ["//crates/zzz-sys:__pkg__"],
+)
+
+# The iOS device and Apple-silicon simulator engines, isolated the same way
+# with the Apple toolchain's ld (isolate_engine_macho.sh). The XCFramework is
+# a static framework: whatever the engine defines externally lands in the
+# customer's app binary, where its bundled memcpy, strlen, expf, ... would
+# serve the whole app instead of libSystem's. Only zzz-sys's ios_enabled and
+# ios_sim_enabled arms name these; manual and without target_compatible_with
+# for the reasons above.
+zzz_isolated_engine(
+    name = "ios_engine",
+    api = ZZZ_EMBED_API,
+    arch = "arm64",
+    engine = "@zzz_ios//:zzz",
+    object_format = "macho",
+    tags = ["manual"],
+    visibility = ["//crates/zzz-sys:__pkg__"],
+)
+
+zzz_isolated_engine(
+    name = "ios_sim_engine",
+    api = ZZZ_EMBED_API,
+    arch = "arm64",
+    engine = "@zzz_ios_sim//:zzz",
+    object_format = "macho",
     tags = ["manual"],
     visibility = ["//crates/zzz-sys:__pkg__"],
 )

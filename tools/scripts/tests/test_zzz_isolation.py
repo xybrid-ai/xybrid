@@ -1,11 +1,13 @@
 """Offline checks of the speech engine's isolation (bazel/zzz/isolate.bzl).
 
-No Bazel, NDK or engine bytes. The API list must match the Rust declarations,
-the Android slice must reach zzz-sys only through the isolation, the rule's
-Starlark (a Python-compatible subset) must pick exactly one static archive,
-and isolate_engine.sh runs against fake ld/objcopy/nm/ar to prove its checks
-fail closed without printing private symbol names. The real tools run in
-bazel.yml's self-test (bazel/zzz/selftest). Python 3.9+, standard library only.
+No Bazel, NDK, Xcode or engine bytes. The API list must match the Rust
+declarations, the Android and iOS slices must reach zzz-sys only through the
+isolation, the rule's Starlark (a Python-compatible subset) must pick exactly
+one static archive, and isolate_engine.sh / isolate_engine_macho.sh run
+against fake tools to prove their checks fail closed without printing private
+symbol names. The real tools run in the self-tests (bazel/zzz/selftest):
+bazel.yml builds the ELF one, build-apple.yml the Mach-O one. Python 3.9+,
+standard library only.
 """
 
 import json
@@ -21,7 +23,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "bazel/zzz/isolate_engine.sh"
+MACHO_SCRIPT = ROOT / "bazel/zzz/isolate_engine_macho.sh"
 ANDROID_ENGINE = "//bazel/zzz:android_engine"
+# The isolated engines and the raw slice each one takes.
+ISOLATED = {
+    "android": ("android_engine", "zzz_android"),
+    "ios": ("ios_engine", "zzz_ios"),
+    "ios_sim": ("ios_sim_engine", "zzz_ios_sim"),
+}
 SECRET = "secret_engine_symbol"
 SECRET_HELPER = SECRET + "_helper"
 
@@ -38,8 +47,12 @@ def isolate_bzl():
     namespace = {
         "load": lambda *a, **kw: None, "fail": fail, "struct": types.SimpleNamespace,
         "rule": lambda **kw: kw, "Label": str, "use_cc_toolchain": lambda: [],
-        "attr": types.SimpleNamespace(string_list=lambda **kw: kw, label=lambda **kw: kw),
+        "attr": types.SimpleNamespace(string_list=lambda **kw: kw, label=lambda **kw: kw,
+                                      string=lambda **kw: kw),
         "CcInfo": "CcInfo",
+        "apple_support": types.SimpleNamespace(action_required_attrs=lambda: {"_xcode_config": {}}),
+        "ACTION_NAMES": types.SimpleNamespace(cpp_link_static_library="c++-link-static-library"),
+        "apple_common": types.SimpleNamespace(XcodeVersionConfig="XcodeVersionConfig"),
     }
     path = ROOT / "bazel/zzz/isolate.bzl"
     exec(compile(path.read_text(), str(path), "exec"), namespace)
@@ -77,7 +90,7 @@ def build_calls(relative, **names):
                  "all_crate_deps": lambda **kw: [], "ZZZ_EMBED_API": API,
                  "selects": types.SimpleNamespace(config_setting_group=capture)}
     for rule in ("config_setting", "rust_library", "cc_library", "cc_binary", "zzz_isolated_engine",
-                 "isolation_selftest"):
+                 "isolation_selftest", "macho_isolation_selftest"):
         namespace[rule] = capture
     namespace.update(names)
     path = ROOT / relative
@@ -103,19 +116,38 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("target_compatible_with", engine)
         self.assertEqual(["//crates/zzz-sys:__pkg__"], engine["visibility"])
 
-    def test_zzz_sys_links_android_only_through_the_isolation(self):
+    def test_ios_engines_isolate_the_pinned_slices_as_macho(self):
+        calls = build_calls("bazel/zzz/BUILD.bazel")
+        for setting in ("ios", "ios_sim"):
+            name, repository = ISOLATED[setting]
+            with self.subTest(engine=name):
+                engine = calls[name]
+                self.assertEqual(f"@{repository}//:zzz", engine["engine"])
+                self.assertIs(API, engine["api"])
+                self.assertEqual(("macho", "arm64"), (engine["object_format"], engine["arch"]))
+                self.assertEqual(["manual"], engine["tags"])
+                self.assertNotIn("target_compatible_with", engine)
+                self.assertEqual(["//crates/zzz-sys:__pkg__"], engine["visibility"])
+        # The Android engine stays ELF (the rule's default format).
+        self.assertNotIn("object_format", calls["android_engine"])
+        self.assertNotIn("arch", calls["android_engine"])
+
+    def test_zzz_sys_links_android_and_ios_only_through_the_isolation(self):
         deps = build_calls("crates/zzz-sys/BUILD.bazel")["xybrid_zzz_sys"]["deps"]
         arms = next(part for part in deps if isinstance(part, Select)).arms
         self.assertEqual([ANDROID_ENGINE], arms["//bazel/zzz:android_enabled"])
-        for setting, repository in (("linux", "zzz_linux"), ("macos", "zzz_macos"), ("ios", "zzz_ios"),
-                                    ("ios_sim", "zzz_ios_sim"), ("linux_arm64", "zzz_linux_arm64")):
+        for setting, (name, _) in ISOLATED.items():
+            self.assertEqual([f"//bazel/zzz:{name}"], arms[f"//bazel/zzz:{setting}_enabled"])
+        for setting, repository in (("linux", "zzz_linux"), ("macos", "zzz_macos"),
+                                    ("linux_arm64", "zzz_linux_arm64")):
             self.assertEqual([f"@{repository}//:zzz"], arms[f"//bazel/zzz:{setting}_enabled"])
-        # No other BUILD or .bzl file links the raw Android archive.
+        # No other BUILD or .bzl file links a raw Android or iOS archive.
         tracked = subprocess.run(["git", "ls-files", "-z", "--", "*BUILD.bazel", "*BUILD", "*.bzl"], cwd=ROOT,
                                  capture_output=True, check=True).stdout.decode().split("\0")
-        raw = [relative for relative in filter(None, tracked)
-               if '"@zzz_android//:zzz"' in (ROOT / relative).read_text(errors="replace")]
-        self.assertEqual(["bazel/zzz/BUILD.bazel"], raw)
+        for _, repository in ISOLATED.values():
+            raw = [relative for relative in filter(None, tracked)
+                   if f'"@{repository}//:zzz"' in (ROOT / relative).read_text(errors="replace")]
+            self.assertEqual(["bazel/zzz/BUILD.bazel"], raw, repository)
 
     def test_selftest_exercises_the_real_api_and_the_canary_names(self):
         calls = build_calls("bazel/zzz/selftest/BUILD.bazel")
@@ -149,9 +181,46 @@ class WiringTests(unittest.TestCase):
         for name in ("fake_engine", "fake_engine_isolated", "libselftest.so", "selftest"):
             self.assertIn("//bazel/toolchains/android:api29", calls[name]["target_compatible_with"])
 
+    def test_apple_selftest_runs_the_same_fixture_through_the_macho_isolation(self):
+        calls = build_calls("bazel/zzz/selftest/BUILD.bazel")
+        selftest, ios = calls["apple_selftest"], calls["selftest"]
+        # The same fixture and expectations as the ELF self-test.
+        for key in ("api", "collected", "imports", "local", "undefined"):
+            self.assertEqual(ios[key], selftest[key], key)
+        engine = calls["fake_engine_apple"]
+        self.assertEqual(calls["fake_engine"]["srcs"], engine["srcs"])
+        self.assertIn("-fno-common", engine["copts"])
+        # The real iOS engine's link flags (bazel/zzz/repositories.bzl).
+        self.assertEqual(["-lSystem"], engine["linkopts"])
+        isolated = calls["fake_engine_apple_isolated"]
+        self.assertEqual((":fake_engine_apple", "macho", "arm64"),
+                         (isolated["engine"], isolated["object_format"], isolated["arch"]))
+        self.assertIs(API, isolated["api"])
+        library = calls["libselftest_apple.dylib"]
+        self.assertTrue(library["linkshared"])
+        self.assertIn("-Wl,-dead_strip", library["linkopts"])
+        self.assertEqual([":fake_engine_apple_isolated"], library["deps"])
+        self.assertEqual((":fake_engine_apple", ":fake_engine_apple_isolated", ":libselftest_apple.dylib"),
+                         (selftest["raw"], selftest["engine"], selftest["library"]))
+        # The Apple-silicon simulator only: incompatible everywhere else.
+        for name in ("fake_engine_apple", "fake_engine_apple_isolated", "libselftest_apple.dylib",
+                     "apple_selftest"):
+            self.assertEqual(["@platforms//os:ios", "@platforms//cpu:aarch64",
+                              "@build_bazel_apple_support//constraints:simulator"],
+                             calls[name]["target_compatible_with"], name)
+
+    def test_build_apple_yml_builds_the_apple_selftest_without_secrets(self):
+        text = (ROOT / ".github/workflows/build-apple.yml").read_text()
+        steps = text.split("\n      - name: ")
+        step = next(block for block in steps if "//bazel/zzz/selftest:apple_selftest" in block)
+        self.assertIn("\n          bazelisk build --config=ios-sim //bazel/zzz/selftest:apple_selftest\n", step)
+        self.assertNotIn("secrets.", text)
+        self.assertNotIn("        if:", step)
+
     def test_scripts_are_executable_in_git(self):
         # Bazel runs both as action executables, so a checkout must keep the bit.
-        for relative in ("bazel/zzz/isolate_engine.sh", "bazel/zzz/selftest/check.sh"):
+        for relative in ("bazel/zzz/isolate_engine.sh", "bazel/zzz/isolate_engine_macho.sh",
+                         "bazel/zzz/selftest/check.sh", "bazel/zzz/selftest/check_macho.sh"):
             mode = subprocess.run(["git", "ls-files", "-s", "--", relative], cwd=ROOT, capture_output=True,
                                   check=True).stdout.decode().split(" ", 1)[0]
             self.assertEqual("100755", mode, relative)
@@ -400,6 +469,248 @@ class IsolateScriptTests(unittest.TestCase):
         result = self.isolate(engine_symbols(), tools=["", *self.tools[1:]])
         self.assertIsolationFails(result, "the C++ toolchain must declare ld, objcopy, nm and ar; got ''")
 
+
+
+FAKE_MACHO_TOOL = r"""
+import json, sys
+
+def load(path):
+    with open(path) as stream:
+        return json.load(stream)
+
+def save(path, obj):
+    with open(path, "w") as stream:
+        json.dump(obj, stream)
+
+# Darwin nm -P letters: U undefined, upper case an external definition (W a
+# weak one), lower case a non-external one.
+UNDEFINED = ("U",)
+LOCAL = {"T": "t", "W": "t", "D": "d", "B": "b", "S": "s"}
+
+def is_external(symbol):
+    return symbol["type"] in UNDEFINED or symbol["type"].isupper()
+
+tool, args = sys.argv[1], sys.argv[2:]
+if tool == "ld":
+    # ld -r -arch ARCH -force_load ARCHIVE -exported_symbols_list API -o OUT
+    assert args[0] == "-r" and args[1] == "-arch" and args[3] == "-force_load", args
+    assert args[5] == "-exported_symbols_list" and args[7] == "-o" and len(args) == 9, args
+    archive = load(args[4])
+    exported = set(open(args[6]).read().split())
+    if "ld_error" in archive:
+        sys.stderr.write(archive["ld_error"] + "\n")
+        sys.exit(1)
+    # -r resolves one member's reference to another member's definition.
+    defined = {s["name"] for s in archive["symbols"] if s["type"] not in UNDEFINED and is_external(s)}
+    symbols = []
+    for symbol in archive["symbols"]:
+        if symbol["type"] in UNDEFINED and symbol["name"] in defined:
+            continue
+        if symbol["name"] in archive.get("ld_drops", []):
+            continue
+        if symbol["name"] in archive.get("ld_undefines", []):
+            symbol = {"name": symbol["name"], "type": "U"}
+        stays = symbol["name"] in exported or symbol["name"] in archive.get("ld_misses", [])
+        if symbol["type"] in LOCAL and not stays:
+            symbol = dict(symbol, type=LOCAL[symbol["type"]])
+        symbols.append(symbol)
+    symbols += [{"name": name, "type": "U"} for name in archive.get("ld_adds", [])]
+    # A relocatable link names its anonymous sections: no C-level name.
+    symbols.append({"name": "EH_Frame1", "type": "s"})
+    save(args[8], dict(archive, symbols=symbols, arch=args[2]))
+elif tool == "nm":
+    path, flags = args[-1], args[:-1]
+    prefix = (path + (":engine.o: " if path.endswith(".a") else ": ")) if "-A" in flags else ""
+    for symbol in load(path)["symbols"]:
+        undefined = symbol["type"] in UNDEFINED
+        if "-u" in flags and not undefined:
+            continue
+        if "--defined-only" in flags and undefined:
+            continue
+        if "-g" in flags and not is_external(symbol):
+            continue
+        print(prefix + (symbol["name"] if "-j" in flags else "%s %s 0 0" % (symbol["name"], symbol["type"])))
+elif tool == "libtool":
+    assert args[:4] == ["-static", "-D", "-o", args[3]] and len(args) == 5, args
+    save(args[3], load(args[4]))
+"""
+
+
+def macho_engine_symbols():
+    """engine_symbols() with Mach-O's leading underscores, plus an
+    assembler-local label that a relocatable link renames."""
+    symbols = [dict(symbol, name="_" + symbol["name"]) for symbol in engine_symbols()]
+    symbols = [dict(symbol, type="U") if symbol["type"] == "w" else symbol for symbol in symbols]
+    return symbols + [{"name": "ltmp0", "type": "t"}]
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class IsolateMachoScriptTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.scratch = self.tmp / "scratch"
+        self.scratch.mkdir()
+        (self.tmp / "fake_tool.py").write_text(FAKE_MACHO_TOOL)
+        self.tools = []
+        for tool in ("ld", "nm", "libtool"):
+            path = self.tmp / tool
+            path.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{self.tmp / "fake_tool.py"}" {tool} "$@"\n')
+            path.chmod(0o755)
+            self.tools.append(str(path))
+        self.api = self.tmp / "api.txt"
+        self.api.write_text("".join(name + "\n" for name in reversed(API)))
+        self.output = self.tmp / "out" / "libzzz_embed_isolated.a"
+        self.output.parent.mkdir()
+
+    def isolate(self, symbols, tools=None, arch="arm64", **extra):
+        archive = self.tmp / "libzzz_embed.a"
+        archive.write_text(json.dumps(dict(symbols=symbols, **extra)))
+        result = subprocess.run(["bash", str(MACHO_SCRIPT), *(tools or self.tools), arch, str(archive),
+                                 str(self.api), str(self.output)], capture_output=True, text=True,
+                                env=dict(os.environ, TMPDIR=str(self.scratch)))
+        self.assertEqual([], list(self.scratch.iterdir()), "the scratch directory is left behind")
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
+        return result
+
+    def assertIsolationFails(self, result, message):
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("zzz engine isolation (Mach-O): " + message, result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_only_the_api_stays_external(self):
+        result = self.isolate(macho_engine_symbols())
+        self.assertEqual(0, result.returncode, result.stderr)
+        # The member-to-member reference is no import: write and pthread_create are.
+        self.assertEqual("zzz engine isolation (Mach-O, arm64): 8 API symbol(s) kept external, 4 other "
+                         "external definition(s) made local, 2 undefined import(s)\n", result.stdout)
+        output = json.loads(self.output.read_text())
+        self.assertEqual("arm64", output["arch"])
+        types_by_name = {s["name"]: s["type"] for s in output["symbols"]}
+        self.assertEqual({"_" + name: "T" for name in API},
+                         {n: t for n, t in types_by_name.items() if t in "TWDBS"})
+        self.assertEqual(("t", "t", "b", "t", "U", "U"), tuple(types_by_name["_" + name] for name in (
+            "memcpy", "expf", SECRET, SECRET_HELPER, "write", "pthread_create")))
+
+    def test_a_tool_failure_withholds_its_diagnostics(self):
+        result = self.isolate(macho_engine_symbols(), ld_error=f"ld: duplicate symbol '_{SECRET}'")
+        self.assertIsolationFails(result, "ld failed; 1 line(s) of its diagnostics withheld")
+
+    def test_common_symbols_are_refused(self):
+        result = self.isolate(macho_engine_symbols() + [{"name": "_" + SECRET + "_common", "type": "C"}])
+        self.assertIsolationFails(result, "1 common symbol(s); build the engine with -fno-common")
+
+    def test_a_missing_api_symbol_is_named(self):
+        result = self.isolate([s for s in macho_engine_symbols() if s["name"] != "_zzz_embed_close"])
+        self.assertIsolationFails(result, "the engine does not define its API: zzz_embed_close")
+
+    def test_an_external_left_behind_is_counted_not_named(self):
+        result = self.isolate(macho_engine_symbols(), ld_misses=["_" + SECRET])
+        self.assertIsolationFails(result, "9 external definition(s) left; expected exactly the 8 API symbols")
+
+    def test_the_prelink_may_import_only_what_the_archive_imports(self):
+        # A definition of the engine's own left undefined would bind outside it.
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), ld_undefines=["_" + SECRET]),
+                                  "1 symbol(s) left undefined by ld -r that the archive does not import")
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), ld_adds=["_" + SECRET + "_new"]),
+                                  "1 symbol(s) left undefined by ld -r that the archive does not import")
+        # An import that went would be harmless: the check is a subset one.
+        result = self.isolate(macho_engine_symbols(), ld_drops=["_pthread_create"])
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(result.stdout.endswith(", 1 undefined import(s)\n"), result.stdout)
+
+    def test_a_lost_definition_fails(self):
+        # Renamed assembler labels (ltmp0 -> EH_Frame1) are no C-level change.
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), ld_drops=["_" + SECRET]),
+                                  "the set of defined C symbols changed (13 before, 12 after)")
+
+    def test_an_unknown_arch_or_a_missing_tool_fails(self):
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), arch="armv7"),
+                                  "unsupported -arch 'armv7'")
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), tools=["", *self.tools[1:]]),
+                                  "the Apple C++ toolchain must declare ld, nm and libtool; got ''")
+
+
+class RuleFormatTests(unittest.TestCase):
+    """The rule's format switch, run on the real Starlark with fake contexts."""
+
+    def run_rule(self, object_format, arch):
+        namespace = isolate_bzl()
+        calls = {}
+
+        class Args:
+            def __init__(self):
+                self.values = []
+
+            def add_all(self, values):
+                self.values.extend(values)
+
+        toolchain = types.SimpleNamespace(ld_executable="ld", objcopy_executable="objcopy",
+                                          nm_executable="nm", ar_executable="ar", all_files=[])
+        engine = types.SimpleNamespace(linking_context=types.SimpleNamespace(linker_inputs=types.SimpleNamespace(
+            to_list=lambda: [linker_input([library(static="libzzz_embed.a")], flags=["-lSystem"])])),
+            compilation_context="headers")
+
+        def run(**kwargs):
+            calls["run"] = kwargs
+
+        def apple_run(actions, xcode_config, apple_fragment, **kwargs):
+            # apple_support.run: Xcode's DEVELOPER_DIR/SDKROOT and requirements.
+            calls["apple"] = (xcode_config, apple_fragment)
+            actions.run(**kwargs)
+
+        actions = types.SimpleNamespace(
+            declare_file=lambda name: name, write=lambda *a, **kw: None, args=Args, run=run)
+        ctx = types.SimpleNamespace(
+            attr=types.SimpleNamespace(engine={"CcInfo": engine}, api=list(API), object_format=object_format,
+                                       arch=arch, _xcode_config={"XcodeVersionConfig": "xcode"}),
+            label=types.SimpleNamespace(name="engine"), actions=actions, features=[], disabled_features=[],
+            fragments=types.SimpleNamespace(apple="apple-fragment"),
+            executable=types.SimpleNamespace(_isolate="isolate_engine.sh", _isolate_macho="isolate_engine_macho.sh"))
+        namespace["find_cc_toolchain"] = lambda ctx: toolchain
+        namespace["depset"] = lambda items=None, transitive=None: list(items or [])
+        namespace["CC_TOOLCHAIN_TYPE"] = "cc"
+        namespace["DefaultInfo"] = lambda **kw: kw
+        namespace["CcInfo"] = "CcInfo"
+        namespace["apple_support"] = types.SimpleNamespace(run=apple_run)
+        namespace["cc_common"] = types.SimpleNamespace(
+            configure_features=lambda **kw: None, create_library_to_link=lambda **kw: kw,
+            create_linker_input=lambda **kw: kw, create_linking_context=lambda **kw: kw,
+            get_tool_for_action=lambda feature_configuration, action_name: {
+                "c++-link-static-library": "libtool-wrapper"}[action_name])
+        impl = namespace["_zzz_isolated_engine_impl"]
+        # CcInfo(...) as a callable provider and a dict key: a str key and a constructor.
+        namespace["CcInfo"] = type("CcInfo", (), {"__init__": lambda self, **kw: None,
+                                                  "__hash__": lambda self: 0})
+        ctx.attr.engine = {namespace["CcInfo"]: engine}
+        impl.__globals__.update(namespace)
+        impl(ctx)
+        return dict(calls["run"], apple=calls.get("apple"))
+
+    def test_elf_runs_the_objcopy_script_with_four_tools(self):
+        run = self.run_rule("elf", "")
+        self.assertEqual("isolate_engine.sh", run["executable"])
+        self.assertEqual(["ld", "objcopy", "nm", "ar", "libzzz_embed.a", "engine/api.txt",
+                          "engine/libzzz_embed_isolated.a"], run["arguments"][0].values)
+        # A plain action: the Android NDK needs no Xcode.
+        self.assertIsNone(run["apple"])
+
+    def test_macho_runs_apple_ld_with_its_arch_under_xcode(self):
+        run = self.run_rule("macho", "arm64")
+        self.assertEqual("isolate_engine_macho.sh", run["executable"])
+        # The static-link action's tool (apple_support's libtool wrapper), not
+        # ar_executable, which apple_support does not point at it.
+        self.assertEqual(["ld", "nm", "libtool-wrapper", "arm64", "libzzz_embed.a", "engine/api.txt",
+                          "engine/libzzz_embed_isolated.a"], run["arguments"][0].values)
+        self.assertEqual(("xcode", "apple-fragment"), run["apple"])
+        self.assertEqual(("ZzzIsolateEngine", ["engine/libzzz_embed_isolated.a"]),
+                         (run["mnemonic"], run["outputs"]))
+
+    def test_the_arch_belongs_to_macho_only(self):
+        with self.assertRaisesRegex(RuleFailure, "needs its -arch"):
+            self.run_rule("macho", "")
+        with self.assertRaisesRegex(RuleFailure, "Mach-O engines only"):
+            self.run_rule("elf", "arm64")
 
 if __name__ == "__main__":
     unittest.main()

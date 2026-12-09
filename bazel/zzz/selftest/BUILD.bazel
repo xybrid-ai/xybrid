@@ -20,9 +20,28 @@
 # bazel.yml runs exactly that. Every target here is for that platform only
 # (Android 10's native ELF TLS; API-28 builds would use emulated TLS), so a
 # host wildcard build or analysis skips them as incompatible.
+#
+# The Apple slices' Mach-O isolation (object_format = "macho") has the same
+# test on the same sources, for the Apple-silicon iOS simulator: the fake
+# engine is isolated with the Xcode toolchain's ld and linked with host.c into
+# a dylib with -dead_strip, and :apple_selftest fails the build unless
+#   - the raw fake engine defines memcpy, strlen, expf and its variables
+#     externally, and the isolated one only the zzz_embed_* API, the rest
+#     non-external, still importing write;
+#   - the isolated object keeps its __thread_vars, __mod_init_func and
+#     __compact_unwind sections;
+#   - the dylib imports memcpy, strlen, expf and write from libSystem and
+#     exports none of the fake runtime;
+#   - the dylib does not reference fake_engine_unresolved: -dead_strip dropped
+#     the dead member, which the prelinked object keeps apart through
+#     MH_SUBSECTIONS_VIA_SYMBOLS.
+#
+#   bazel build --config=ios-sim //bazel/zzz/selftest:apple_selftest
+#
+# build-apple.yml runs exactly that on its macOS runner.
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//bazel/zzz:isolate.bzl", "ZZZ_EMBED_API", "zzz_isolated_engine")
-load(":check.bzl", "isolation_selftest")
+load(":check.bzl", "isolation_selftest", "macho_isolation_selftest")
 
 _AAR_ARM64 = [
     "@platforms//os:android",
@@ -86,5 +105,63 @@ isolation_selftest(
     local = ["expf", "fake_engine_counter", "fake_engine_tls", "fake_engine_unused", "memcpy", "strlen"],
     raw = ":fake_engine",
     target_compatible_with = _AAR_ARM64,
+    undefined = ["write"],
+)
+
+_IOS_SIM_ARM64 = [
+    "@platforms//os:ios",
+    "@platforms//cpu:aarch64",
+    "@build_bazel_apple_support//constraints:simulator",
+]
+
+cc_library(
+    name = "fake_engine_apple",
+    srcs = [
+        "fake_engine.c",
+        "fake_engine_unused.c",
+    ],
+    # As the ELF fixture: one plain __text per member. -fno-common, as the
+    # real engine must be built (a common symbol would stay external).
+    copts = [
+        "-fno-builtin",
+        "-fno-common",
+    ],
+    # The real engine's link flags (bazel/zzz/repositories.bzl).
+    linkopts = ["-lSystem"],
+    linkstatic = True,
+    target_compatible_with = _IOS_SIM_ARM64,
+)
+
+zzz_isolated_engine(
+    name = "fake_engine_apple_isolated",
+    api = ZZZ_EMBED_API,
+    arch = "arm64",
+    engine = ":fake_engine_apple",
+    object_format = "macho",
+    target_compatible_with = _IOS_SIM_ARM64,
+)
+
+cc_binary(
+    name = "libselftest_apple.dylib",
+    srcs = ["host.c"],
+    copts = ["-fno-builtin"],
+    linkshared = True,
+    # An app links the XCFramework's static library with -dead_strip (Xcode's
+    # default); spelled out because the dead-member check relies on it.
+    linkopts = ["-Wl,-dead_strip"],
+    target_compatible_with = _IOS_SIM_ARM64,
+    deps = [":fake_engine_apple_isolated"],
+)
+
+macho_isolation_selftest(
+    name = "apple_selftest",
+    api = ZZZ_EMBED_API,
+    collected = ["fake_engine_unresolved"],
+    engine = ":fake_engine_apple_isolated",
+    imports = ["expf", "memcpy", "strlen", "write"],
+    library = ":libselftest_apple.dylib",
+    local = ["expf", "fake_engine_counter", "fake_engine_tls", "fake_engine_unused", "memcpy", "strlen"],
+    raw = ":fake_engine_apple",
+    target_compatible_with = _IOS_SIM_ARM64,
     undefined = ["write"],
 )

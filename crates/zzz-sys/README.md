@@ -192,7 +192,23 @@ Unity, Python and the CLI still ship without it.
   requires every `libxybrid_bolt.so` to import memcpy, memset, memcmp,
   strlen and `__stack_chk_fail` from bionic, and
   `bazel/zzz/selftest` proves the mechanism on a fake engine.
-- The other slices still link their archive as is: the Bazel macOS, Linux,
-  iOS and Linux ARM64 arms of `BUILD.bazel`, and every Cargo build
-  (`build.rs` links `static=zzz_embed`). Their bundled runtime can interpose
-  on the host's libc in the same way; isolating them is a follow-up.
+- The two iOS slices are isolated the same way, with Apple's tools:
+  `//bazel/zzz:ios_engine` and `:ios_sim_engine` run
+  `bazel/zzz/isolate_engine_macho.sh`, which prelinks the archive with
+  Xcode's `ld -r -arch arm64 -force_load ... -exported_symbols_list` (LLVM's
+  objcopy cannot localize Mach-O symbols and ld64.lld has no `-r`). Every
+  definition but the API becomes non-external; the output keeps
+  `MH_SUBSECTIONS_VIA_SYMBOLS`, so the app's `-dead_strip` still drops dead
+  engine code. The action fails unless exactly the API is left external, the
+  set of defined C symbols is unchanged, no new undefined symbol appears and no
+  common symbol is left. This matters more on iOS than on Android: the
+  XCFramework is a static framework, so an engine copy of memcpy would serve
+  the customer's whole app, not only xybrid. `tools/scripts/verify_zzz_apple.py`
+  gates the XCFramework zip (the API defined once per slice, no external
+  memcpy, strlen, expf, ..., the libc canary still referenced, the notices
+  byte-exact), and `//bazel/zzz/selftest:apple_selftest` proves the mechanism
+  on a fake engine in build-apple.yml.
+- The other slices still link their archive as is: the Bazel macOS, Linux and
+  Linux ARM64 arms of `BUILD.bazel`, and every Cargo build (`build.rs` links
+  `static=zzz_embed`). Their bundled runtime can interpose on the host's libc
+  in the same way; isolating them is a follow-up.
