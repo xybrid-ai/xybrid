@@ -307,6 +307,7 @@ class LaneTests(unittest.TestCase):
             ".github/llamacpp-version.json": {"llamacpp"},
             "tools/scripts/llamacpp_update.py": {"llamacpp"},
             "crates/xybrid-core/src/runtime_adapter/streaming_postprocess.rs": {"policy_routing", "llamacpp"},
+            "crates/xybrid-core/src/runtime_adapter/grammar.rs": {"policy_routing", "llamacpp"},
             "crates/xybrid-observability/src/lib.rs": set(),
             "bindings/kotlin/build.gradle.kts": set(),
         }

@@ -134,18 +134,23 @@
               "required": ["passes", "answers"],
               "properties": {
                 "passes": {
-                  "description": "One model evaluation each, in order.",
+                  "description": "One model evaluation each, in order: up to 16 questions packed after the state.",
                   "type": "array",
                   "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["question", "prompt", "token_ids", "output_index", "select"],
+                    "required": ["questions", "texts", "token_ids", "token_groups", "select"],
                     "properties": {
-                      "question": { "type": "string" },
-                      "prompt": { "description": "The rendered prompt, exact.", "type": "string" },
-                      "token_ids": { "type": "array", "items": { "$ref": "#/$defs/token" }, "minItems": 1 },
-                      "output_index": { "description": "Position whose logits are read: the last prompt token.", "type": "integer", "minimum": 0 },
-                      "select": { "description": "Label tokens whose logits are read, all groups concatenated.", "type": "array", "items": { "$ref": "#/$defs/token" } }
+                      "questions": { "description": "The ids of the questions the pass packs, in request order.", "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                      "texts": {
+                        "description": "The texts tokenized, each on its own, exact: the first question's prompt, then each later question's prompt with no state, without the prompt head, after a QUESTION header when the state is not null.",
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1
+                      },
+                      "token_ids": { "description": "The texts' tokens, concatenated.", "type": "array", "items": { "$ref": "#/$defs/token" }, "minItems": 1 },
+                      "token_groups": { "description": "Per token, its question group: 0 the state, k the pass's k-th question.", "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 1 },
+                      "select": { "description": "Label tokens whose logits are read, all groups of all questions concatenated.", "type": "array", "items": { "$ref": "#/$defs/token" } }
                     }
                   }
                 },
@@ -155,13 +160,14 @@
                   "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["question", "type", "pass", "groups", "temperature", "temperature_f32"],
+                    "required": ["question", "type", "pass", "output_index", "groups", "temperature", "temperature_f32"],
                     "properties": {
                       "question": { "type": "string" },
                       "type": { "enum": ["choice", "noul", "score"] },
                       "pass": { "type": "integer", "minimum": 0 },
+                      "output_index": { "description": "Position whose logits its labels are read at: the question's last token.", "type": "integer", "minimum": 0 },
                       "groups": {
-                        "description": "One per option, in model order. range is a half-open interval of select.",
+                        "description": "One per option, in model order. range is a half-open interval of its pass's select.",
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -199,7 +205,7 @@
                   "enum": ["model", "synthetic"]
                 },
                 "raw_scores": {
-                  "description": "Per pass, the logits of its select tokens, in select order.",
+                  "description": "Per pass, the logits of its select tokens, in select order, each read at its question's output_index.",
                   "type": "array",
                   "items": { "type": "array", "items": { "$ref": "#/$defs/f32" } }
                 },

@@ -13,7 +13,7 @@ import hf_reference
 
 ROOT = hf_reference.ROOT
 FIXTURES = hf_reference.FIXTURES
-PIN = "b1b770d90d94cad9e9ea5b993bdbc383a522fb28"
+PIN = "1579b02545274244eb159d204218d8dfab37baf0"
 
 
 def check(model: Path | None = None) -> None:

@@ -674,6 +674,7 @@ jobs:
         run: |
           LIST="$(cargo test -p integration-tests --features llm-llamacpp --test llamacpp_release -- --list)"
           printf '%s\n' "$LIST" | grep -qx 'text_generation_obeys_grammar: test'
+          printf '%s\n' "$LIST" | grep -qx 'json_schema_grammar_extracts_fields: test'
           cargo test -p integration-tests --features llm-llamacpp --test llamacpp_release -- --nocapture
 
       - name: Test streamed text across token boundaries

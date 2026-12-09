@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "llama_cpp": {
-    "commit": "b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+    "commit": "1579b02545274244eb159d204218d8dfab37baf0",
     "path": "vendor/llama-cpp",
     "routines": "tools/server/server-decision.cpp, linked unmodified from the server-context library"
   },
@@ -10,11 +10,11 @@
     "sources": {
       "CMakeLists.txt": "06ffbe1864b132cbef95bf3ec33ec1b2ab22910dbaecb2051aba3ae0c7004565",
       "identity.cmake": "26b05a73fdc47b8f06e03806544bf19406fd6f440165b5ce31a0ddcead87eb29",
-      "oracle.cpp": "814fa577941d72e8816612aa30c4f0ba437cb5a84db1847834cdb99540b84707",
+      "oracle.cpp": "87add29c91981dd2406308cc3a65cb2534a784bbbf880f352b123d52e0fffe07",
       "test_access.h": "41d4b5ed68279a1957eb72edd18fdef41b4e5f0e504b19ee4453155ba3f91cd1",
       "build.sh": "19bb0f1f204b722d6c61bdae8d3002e1d5aa768df2e97a0dc1675d26618efa75",
-      "cases.py": "27aef08e3deb0ffa66a782148ede27c2f31d429919822019f22390acf5d66e94",
-      "oracle.py": "5b619c2998cb1597d978220d251301dcfc3acc20d8220e75d424e5d5d5a704ee"
+      "cases.py": "2a1fdc04d49eeb8f948114fb7b0d6966091831ab2c6dfea39f3baa206c8f1a47",
+      "oracle.py": "1754d7cd4ef5298ab18b5a2fb4f637a94b471af92d3b54e5c16e32c44190b370"
     }
   },
   "collector": {
@@ -24,25 +24,25 @@
   },
   "build": {
     "identity_version": 1,
-    "fingerprint": "58e16f4b3c4b6a87d66acc74150f5305c272d56f04e9fd4031bdd48ca353d892",
+    "fingerprint": "6b061976592684e0751628b2f4a59f3f35db1c5c918706b0f9a1da8674bcdf85",
     "llama_cpp_dir": "vendor/llama-cpp",
     "llama_cpp": {
       "checkout": "git",
-      "commit": "b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+      "commit": "1579b02545274244eb159d204218d8dfab37baf0",
       "dirty": false
     },
     "tool_files": {
       "CMakeLists.txt": "06ffbe1864b132cbef95bf3ec33ec1b2ab22910dbaecb2051aba3ae0c7004565",
       "identity.cmake": "26b05a73fdc47b8f06e03806544bf19406fd6f440165b5ce31a0ddcead87eb29",
-      "oracle.cpp": "814fa577941d72e8816612aa30c4f0ba437cb5a84db1847834cdb99540b84707",
+      "oracle.cpp": "87add29c91981dd2406308cc3a65cb2534a784bbbf880f352b123d52e0fffe07",
       "test_access.h": "41d4b5ed68279a1957eb72edd18fdef41b4e5f0e504b19ee4453155ba3f91cd1"
     },
     "upstream_files": {
-      "tools/server/server-decision.cpp": "129f922c4c69430233489b398a1c18e13019a3a27dbab19e3c68467144d5caa5",
-      "tools/server/server-decision.h": "b2badfb6dfa7514208875bdaa2fb52061d65e313bfc6c1c586cafbb2560a1710",
-      "tools/server/server-context.cpp": "9b632c3aedb0acfea3ef44308e4f04be1f5fad10110329b05ea737fcb7bb83ef",
-      "tools/server/server.cpp": "a58e21d5f413f4e9b9bbffe6050d971c47d5b78695bf5211f257ceb3c8b56a70",
-      "tools/server/server-common.cpp": "350dfb104d7c1ad1ffe388c35342d93e3f90b4d5c906458952e719e13f59c346"
+      "tools/server/server-decision.cpp": "a7ccd5a9b0775b9318a813f7922565d6f505dab36917773002bb3af60a0e694c",
+      "tools/server/server-decision.h": "7327db207b9afb59a72fb2681f3ca8e7b6b707ca5de8dff87807a45a3b0eb152",
+      "tools/server/server-context.cpp": "c4e8de2ec348812edd6067d33aef95a412c348c92e719b8ff5a95e90d80c92ab",
+      "tools/server/server.cpp": "5f8601a68e0b16d62b9d164d9fe2d83a75d65969d7cfba4b69896ec2ffc801f7",
+      "tools/server/server-common.cpp": "a149d3bad3192d31c46be098bfd5a30c33ea3f9d3f43296031ec41e5b0ca8c75"
     },
     "build": {
       "system": "Linux",
@@ -144,7 +144,7 @@
   "platform": {
     "system": "Linux",
     "machine": "x86_64",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.50GHz",
+    "cpu": "VirtualApple @ 2.50GHz",
     "libc": "glibc 2.34"
   },
   "artifacts": {

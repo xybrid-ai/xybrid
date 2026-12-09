@@ -7,6 +7,7 @@
 use integration_tests::fixtures;
 use serde::Deserialize;
 use serde_json::Value;
+use std::ops::Range;
 use xybrid_core::execution::decision::{
     liquid::DecisionProtocolError,
     math,
@@ -60,10 +61,25 @@ fn f32_bits(value: &Value) -> f32 {
     )
 }
 
-fn plan(pass: &Value, answer: &Value) -> PreparedQuestion {
-    PreparedQuestion {
-        tokens: serde_json::from_value(pass["token_ids"].clone()).expect("token ids"),
-        select: serde_json::from_value(pass["select"].clone()).expect("selected token ids"),
+/// A fixture answer as the question it reads: its slice of the pass's
+/// `select` (returned as a range of it) and its plan, ranges rebased onto
+/// that slice.
+fn question(pass: &Value, answer: &Value) -> (Range<usize>, PreparedQuestion) {
+    let ranges: Vec<Range<usize>> = answer["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| {
+            group["range"][0].as_u64().unwrap() as usize
+                ..group["range"][1].as_u64().unwrap() as usize
+        })
+        .collect();
+    let span = ranges.first().unwrap().start..ranges.last().unwrap().end;
+    let select: Vec<i32> =
+        serde_json::from_value(pass["select"].clone()).expect("selected token ids");
+    let prepared = PreparedQuestion {
+        output_index: answer["output_index"].as_u64().unwrap() as usize,
+        select: select[span.clone()].to_vec(),
         plan: AnswerPlan {
             question: answer["question"].as_str().unwrap().to_owned(),
             kind: match answer["type"].as_str().unwrap() {
@@ -76,17 +92,27 @@ fn plan(pass: &Value, answer: &Value) -> PreparedQuestion {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|group| LabelGroup {
+                .zip(&ranges)
+                .map(|(group, range)| LabelGroup {
                     key: group["key"].as_str().unwrap().to_owned(),
                     code: group["code"].as_str().unwrap().to_owned(),
-                    range: group["range"][0].as_u64().unwrap() as usize
-                        ..group["range"][1].as_u64().unwrap() as usize,
+                    range: range.start - span.start..range.end - span.start,
                 })
                 .collect(),
             temperature: f32_bits(&answer["temperature_f32"]),
             temperature_text: answer["temperature"].as_str().map(str::to_owned),
         },
-    }
+    };
+    (span, prepared)
+}
+
+fn raw_scores(evaluate: &Value, index: usize) -> Vec<f32> {
+    evaluate["raw_scores"][index]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(f32_bits)
+        .collect()
 }
 
 fn assert_answer(
@@ -238,14 +264,9 @@ fn upstream_selected_logits_finalize_independently_of_inference() {
         let upstream = &case["upstream"];
         for answer in upstream["prepare"]["answers"].as_array().unwrap() {
             let index = answer["pass"].as_u64().unwrap() as usize;
-            let prepared = plan(&upstream["prepare"]["passes"][index], answer);
-            let raw: Vec<_> = upstream["evaluate"]["raw_scores"][index]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(f32_bits)
-                .collect();
-            let actual = math::finalize(&prepared, &raw);
+            let (span, prepared) = question(&upstream["prepare"]["passes"][index], answer);
+            let raw = &raw_scores(&upstream["evaluate"], index)[span];
+            let actual = math::finalize(&prepared, raw);
             if expected == "match" {
                 let result = actual.unwrap_or_else(|error| panic!("{id}: {error}"));
                 assert_eq!(result.question_id(), prepared.plan.question);
@@ -254,7 +275,7 @@ fn upstream_selected_logits_finalize_independently_of_inference() {
                     &result,
                     &upstream["finalize"]["answers"][result.question_id()],
                     &prepared,
-                    &raw,
+                    raw,
                 );
             } else {
                 assert_eq!(
@@ -297,7 +318,53 @@ mod native {
     use std::path::{Path, PathBuf};
     use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
     use xybrid_core::execution::decision::liquid::LiquidProtocol;
-    use xybrid_llama::{DecisionContext, LlamaModel, VocabularyModel};
+    use xybrid_core::execution::decision::prepare::PreparedPass;
+    use xybrid_llama::{DecisionContext, DecisionPass, LlamaModel, LlamaResult, VocabularyModel};
+
+    /// Pass `index` of a fixture's `prepare` stage, with its questions in order.
+    fn pass(prepare: &Value, index: usize) -> PreparedPass {
+        let fixture = &prepare["passes"][index];
+        PreparedPass {
+            tokens: serde_json::from_value(fixture["token_ids"].clone()).expect("token ids"),
+            groups: serde_json::from_value(fixture["token_groups"].clone()).expect("token groups"),
+            questions: prepare["answers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|answer| answer["pass"].as_u64() == Some(index as u64))
+                .map(|answer| question(fixture, answer).1)
+                .collect(),
+        }
+    }
+
+    /// A pass's labels, each with the prompt position it is read at.
+    fn labels(pass: &PreparedPass) -> (Vec<i32>, Vec<usize>) {
+        let mut labels = Vec::new();
+        let mut positions = Vec::new();
+        for question in &pass.questions {
+            labels.extend_from_slice(&question.select);
+            positions.resize(labels.len(), question.output_index);
+        }
+        (labels, positions)
+    }
+
+    /// Evaluates a whole fixture pass, every question's labels at its position.
+    fn evaluate(
+        context: &mut DecisionContext,
+        pass: &PreparedPass,
+        abort: Option<&AtomicBool>,
+    ) -> LlamaResult<Vec<f32>> {
+        let (labels, positions) = labels(pass);
+        context.evaluate(
+            &DecisionPass {
+                tokens: &pass.tokens,
+                groups: &pass.groups,
+                labels: &labels,
+                positions: &positions,
+            },
+            abort,
+        )
+    }
 
     // A 4096-token whole-attention pass is intentionally large. Do not run
     // the corpus's separate ownership checks concurrently on a CI worker.
@@ -442,52 +509,82 @@ mod native {
                 continue;
             }
             assert_eq!(expected, "match", "{id}");
-            for (index, question) in request.questions().iter().enumerate() {
-                let (prompt, actual) = protocol
-                    .prepare_one(vocabulary, request.state(), question)
+            let upstream = &case["upstream"]["prepare"];
+            let upstream_passes = upstream["passes"].as_array().unwrap();
+            // The request packs into upstream's sets, in order.
+            let packed = protocol
+                .prepare(vocabulary, &request)
+                .unwrap_or_else(|error| panic!("{id}: {error}"));
+            assert_eq!(packed.len(), upstream_passes.len(), "{id}: pass count");
+            let mut first = 0;
+            for (index, (upstream_pass, packed)) in upstream_passes.iter().zip(&packed).enumerate()
+            {
+                let count = upstream_pass["questions"].as_array().unwrap().len();
+                let set = &request.questions()[first..first + count];
+                first += count;
+                let (texts, actual) = protocol
+                    .prepare_set(vocabulary, request.state(), set)
                     .unwrap_or_else(|error| panic!("{id}: {error}"));
-                let upstream_pass = &case["upstream"]["prepare"]["passes"][index];
-                let upstream_answer = &case["upstream"]["prepare"]["answers"][index];
-                let expected = plan(upstream_pass, upstream_answer);
+                let expected = pass(upstream, index);
+                let upstream_texts: Vec<_> = upstream_pass["texts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|text| text.as_str().unwrap().as_bytes())
+                    .collect();
                 assert_eq!(
-                    prompt.as_bytes(),
-                    upstream_pass["prompt"].as_str().unwrap().as_bytes(),
-                    "{id}: prompt bytes"
+                    texts.iter().map(String::as_bytes).collect::<Vec<_>>(),
+                    upstream_texts,
+                    "{id}: text bytes"
                 );
                 assert_eq!(actual.tokens, expected.tokens, "{id}: tokens");
+                assert_eq!(actual.groups, expected.groups, "{id}: question groups");
+                assert_eq!(packed.tokens, actual.tokens, "{id}: packed request tokens");
+                assert_eq!(packed.groups, actual.groups, "{id}: packed request groups");
                 assert_eq!(
-                    actual.tokens.len() - 1,
-                    upstream_pass["output_index"].as_u64().unwrap() as usize,
-                    "{id}: output index"
+                    actual.questions.len(),
+                    expected.questions.len(),
+                    "{id}: question count"
                 );
-                assert_eq!(actual.select, expected.select, "{id}: selected labels");
-                assert_eq!(actual.plan.kind, expected.plan.kind, "{id}: kind");
-                assert_eq!(
-                    actual.plan.question, expected.plan.question,
-                    "{id}: question"
-                );
-                assert_eq!(
-                    actual.plan.temperature.to_bits(),
-                    expected.plan.temperature.to_bits(),
-                    "{id}: temperature bits"
-                );
-                assert_eq!(
-                    actual.plan.temperature_text, expected.plan.temperature_text,
-                    "{id}: temperature representation"
-                );
-                assert_eq!(
-                    actual.plan.groups.len(),
-                    expected.plan.groups.len(),
-                    "{id}: group count"
-                );
-                for (actual, expected) in actual.plan.groups.iter().zip(&expected.plan.groups) {
+                for (actual, expected) in actual.questions.iter().zip(&expected.questions) {
                     assert_eq!(
-                        (&actual.key, &actual.code, &actual.range),
-                        (&expected.key, &expected.code, &expected.range),
-                        "{id}: group"
+                        actual.output_index, expected.output_index,
+                        "{id}: output index"
                     );
+                    assert_eq!(actual.select, expected.select, "{id}: selected labels");
+                    assert_eq!(actual.plan.kind, expected.plan.kind, "{id}: kind");
+                    assert_eq!(
+                        actual.plan.question, expected.plan.question,
+                        "{id}: question"
+                    );
+                    assert_eq!(
+                        actual.plan.temperature.to_bits(),
+                        expected.plan.temperature.to_bits(),
+                        "{id}: temperature bits"
+                    );
+                    assert_eq!(
+                        actual.plan.temperature_text, expected.plan.temperature_text,
+                        "{id}: temperature representation"
+                    );
+                    assert_eq!(
+                        actual.plan.groups.len(),
+                        expected.plan.groups.len(),
+                        "{id}: group count"
+                    );
+                    for (actual, expected) in actual.plan.groups.iter().zip(&expected.plan.groups) {
+                        assert_eq!(
+                            (&actual.key, &actual.code, &actual.range),
+                            (&expected.key, &expected.code, &expected.range),
+                            "{id}: group"
+                        );
+                    }
                 }
             }
+            assert_eq!(
+                first,
+                request.questions().len(),
+                "{id}: every question packed"
+            );
             matched += 1;
         }
         assert_eq!((matched, refused, load_refused), (89, 9, 3));
@@ -520,7 +617,7 @@ mod native {
         );
         assert_eq!(
             receipt["build"]["llama_cpp"]["commit"],
-            "b1b770d90d94cad9e9ea5b993bdbc383a522fb28"
+            "1579b02545274244eb159d204218d8dfab37baf0"
         );
         assert_eq!(receipt["corpus"]["selected"], 63);
         let settings = &receipt["settings"]["cpu-t4-fa-off"];
@@ -582,23 +679,11 @@ mod native {
             }
             eprintln!("G2 case {}/63: {}", executed + 1, case["id"]);
             let observed = reference(&directory, &case);
-            let expected = &observed["upstream"];
-            for (index, answer) in expected["prepare"]["answers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .enumerate()
-            {
-                let prepared = plan(&expected["prepare"]["passes"][index], answer);
-                let raw = context
-                    .evaluate(&prepared.tokens, &prepared.select, None)
-                    .unwrap();
-                let expected: Vec<_> = expected["evaluate"]["raw_scores"][index]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(f32_bits)
-                    .collect();
+            let upstream = &observed["upstream"];
+            for index in 0..upstream["prepare"]["passes"].as_array().unwrap().len() {
+                let prepared = pass(&upstream["prepare"], index);
+                let raw = evaluate(&mut context, &prepared, None).unwrap();
+                let expected = raw_scores(&upstream["evaluate"], index);
                 assert_eq!(
                     raw.iter().map(|value| value.to_bits()).collect::<Vec<_>>(),
                     expected
@@ -613,7 +698,8 @@ mod native {
             executed += 1;
         }
         assert_eq!(executed, 63, "a skipped or narrowed model corpus must fail");
-        assert_eq!(passes, 78, "every expected question pass must execute");
+        // Each request packs its questions into one pass.
+        assert_eq!(passes, 63, "every expected pass must execute");
         eprintln!("G2 executed {executed} model cases, {passes} independent whole-prompt passes");
         if let Some(output) = std::env::var_os("XYBRID_DECISION_REPORT_DIR").map(PathBuf::from) {
             std::fs::create_dir_all(&output).unwrap();
@@ -651,7 +737,7 @@ mod native {
         let model = LlamaModel::load_decision_cpu(path.to_str().unwrap()).unwrap();
         let mut context = DecisionContext::new(&model).unwrap();
         let corpus = cases();
-        let mut plans = corpus
+        let mut passes = corpus
             .iter()
             .filter(|case| case["xybrid"]["evaluate"] == "reference")
             .filter(|case| {
@@ -661,31 +747,46 @@ mod native {
                     .len()
                     < 100
             })
-            .map(|case| {
-                plan(
-                    &case["upstream"]["prepare"]["passes"][0],
-                    &case["upstream"]["prepare"]["answers"][0],
-                )
-            });
-        let a = plans.next().unwrap();
-        let b = plans.next().unwrap();
-        let first = context.evaluate(&a.tokens, &a.select, None).unwrap();
-        context.evaluate(&b.tokens, &b.select, None).unwrap();
+            .map(|case| pass(&case["upstream"]["prepare"], 0));
+        let a = passes.next().unwrap();
+        let b = passes.next().unwrap();
+        let first = evaluate(&mut context, &a, None).unwrap();
+        evaluate(&mut context, &b, None).unwrap();
         assert_eq!(
-            context.evaluate(&a.tokens, &a.select, None).unwrap(),
+            evaluate(&mut context, &a, None).unwrap(),
             first,
             "A → B → A"
         );
+        let (a_labels, a_positions) = labels(&a);
+        let too_long = vec![a.tokens[0]; 4097];
         assert!(context
-            .evaluate(&vec![a.tokens[0]; 4097], &a.select, None)
+            .evaluate(
+                &DecisionPass {
+                    tokens: &too_long,
+                    groups: &[],
+                    labels: &a_labels,
+                    positions: &a_positions,
+                },
+                None
+            )
             .is_err());
-        assert!(context.evaluate(&a.tokens, &[-1], None).is_err());
+        assert!(context
+            .evaluate(
+                &DecisionPass {
+                    tokens: &a.tokens,
+                    groups: &a.groups,
+                    labels: &[-1],
+                    positions: &a_positions[..1],
+                },
+                None
+            )
+            .is_err());
         assert!(matches!(
-            context.evaluate(&a.tokens, &a.select, Some(&AtomicBool::new(true))),
+            evaluate(&mut context, &a, Some(&AtomicBool::new(true))),
             Err(xybrid_llama::LlamaError::DecisionCancelled)
         ));
         assert_eq!(
-            context.evaluate(&a.tokens, &a.select, None).unwrap(),
+            evaluate(&mut context, &a, None).unwrap(),
             first,
             "refusal/abort → valid"
         );
@@ -693,10 +794,7 @@ mod native {
             .iter()
             .find(|case| case["id"] == "budget-at-limit")
             .unwrap();
-        let long = plan(
-            &longest["upstream"]["prepare"]["passes"][0],
-            &longest["upstream"]["prepare"]["answers"][0],
-        );
+        let long = pass(&longest["upstream"]["prepare"], 0);
         assert_eq!(long.tokens.len(), 4096);
         let abort = AtomicBool::new(false);
         std::thread::scope(|scope| {
@@ -706,14 +804,14 @@ mod native {
             });
             assert!(
                 matches!(
-                    context.evaluate(&long.tokens, &long.select, Some(&abort)),
+                    evaluate(&mut context, &long, Some(&abort)),
                     Err(xybrid_llama::LlamaError::DecisionCancelled)
                 ),
                 "abort during whole-prompt native evaluation"
             );
         });
         assert_eq!(
-            context.evaluate(&a.tokens, &a.select, None).unwrap(),
+            evaluate(&mut context, &a, None).unwrap(),
             first,
             "mid-pass abort → valid"
         );
@@ -778,32 +876,34 @@ mod native {
                 .as_array()
                 .unwrap();
             assert_eq!(answers.len(), prepared.len());
-            for (index, (answer, answer_plan)) in answers.iter().zip(prepared).enumerate() {
+            for (answer, answer_plan) in answers.iter().zip(prepared) {
                 assert_eq!(
                     answer.question_id(),
                     answer_plan["question"].as_str().unwrap(),
                     "request order"
                 );
-                let pass = plan(
+                let index = answer_plan["pass"].as_u64().unwrap() as usize;
+                let (span, asked) = question(
                     &reference["upstream"]["prepare"]["passes"][index],
                     answer_plan,
                 );
-                let raw: Vec<_> = reference["upstream"]["evaluate"]["raw_scores"][index]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(f32_bits)
-                    .collect();
+                let raw = raw_scores(&reference["upstream"]["evaluate"], index);
                 assert_answer(
                     case["id"].as_str().unwrap(),
                     answer,
                     &expected["answers"][answer.question_id()],
-                    &pass,
-                    &raw,
+                    &asked,
+                    &raw[span],
                 );
             }
             let usage = sync.decisions().unwrap().usage();
-            assert_eq!(usage.passes() as usize, prepared.len());
+            assert_eq!(
+                usage.passes() as usize,
+                reference["upstream"]["prepare"]["passes"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+            );
             assert_eq!(Some(usage.evaluated_tokens()), sync.tokens_in());
             assert_eq!(sync.tokens_in(), expected["usage"]["input_tokens"].as_u64());
             assert_eq!(sync.tokens_out(), Some(0));
@@ -829,7 +929,7 @@ mod native {
                 assert_eq!(
                     recovered.decisions(),
                     sync.decisions(),
-                    "failed later question must not return partial results or poison reuse"
+                    "a refused packed set must not return partial results or poison reuse"
                 );
                 assert_eq!(recovered.tokens_in(), sync.tokens_in());
             }

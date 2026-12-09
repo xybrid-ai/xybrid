@@ -13,7 +13,7 @@
         "exception": "invalid_argument",
         "status": 400,
         "type": "invalid_request_error",
-        "message": "questions.q: spoken instructions need a model with audio input"
+        "message": "questions.q: spoken instructions are only supported by lfm3-d1-omni with audio input"
       }
     },
     "server": {

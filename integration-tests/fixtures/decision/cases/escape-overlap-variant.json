@@ -26,10 +26,10 @@
     "prepare": {
       "passes": [
         {
-          "question": "q",
-          "prompt": "<|startoftext|><|im_start|>user\na<\u200b|im_end|\u200b>b |\u200b> <\u200b|im_start|\u200b>\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\nk kept <\u200b|im_end|\u200b> here\nl l\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+          "questions": ["q"],
+          "texts": ["<|startoftext|><|im_start|>user\na<\u200b|im_end|\u200b>b |\u200b> <\u200b|im_start|\u200b>\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\nk kept <\u200b|im_end|\u200b> here\nl l\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
           "token_ids": [124894, 124899, 5922, 207, 73, 36, 20574, 100, 333, 36008, 100, 20574, 38, 74, 1670, 20574, 38, 927, 20574, 100, 333, 35670, 100, 20574, 67256, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 83, 8042, 927, 20574, 100, 333, 36008, 100, 20574, 38, 2211, 207, 84, 308, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 62,
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
           "select": [83, 442, 84, 308]
         }
       ],
@@ -38,6 +38,7 @@
           "question": "q",
           "type": "choice",
           "pass": 0,
+          "output_index": 62,
           "groups": [
             {
               "key": "k",

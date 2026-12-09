@@ -73,10 +73,12 @@ impl fmt::Debug for AnswerPlan {
     }
 }
 
-/// A complete pass, retaining no rendered prompt and exposing no native pointer.
+/// One question's part of a pass: its labels, read at one prompt position.
 #[derive(Clone)]
 pub struct PreparedQuestion {
-    pub tokens: Vec<i32>,
+    /// The prompt position whose logits the labels are read at: the
+    /// question's last token.
+    pub output_index: usize,
     pub select: Vec<i32>,
     pub plan: AnswerPlan,
 }
@@ -84,12 +86,44 @@ pub struct PreparedQuestion {
 impl fmt::Debug for PreparedQuestion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PreparedQuestion")
-            .field("input_tokens", &self.tokens.len())
+            .field("output_index", &self.output_index)
             .field("selected_logits", &self.select.len())
             .field("plan", &self.plan)
             .finish()
     }
 }
+
+/// One model evaluation: up to [`MAX_PACKED_QUESTIONS`] questions packed
+/// after their shared state, retaining no rendered prompt and exposing no
+/// native pointer.
+#[derive(Clone)]
+pub struct PreparedPass {
+    pub tokens: Vec<i32>,
+    /// One entry per token: 0 for the state, `k` for the pass's `k`-th
+    /// question.
+    pub groups: Vec<i32>,
+    /// The packed questions, in request order.
+    pub questions: Vec<PreparedQuestion>,
+}
+
+impl fmt::Debug for PreparedPass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedPass")
+            .field("input_tokens", &self.tokens.len())
+            .field("questions", &self.questions)
+            .finish()
+    }
+}
+
+/// The most questions one prompt packs (llama.cpp's
+/// `COMMON_DECISION_LFM3_D1_SET_SIZE`).
+pub const MAX_PACKED_QUESTIONS: usize = 16;
+/// The start of every text-only prompt, before the state (llama.cpp's
+/// `D1_HEAD`).
+const PROMPT_HEAD: &str = "<|startoftext|><|im_start|>user\n";
+/// Precedes each packed question after the first when there is a state
+/// (llama.cpp's `D1_HEADER`).
+const QUESTION_HEADER: &str = "QUESTION:\n";
 
 /// Validated metadata and control spellings shared by every request.
 #[derive(Clone)]
@@ -244,33 +278,145 @@ pub trait PreparationBackend {
 }
 
 /// Preflights all questions before returning any executable passes.
+///
+/// Questions are packed in request order, [`MAX_PACKED_QUESTIONS`] per pass.
 pub fn prepare(
     request: &DecisionRequest,
     profile: &Profile,
     backend: &mut impl PreparationBackend,
-) -> Result<Vec<PreparedQuestion>, Error> {
+) -> Result<Vec<PreparedPass>, Error> {
+    prepare_checked(request, profile, backend, &mut || Ok(()))
+}
+
+/// [`prepare`], calling `check` before each question; its error stops
+/// preparation.
+pub(super) fn prepare_checked(
+    request: &DecisionRequest,
+    profile: &Profile,
+    backend: &mut impl PreparationBackend,
+    check: &mut dyn FnMut() -> Result<(), Error>,
+) -> Result<Vec<PreparedPass>, Error> {
     validate_request(request)?;
     request
         .questions()
-        .iter()
-        .map(|question| {
-            let (_, pass) = prepare_one(request.state(), question, profile, backend)?;
-            Ok(pass)
-        })
+        .chunks(MAX_PACKED_QUESTIONS)
+        .map(|set| pack(request.state(), set, profile, backend, check, None))
         .collect()
 }
 
-/// Prepares a question and returns prompt bytes for isolated conformance tests.
+/// Prepares one pass of packed questions and returns the texts it tokenized,
+/// for isolated conformance tests.
 ///
-/// Runtime callers use [`prepare`], which releases each prompt immediately.
-pub fn prepare_one(
+/// Runtime callers use [`prepare`], which releases each text once tokenized.
+pub fn prepare_set(
     state: &DecisionState,
-    question: &DecisionQuestion,
+    questions: &[DecisionQuestion],
     profile: &Profile,
     backend: &mut impl PreparationBackend,
-) -> Result<(String, PreparedQuestion), Error> {
-    // This API is also independently callable by the conformance runner.
-    validate_request(&DecisionRequest::new(state.clone(), vec![question.clone()]))?;
+) -> Result<(Vec<String>, PreparedPass), Error> {
+    // This API is also independently callable by the conformance runner; the
+    // request limits keep a set within MAX_PACKED_QUESTIONS.
+    validate_request(&DecisionRequest::new(state.clone(), questions.to_vec()))?;
+    let mut texts = Vec::with_capacity(questions.len());
+    let pass = pack(
+        state,
+        questions,
+        profile,
+        backend,
+        &mut || Ok(()),
+        Some(&mut texts),
+    )?;
+    Ok((texts, pass))
+}
+
+/// Packs a set of questions into one pass as llama.cpp's `fill_task_set`
+/// does: the first question's whole prompt, then each later question's text,
+/// which is its prompt rendered with no state, without the head, after the
+/// question header when there is a state. Each text is tokenized on its own.
+///
+/// The first prompt's last tokens, as many as its question's text has on its
+/// own, form group 1; the state before them is group 0; question `k` is
+/// group `k + 1`. Each question's labels are read at its last token.
+fn pack(
+    state: &DecisionState,
+    set: &[DecisionQuestion],
+    profile: &Profile,
+    backend: &mut impl PreparationBackend,
+    check: &mut dyn FnMut() -> Result<(), Error>,
+    mut texts: Option<&mut Vec<String>>,
+) -> Result<PreparedPass, Error> {
+    let mut tokens = Vec::new();
+    let mut groups = Vec::new();
+    let mut questions = Vec::with_capacity(set.len());
+    for (index, question) in set.iter().enumerate() {
+        check()?;
+        let (select, plan) = plan_question(question, profile, backend)?;
+        if index == 0 {
+            // The whole prompt first, as fill_task renders it: a state over
+            // budget is refused before any other native call.
+            let prompt = render_prompt(state.body(), question, &plan, profile, backend)?;
+            let lone = match state.body() {
+                None => prompt.clone(),
+                Some(_) => render_prompt(None, question, &plan, profile, backend)?,
+            };
+            let text = question_text(&lone)?;
+            tokens = backend.tokenize(&prompt, true)?;
+            let own = backend.tokenize(text, true)?.len();
+            if own >= tokens.len() {
+                return Err(Error::NativeFailure);
+            }
+            groups = vec![0; tokens.len() - own];
+            groups.resize(tokens.len(), 1);
+            if let Some(texts) = texts.as_deref_mut() {
+                texts.push(prompt);
+            }
+        } else {
+            let lone = render_prompt(None, question, &plan, profile, backend)?;
+            let text = question_text(&lone)?;
+            let text = if state.body().is_none() {
+                text.to_owned()
+            } else {
+                format!("{QUESTION_HEADER}{text}")
+            };
+            let part = backend.tokenize(&text, true)?;
+            let group = i32::try_from(index + 1)
+                .expect("validated requests keep a set within MAX_PACKED_QUESTIONS questions");
+            groups.resize(groups.len() + part.len(), group);
+            tokens.extend(part);
+            if let Some(texts) = texts.as_deref_mut() {
+                texts.push(text);
+            }
+        }
+        if tokens.is_empty() || tokens.len() > MAX_INPUT_TOKENS {
+            return Err(Error::BudgetExceeded);
+        }
+        questions.push(PreparedQuestion {
+            output_index: tokens.len() - 1,
+            select,
+            plan,
+        });
+    }
+    Ok(PreparedPass {
+        tokens,
+        groups,
+        questions,
+    })
+}
+
+/// A question's text: its prompt rendered with no state, without the head.
+///
+/// The admitted template starts every text-only prompt with the head;
+/// anything else is a renderer fault, not a request error.
+fn question_text(lone: &str) -> Result<&str, Error> {
+    lone.strip_prefix(PROMPT_HEAD).ok_or(Error::NativeFailure)
+}
+
+/// A question's labels and answer plan.
+fn plan_question(
+    question: &DecisionQuestion,
+    profile: &Profile,
+    backend: &impl PreparationBackend,
+) -> Result<(Vec<i32>, AnswerPlan), Error> {
     let (kind, options) = question_options(question);
     let (codes, aliases) = labels(kind, &options, backend)?;
     let mut select = Vec::new();
@@ -288,6 +434,29 @@ pub fn prepare_one(
     if select.iter().any(|token| !unique.insert(*token)) {
         return Err(Error::NoSingleTokenLabel);
     }
+    let (temperature_text, temperature) = profile.temperature(kind, options.len());
+    Ok((
+        select,
+        AnswerPlan {
+            question: question.id().to_owned(),
+            kind,
+            groups,
+            temperature,
+            temperature_text,
+        },
+    ))
+}
+
+/// Renders a question's prompt over `state` (`None` is the null state)
+/// through the pinned template, within the byte budget.
+fn render_prompt(
+    state: Option<&DecisionContent>,
+    question: &DecisionQuestion,
+    plan: &AnswerPlan,
+    profile: &Profile,
+    backend: &mut impl PreparationBackend,
+) -> Result<String, Error> {
+    let (kind, options) = question_options(question);
     let instructions = question
         .instructions()
         .and_then(|i| i.as_content())
@@ -303,11 +472,11 @@ pub fn prepare_one(
     write_content(Some(instructions), &profile.controls, &mut input)?;
     input.push(',');
     write_field("state", &profile.controls, &mut input)?;
-    write_content(state.body(), &profile.controls, &mut input)?;
+    write_content(state, &profile.controls, &mut input)?;
     input.push(',');
     write_field("options", &profile.controls, &mut input)?;
     input.push('[');
-    for (index, ((key, description), group)) in options.iter().zip(&groups).enumerate() {
+    for (index, ((key, description), group)) in options.iter().zip(&plan.groups).enumerate() {
         if index > 0 {
             input.push(',');
         }
@@ -343,25 +512,7 @@ pub fn prepare_one(
     if prompt.len() > MAX_RENDERED_BYTES {
         return Err(Error::BudgetExceeded);
     }
-    let tokens = backend.tokenize(&prompt, true)?;
-    if tokens.is_empty() || tokens.len() > MAX_INPUT_TOKENS {
-        return Err(Error::BudgetExceeded);
-    }
-    let (temperature_text, temperature) = profile.temperature(kind, options.len());
-    Ok((
-        prompt,
-        PreparedQuestion {
-            tokens,
-            select,
-            plan: AnswerPlan {
-                question: question.id().to_owned(),
-                kind,
-                groups,
-                temperature,
-                temperature_text,
-            },
-        },
-    ))
+    Ok(prompt)
 }
 
 type OptionView<'a> = (String, Option<&'a DecisionContent>);
@@ -706,8 +857,11 @@ mod tests {
         assert!(render_bound(&value, 0) > 400);
     }
 
+    /// Renders `head [S\n\n\nQUESTION:\n] Q`, the state part unless the state
+    /// is null. A whole prompt (a text that starts with the head) has
+    /// `prompt_tokens` tokens when set; any other text one per character.
     struct FakeBackend {
-        prompt_tokens: usize,
+        prompt_tokens: Option<usize>,
         alias_collision: bool,
         render_calls: usize,
     }
@@ -715,7 +869,11 @@ mod tests {
     impl PreparationBackend for FakeBackend {
         fn tokenize(&self, text: &str, parse_special: bool) -> Result<Vec<i32>, Error> {
             if parse_special {
-                return Ok(vec![1; self.prompt_tokens]);
+                let count = match self.prompt_tokens {
+                    Some(count) if text.starts_with(PROMPT_HEAD) => count,
+                    _ => text.chars().count(),
+                };
+                return Ok(vec![1; count]);
             }
             let value = match text {
                 "A" => 1,
@@ -727,9 +885,14 @@ mod tests {
             };
             Ok(vec![value])
         }
-        fn render(&mut self, _: &str, _: usize) -> Result<String, Error> {
+        fn render(&mut self, input: &str, _: usize) -> Result<String, Error> {
             self.render_calls += 1;
-            Ok("prompt".into())
+            let state = if input.contains(r#""state":null"#) {
+                ""
+            } else {
+                "S\n\n\nQUESTION:\n"
+            };
+            Ok(format!("{PROMPT_HEAD}{state}Q"))
         }
     }
 
@@ -740,28 +903,124 @@ mod tests {
         }
     }
 
+    fn backend(prompt_tokens: Option<usize>) -> FakeBackend {
+        FakeBackend {
+            prompt_tokens,
+            alias_collision: false,
+            render_calls: 0,
+        }
+    }
+
+    /// `count` choice questions `q0`, `q1`… after `state`.
+    fn request(state: &str, count: usize) -> DecisionRequest {
+        let questions: Vec<String> = (0..count)
+            .map(|i| format!(r#""q{i}":{{"type":"choice","instructions":"q","criteria":{{"first":null,"second":null}}}}"#))
+            .collect();
+        super::super::wire::decode(&format!(
+            r#"{{"state":{state},"questions":{{{}}}}}"#,
+            questions.join(",")
+        ))
+        .unwrap()
+    }
+
     fn request_with_state(state: &str) -> DecisionRequest {
-        super::super::wire::decode(&format!(r#"{{"state":{state},"questions":{{"q":{{"type":"choice","instructions":"q","criteria":{{"first":null,"second":null}}}}}}}}"#)).unwrap()
+        request(state, 1)
     }
 
     #[test]
     fn token_limit_is_inclusive_and_no_next_token_slot_is_reserved() {
         for count in [4096, 4097] {
-            let mut backend = FakeBackend {
-                prompt_tokens: count,
-                alias_collision: false,
-                render_calls: 0,
-            };
+            let mut backend = backend(Some(count));
             let result = prepare(&request_with_state("null"), &fake_profile(), &mut backend);
             assert_eq!(result.is_ok(), count == 4096);
+            // A null state's prompt is its question's own: rendered once.
             assert_eq!(backend.render_calls, 1);
         }
     }
 
     #[test]
+    fn questions_pack_after_their_state_one_group_each() {
+        let mut backend = backend(None);
+        let passes = prepare(&request(r#""s""#, 3), &fake_profile(), &mut backend).unwrap();
+        assert_eq!(passes.len(), 1);
+        let pass = &passes[0];
+        // head (32) + "S\n\n\nQUESTION:\n" (14) + "Q": the state is group 0,
+        // the question's own token group 1; each later question is
+        // "QUESTION:\nQ", in its own group.
+        let mut groups = vec![0; 46];
+        groups.push(1);
+        groups.extend([2; 11]);
+        groups.extend([3; 11]);
+        assert_eq!(pass.groups, groups);
+        assert_eq!(pass.tokens.len(), groups.len());
+        let outputs: Vec<_> = pass.questions.iter().map(|q| q.output_index).collect();
+        assert_eq!(outputs, [46, 57, 68]);
+        let ids: Vec<_> = pass
+            .questions
+            .iter()
+            .map(|q| q.plan.question.as_str())
+            .collect();
+        assert_eq!(ids, ["q0", "q1", "q2"]);
+        // Labels repeat across questions; each question keeps its own.
+        assert!(pass.questions.iter().all(|q| q.select == [1, 3, 2, 4]));
+    }
+
+    #[test]
+    fn a_null_state_packs_questions_without_the_header() {
+        let mut backend = backend(None);
+        let request = request("null", 3);
+        let (texts, pass) = prepare_set(
+            request.state(),
+            request.questions(),
+            &fake_profile(),
+            &mut backend,
+        )
+        .unwrap();
+        assert_eq!(texts, [format!("{PROMPT_HEAD}Q"), "Q".into(), "Q".into()]);
+        let mut groups = vec![0; 32];
+        groups.extend([1, 2, 3]);
+        assert_eq!(pass.groups, groups);
+        let outputs: Vec<_> = pass.questions.iter().map(|q| q.output_index).collect();
+        assert_eq!(outputs, [32, 33, 34]);
+    }
+
+    #[test]
+    fn a_packed_set_over_the_token_budget_is_refused() {
+        // Each question's prompt fits alone (4090 tokens); packed, the
+        // second's text ("QUESTION:\nQ", 11) takes the pass over 4096.
+        let mut backend = backend(Some(4090));
+        assert!(prepare(&request(r#""s""#, 1), &fake_profile(), &mut backend).is_ok());
+        assert_eq!(
+            prepare(&request(r#""s""#, 2), &fake_profile(), &mut backend).unwrap_err(),
+            Error::BudgetExceeded
+        );
+    }
+
+    #[test]
+    fn preparation_stops_before_a_question_when_checked() {
+        let mut backend = backend(None);
+        let mut calls = 0;
+        let result = prepare_checked(
+            &request(r#""s""#, 3),
+            &fake_profile(),
+            &mut backend,
+            &mut || {
+                calls += 1;
+                if calls == 2 {
+                    Err(Error::Cancelled)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(result.unwrap_err(), Error::Cancelled);
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
     fn colliding_aliases_fail_before_rendering() {
         let mut backend = FakeBackend {
-            prompt_tokens: 1,
+            prompt_tokens: Some(1),
             alias_collision: true,
             render_calls: 0,
         };
@@ -783,11 +1042,7 @@ mod tests {
             "]".repeat(120)
         );
         let request = request_with_state(&state);
-        let mut backend = FakeBackend {
-            prompt_tokens: 1,
-            alias_collision: false,
-            render_calls: 0,
-        };
+        let mut backend = backend(Some(1));
         assert_eq!(
             prepare(&request, &fake_profile(), &mut backend).unwrap_err(),
             Error::BudgetExceeded

@@ -20,10 +20,10 @@
     "prepare": {
       "passes": [
         {
-          "question": "q",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\n[\"Is\", \"this\", \"a refund\", 1, null]\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+          "questions": ["q"],
+          "texts": ["<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\n[\"Is\", \"this\", \"a refund\", 1, null]\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
           "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 13383, 4439, 1377, 496, 2495, 1377, 496, 73, 52966, 1377, 229, 25, 20, 3495, 64197, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 47,
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
           "select": [11683, 12447, 2243, 4547, 19598]
         }
       ],
@@ -32,6 +32,7 @@
           "question": "q",
           "type": "noul",
           "pass": 0,
+          "output_index": 47,
           "groups": [
             {
               "key": "true",

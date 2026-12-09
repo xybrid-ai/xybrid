@@ -223,6 +223,7 @@ def notice_entries():
 def aar_entries(speech=True):
     entries = {"AndroidManifest.xml": MANIFEST, "classes.jar": b"jar", "R.txt": b""}
     entries[GATE.LLAMA_NOTICE] = GATE.LLAMA_NOTICE_SOURCE.read_bytes()
+    entries[GATE.PROGUARD] = GATE.PROGUARD_SOURCE.read_bytes()
     entries.update(natives(speech))
     if speech:
         entries.update(notice_entries())
@@ -546,7 +547,25 @@ class AarTests(GateCase):
                 self.assertFails(self.aar(dict(aar_entries(), **{name: b"x"})), message)
         self.assertPasses(self.aar(dict(aar_entries(), **{
             "META-INF/com/android/build/gradle/aar-metadata.properties": b"aarFormatVersion=1.0\n",
-            "proguard.txt": b"", "res/values/values.xml": b"<resources/>"})))
+            "res/values/values.xml": b"<resources/>"})))
+
+    def test_keep_rules_ship_unchanged(self):
+        entries = aar_entries()
+        del entries[GATE.PROGUARD]
+        self.assertFails(self.aar(entries), "proguard.txt: missing; an app that shrinks with R8")
+        for rules in (b"", GATE.PROGUARD_SOURCE.read_bytes() + b"-dontobfuscate\n"):
+            with self.subTest(rules=rules[:20]):
+                self.assertFails(self.aar(dict(aar_entries(), **{GATE.PROGUARD: rules})),
+                                 "proguard.txt: bytes differ from bindings/kotlin/consumer-rules.pro")
+
+    def test_keep_rules_cover_the_glue(self):
+        # The shipped rules name every Java member jni_glue.c resolves.
+        rules = GATE.PROGUARD_SOURCE.read_text()
+        self.assertIn("-keep class ai.xybrid.Native {", rules)
+        self.assertIn("native <methods>;", rules)
+        self.assertIn("static void boltffiFutureContinuationCallback(long, byte);", rules)
+        self.assertIn("-keep class ai.xybrid.BoltFfiErrorBufferException {", rules)
+        self.assertIn("<init>(byte[]);", rules)
 
     def test_readelf_failure_is_reported_without_its_output(self):
         self.readelf.fail.add("libllama.so")
@@ -575,7 +594,7 @@ class ZipSafetyTests(GateCase):
         setuid.external_attr = (stat.S_IFREG | 0o4755) << 16
         cases.append(((setuid, b"x"), "setuid"))
         cases.append((("R.txt/inner", b"x"), "both a file and a directory"))
-        bz = zipfile.ZipInfo("proguard.txt")
+        bz = zipfile.ZipInfo("public.txt")
         bz.compress_type = zipfile.ZIP_BZIP2
         cases.append(((bz, b"x"), "unsupported compression"))
         cases.append((("api.jar", b"\0" * (2 * 1024 * 1024)), "exceeds its size or compression bound"))

@@ -557,7 +557,8 @@ impl DecisionUsage {
         }
     }
 
-    /// Model evaluations run (LFM3 d1: one per question).
+    /// Model evaluations run (LFM3 d1: one per 16 questions, so one per
+    /// request).
     pub fn passes(&self) -> u32 {
         self.passes
     }
