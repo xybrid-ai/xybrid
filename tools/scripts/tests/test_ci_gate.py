@@ -599,6 +599,20 @@ class PipelineShapeTests(unittest.TestCase):
                 with self.subTest(lane=lane, job=name):
                     self.assertEqual(llamacpp_update.CHECK_ALIASES.get(name), f"{job.check_name} / {name}")
 
+    def test_each_inherited_release_check_names_the_gate_that_skips_it(self):
+        # A required check a push skipped is inherited from the newest run
+        # whose inputs still match HEAD, judged by this gate: a wrong row would
+        # let a stale result through or keep the release waiting.
+        gated = {}
+        for job in ci_jobs().values():
+            for name in job_check_names(job) & llamacpp_update.REQUIRED_CHECKS:
+                if job.id in OPTIONAL_JOBS:
+                    gated[name] = OPTIONAL_JOBS[job.id]
+        self.assertIn("Decision conformance / Decision CPU conformance", llamacpp_update.GATED_CHECKS)
+        for name, gate in llamacpp_update.GATED_CHECKS.items():
+            with self.subTest(check=name):
+                self.assertEqual(gate, gated.get(name))
+
     def test_every_check_the_llama_cpp_release_waits_on_exists(self):
         # A misspelt or renamed job leaves the automation waiting forever.
         names = set()

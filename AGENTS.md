@@ -264,7 +264,11 @@ an `EnvelopeKind::DecisionRequest` on the ordinary `run` / `run_async` /
   suite goes there), its nightly schedule covers the rest, and
   `tools/scripts/llamacpp_update.py` waits on that check name.
   It collects a fresh upstream reference on the runner and compares bit for
-  bit. Never loosen the comparison to make it pass.
+  bit. Never loosen the comparison to make it pass. A release commit whose push
+  skipped the lane inherits the newest run on master's history when no input
+  changed since (`GATED_CHECKS`). Only a check whose gate lists every input its
+  job reads may join that map; the release's other gated checks need a run on
+  the release commit.
 - **The llama.cpp pin has copies the update automation does not rewrite:**
   `tools/conformance/decision/{check.py,oracle.py}`,
   `integration-tests/fixtures/decision/{integrity.json,oracle.json}`,
