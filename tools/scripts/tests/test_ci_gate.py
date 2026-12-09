@@ -223,6 +223,11 @@ class ChangeSelectionTests(unittest.TestCase):
         for path in (
             ".github/workflows/ci.yml", "tools/scripts/ci_gate.py",
             ".github/actions/setup-rust/action.yml", ".github/actions/new-action/action.yml",
+            # The checkout and toolchain config: where the submodules jobs
+            # fetch come from, how each file is written, and which rustc
+            # cargo runs.
+            ".gitmodules", ".gitattributes", "integration-tests/fixtures/decision/.gitattributes",
+            "rust-toolchain", "rust-toolchain.toml",
         ):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))

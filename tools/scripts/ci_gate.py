@@ -370,8 +370,20 @@ BAZEL_PATHS = [
 ]
 
 # Paths that select every flag and lane: the pipeline itself, the shared
-# actions its jobs are built from, and this registry.
-PIPELINE_PATHS = [".github/workflows/ci.yml", ".github/actions/**", "tools/scripts/ci_gate.py"]
+# actions its jobs are built from, this registry, and the checkout and
+# toolchain config that applies to the whole tree. A job that checks out
+# submodules fetches what .gitmodules names, actions/checkout writes every
+# file through .gitattributes, and a root rustup toolchain file overrides the
+# stable toolchain setup-rust installs for every cargo call.
+PIPELINE_PATHS = [
+    ".github/workflows/ci.yml",
+    ".github/actions/**",
+    "tools/scripts/ci_gate.py",
+    ".gitmodules",
+    "**/.gitattributes",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+]
 
 # ci.yml job -> the flag that selects it. CI Success accepts a skip only when
 # that flag is false. Every other job it needs runs on any change that is not
