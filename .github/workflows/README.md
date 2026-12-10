@@ -207,6 +207,12 @@ gate and runs on every change: the workflow index, `version-sync.sh` (the docs
 carry the install snippets it keeps on the current release) and every test
 under `tools/scripts/tests/`, which take about two minutes and no toolchain.
 
+**Path-gated jobs.** A job whose inputs are a known part of the tree runs only
+when one of them changes (`PATH_FILTERS` in `ci_gate.py`): binding drift, the
+Python SDK, the ONNX Runtime staging legs and the Web SDK. A job that gains an
+input gains it there too. Every other job of the build matrix runs on any
+change that is not docs-only.
+
 **Lanes.** A lane validates one area (a backend, a binding) and runs only when
 that area's paths change. The backend lanes are `ci.yml` jobs: `test-candle`,
 `test-whispercpp-integration`, `test-transcribecpp-batch`, `test-policy-routing` and

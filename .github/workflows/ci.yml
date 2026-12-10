@@ -45,6 +45,7 @@ jobs:
       ort_staging: ${{ steps.filter.outputs.ort_staging }}
       bindings_drift: ${{ steps.filter.outputs.bindings_drift }}
       python_sdk: ${{ steps.filter.outputs.python_sdk }}
+      web: ${{ steps.filter.outputs.web }}
       candle: ${{ steps.filter.outputs.candle }}
       whispercpp: ${{ steps.filter.outputs.whispercpp }}
       transcribecpp: ${{ steps.filter.outputs.transcribecpp }}
@@ -838,9 +839,12 @@ jobs:
         working-directory: bindings/observability-js
         run: pnpm test:families
 
+  # 12-14 minutes of Bazel WASM builds and a Chromium run. It runs when the
+  # package, its sibling observability package or the Bazel graph under
+  # //bindings/web/runtime changes (ci_gate.py's PATH_FILTERS["web"]).
   web:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.web == 'true'
     name: Web SDK (Rust/WASM)
     runs-on: ubuntu-latest
     timeout-minutes: 45

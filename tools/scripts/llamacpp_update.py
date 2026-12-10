@@ -449,11 +449,13 @@ def covering_runs(repository: str, head: str, names: Iterable[str],
     comparison too large to list, or no run in the last HISTORY_DEPTH commits
     leaves it uncovered.
 
-    The history page lists every commit reachable from HEAD, so on a branch
-    with merge commits their second parents take slots from the walk, which
-    stops at the first first-parent ancestor the page lacks: the release then
-    waits, it never inherits more. Master is squash-merged, so the page is the
-    first-parent chain.
+    The history page holds HISTORY_DEPTH commits, HEAD's included, and the
+    walk reads only HEAD's ancestors on it: it stops before the first
+    first-parent ancestor the page lacks. The page draws on every parent line,
+    not only first parents, so on a branch with merge commits their second
+    parents take slots from the walk: the release then waits, it never
+    inherits more. Master is squash-merged, so the page is the first-parent
+    chain.
     """
     pending = set(names)
     covered: dict[str, str] = {}
@@ -461,7 +463,8 @@ def covering_runs(repository: str, head: str, names: Iterable[str],
     parents = {entry["sha"]: [parent["sha"] for parent in entry.get("parents", [])] for entry in history}
     trees = {entry["sha"]: entry.get("commit", {}).get("tree", {}).get("sha") for entry in history}
     commit = head
-    while pending and parents.get(commit):
+    # The page's last commit still names its parent, which lies past the page.
+    while pending and parents.get(commit) and parents[commit][0] in parents:
         commit = parents[commit][0]
         latest = latest_checks(commit_checks(repository, commit, fetch))
         ran = {name for name in pending if name in latest and latest[name].get("conclusion") != "skipped"}

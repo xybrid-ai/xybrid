@@ -636,6 +636,25 @@ class ReleaseTests(unittest.TestCase):
         self.set_history((PARENT, [self.run_of(DECISION)], [f"bindings/flutter/lib/{n}.dart" for n in range(299)]))
         self.assertEqual(self.plan()["covered_checks"], {DECISION: PARENT})
 
+    def test_the_walk_reads_only_the_history_page(self):
+        # The page's last commit names a parent the page lacks: the walk stops
+        # before it, so its run does not count, while the same run on the page
+        # does. A merge's second parent past the page does not stop the walk,
+        # which follows first parents.
+        self.track("v0.5.0")
+        self.checks = [check for check in self.checks if check["name"] != DECISION]
+        self.set_history((PARENT, [], [UNRELATED]))
+        self.history[-1]["parents"] = [{"sha": GRANDPARENT}]
+        self.ancestor_checks[GRANDPARENT] = [self.run_of(DECISION)]
+        self.changes[GRANDPARENT] = [UNRELATED]
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertNotIn("covered_checks", plan)
+        self.assertEqual([endpoint for endpoint in self.api_requests if GRANDPARENT in endpoint], [])
+        self.set_history((PARENT, [], [UNRELATED]), (GRANDPARENT, [self.run_of(DECISION)], [UNRELATED]))
+        self.history[1]["parents"].append({"sha": "3" * 40})
+        self.assertEqual(self.plan()["covered_checks"], {DECISION: GRANDPARENT})
+
     def test_a_skipped_gated_check_waits_unless_a_passing_run_still_covers_head(self):
         self.track("v0.5.0")
         self.checks = [check for check in self.checks if check["name"] != DECISION]
