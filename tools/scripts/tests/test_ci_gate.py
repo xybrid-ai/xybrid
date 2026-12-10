@@ -239,6 +239,79 @@ class ChangeSelectionTests(unittest.TestCase):
         ))
         self.assertEqual((outputs["full_ci"], outputs["observability"]), ("false", "false"))
 
+    CARGO_JOBS = {
+        "fmt", "clippy", "check-platform-macos", "check-platform-desktop", "check-vision-platforms",
+        "check-llamacpp-vulkan", "clippy-llm", "test-llm",
+    }
+
+    def test_the_cargo_jobs_run_on_the_cargo_workspace(self):
+        for path in (
+            "crates/xybrid-core/src/lib.rs", "crates/xybrid-bolt/src/lib.rs", "crates/zzz-sys/build.rs",
+            "macros/src/lib.rs", "xtask/src/main.rs",
+            "integration-tests/tests/decision_conformance.rs",
+            # Fixtures the crates' own tests read.
+            "integration-tests/fixtures/choice/specs/cua-s1-forms.json",
+            "bindings/web/test/fixtures/rust-metadata-gguf.json",
+            # The two members outside crates/.
+            "bindings/flutter/rust/src/lib.rs", "bindings/web/runtime/src/lib.rs",
+            # Sources the sys crates build.
+            "vendor/llama-cpp", "vendor/whisper-cpp", "vendor/transcribe-cpp",
+            "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
+            # rustfmt and clippy read the config nearest each member, so a
+            # directory above one counts too.
+            "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml", "bindings/rustfmt.toml",
+            "bindings/flutter/.rustfmt.toml", "bindings/web/clippy.toml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "true"))
+
+    def test_the_vulkan_check_runs_on_the_sdk_installer_it_uses(self):
+        action = (REPO / ".github/actions/setup-vulkan-sdk/action.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/scripts/install-vulkan-sdk-linux.sh", action)
+        self.assertIn("./.github/actions/setup-vulkan-sdk", job_text("ci.yml", "check-llamacpp-vulkan"))
+        self.assertEqual(OPTIONAL_JOBS["check-llamacpp-vulkan"], "rust")
+        outputs = classify("pull_request", pr_files("tools/scripts/install-vulkan-sdk-linux.sh"))
+        self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "false"))
+
+    def test_changes_outside_the_workspace_skip_the_cargo_jobs(self):
+        for path in (
+            "bindings/flutter/lib/xybrid.dart", "bindings/flutter/pubspec.yaml",
+            "bindings/kotlin/build.gradle.kts", "bindings/react-native/package.json",
+            "bindings/web/package.json", "bindings/web/test/fixtures/hf-tree-smollm2-gguf.json",
+            "tools/scripts/version-sync.sh", "tools/conformance/decision/oracle.py",
+            ".github/workflows/build-apple.yml", "MODULE.bazel", "bazel/ggml/android.bzl",
+            "Package.swift", "justfile", "bindings/kotlin/clippy.toml", "tools/rustfmt.toml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual(
+                    (outputs["full_ci"], outputs["rust"], outputs["rust_tests"]), ("true", "false", "false")
+                )
+
+    def test_binding_sources_run_the_workspace_tests_alone(self):
+        # xybrid-ffi-facade's every_name_a_binding_registers_is_accepted reads
+        # every cs, java, kt, py, rs, swift and ts file under bindings/.
+        facade = (REPO / "crates/xybrid-ffi-facade/src/lib.rs").read_text(encoding="utf-8")
+        self.assertIn('const SOURCES: [&str; 7] = ["cs", "java", "kt", "py", "rs", "swift", "ts"];', facade)
+        self.assertIn('repo.join("bindings")', facade)
+        for path in (
+            "bindings/unity/Runtime/Api/Xybrid.cs", "bindings/kotlin/src/main/java/ai/xybrid/Native.java",
+            "bindings/kotlin/src/main/kotlin/ai/xybrid/Xybrid.kt", "bindings/python/xybrid/__init__.py",
+            "bindings/apple/Sources/Xybrid/Xybrid.swift", "bindings/react-native/src/index.ts",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("false", "true"))
+
+    def test_each_cargo_job_is_gated_on_its_flag(self):
+        self.assertEqual({job for job, flag in OPTIONAL_JOBS.items() if flag == "rust"}, self.CARGO_JOBS)
+        self.assertEqual({job for job, flag in OPTIONAL_JOBS.items() if flag == "rust_tests"}, {"test"})
+        # Each of them runs cargo and nothing a path outside the workspace feeds.
+        for job in self.CARGO_JOBS | {"test"}:
+            with self.subTest(job=job):
+                self.assertIn("cargo ", job_text("ci.yml", job))
+
     def test_only_the_staging_script_runs_the_onnx_runtime_legs(self):
         self.assertEqual(
             classify("pull_request", pr_files("tools/scripts/stage_unity_desktop_ort.py"))["ort_staging"], "true"

@@ -209,10 +209,17 @@ under `tools/scripts/tests/`, which take about two minutes and no toolchain.
 
 **Path-gated jobs.** A job whose inputs are a known part of the tree runs only
 when one of them changes (`PATH_FILTERS` in `ci_gate.py`): binding drift, the
-Python SDK, the ONNX Runtime staging legs, the Web SDK and the observability
-contract. A job that gains an
-input gains it there too. Every other job of the build matrix runs on any
-change that is not docs-only.
+Python SDK, the ONNX Runtime staging legs, the Web SDK, the observability
+contract and the cargo jobs. The cargo jobs (`Format`, both `Clippy` jobs, the
+platform and feature checks, `test-llm`) run on `rust`, the Cargo workspace:
+its members, `vendor/`, the manifests, lockfile, cargo config, the rustfmt and
+clippy configs and the web metadata fixtures `xybrid-core`'s tests read, plus
+the Vulkan SDK installer the Vulkan check runs. `Test` runs on `rust_tests`:
+the same workspace without that installer, plus the binding sources one of its
+tests scans. A job that gains an input gains it there too, or it skips the
+change that breaks it. Like the lanes below, every path-gated job also runs on
+an edit to the pipeline or the checkout and toolchain config. Only the API
+contract check still runs on every change that is not docs-only.
 
 **Lanes.** A lane validates one area (a backend, a binding) and runs only when
 that area's paths change. The backend lanes are `ci.yml` jobs: `test-candle`,
