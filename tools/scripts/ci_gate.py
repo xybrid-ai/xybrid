@@ -56,6 +56,12 @@ PATH_FILTERS = {
     # submodules, and the //bindings/kotlin package, which holds a toolchain
     # MODULE.bazel registers. A unit test reads the MNIST metadata fixture.
     "web": r"^(bindings/web/|bindings/observability-js/|crates/(xybrid-llama|llama-cpp-sys)/|vendor/(llama|whisper|transcribe)-cpp$|MODULE\.bazel$|BUILD\.bazel$|bindings/kotlin/(.*/)?BUILD(\.bazel)?$|\.bazel(rc|version|ignore)$|bazel/|[^/]+\.patch$|tools/scripts/(llama_browser_version\.py|BUILD\.bazel)$|(.*/)?Cargo\.toml$|Cargo\.lock$|NOTICE$|\.github/llamacpp-version\.json$|integration-tests/fixtures/models/mnist/model_metadata\.json$)",
+    # The observability contract job tests the portable crate and its JS twin
+    # against the contract fixtures they share (crates/xybrid-observability/
+    # contract), packs the JS package with the root notice, and runs one SDK
+    # lib test with `test-util`, which compiles xybrid-sdk over xybrid-core
+    # and the macros (`cargo tree -p xybrid-sdk --features test-util`).
+    "observability": r"^(crates/xybrid-(observability|sdk|core)/|macros/|bindings/observability-js/|(.*/)?Cargo\.toml$|Cargo\.lock$|\.cargo/|NOTICE$)",
 }
 
 # Lane -> paths, in GitHub's `on.<event>.paths` syntax: `*` stays within a
@@ -412,6 +418,7 @@ OPTIONAL_JOBS = {
     "bindings-drift": "bindings_drift",
     "python-sdk": "python_sdk",
     "web": "web",
+    "observability": "observability",
     "test-candle": "candle",
     "test-whispercpp-integration": "whispercpp",
     "test-transcribecpp-batch": "transcribecpp",

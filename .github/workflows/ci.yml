@@ -46,6 +46,7 @@ jobs:
       bindings_drift: ${{ steps.filter.outputs.bindings_drift }}
       python_sdk: ${{ steps.filter.outputs.python_sdk }}
       web: ${{ steps.filter.outputs.web }}
+      observability: ${{ steps.filter.outputs.observability }}
       candle: ${{ steps.filter.outputs.candle }}
       whispercpp: ${{ steps.filter.outputs.whispercpp }}
       transcribecpp: ${{ steps.filter.outputs.transcribecpp }}
@@ -792,9 +793,11 @@ jobs:
       - name: Check API contract
         run: ./tools/scripts/api-contract-check.sh --check
 
+  # Runs when the observability crate, its JS twin or the SDK and core its
+  # one SDK test compiles change (ci_gate.py's PATH_FILTERS["observability"]).
   observability:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.observability == 'true'
     name: Observability contract (Rust)
     runs-on: ubuntu-latest
     steps:

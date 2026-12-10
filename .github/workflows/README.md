@@ -209,7 +209,8 @@ under `tools/scripts/tests/`, which take about two minutes and no toolchain.
 
 **Path-gated jobs.** A job whose inputs are a known part of the tree runs only
 when one of them changes (`PATH_FILTERS` in `ci_gate.py`): binding drift, the
-Python SDK, the ONNX Runtime staging legs and the Web SDK. A job that gains an
+Python SDK, the ONNX Runtime staging legs, the Web SDK and the observability
+contract. A job that gains an
 input gains it there too. Every other job of the build matrix runs on any
 change that is not docs-only.
 
