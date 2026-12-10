@@ -95,6 +95,48 @@ Dependabot's `github-actions` entry lists each action directory, because `/`
 covers only `.github/workflows/`; `tools/scripts/tests/test_ci_actions.py`
 fails when one is missing.
 
+## pull_request_target needs an Actions policy
+
+Since 2026-12-02 GitHub blocks `pull_request_target` in public repositories
+unless an Actions event policy allows it. `welcome.yml` and `discord-notify.yml`
+need the event: a pull request from a fork gets a read-only token and no
+secrets under `pull_request`, so they could neither comment nor post to Discord.
+Without the policy, every pull-request run of both ends in `startup_failure`
+("GitHub restricts `pull_request_target` on public repositories by default"),
+while their `issues` runs still succeed.
+
+The repository policy (Settings, Actions, Policies) targets those two files
+only and allows exactly the events they declare. An event rule is an allowlist,
+so `issues` must stay in it. A repository administrator creates it once:
+
+```bash
+gh api -X POST repos/xybrid-ai/xybrid/actions/policies --input - <<'EOF'
+{
+  "name": "Community bots: allow pull_request_target",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [
+        ".github/workflows/welcome.yml",
+        ".github/workflows/discord-notify.yml"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": { "allowed_events": ["issues", "pull_request_target"] }
+    }
+  ]
+}
+EOF
+```
+
+A workflow added to that list, or a new event in either file, changes the
+policy too. Both stay safe under the event because they never check out or run
+the pull request's code; keep it that way.
+
 ## Preserving execution
 
 Display-name and purpose edits must preserve workflow filenames, triggers and
