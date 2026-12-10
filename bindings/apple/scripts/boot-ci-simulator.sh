@@ -11,13 +11,30 @@
 # this waits for an available iOS runtime, creates the newest iPhone that
 # runtime supports, and boots it.
 #
+# --start-only returns once the boot is requested instead of waiting for the
+# device to finish booting, and looks for a runtime once instead of retrying.
+# A fresh simulator spends about two minutes in data migration, so a job can
+# start it before a long build and wait for it afterwards with
+# `xcrun simctl bootstatus "$SIM_ID" -b`.
+#
 # Usage:
 #   SIM_ID="$(bindings/apple/scripts/boot-ci-simulator.sh [device name])"
+#   SIM_ID="$(bindings/apple/scripts/boot-ci-simulator.sh --start-only [device name])"
 # =============================================================================
 
 set -euo pipefail
 
+START_ONLY=0
+if [ "${1:-}" = "--start-only" ]; then
+    START_ONLY=1
+    shift
+fi
 NAME="${1:-Xybrid CI iPhone}"
+
+# --start-only looks for a runtime once: its caller falls back to the full
+# path on failure, and that path waits for one.
+ATTEMPTS=6
+if [ "$START_ONLY" -eq 1 ]; then ATTEMPTS=1; fi
 
 # Prints "<runtime id> <device type id>": the newest available iOS runtime and
 # the newest iPhone it supports.
@@ -38,13 +55,19 @@ sys.exit("no available iOS simulator runtime with an iPhone device type")
 PY
 }
 
-for attempt in 1 2 3 4 5 6; do
+for ((attempt = 1; ; attempt++)); do
     if PICK="$(pick_simulator)"; then break; fi
-    if [ "$attempt" -eq 6 ]; then xcrun simctl list runtimes >&2 || true; exit 1; fi
-    echo "Retrying in 20s (attempt $attempt/6)" >&2
+    if [ "$attempt" -ge "$ATTEMPTS" ]; then xcrun simctl list runtimes >&2 || true; exit 1; fi
+    echo "Retrying in 20s (attempt $attempt/$ATTEMPTS)" >&2
     sleep 20
 done
 read -r RUNTIME_ID DEVICE_TYPE <<<"$PICK"
 SIM_ID="$(xcrun simctl create "$NAME" "$DEVICE_TYPE" "$RUNTIME_ID")"
-xcrun simctl bootstatus "$SIM_ID" -b >&2
+if [ "$START_ONLY" -eq 1 ]; then
+    # Requests the boot and returns within seconds, before data migration
+    # ends. A caller that needs the device ready waits with `bootstatus`.
+    xcrun simctl boot "$SIM_ID" >&2
+else
+    xcrun simctl bootstatus "$SIM_ID" -b >&2
+fi
 echo "$SIM_ID"

@@ -223,6 +223,11 @@ class ChangeSelectionTests(unittest.TestCase):
         for path in (
             ".github/workflows/ci.yml", "tools/scripts/ci_gate.py",
             ".github/actions/setup-rust/action.yml", ".github/actions/new-action/action.yml",
+            # The checkout and toolchain config: where the submodules jobs
+            # fetch come from, how each file is written, and which rustc
+            # cargo runs.
+            ".gitmodules", ".gitattributes", "integration-tests/fixtures/decision/.gitattributes",
+            "rust-toolchain", "rust-toolchain.toml",
         ):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))
@@ -252,7 +257,7 @@ class LaneTests(unittest.TestCase):
 
     BACKEND = {"candle", "whispercpp", "transcribecpp", "policy_routing", "llamacpp"}
     SDK = {"android", "apple", "flutter", "react_native", "unity_editor"}
-    CONFORMANCE = {"choice", "choice_gguf"}
+    CONFORMANCE = {"choice", "choice_gguf", "decision"}
 
     def lanes(self, *paths: str, among: set = BACKEND) -> set:
         outputs = classify("pull_request", pr_files(*paths))
@@ -278,7 +283,63 @@ class LaneTests(unittest.TestCase):
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
-                self.assertEqual(self.lanes(path, among=self.CONFORMANCE), expected)
+                self.assertEqual(self.lanes(path, among=self.CONFORMANCE - {"decision"}), expected)
+
+    def test_the_decision_lane_runs_on_what_its_suite_reads_and_compiles(self):
+        selected = (
+            "integration-tests/fixtures/decision/oracle.json",
+            "integration-tests/fixtures/models/models.json",
+            "integration-tests/fixtures/models/d1-2b-q4km/model_metadata.json",
+            "integration-tests/download.sh",
+            "integration-tests/build.rs",
+            "integration-tests/src/fixtures.rs",
+            "integration-tests/tests/decision_conformance.rs",
+            "tools/conformance/decision/oracle.py",
+            "vendor/llama-cpp",
+            # Its checkout fetches every submodule: a gitlink it cannot fetch
+            # fails the job.
+            "vendor/whisper-cpp",
+            "vendor/transcribe-cpp",
+            # The generated manifest's merge is the commit a llama.cpp release
+            # is cut from: its push must run the lane the release waits on.
+            "crates/llama-cpp-sys/natives-manifest.txt",
+            "crates/xybrid-llama/src/lib.rs",
+            "crates/xybrid-core/src/execution/decision.rs",
+            "crates/xybrid-sdk/src/model.rs",
+            "crates/xybrid-cli/tests/decision_cli_test.rs",
+            "crates/xybrid-observability/src/lib.rs",
+            "macros/src/lib.rs",
+            "Cargo.lock",
+            # The suite builds with --locked, and the lockfile covers every
+            # member: an edit to any manifest can leave it stale.
+            "Cargo.toml",
+            "integration-tests/Cargo.toml",
+            "xtask/Cargo.toml",
+            "crates/xybrid-bolt/Cargo.toml",
+            "bindings/flutter/rust/Cargo.toml",
+            ".github/workflows/test-decision-conformance.yml",
+        )
+        skipped = (
+            # Bindings, other backends' suites and the choice tooling build
+            # nothing the suite links.
+            "bindings/flutter/lib/xybrid.dart",
+            "bindings/kotlin/build.gradle.kts",
+            "crates/xybrid-bolt/src/lib.rs",
+            "crates/xybrid-ffi-facade/src/lib.rs",
+            "crates/whisper-cpp-sys/build.rs",
+            "integration-tests/tests/transcribecpp_batch.rs",
+            "integration-tests/fixtures/choice/provenance.json",
+            "tools/conformance/convert_gguf.sh",
+            "tools/scripts/version-sync.sh",
+            ".github/workflows/build-apple.yml",
+            "tools/conformance/decision/README.md",
+        )
+        for path in selected:
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path, among={"decision"}), {"decision"})
+        for path in skipped:
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path, among={"decision"}), set())
 
     def test_the_gguf_row_only_narrows_the_choice_lane(self):
         for pattern in LANE_PATHS["choice_gguf"]:
@@ -351,6 +412,7 @@ class LaneTests(unittest.TestCase):
             "crates/xybrid-observability/src/lib.rs": {"android", "apple", "flutter", "unity_editor"},
             "vendor/ort-ios/README.txt": {"apple"},
             "tools/scripts/stage_unity_native.py": {"unity_editor"},
+            "tools/scripts/write-buildbuddy-rc.sh": {"apple", "unity_editor"},
             ".github/workflows/build-android.yml": {"android"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
@@ -521,9 +583,9 @@ class PipelineShapeTests(unittest.TestCase):
         self.assertEqual(lane["label-token"].condition, "inputs.gguf != 'false'")
         self.assertTrue(lane["label-token"].runs_on.startswith("macos"))
 
-    def test_decision_conformance_runs_on_every_change_that_is_not_docs_only(self):
-        self.assertEqual(ci_jobs()["decision-conformance"].condition, "needs.tooling-changes.outputs.full_ci == 'true'")
-        self.assertNotIn("decision-conformance", OPTIONAL_JOBS)
+    def test_decision_conformance_runs_on_its_own_row(self):
+        self.assertEqual(ci_jobs()["decision-conformance"].condition, "needs.tooling-changes.outputs.decision == 'true'")
+        self.assertEqual(OPTIONAL_JOBS["decision-conformance"], "decision")
 
     def test_the_unity_lane_may_publish_its_check(self):
         caller = job_text("ci.yml", "unity-editor")
@@ -553,6 +615,20 @@ class PipelineShapeTests(unittest.TestCase):
             for name in check_names(lane):
                 with self.subTest(lane=lane, job=name):
                     self.assertEqual(llamacpp_update.CHECK_ALIASES.get(name), f"{job.check_name} / {name}")
+
+    def test_each_inherited_release_check_names_the_gate_that_skips_it(self):
+        # A required check a push skipped is inherited from the newest run
+        # whose inputs still match HEAD, judged by this gate: a wrong row would
+        # let a stale result through or keep the release waiting.
+        gated = {}
+        for job in ci_jobs().values():
+            for name in job_check_names(job) & llamacpp_update.REQUIRED_CHECKS:
+                if job.id in OPTIONAL_JOBS:
+                    gated[name] = OPTIONAL_JOBS[job.id]
+        self.assertIn("Decision conformance / Decision CPU conformance", llamacpp_update.GATED_CHECKS)
+        for name, gate in llamacpp_update.GATED_CHECKS.items():
+            with self.subTest(check=name):
+                self.assertEqual(gate, gated.get(name))
 
     def test_every_check_the_llama_cpp_release_waits_on_exists(self):
         # A misspelt or renamed job leaves the automation waiting forever.

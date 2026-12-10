@@ -187,6 +187,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "Cargo.toml",
         # The shared observability scenario the runtime job runs and checks.
         "tools/scripts/observability_capture/**",
+        # Writes the BuildBuddy cache config the XCFramework build reads.
+        "tools/scripts/write-buildbuddy-rc.sh",
         ".github/workflows/build-apple.yml",
         "!**.md",
     ],
@@ -260,6 +262,44 @@ LANE_PATHS: Dict[str, List[str]] = {
         "Cargo.lock",
         ".cargo/**",
         ".github/workflows/test-choice-conformance.yml",
+        "!**.md",
+    ],
+    # Decision conformance builds the pinned upstream llama.cpp, collects a
+    # fresh reference and compares xybrid's decision path with it bit for bit
+    # (about 27 minutes). Its inputs: the decision fixtures and tooling, the
+    # d1 model entry and its downloader, the fixtures crate and the suite, the
+    # llama.cpp gitlink and wrapper, and every workspace crate the suite and
+    # the CLI boundary tests compile (`cargo tree -p xybrid-cli --features
+    # llm-llamacpp`). Every member's manifest too: the suite builds with
+    # `--locked`, and a manifest edit that leaves the workspace's lockfile
+    # stale fails it. And the other gitlinks, which its checkout fetches.
+    # No other change can move the numbers, so the release
+    # inherits a skipped run (GATED_CHECKS in llamacpp_update.py); the
+    # nightly schedule covers what no commit changes, such as the runner
+    # image or the Rust release.
+    "decision": [
+        "integration-tests/fixtures/decision/**",
+        "integration-tests/fixtures/models/models.json",
+        "integration-tests/fixtures/models/d1-2b-q4km/**",
+        "integration-tests/download.sh",
+        "integration-tests/build.rs",
+        "integration-tests/src/**",
+        "integration-tests/tests/decision_conformance.rs",
+        "tools/conformance/decision/**",
+        "vendor/llama-cpp",
+        "vendor/whisper-cpp",
+        "vendor/transcribe-cpp",
+        "crates/llama-cpp-sys/**",
+        "crates/xybrid-llama/**",
+        "crates/xybrid-core/**",
+        "crates/xybrid-sdk/**",
+        "crates/xybrid-cli/**",
+        "crates/xybrid-observability/**",
+        "macros/**",
+        "**/Cargo.toml",
+        "Cargo.lock",
+        ".cargo/**",
+        ".github/workflows/test-decision-conformance.yml",
         "!**.md",
     ],
     # Not a job of its own: ci.yml passes it to the choice lane as `gguf`,
@@ -337,8 +377,20 @@ BAZEL_PATHS = [
 ]
 
 # Paths that select every flag and lane: the pipeline itself, the shared
-# actions its jobs are built from, and this registry.
-PIPELINE_PATHS = [".github/workflows/ci.yml", ".github/actions/**", "tools/scripts/ci_gate.py"]
+# actions its jobs are built from, this registry, and the checkout and
+# toolchain config that applies to the whole tree. A job that checks out
+# submodules fetches what .gitmodules names, actions/checkout writes every
+# file through .gitattributes, and a root rustup toolchain file overrides the
+# stable toolchain setup-rust installs for every cargo call.
+PIPELINE_PATHS = [
+    ".github/workflows/ci.yml",
+    ".github/actions/**",
+    "tools/scripts/ci_gate.py",
+    ".gitmodules",
+    "**/.gitattributes",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+]
 
 # ci.yml job -> the flag that selects it. CI Success accepts a skip only when
 # that flag is false. Every other job it needs runs on any change that is not
@@ -358,6 +410,7 @@ OPTIONAL_JOBS = {
     "react-native": "react_native",
     "unity-editor": "unity_editor",
     "choice-conformance": "choice",
+    "decision-conformance": "decision",
 }
 ALWAYS_JOBS = {"tooling-changes", "repo-checks"}
 

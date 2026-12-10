@@ -217,12 +217,14 @@ The SDK lanes are files `ci.yml` calls (`workflow_call`): `build-android.yml`,
 and so on. The conformance lanes are called files too:
 `test-choice-conformance.yml` (when its paths change; its Qwen GGUF job, a macOS
 runner, only when the paths that job reads change) and
-`test-decision-conformance.yml` (on every change that is not docs-only). Each
+`test-decision-conformance.yml` (when its paths change). Each
 keeps its nightly cold rebuild as its own `schedule`: on `ci.yml` it would put
 skipped checks on master's HEAD over the ones the llama.cpp release reads.
 `tools/scripts/ci_gate.py` holds each lane's paths (`LANE_PATHS`, in GitHub's
 `paths:` syntax), and an edit to `ci.yml`, `.github/actions/` or `ci_gate.py`
-runs them all. `CI Success` requires every lane a change selects, so one green
+runs them all. So does an edit to the checkout and toolchain config the jobs
+read: `.gitmodules`, any `.gitattributes`, and a root `rust-toolchain` or
+`rust-toolchain.toml`. `CI Success` requires every lane a change selects, so one green
 check means each of them passed. The exception is a pull request without secrets
 (a fork's, or Dependabot's): the Unity Editor lane passes there without running
 the Editor, which the master push after the merge does. A lane that turns flaky

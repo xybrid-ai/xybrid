@@ -259,10 +259,17 @@ an `EnvelopeKind::DecisionRequest` on the ordinary `run` / `run_async` /
   `xybrid_llama` keeps its own copy of the rules. Change both together: core
   tests compare them.
 - **`Decision conformance / Decision CPU conformance` gates llama.cpp releases.**
-  `ci.yml` calls `test-decision-conformance.yml` on every change that is not
-  docs-only, and `tools/scripts/llamacpp_update.py` waits on that check name.
+  `ci.yml` calls `test-decision-conformance.yml` when one of its inputs changes
+  (`LANE_PATHS["decision"]` in `tools/scripts/ci_gate.py`; a new input of the
+  suite goes there), its nightly schedule covers what no commit changes (the
+  runner image, a Rust release), and `tools/scripts/llamacpp_update.py` waits
+  on that check name.
   It collects a fresh upstream reference on the runner and compares bit for
-  bit. Never loosen the comparison to make it pass.
+  bit. Never loosen the comparison to make it pass. A release commit whose push
+  skipped the lane inherits the newest run on master's history when no input
+  changed since (`GATED_CHECKS`). Only a check whose gate lists every input its
+  job reads may join that map; the release's other gated checks need a run on
+  the release commit.
 - **The llama.cpp pin has copies the update automation does not rewrite:**
   `tools/conformance/decision/{check.py,oracle.py}`,
   `integration-tests/fixtures/decision/{integrity.json,oracle.json}`,
