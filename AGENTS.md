@@ -640,8 +640,14 @@ the draft is created. Before tagging, release publication checks the signed
 manifest against the merge commit's Flutter crate hash and native inputs
 digest. If master gained a native change, re-cut from current master so prep
 can rebuild the draft. Use `tools/scripts/flutter_native_inputs.py --diff A B`
-to list changed inputs between the staged commit and merge commit. The pub.dev
-job waits for anonymous verification of the twelve public assets.
+to list changed inputs between the staged commit and merge commit. If prep
+then pushes a checksum commit, merge the `Release v<version>` PR it opens. If
+it pushes none (the rebuilt XCFramework has the checksum master already pins),
+the branch holds nothing master lacks, so GitHub can open no PR and prep's
+`Open release PR` job fails once the draft is recreated: re-run the failed
+publish job (`gh run rerun <run-id> --failed`), which checks the new draft
+against the original merge commit. The pub.dev job waits for anonymous
+verification of the twelve public assets.
 
 **llama.cpp stable updates (POC).** `llamacpp-update.yml` checks official
 `vX.Y.Z` releases daily and opens one version-specific update PR at a time.

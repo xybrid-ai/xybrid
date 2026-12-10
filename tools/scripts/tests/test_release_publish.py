@@ -180,6 +180,27 @@ class ChecksumGateTests(unittest.TestCase):
         self.assertEqual(re.findall(r"\bok=true\b", step), ["ok=true"], "only the initial ok=true")
         self.assertLess(step.index("ok=true"), first_check)
 
+    def test_each_recovery_path_says_how_to_resume_this_run(self):
+        step = next(step for step in steps(self.jobs["publish-release"]) if "id: draft-xcframework" in step)
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        # Run the workflow's own lines up to where it records the message.
+        script, recorded, _ = script.partition('echo "next=${NEXT}" >> "$GITHUB_OUTPUT"')
+        self.assertTrue(recorded, "the Flutter check reads this step's `next` output")
+        recut = "git push origin origin/master:refs/heads/release/v1.2.3"
+        for branch_exists in (True, False):
+            with self.subTest(branch_exists=branch_exists):
+                # Stands in for `git ls-remote --exit-code`: 2 is "no such branch".
+                probe = f"git() {{ return {0 if branch_exists else 2}; }}\n"
+                result = subprocess.run(
+                    ["bash", "-c", probe + script + 'printf "%s" "$NEXT"\n'],
+                    capture_output=True, text=True, env={"TAG": "v1.2.3", "GITHUB_RUN_ID": "42"},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(recut in result.stdout, not branch_exists)
+                # A re-cut that rebuilds the zip master already pins pushes no
+                # commit and opens no release PR: only a re-run resumes it.
+                self.assertIn("gh run rerun 42 --failed", result.stdout)
+
     def test_publish_release_checks_the_flutter_assets_before_publishing(self):
         job = steps(self.jobs["publish-release"])
         xcframework = next(i for i, step in enumerate(job) if "sync-spm-checksum.sh --check" in step)
