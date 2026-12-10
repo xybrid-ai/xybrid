@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "llama_cpp_commit": "171527522610996f5f0acf12334e185156ca8f44",
+  "llama_cpp_commit": "1579b02545274244eb159d204218d8dfab37baf0",
   "files": {
     "artifacts.json": "b3516c52567a3ea72a7218bf16fc740f90841f74075955cecfb59ee003c092c9",
     "cases/budget-at-limit.json": "f4a531ebef52d6b4b85a84e95213825cc785ba728c79abdb33705e084c8a16d7",
@@ -148,6 +148,6 @@
     "cases/upstream-test-payload.json": "027f76dd289ac250e74f9ce8fd7a4b75092b4d004169c7e19eb61f67b6afc4dc",
     "hf/assets.json": "cd32d20b562ab576a95b84880f37897308335ea501db5f78fce2fb1cb67d9208",
     "hf/corpus.json": "726f9d3debc652a44f17bfac0ef32f4057c48bb4a14961e36afffdb9880a750c",
-    "oracle.json": "67bdd29ef37891c37f0cfc1c8a8ef6cad21971225c7efa1ce5dcb96739754464"
+    "oracle.json": "e1f7b0f80e6b773bd7cd5668aeaad399a0597ac4b90a0609a5d5e257df0780c0"
   }
 }

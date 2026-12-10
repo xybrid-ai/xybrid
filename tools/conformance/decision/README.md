@@ -74,15 +74,15 @@ status mapping.
 
 | Mirror | Upstream |
 |---|---|
-| The prompt-size checks before decoding (`n_tokens > n_ubatch`: 500, `> n_ctx`: 400) and their messages | `update_slots`, the `!slot.can_split()` branch (`server-context.cpp:4040`) |
-| Each prompt token's question group, and outputs on the last token and at each packed question's last token | `update_slots` (`server-context.cpp:4460`, `4517`) |
-| Each output reads its labels at its prompt position, and each group's score is the max of its label logits | `send_decision` (`server-context.cpp:2516`) |
-| A packed task's scores split among its questions in order; its tokens counted once | `post_systemone` (`server-context.cpp:6565`) |
+| The prompt-size checks before decoding (`n_tokens > n_ubatch`: 500, `> n_ctx`: 400) and their messages | `update_slots`, the `!slot.can_split()` branch (`server-context.cpp:4059`) |
+| Each prompt token's question group (llama.cpp's attention scope), and outputs on the last token and at each packed question's last token | `set_batch_decision` (`server-context.cpp:549`), called by `update_slots` (`4475`); the outputs in `update_slots` (`4531`) |
+| Each output reads its labels at its prompt position, and each group's score is the max of its label logits | `send_decision` (`server-context.cpp:2532`) |
+| A packed task's scores split among its questions in order; its tokens counted once | `post_systemone` (`server-context.cpp:6575`) |
 | An exception's HTTP status: `invalid_argument` and JSON errors 400, others 500 | `ex_wrapper` (`server.cpp:64`) |
 
 The texts a packed task tokenized are rebuilt with the prompt head and question
 header `fill_task_set` uses (`D1_HEAD`, `D1_HEADER`,
-`server-decision.cpp:1455`); a changed constant fails the token check above.
+`server-decision.cpp:1489`); a changed constant fails the token check above.
 `NOTICE` lists these fragments with upstream's license.
 
 ### The test-access shim

@@ -36,7 +36,7 @@ For commercial licensing inquiries, contact: licensing@xybrid.dev
 Xybrid llama.cpp native bridge: third-party notices
 
 Production decision rendering compiles the following unmodified files from
-llama.cpp at commit 171527522610996f5f0acf12334e185156ca8f44:
+llama.cpp at commit 1579b02545274244eb159d204218d8dfab37baf0:
 
   common/jinja/{lexer,parser,runtime,value,string}.cpp and their headers
   common/{json,unicode}.cpp and their headers
