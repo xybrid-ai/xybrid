@@ -168,6 +168,150 @@ class ChangeSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(classify("pull_request", pr_files(path))["full_ci"], "true")
 
+    def test_the_web_job_runs_on_its_package_and_runtime_graph(self):
+        for path in (
+            "bindings/web/src/index.ts", "bindings/web/package.json",
+            "bindings/web/runtime/bridge.cpp",
+            # Packed next to it as @xybrid/observability.
+            "bindings/observability-js/src/version.ts",
+            # //bindings/web/runtime:runtime links xybrid-llama over the wrapper
+            # and the pinned llama.cpp.
+            "crates/xybrid-llama/src/lib.rs", "crates/llama-cpp-sys/wrapper.cpp",
+            "crates/llama-cpp-sys/NOTICE", "vendor/llama-cpp",
+            "tools/scripts/llama_browser_version.py", ".github/llamacpp-version.json",
+            # Toolchains, patches and the crates Bazel resolves.
+            "MODULE.bazel", "BUILD.bazel", ".bazelrc", ".bazelversion", "emsdk.patch",
+            "rules_rust.patch", "bazel/cargo_version.bzl", "Cargo.toml", "Cargo.lock",
+            "crates/xybrid-core/Cargo.toml", "NOTICE",
+            # The root package globs these submodules, and the Kotlin package
+            # holds a registered toolchain: Bazel loads both for any build.
+            "vendor/whisper-cpp", "vendor/transcribe-cpp", "bindings/kotlin/BUILD.bazel",
+            "bindings/kotlin/src/main/kotlin/BUILD.bazel",
+            # test/metadata.test.ts reads it.
+            "integration-tests/fixtures/models/mnist/model_metadata.json",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(classify("pull_request", pr_files(path))["web"], "true")
+        for path in (
+            "crates/xybrid-core/src/lib.rs", "crates/xybrid-sdk/src/model.rs",
+            "crates/xybrid-bolt/src/lib.rs", "crates/xybrid-cli/src/main.rs",
+            "bindings/kotlin/build.gradle.kts", "bindings/flutter/lib/xybrid.dart",
+            "bindings/react-native/src/index.ts", "integration-tests/tests/decision_conformance.rs",
+            "tools/scripts/version-sync.sh", "vendor/ort-ios/README.txt",
+            "integration-tests/fixtures/models/mnist/README.txt",
+            ".github/workflows/build-apple.yml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["full_ci"], outputs["web"]), ("true", "false"))
+        # A docs-only change skips it whatever the path.
+        self.assertEqual(classify("pull_request", pr_files("bindings/web/README.md", "README.md"))["web"], "false")
+
+    def test_the_observability_job_runs_on_both_packages_and_the_sdk_it_compiles(self):
+        for path in (
+            "crates/xybrid-observability/src/exporter.rs",
+            # The fixtures the Rust and JS suites both read.
+            "crates/xybrid-observability/contract/catalog.json",
+            "bindings/observability-js/src/version.ts", "bindings/observability-js/package.json",
+            # The SDK lib test with `test-util`, over core and the macros.
+            "crates/xybrid-sdk/src/observability.rs", "crates/xybrid-core/src/tracing.rs",
+            "macros/src/lib.rs", "Cargo.toml", "Cargo.lock", "crates/xybrid-bolt/Cargo.toml",
+            ".cargo/config.toml", "NOTICE",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(classify("pull_request", pr_files(path))["observability"], "true")
+        for path in (
+            "crates/xybrid-bolt/src/lib.rs", "crates/xybrid-ffi-facade/src/lib.rs",
+            "crates/xybrid-cli/src/main.rs", "crates/llama-cpp-sys/wrapper.cpp", "vendor/llama-cpp",
+            "bindings/web/src/index.ts", "bindings/kotlin/build.gradle.kts",
+            "integration-tests/tests/decision_conformance.rs",
+            # The bindings' lanes run the shared scenario, not this job.
+            "tools/scripts/observability_capture/check_capture.py",
+            ".github/workflows/build-apple.yml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["full_ci"], outputs["observability"]), ("true", "false"))
+        # A docs-only change skips it whatever the path, the contract included.
+        outputs = classify("pull_request", pr_files(
+            "crates/xybrid-observability/README.md", "crates/xybrid-observability/CONTRACT.md",
+            "bindings/observability-js/README.md",
+        ))
+        self.assertEqual((outputs["full_ci"], outputs["observability"]), ("false", "false"))
+
+    CARGO_JOBS = {
+        "fmt", "clippy", "check-platform-macos", "check-platform-desktop", "check-vision-platforms",
+        "check-llamacpp-vulkan", "clippy-llm", "test-llm",
+    }
+
+    def test_the_cargo_jobs_run_on_the_cargo_workspace(self):
+        for path in (
+            "crates/xybrid-core/src/lib.rs", "crates/xybrid-bolt/src/lib.rs", "crates/zzz-sys/build.rs",
+            "macros/src/lib.rs", "xtask/src/main.rs",
+            "integration-tests/tests/decision_conformance.rs",
+            # Fixtures the crates' own tests read.
+            "integration-tests/fixtures/choice/specs/cua-s1-forms.json",
+            "bindings/web/test/fixtures/rust-metadata-gguf.json",
+            # The two members outside crates/.
+            "bindings/flutter/rust/src/lib.rs", "bindings/web/runtime/src/lib.rs",
+            # Sources the sys crates build.
+            "vendor/llama-cpp", "vendor/whisper-cpp", "vendor/transcribe-cpp",
+            "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
+            # rustfmt and clippy read the config nearest each member, so a
+            # directory above one counts too.
+            "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml", "bindings/rustfmt.toml",
+            "bindings/flutter/.rustfmt.toml", "bindings/web/clippy.toml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "true"))
+
+    def test_the_vulkan_check_runs_on_the_sdk_installer_it_uses(self):
+        action = (REPO / ".github/actions/setup-vulkan-sdk/action.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/scripts/install-vulkan-sdk-linux.sh", action)
+        self.assertIn("./.github/actions/setup-vulkan-sdk", job_text("ci.yml", "check-llamacpp-vulkan"))
+        self.assertEqual(OPTIONAL_JOBS["check-llamacpp-vulkan"], "rust")
+        outputs = classify("pull_request", pr_files("tools/scripts/install-vulkan-sdk-linux.sh"))
+        self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "false"))
+
+    def test_changes_outside_the_workspace_skip_the_cargo_jobs(self):
+        for path in (
+            "bindings/flutter/lib/xybrid.dart", "bindings/flutter/pubspec.yaml",
+            "bindings/kotlin/build.gradle.kts", "bindings/react-native/package.json",
+            "bindings/web/package.json", "bindings/web/test/fixtures/hf-tree-smollm2-gguf.json",
+            "tools/scripts/version-sync.sh", "tools/conformance/decision/oracle.py",
+            ".github/workflows/build-apple.yml", "MODULE.bazel", "bazel/ggml/android.bzl",
+            "Package.swift", "justfile", "bindings/kotlin/clippy.toml", "tools/rustfmt.toml",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual(
+                    (outputs["full_ci"], outputs["rust"], outputs["rust_tests"]), ("true", "false", "false")
+                )
+
+    def test_binding_sources_run_the_workspace_tests_alone(self):
+        # xybrid-ffi-facade's every_name_a_binding_registers_is_accepted reads
+        # every cs, java, kt, py, rs, swift and ts file under bindings/.
+        facade = (REPO / "crates/xybrid-ffi-facade/src/lib.rs").read_text(encoding="utf-8")
+        self.assertIn('const SOURCES: [&str; 7] = ["cs", "java", "kt", "py", "rs", "swift", "ts"];', facade)
+        self.assertIn('repo.join("bindings")', facade)
+        for path in (
+            "bindings/unity/Runtime/Api/Xybrid.cs", "bindings/kotlin/src/main/java/ai/xybrid/Native.java",
+            "bindings/kotlin/src/main/kotlin/ai/xybrid/Xybrid.kt", "bindings/python/xybrid/__init__.py",
+            "bindings/apple/Sources/Xybrid/Xybrid.swift", "bindings/react-native/src/index.ts",
+        ):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("false", "true"))
+
+    def test_each_cargo_job_is_gated_on_its_flag(self):
+        self.assertEqual({job for job, flag in OPTIONAL_JOBS.items() if flag == "rust"}, self.CARGO_JOBS)
+        self.assertEqual({job for job, flag in OPTIONAL_JOBS.items() if flag == "rust_tests"}, {"test"})
+        # Each of them runs cargo and nothing a path outside the workspace feeds.
+        for job in self.CARGO_JOBS | {"test"}:
+            with self.subTest(job=job):
+                self.assertIn("cargo ", job_text("ci.yml", job))
+
     def test_only_the_staging_script_runs_the_onnx_runtime_legs(self):
         self.assertEqual(
             classify("pull_request", pr_files("tools/scripts/stage_unity_desktop_ort.py"))["ort_staging"], "true"
@@ -223,6 +367,11 @@ class ChangeSelectionTests(unittest.TestCase):
         for path in (
             ".github/workflows/ci.yml", "tools/scripts/ci_gate.py",
             ".github/actions/setup-rust/action.yml", ".github/actions/new-action/action.yml",
+            # The checkout and toolchain config: where the submodules jobs
+            # fetch come from, how each file is written, and which rustc
+            # cargo runs.
+            ".gitmodules", ".gitattributes", "integration-tests/fixtures/decision/.gitattributes",
+            "rust-toolchain", "rust-toolchain.toml",
         ):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))
@@ -252,7 +401,7 @@ class LaneTests(unittest.TestCase):
 
     BACKEND = {"candle", "whispercpp", "transcribecpp", "policy_routing", "llamacpp"}
     SDK = {"android", "apple", "flutter", "react_native", "unity_editor"}
-    CONFORMANCE = {"choice", "choice_gguf"}
+    CONFORMANCE = {"choice", "choice_gguf", "decision"}
 
     def lanes(self, *paths: str, among: set = BACKEND) -> set:
         outputs = classify("pull_request", pr_files(*paths))
@@ -278,7 +427,63 @@ class LaneTests(unittest.TestCase):
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
-                self.assertEqual(self.lanes(path, among=self.CONFORMANCE), expected)
+                self.assertEqual(self.lanes(path, among=self.CONFORMANCE - {"decision"}), expected)
+
+    def test_the_decision_lane_runs_on_what_its_suite_reads_and_compiles(self):
+        selected = (
+            "integration-tests/fixtures/decision/oracle.json",
+            "integration-tests/fixtures/models/models.json",
+            "integration-tests/fixtures/models/d1-2b-q4km/model_metadata.json",
+            "integration-tests/download.sh",
+            "integration-tests/build.rs",
+            "integration-tests/src/fixtures.rs",
+            "integration-tests/tests/decision_conformance.rs",
+            "tools/conformance/decision/oracle.py",
+            "vendor/llama-cpp",
+            # Its checkout fetches every submodule: a gitlink it cannot fetch
+            # fails the job.
+            "vendor/whisper-cpp",
+            "vendor/transcribe-cpp",
+            # The generated manifest's merge is the commit a llama.cpp release
+            # is cut from: its push must run the lane the release waits on.
+            "crates/llama-cpp-sys/natives-manifest.txt",
+            "crates/xybrid-llama/src/lib.rs",
+            "crates/xybrid-core/src/execution/decision.rs",
+            "crates/xybrid-sdk/src/model.rs",
+            "crates/xybrid-cli/tests/decision_cli_test.rs",
+            "crates/xybrid-observability/src/lib.rs",
+            "macros/src/lib.rs",
+            "Cargo.lock",
+            # The suite builds with --locked, and the lockfile covers every
+            # member: an edit to any manifest can leave it stale.
+            "Cargo.toml",
+            "integration-tests/Cargo.toml",
+            "xtask/Cargo.toml",
+            "crates/xybrid-bolt/Cargo.toml",
+            "bindings/flutter/rust/Cargo.toml",
+            ".github/workflows/test-decision-conformance.yml",
+        )
+        skipped = (
+            # Bindings, other backends' suites and the choice tooling build
+            # nothing the suite links.
+            "bindings/flutter/lib/xybrid.dart",
+            "bindings/kotlin/build.gradle.kts",
+            "crates/xybrid-bolt/src/lib.rs",
+            "crates/xybrid-ffi-facade/src/lib.rs",
+            "crates/whisper-cpp-sys/build.rs",
+            "integration-tests/tests/transcribecpp_batch.rs",
+            "integration-tests/fixtures/choice/provenance.json",
+            "tools/conformance/convert_gguf.sh",
+            "tools/scripts/version-sync.sh",
+            ".github/workflows/build-apple.yml",
+            "tools/conformance/decision/README.md",
+        )
+        for path in selected:
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path, among={"decision"}), {"decision"})
+        for path in skipped:
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path, among={"decision"}), set())
 
     def test_the_gguf_row_only_narrows_the_choice_lane(self):
         for pattern in LANE_PATHS["choice_gguf"]:
@@ -351,6 +556,7 @@ class LaneTests(unittest.TestCase):
             "crates/xybrid-observability/src/lib.rs": {"android", "apple", "flutter", "unity_editor"},
             "vendor/ort-ios/README.txt": {"apple"},
             "tools/scripts/stage_unity_native.py": {"unity_editor"},
+            "tools/scripts/write-buildbuddy-rc.sh": {"apple", "unity_editor"},
             ".github/workflows/build-android.yml": {"android"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
@@ -521,9 +727,9 @@ class PipelineShapeTests(unittest.TestCase):
         self.assertEqual(lane["label-token"].condition, "inputs.gguf != 'false'")
         self.assertTrue(lane["label-token"].runs_on.startswith("macos"))
 
-    def test_decision_conformance_runs_on_every_change_that_is_not_docs_only(self):
-        self.assertEqual(ci_jobs()["decision-conformance"].condition, "needs.tooling-changes.outputs.full_ci == 'true'")
-        self.assertNotIn("decision-conformance", OPTIONAL_JOBS)
+    def test_decision_conformance_runs_on_its_own_row(self):
+        self.assertEqual(ci_jobs()["decision-conformance"].condition, "needs.tooling-changes.outputs.decision == 'true'")
+        self.assertEqual(OPTIONAL_JOBS["decision-conformance"], "decision")
 
     def test_the_unity_lane_may_publish_its_check(self):
         caller = job_text("ci.yml", "unity-editor")
@@ -553,6 +759,20 @@ class PipelineShapeTests(unittest.TestCase):
             for name in check_names(lane):
                 with self.subTest(lane=lane, job=name):
                     self.assertEqual(llamacpp_update.CHECK_ALIASES.get(name), f"{job.check_name} / {name}")
+
+    def test_each_inherited_release_check_names_the_gate_that_skips_it(self):
+        # A required check a push skipped is inherited from the newest run
+        # whose inputs still match HEAD, judged by this gate: a wrong row would
+        # let a stale result through or keep the release waiting.
+        gated = {}
+        for job in ci_jobs().values():
+            for name in job_check_names(job) & llamacpp_update.REQUIRED_CHECKS:
+                if job.id in OPTIONAL_JOBS:
+                    gated[name] = OPTIONAL_JOBS[job.id]
+        self.assertIn("Decision conformance / Decision CPU conformance", llamacpp_update.GATED_CHECKS)
+        for name, gate in llamacpp_update.GATED_CHECKS.items():
+            with self.subTest(check=name):
+                self.assertEqual(gate, gated.get(name))
 
     def test_every_check_the_llama_cpp_release_waits_on_exists(self):
         # A misspelt or renamed job leaves the automation waiting forever.

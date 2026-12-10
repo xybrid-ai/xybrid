@@ -30,25 +30,11 @@
     "prepare": {
       "passes": [
         {
-          "question": "route",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice for my order last week and nobody has replied.\n\n\nQUESTION:\nWhich team should handle this?\n\nOptions:\nA payments and refunds\nB shipping\nC technical\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 374, 1226, 2064, 2158, 2524, 309, 31230, 677, 25222, 64673, 63509, 833, 28327, 2909, 1252, 9435, 532, 64929, 13314, 833, 41, 22824, 309, 52966, 91, 207, 42, 21542, 207, 43, 9516, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 53,
-          "select": [41, 334, 42, 378, 43, 340]
-        },
-        {
-          "question": "urgency",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice for my order last week and nobody has replied.\n\n\nQUESTION:\nHow urgent is this?\n\n0 can wait\n1 this week\n2 today\n3 right now\n\nReply with a single digit 0-3 only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 374, 1226, 2064, 2158, 2524, 309, 31230, 677, 25222, 64673, 63509, 833, 3522, 30648, 355, 532, 64929, 24, 510, 6997, 207, 25, 532, 2524, 207, 26, 3507, 207, 27, 1583, 1665, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 27, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 57,
-          "select": [24, 25, 26, 27]
-        },
-        {
-          "question": "angry",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice for my order last week and nobody has replied.\n\n\nQUESTION:\nIs the customer angry?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 374, 1226, 2064, 2158, 2524, 309, 31230, 677, 25222, 64673, 63509, 833, 4439, 278, 13107, 23231, 64929, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 38,
-          "select": [11683, 12447, 2243, 4547, 19598]
+          "questions": ["route", "urgency", "angry"],
+          "texts": ["<|startoftext|><|im_start|>user\nI was charged twice for my order last week and nobody has replied.\n\n\nQUESTION:\nWhich team should handle this?\n\nOptions:\nA payments and refunds\nB shipping\nC technical\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nHow urgent is this?\n\n0 can wait\n1 this week\n2 today\n3 right now\n\nReply with a single digit 0-3 only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nIs the customer angry?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
+          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 374, 1226, 2064, 2158, 2524, 309, 31230, 677, 25222, 64673, 63509, 833, 28327, 2909, 1252, 9435, 532, 64929, 13314, 833, 41, 22824, 309, 52966, 91, 207, 42, 21542, 207, 43, 9516, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 3522, 30648, 355, 532, 64929, 24, 510, 6997, 207, 25, 532, 2524, 207, 26, 3507, 207, 27, 1583, 1665, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 27, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 4439, 278, 13107, 23231, 64929, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
+          "select": [41, 334, 42, 378, 43, 340, 24, 25, 26, 27, 11683, 12447, 2243, 4547, 19598]
         }
       ],
       "answers": [
@@ -56,6 +42,7 @@
           "question": "route",
           "type": "choice",
           "pass": 0,
+          "output_index": 53,
           "groups": [
             {
               "key": "billing",
@@ -79,27 +66,28 @@
         {
           "question": "urgency",
           "type": "score",
-          "pass": 1,
+          "pass": 0,
+          "output_index": 93,
           "groups": [
             {
               "key": "0",
               "code": "0",
-              "range": [0, 1]
+              "range": [6, 7]
             },
             {
               "key": "1",
               "code": "1",
-              "range": [1, 2]
+              "range": [7, 8]
             },
             {
               "key": "2",
               "code": "2",
-              "range": [2, 3]
+              "range": [8, 9]
             },
             {
               "key": "3",
               "code": "3",
-              "range": [3, 4]
+              "range": [9, 10]
             }
           ],
           "temperature": "1.337398",
@@ -108,17 +96,18 @@
         {
           "question": "angry",
           "type": "noul",
-          "pass": 2,
+          "pass": 0,
+          "output_index": 114,
           "groups": [
             {
               "key": "true",
               "code": "true",
-              "range": [0, 2]
+              "range": [10, 12]
             },
             {
               "key": "false",
               "code": "false",
-              "range": [2, 5]
+              "range": [12, 15]
             }
           ],
           "temperature": "1.337398",
@@ -129,14 +118,10 @@
     "evaluate": {
       "source": "model",
       "raw_scores": [
-        ["0x414fdc5c", "0x4103f7c4", "0x40ff709d", "0x404ad732", "0x40f5a936", "0x40398060"],
-        ["0x4132eb37", "0x412ac42c", "0x412025a9", "0x4113de5a"],
-        ["0x40b07f04", "0x4123e1f5", "0x40a5be9b", "0x4122c713", "0x4063902a"]
+        ["0x414cc2d6", "0x4102115c", "0x40fd6ad0", "0x404a2952", "0x40f20018", "0x4034f5c2", "0x4138e340", "0x4126fb75", "0x411916c2", "0x4115921f", "0x4098a139", "0x4122bdd4", "0x40acd8a6", "0x41342374", "0x4082df76"]
       ],
       "scores": [
-        ["0x414fdc5c", "0x40ff709d", "0x40f5a936"],
-        ["0x4132eb37", "0x412ac42c", "0x412025a9", "0x4113de5a"],
-        ["0x4123e1f5", "0x4122c713"]
+        ["0x414cc2d6", "0x40fd6ad0", "0x40f20018", "0x4138e340", "0x4126fb75", "0x411916c2", "0x4115921f", "0x4122bdd4", "0x41342374"]
       ]
     },
     "finalize": {
@@ -145,15 +130,15 @@
           "type": "choice",
           "choice": "billing",
           "probabilities": {
-            "billing": 0.95929208708507574,
-            "shipping": 0.022669297835802939,
-            "technical": 0.018038615079121505
+            "billing": 0.95601636367815357,
+            "shipping": 0.024907919350598242,
+            "technical": 0.019075716971248081
           },
-          "confidence": 0.95929208708507574
+          "confidence": 0.95601636367815357
         },
         "urgency": {
           "type": "score",
-          "score": 1.0,
+          "score": 0.0,
           "legend": {
             "0": "can wait",
             "1": "this week",
@@ -161,20 +146,20 @@
             "3": "right now"
           },
           "probabilities": {
-            "0": 0.42855284840222702,
-            "1": 0.29278148278267346,
-            "2": 0.17824607657405003,
-            "3": 0.10041959224104954
+            "0": 0.5401493911797951,
+            "1": 0.23394337697085241,
+            "2": 0.12221812522662399,
+            "3": 0.10368910662272844
           },
-          "confidence": 0.42855284840222702
+          "confidence": 0.5401493911797951
         },
         "angry": {
           "type": "noul",
-          "noul": 0.51290712274060579
+          "noul": 0.30725059989982773
         }
       },
       "usage": {
-        "input_tokens": 151,
+        "input_tokens": 115,
         "output_tokens": 0
       }
     },

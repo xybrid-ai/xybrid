@@ -28,10 +28,13 @@ version and the Kotlin SDK pin (`tools/scripts/version-sync.sh`).
      public;
    - `verify-spm-checksum` downloads the now-public zip and checks both pins
      again (`pin-ios-checksum.sh --check`);
-   - `publish-npm` runs the test suite and the tarball check at the tag,
-     waits (up to 30 minutes) until Maven Central serves
-     `ai.xybrid:xybrid-kotlin:<version>` — without it the package's Android
-     build fails — then runs `npm stage publish --provenance`. A maintainer
+   - `publish-kotlin` verifies the Android AAR and requests automatic
+     publication on Maven Central after Sonatype validates it. A rerun skips
+     the upload if Maven Central already serves the version.
+   - After `publish-kotlin` succeeds, `publish-npm` tests the tagged package
+     and checks its tarball. It waits for Maven Central to serve the Android
+     dependency `ai.xybrid:xybrid-kotlin:<version>`, then runs
+     `npm stage publish --provenance`. A maintainer
      approves the staged version on npmjs.com with 2FA. Versions with a
      prerelease suffix (`0.10.0-rc1`) go to the `next` dist-tag, others to
      `latest` after approval. Re-runs skip a version already live on npm.
@@ -42,9 +45,12 @@ version and the Kotlin SDK pin (`tools/scripts/version-sync.sh`).
      an iOS Simulator. It also runs weekly against `latest`.
    - After the first stable release following a prerelease, remove `next` (`npm dist-tag rm @xybrid/react-native next`) or move it to that stable version so it cannot keep installing the old prerelease.
 
-If the wait times out, the Kotlin deployment is usually sitting unreleased in
-the Central Portal (central.sonatype.com → Deployments). Release it, wait for
-the sync, then re-run the failed job (`gh run rerun <run-id> --failed`).
+If the Maven wait times out, check the Kotlin deployment in Sonatype. For
+older releases that used manual publication, select **Publish** once the
+deployment is **Validated**. If validation failed, inspect the reported errors.
+Once the version's POM is public, rerun the failed React Native job in the
+original release run (`gh run rerun <run-id> --failed`), then approve the staged
+package on npm. [Sonatype deployments](https://central.sonatype.com/publishing/deployments)
 
 `publish-npm` is **off** until the repository variable `NPM_PUBLISH_ENABLED`
 is `true`.

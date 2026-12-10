@@ -43,32 +43,11 @@
     "prepare": {
       "passes": [
         {
-          "question": "two",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 51,
-          "select": [41, 334, 42, 378]
-        },
-        {
-          "question": "four",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\nC Option number 2\nD Option number 3\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 207, 43, 31921, 1579, 229, 26, 207, 44, 31921, 1579, 229, 27, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 63,
-          "select": [41, 334, 42, 378, 43, 340, 44, 388]
-        },
-        {
-          "question": "six",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\nC Option number 2\nD Option number 3\nE Option number 4\nF Option number 5\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 207, 43, 31921, 1579, 229, 26, 207, 44, 31921, 1579, 229, 27, 207, 45, 31921, 1579, 229, 28, 207, 46, 31921, 1579, 229, 29, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 75,
-          "select": [41, 334, 42, 378, 43, 340, 44, 388, 45, 407, 46, 410]
-        },
-        {
-          "question": "eleven",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\nC Option number 2\nD Option number 3\nE Option number 4\nF Option number 5\nG Option number 6\nH Option number 7\nI Option number 8\nJ Option number 9\nK Option number 10\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 207, 43, 31921, 1579, 229, 26, 207, 44, 31921, 1579, 229, 27, 207, 45, 31921, 1579, 229, 28, 207, 46, 31921, 1579, 229, 29, 207, 47, 31921, 1579, 229, 30, 207, 48, 31921, 1579, 229, 31, 207, 49, 31921, 1579, 229, 32, 207, 50, 31921, 1579, 229, 33, 207, 51, 31921, 1579, 229, 654, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 105,
-          "select": [41, 334, 42, 378, 43, 340, 44, 388, 45, 407, 46, 410, 47, 417, 48, 403, 49, 358, 50, 461, 51, 483]
+          "questions": ["two", "four", "six", "eleven"],
+          "texts": ["<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\nC Option number 2\nD Option number 3\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\nC Option number 2\nD Option number 3\nE Option number 4\nF Option number 5\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nWhich option fits best?\n\nOptions:\nA Option number 0\nB Option number 1\nC Option number 2\nD Option number 3\nE Option number 4\nF Option number 5\nG Option number 6\nH Option number 7\nI Option number 8\nJ Option number 9\nK Option number 10\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
+          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 207, 43, 31921, 1579, 229, 26, 207, 44, 31921, 1579, 229, 27, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 207, 43, 31921, 1579, 229, 26, 207, 44, 31921, 1579, 229, 27, 207, 45, 31921, 1579, 229, 28, 207, 46, 31921, 1579, 229, 29, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 41, 31921, 1579, 229, 24, 207, 42, 31921, 1579, 229, 25, 207, 43, 31921, 1579, 229, 26, 207, 44, 31921, 1579, 229, 27, 207, 45, 31921, 1579, 229, 28, 207, 46, 31921, 1579, 229, 29, 207, 47, 31921, 1579, 229, 30, 207, 48, 31921, 1579, 229, 31, 207, 49, 31921, 1579, 229, 32, 207, 50, 31921, 1579, 229, 33, 207, 51, 31921, 1579, 229, 654, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+          "select": [41, 334, 42, 378, 41, 334, 42, 378, 43, 340, 44, 388, 41, 334, 42, 378, 43, 340, 44, 388, 45, 407, 46, 410, 41, 334, 42, 378, 43, 340, 44, 388, 45, 407, 46, 410, 47, 417, 48, 403, 49, 358, 50, 461, 51, 483]
         }
       ],
       "answers": [
@@ -76,6 +55,7 @@
           "question": "two",
           "type": "choice",
           "pass": 0,
+          "output_index": 51,
           "groups": [
             {
               "key": "option_000",
@@ -94,27 +74,28 @@
         {
           "question": "four",
           "type": "choice",
-          "pass": 1,
+          "pass": 0,
+          "output_index": 98,
           "groups": [
             {
               "key": "option_000",
               "code": "A",
-              "range": [0, 2]
+              "range": [4, 6]
             },
             {
               "key": "option_001",
               "code": "B",
-              "range": [2, 4]
+              "range": [6, 8]
             },
             {
               "key": "option_002",
               "code": "C",
-              "range": [4, 6]
+              "range": [8, 10]
             },
             {
               "key": "option_003",
               "code": "D",
-              "range": [6, 8]
+              "range": [10, 12]
             }
           ],
           "temperature": "2.000000",
@@ -123,37 +104,38 @@
         {
           "question": "six",
           "type": "choice",
-          "pass": 2,
+          "pass": 0,
+          "output_index": 157,
           "groups": [
             {
               "key": "option_000",
               "code": "A",
-              "range": [0, 2]
+              "range": [12, 14]
             },
             {
               "key": "option_001",
               "code": "B",
-              "range": [2, 4]
+              "range": [14, 16]
             },
             {
               "key": "option_002",
               "code": "C",
-              "range": [4, 6]
+              "range": [16, 18]
             },
             {
               "key": "option_003",
               "code": "D",
-              "range": [6, 8]
+              "range": [18, 20]
             },
             {
               "key": "option_004",
               "code": "E",
-              "range": [8, 10]
+              "range": [20, 22]
             },
             {
               "key": "option_005",
               "code": "F",
-              "range": [10, 12]
+              "range": [22, 24]
             }
           ],
           "temperature": "3.250000",
@@ -162,62 +144,63 @@
         {
           "question": "eleven",
           "type": "choice",
-          "pass": 3,
+          "pass": 0,
+          "output_index": 246,
           "groups": [
             {
               "key": "option_000",
               "code": "A",
-              "range": [0, 2]
+              "range": [24, 26]
             },
             {
               "key": "option_001",
               "code": "B",
-              "range": [2, 4]
+              "range": [26, 28]
             },
             {
               "key": "option_002",
               "code": "C",
-              "range": [4, 6]
+              "range": [28, 30]
             },
             {
               "key": "option_003",
               "code": "D",
-              "range": [6, 8]
+              "range": [30, 32]
             },
             {
               "key": "option_004",
               "code": "E",
-              "range": [8, 10]
+              "range": [32, 34]
             },
             {
               "key": "option_005",
               "code": "F",
-              "range": [10, 12]
+              "range": [34, 36]
             },
             {
               "key": "option_006",
               "code": "G",
-              "range": [12, 14]
+              "range": [36, 38]
             },
             {
               "key": "option_007",
               "code": "H",
-              "range": [14, 16]
+              "range": [38, 40]
             },
             {
               "key": "option_008",
               "code": "I",
-              "range": [16, 18]
+              "range": [40, 42]
             },
             {
               "key": "option_009",
               "code": "J",
-              "range": [18, 20]
+              "range": [42, 44]
             },
             {
               "key": "option_010",
               "code": "K",
-              "range": [20, 22]
+              "range": [44, 46]
             }
           ],
           "temperature": "0.125000",
@@ -228,16 +211,10 @@
     "evaluate": {
       "source": "synthetic",
       "raw_scores": [
-        ["0x3f800000", "0x00000000", "0x00000000", "0xbf800000"],
-        ["0x3f800000", "0x00000000", "0x00000000", "0xbf800000", "0xbf800000", "0xc0000000", "0x3f000000", "0xbf000000"],
-        ["0x3f800000", "0x00000000", "0x00000000", "0xbf800000", "0xbf800000", "0xc0000000", "0x3f000000", "0xbf000000", "0x40000000", "0x3f800000", "0xc0000000", "0xc0400000"],
-        ["0x3f800000", "0x00000000", "0x00000000", "0xbf800000", "0xbf800000", "0xc0000000", "0x3f000000", "0xbf000000", "0x40000000", "0x3f800000", "0xc0000000", "0xc0400000", "0x3e800000", "0xbf400000", "0x3f400000", "0xbe800000", "0x3fc00000", "0x3f000000", "0xbf000000", "0xbfc00000", "0x3e000000", "0xbf600000"]
+        ["0x3f800000", "0x00000000", "0x00000000", "0xbf800000", "0x3f800000", "0x00000000", "0x00000000", "0xbf800000", "0xbf800000", "0xc0000000", "0x3f000000", "0xbf000000", "0x3f800000", "0x00000000", "0x00000000", "0xbf800000", "0xbf800000", "0xc0000000", "0x3f000000", "0xbf000000", "0x40000000", "0x3f800000", "0xc0000000", "0xc0400000", "0x3f800000", "0x00000000", "0x00000000", "0xbf800000", "0xbf800000", "0xc0000000", "0x3f000000", "0xbf000000", "0x40000000", "0x3f800000", "0xc0000000", "0xc0400000", "0x3e800000", "0xbf400000", "0x3f400000", "0xbe800000", "0x3fc00000", "0x3f000000", "0xbf000000", "0xbfc00000", "0x3e000000", "0xbf600000"]
       ],
       "scores": [
-        ["0x3f800000", "0x00000000"],
-        ["0x3f800000", "0x00000000", "0xbf800000", "0x3f000000"],
-        ["0x3f800000", "0x00000000", "0xbf800000", "0x3f000000", "0x40000000", "0xc0000000"],
-        ["0x3f800000", "0x00000000", "0xbf800000", "0x3f000000", "0x40000000", "0xc0000000", "0x3e800000", "0x3f400000", "0x3fc00000", "0xbf000000", "0x3e000000"]
+        ["0x3f800000", "0x00000000", "0x3f800000", "0x00000000", "0xbf800000", "0x3f000000", "0x3f800000", "0x00000000", "0xbf800000", "0x3f000000", "0x40000000", "0xc0000000", "0x3f800000", "0x00000000", "0xbf800000", "0x3f000000", "0x40000000", "0xc0000000", "0x3e800000", "0x3f400000", "0x3fc00000", "0xbf000000", "0x3e000000"]
       ]
     },
     "finalize": {
@@ -295,7 +272,7 @@
         }
       },
       "usage": {
-        "input_tokens": 298,
+        "input_tokens": 247,
         "output_tokens": 0
       }
     }

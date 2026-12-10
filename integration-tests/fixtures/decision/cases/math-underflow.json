@@ -25,18 +25,11 @@
     "prepare": {
       "passes": [
         {
-          "question": "c",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\na A\nb B\nc C\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 73, 334, 207, 74, 378, 207, 75, 340, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 48,
-          "select": [73, 267, 74, 293, 75, 280]
-        },
-        {
-          "question": "s",
-          "prompt": "<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nx\n\n0 0\n1 1\n2 2\n3 3\n\nReply with a single digit 0-3 only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
-          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 96, 8, 24, 229, 24, 207, 25, 229, 25, 207, 26, 229, 26, 207, 27, 229, 27, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 27, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 54,
-          "select": [24, 25, 26, 27]
+          "questions": ["c", "s"],
+          "texts": ["<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nWhich option fits best?\n\nOptions:\na A\nb B\nc C\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nx\n\n0 0\n1 1\n2 2\n3 3\n\nReply with a single digit 0-3 only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
+          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 28327, 7331, 24612, 1737, 64929, 13314, 833, 73, 334, 207, 74, 378, 207, 75, 340, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 96, 8, 24, 229, 24, 207, 25, 229, 25, 207, 26, 229, 26, 207, 27, 229, 27, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 27, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+          "select": [73, 267, 74, 293, 75, 280, 24, 25, 26, 27]
         }
       ],
       "answers": [
@@ -44,6 +37,7 @@
           "question": "c",
           "type": "choice",
           "pass": 0,
+          "output_index": 48,
           "groups": [
             {
               "key": "a",
@@ -67,27 +61,28 @@
         {
           "question": "s",
           "type": "score",
-          "pass": 1,
+          "pass": 0,
+          "output_index": 86,
           "groups": [
             {
               "key": "0",
               "code": "0",
-              "range": [0, 1]
+              "range": [6, 7]
             },
             {
               "key": "1",
               "code": "1",
-              "range": [1, 2]
+              "range": [7, 8]
             },
             {
               "key": "2",
               "code": "2",
-              "range": [2, 3]
+              "range": [8, 9]
             },
             {
               "key": "3",
               "code": "3",
-              "range": [3, 4]
+              "range": [9, 10]
             }
           ],
           "temperature": "1.337398",
@@ -98,12 +93,10 @@
     "evaluate": {
       "source": "synthetic",
       "raw_scores": [
-        ["0x00000000", "0xbf800000", "0xc4480000", "0xc4484000", "0xc4c80000", "0xc4c82000"],
-        ["0xc47a0000", "0x41f00000", "0xc4fa0000", "0x41e80000"]
+        ["0x00000000", "0xbf800000", "0xc4480000", "0xc4484000", "0xc4c80000", "0xc4c82000", "0xc47a0000", "0x41f00000", "0xc4fa0000", "0x41e80000"]
       ],
       "scores": [
-        ["0x00000000", "0xc4480000", "0xc4c80000"],
-        ["0xc47a0000", "0x41f00000", "0xc4fa0000", "0x41e80000"]
+        ["0x00000000", "0xc4480000", "0xc4c80000", "0xc47a0000", "0x41f00000", "0xc4fa0000", "0x41e80000"]
       ]
     },
     "finalize": {
@@ -137,7 +130,7 @@
         }
       },
       "usage": {
-        "input_tokens": 104,
+        "input_tokens": 87,
         "output_tokens": 0
       }
     }

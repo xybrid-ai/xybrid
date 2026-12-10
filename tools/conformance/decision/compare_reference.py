@@ -46,6 +46,7 @@ def compare(hf_dir: Path, native_dir: Path, count: int, only: set[str] | None = 
     reports = []
     worst_logit = 0.0
     worst_probability = 0.0
+    worst_answer_noul = 0.0
     for entry in hf_receipt["cases"]:
         if only is not None and entry["id"] not in only:
             continue
@@ -66,20 +67,16 @@ def compare(hf_dir: Path, native_dir: Path, count: int, only: set[str] | None = 
             reports.append(report)
             continue
         upstream = native["upstream"]
-        if len(hf["passes"]) != len(upstream["prepare"]["passes"]):
-            raise ValueError("reference question counts differ")
-        for index, passed in enumerate(hf["passes"]):
+        planned = upstream["prepare"]["answers"]
+        if [passed["question"] for passed in hf["passes"]] != [answer["question"] for answer in planned]:
+            raise ValueError("reference question order differs")
+        for passed, answer in zip(hf["passes"], planned):
             if "log_probabilities" not in passed["selected"]:
                 raise ValueError("HF observation lacks the separate raw-head and normalized readouts")
+            index = answer["pass"]
             prepared = upstream["prepare"]["passes"][index]
             name = passed["question"]
-            if prepared["question"] != name:
-                raise ValueError("reference question order differs")
-            same_prompt = prepared["prompt"] == passed["prompt"]
-            same_tokens = prepared["token_ids"] == passed["token_ids"]
-            same_labels = prepared["select"] == [token for group in passed["selected"]["groups"] for token in group]
-            question = {"question": name, "same_prompt": same_prompt, "same_tokens": same_tokens,
-                        "same_selected_labels": same_labels}
+            question = {"question": name}
             hf_answer = passed["result"]["answers"][name]
             native_answer = upstream["finalize"]["answers"][name]
             kind = native_answer["type"]
@@ -87,23 +84,40 @@ def compare(hf_dir: Path, native_dir: Path, count: int, only: set[str] | None = 
                 question["same_selected_answer"] = hf_answer[kind] == native_answer[kind]
                 question["hf_selected_answer"] = hf_answer[kind]
                 question["native_selected_answer"] = native_answer[kind]
-            if same_prompt and same_tokens and same_labels:
-                hf_logits = [f32(value) for value in passed["selected"]["raw_scores"]]
-                native_logits = [f32(value) for value in upstream["evaluate"]["raw_scores"][index]]
-                if len(hf_logits) != len(native_logits):
-                    raise ValueError("selected-logit counts differ")
-                question["max_observed_abs_logit"] = max(abs(a - b) for a, b in zip(hf_logits, native_logits))
-                if kind == "noul":
-                    difference = abs(hf_answer["noul"] - native_answer["noul"])
-                else:
-                    if list(hf_answer["probabilities"]) != list(native_answer["probabilities"]):
-                        raise ValueError("distribution order differs")
-                    difference = max(abs(value - native_answer["probabilities"][key]) for key, value in hf_answer["probabilities"].items())
-                question["max_observed_abs_probability"] = difference
-                worst_logit = max(worst_logit, question["max_observed_abs_logit"])
-                worst_probability = max(worst_probability, difference)
+            answer_only = len(prepared["questions"]) > 1
+            if answer_only:
+                # Upstream packed this question with others: its prompt, tokens and logits are the
+                # packed pass's, never one question's alone, so only the answers compare.
+                question["packed_upstream"] = True
+                report["status"] = "packed_preparation"
             else:
-                report["status"] = "preparation_difference"
+                same_prompt = prepared["texts"] == [passed["prompt"]]
+                same_tokens = prepared["token_ids"] == passed["token_ids"]
+                same_labels = prepared["select"] == [token for group in passed["selected"]["groups"] for token in group]
+                question.update(same_prompt=same_prompt, same_tokens=same_tokens, same_selected_labels=same_labels)
+                answer_only = not (same_prompt and same_tokens and same_labels)
+                if answer_only:
+                    report["status"] = "preparation_difference"
+                else:
+                    hf_logits = [f32(value) for value in passed["selected"]["raw_scores"]]
+                    native_logits = [f32(value) for value in upstream["evaluate"]["raw_scores"][index]]
+                    if len(hf_logits) != len(native_logits):
+                        raise ValueError("selected-logit counts differ")
+                    question["max_observed_abs_logit"] = max(abs(a - b) for a, b in zip(hf_logits, native_logits))
+                    if kind == "noul":
+                        difference = abs(hf_answer["noul"] - native_answer["noul"])
+                    else:
+                        if list(hf_answer["probabilities"]) != list(native_answer["probabilities"]):
+                            raise ValueError("distribution order differs")
+                        difference = max(abs(value - native_answer["probabilities"][key]) for key, value in hf_answer["probabilities"].items())
+                    question["max_observed_abs_probability"] = difference
+                    worst_logit = max(worst_logit, question["max_observed_abs_logit"])
+                    worst_probability = max(worst_probability, difference)
+            if answer_only and kind == "noul":
+                # A yes/no answer selects no option: record how far its noul value moved, apart from
+                # the matching-preparation maxima.
+                question["abs_noul_difference"] = abs(hf_answer["noul"] - native_answer["noul"])
+                worst_answer_noul = max(worst_answer_noul, question["abs_noul_difference"])
             report["questions"].append(question)
         reports.append(report)
     if len(reports) != count:
@@ -119,9 +133,12 @@ def compare(hf_dir: Path, native_dir: Path, count: int, only: set[str] | None = 
         "selection": sorted(only) if only is not None else None,
         "counts": {"cases": len(reports), "hf_refused": sum(case["status"] == "hf_refused" for case in reports),
                    "preparation_differences": sum(case["status"] == "preparation_difference" for case in reports),
+                   "packed_preparations": sum(case["status"] == "packed_preparation" for case in reports),
                    "changed_selected_answers": sum(question.get("same_selected_answer") is False for case in reports for question in case["questions"])},
         "matching_preparation_maxima": {"absolute_selected_logit": worst_logit, "absolute_probability": worst_probability},
-        "metric_units": {"absolute_selected_logit": "unscaled output-head logit", "absolute_probability": "probability, dimensionless"},
+        "answer_only_maxima": {"absolute_noul": worst_answer_noul},
+        "metric_units": {"absolute_selected_logit": "unscaled output-head logit", "absolute_probability": "probability, dimensionless",
+                         "absolute_noul": "probability of yes, dimensionless"},
         "cases": reports,
     }
 

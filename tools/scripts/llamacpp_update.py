@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 ROOT = Path(__file__).resolve().parents[2]
 UPSTREAM = "ggml-org/llama.cpp"
@@ -62,6 +62,20 @@ CHECK_ALIASES = {
     "Decision CPU conformance": "Decision conformance / Decision CPU conformance",
 }
 AUTOMATION_CHECKS = {"Discover llama.cpp stable", "Prepare llama.cpp release"}
+# Required checks a push runs only when one of their inputs changed, and the
+# ci_gate.py gate that decides it, where that gate lists every input the check
+# reads. HEAD's push skips one when nothing it reads changed, so the newest run
+# on HEAD's first-parent history decides instead, if the gate selects nothing
+# changed since (covering_runs). The other gated checks (Bazel, llama.cpp
+# validation, whisper.cpp, policy routing, choice provenance) run on lists of
+# trigger paths that miss some of what their jobs compile, so they still need
+# a run on HEAD; the generated manifest's merge runs them all, and a later
+# merge that skips them keeps the release waiting. A check joins this map only
+# once its ci.yml gate covers everything its job reads.
+# test_ci_gate.py checks each gate against the workflows.
+GATED_CHECKS = {"Decision conformance / Decision CPU conformance": "decision"}
+# How many of master's commits covering_runs() reads: one page of history.
+HISTORY_DEPTH = 100
 NATIVE_TARGETS = {
     "aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android",
     "aarch64-apple-ios", "aarch64-apple-ios-sim", "aarch64-apple-darwin",
@@ -385,15 +399,99 @@ def manifest_problems(root: Path, commit: str) -> list[str]:
     return problems
 
 
-def check_problems(checks: list[dict]) -> list[str]:
+def commit_checks(repository: str, commit: str, fetch: Callable[[str], Any] = api) -> list[dict]:
+    """Every check run on a commit, newest per name and app (`filter=latest`)."""
+    checks = []
+    page = 1
+    while True:
+        payload = fetch(f"repos/{repository}/commits/{commit}/check-runs?filter=latest&per_page=100&page={page}")
+        checks.extend(payload["check_runs"])
+        if len(checks) >= payload["total_count"]:
+            return checks
+        if not payload["check_runs"]:
+            raise UpdateError("Check-run pagination ended before all checks were read")
+        page += 1
+
+
+def latest_checks(checks: list[dict]) -> dict[str, dict]:
+    """The newest run of each check, a nightly alias counting as its ci.yml name."""
     latest = {}
     for check in checks:
         name = CHECK_ALIASES.get(check["name"], check["name"])
         if name not in latest or check["id"] > latest[name]["id"]:
             latest[name] = check
+    return latest
+
+
+def succeeded(check: dict | None) -> bool:
+    return check is not None and check.get("status") == "completed" and check.get("conclusion") == "success"
+
+
+def gate_selects(gate: str, changes: dict) -> bool:
+    """Whether a push changing these files runs the checks behind ci_gate.py's `gate` output."""
+    # Imported here: record-release also runs where only this script is copied.
+    scripts = str(Path(__file__).resolve().parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import ci_gate
+
+    return ci_gate.classify("push", changes)[gate] == "true"
+
+
+def covering_runs(repository: str, head: str, names: Iterable[str],
+                  fetch: Callable[..., Any] = api) -> dict[str, str]:
+    """The ancestor whose success stands for HEAD, for each gated check HEAD's push skipped.
+
+    Walks HEAD's first-parent history to the newest commit that ran each check.
+    That run covers HEAD only when it succeeded and HEAD has the same tree, or
+    no input of the check changed between that commit and HEAD, judged by the
+    gate that skipped it. A failed or unfinished run, a changed input, a
+    comparison too large to list, or no run in the last HISTORY_DEPTH commits
+    leaves it uncovered.
+
+    The history page holds HISTORY_DEPTH commits, HEAD's included, and the
+    walk reads only HEAD's ancestors on it: it stops before the first
+    first-parent ancestor the page lacks. The page draws on every parent line,
+    not only first parents, so on a branch with merge commits their second
+    parents take slots from the walk: the release then waits, it never
+    inherits more. Master is squash-merged, so the page is the first-parent
+    chain.
+    """
+    pending = set(names)
+    covered: dict[str, str] = {}
+    history = fetch(f"repos/{repository}/commits?sha={head}&per_page={HISTORY_DEPTH}")
+    parents = {entry["sha"]: [parent["sha"] for parent in entry.get("parents", [])] for entry in history}
+    trees = {entry["sha"]: entry.get("commit", {}).get("tree", {}).get("sha") for entry in history}
+    commit = head
+    # The page's last commit still names its parent, which lies past the page.
+    while pending and parents.get(commit) and parents[commit][0] in parents:
+        commit = parents[commit][0]
+        latest = latest_checks(commit_checks(repository, commit, fetch))
+        ran = {name for name in pending if name in latest and latest[name].get("conclusion") != "skipped"}
+        pending -= ran
+        passed = sorted(name for name in ran if succeeded(latest[name]))
+        if not passed:
+            continue
+        if trees.get(commit) and trees.get(commit) == trees.get(head):
+            # HEAD has that commit's tree (a revert, say): nothing changed.
+            covered.update(dict.fromkeys(passed, commit))
+            continue
+        comparison = fetch(f"repos/{repository}/compare/{commit}...{head}")
+        files = comparison.get("files")
+        # GitHub lists at most 300 files, which the gate reads as unknown, and
+        # so does this function an empty list for two different trees.
+        if comparison.get("status") != "ahead" or not isinstance(files, list) or not files:
+            continue
+        covered.update({name: commit for name in passed if not gate_selects(GATED_CHECKS[name], {"files": files})})
+    return covered
+
+
+def check_problems(checks: list[dict], covered: Iterable[str] = ()) -> list[str]:
+    """Why HEAD's checks block a release; `covered` required checks passed on an ancestor instead."""
+    latest = latest_checks(checks)
+    covered = set(covered)
     problems = [f"Waiting for successful check: {name}" for name in sorted(REQUIRED_CHECKS)
-                if name not in latest or latest[name].get("status") != "completed"
-                or latest[name].get("conclusion") != "success"]
+                if name not in covered and not succeeded(latest.get(name))]
     for name, check in latest.items():
         if name in REQUIRED_CHECKS or name in AUTOMATION_CHECKS:
             continue
@@ -429,17 +527,14 @@ def release_plan(root: Path, repository: str, selected_version: str | None,
         result["version"] = f"0.{base[1] + 1}.0"
     result["branch"] = f"release/v{result['version']}"
     problems = manifest_problems(root, state["commit"])
-    checks = []
-    page = 1
-    while True:
-        payload = fetch(f"repos/{repository}/commits/{head}/check-runs?filter=latest&per_page=100&page={page}")
-        checks.extend(payload["check_runs"])
-        if len(checks) >= payload["total_count"]:
-            break
-        if not payload["check_runs"]:
-            raise UpdateError("Check-run pagination ended before all checks were read")
-        page += 1
-    problems.extend(check_problems(checks))
+    checks = commit_checks(repository, head, fetch)
+    latest = latest_checks(checks)
+    skipped = [name for name in sorted(GATED_CHECKS)
+               if name not in latest or latest[name].get("conclusion") == "skipped"]
+    covered = covering_runs(repository, head, skipped, fetch) if skipped else {}
+    if covered:
+        result["covered_checks"] = covered
+    problems.extend(check_problems(checks, covered))
     pulls = json.loads(run(["gh", "pr", "list", "--repo", repository, "--base", "master",
                            "--state", "open", "--limit", "1000", "--json", "headRefName"], root))
     if any(pr["headRefName"].startswith("release/v") for pr in pulls):

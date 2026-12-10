@@ -63,14 +63,27 @@ to match, and requires every base/vision target in the native build matrix.
 It also verifies that the slices are anonymously reachable before cutting a
 release branch.
 
-The daily run checks validation on the exact master commit it will release: CI
+The daily run checks validation of the exact master commit it will release: CI
 Success, Bazel, stable-update validation, policy routing, Whisper,
 choice-conformance provenance and decision conformance must all succeed
 (`REQUIRED_CHECKS` in `tools/scripts/llamacpp_update.py` names them). The
 conformance workflows' nightly runs report their jobs without `ci.yml`'s caller
 prefix; the bot counts each as the same check (`CHECK_ALIASES`), so a nightly
 success still covers a commit whose push did not select the lane, or replaces a
-failed push run. Any other pending or failing check also blocks preparation. The
+failed push run. Decision conformance runs on a push only when one of its
+inputs changed, and its `ci_gate.py` gate lists every input it reads
+(`GATED_CHECKS`). When the commit's push skipped it, the bot takes the newest
+run of that check on master's first-parent history instead. That run counts
+only if it succeeded and no input of the check changed between its commit and
+the release commit, judged by the same gate. A failed or unfinished newest run,
+a changed input, a comparison of 300 files or more, or no run in the last 100
+commits keeps the bot waiting, and the plan lists the commits it took results
+from under `covered_checks`. Bazel, stable-update validation, policy routing,
+Whisper and choice provenance are gated on lists of trigger paths that miss
+some of what their jobs compile, so each must have run on the release commit
+itself. The generated manifest's merge runs them all; a later merge that skips
+them keeps the bot waiting. Any other pending or failing check also blocks
+preparation. The
 intake/preparation jobs themselves are excluded so the bot does not wait on its
 own running check.
 

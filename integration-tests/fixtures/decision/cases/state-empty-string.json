@@ -20,10 +20,10 @@
     "prepare": {
       "passes": [
         {
-          "question": "q",
-          "prompt": "<|startoftext|><|im_start|>user\n\n\n\nQUESTION:\nWhich team should handle this?\n\nOptions:\nA Charges, refunds, invoices\nB App or site faults\nC Suspected unauthorised use\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+          "questions": ["q"],
+          "texts": ["<|startoftext|><|im_start|>user\n\n\n\nQUESTION:\nWhich team should handle this?\n\nOptions:\nA Charges, refunds, invoices\nB App or site faults\nC Suspected unauthorised use\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
           "token_ids": [124894, 124899, 5922, 6, 63509, 833, 28327, 2909, 1252, 9435, 532, 64929, 13314, 833, 41, 120315, 20, 52966, 91, 20, 60326, 1363, 207, 42, 4634, 432, 2974, 49521, 207, 43, 11130, 7436, 58505, 2350, 1016, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 49,
+          "token_groups": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
           "select": [41, 334, 42, 378, 43, 340]
         }
       ],
@@ -32,6 +32,7 @@
           "question": "q",
           "type": "choice",
           "pass": 0,
+          "output_index": 49,
           "groups": [
             {
               "key": "billing",

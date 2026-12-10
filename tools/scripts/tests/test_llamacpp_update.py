@@ -20,6 +20,12 @@ SPEC.loader.exec_module(update)
 OLD = "a" * 40
 NEW = "b" * 40
 TAG_OBJECT = "c" * 40
+PARENT = "1" * 40
+GRANDPARENT = "2" * 40
+DECISION = "Decision conformance / Decision CPU conformance"
+# A change the decision lane does not read, and one it does.
+UNRELATED = "bindings/flutter/lib/xybrid.dart"
+INPUT = "crates/llama-cpp-sys/natives-manifest.txt"
 REAL_RUN = update.run
 
 
@@ -79,6 +85,13 @@ class ReleaseTests(unittest.TestCase):
         self.api_requests = []
         self.release_cursors = []
         self.comparison = "ahead"
+        # HEAD's first-parent history on master, read when HEAD's push skipped
+        # a gated check: its commits, their check runs, and the files changed
+        # between each and HEAD.
+        self.history = []
+        self.ancestor_checks = {}
+        self.changes = {}
+        self.history_comparison = "ahead"
         self.patcher = patch.object(update, "run", side_effect=self.fake_run)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
@@ -138,12 +151,22 @@ class ReleaseTests(unittest.TestCase):
             return {"object": {"type": "tag", "sha": TAG_OBJECT}}
         if endpoint.endswith(f"/git/tags/{TAG_OBJECT}"):
             return {"object": {"type": "commit", "sha": NEW}}
+        head = self.git("rev-parse", "HEAD")
+        if endpoint.startswith("repos/xybrid-ai/xybrid/commits?"):
+            self.assertIn(f"sha={head}&", endpoint)
+            return self.history
+        if endpoint.startswith("repos/xybrid-ai/xybrid/compare/"):
+            base, _, target = endpoint.rsplit("/", 1)[1].partition("...")
+            self.assertEqual(target, head)
+            return {"status": self.history_comparison,
+                    "files": [{"filename": path} for path in self.changes[base]]}
         if "/compare/" in endpoint:
             self.assertIn(f"{OLD}...{NEW}", endpoint)
             return {"status": self.comparison}
         if "/check-runs?" in endpoint:
-            self.assertIn(self.git("rev-parse", "HEAD"), endpoint)
-            return {"total_count": len(self.checks), "check_runs": self.checks}
+            commit = endpoint.split("/commits/", 1)[1].split("/", 1)[0]
+            checks = self.checks if commit == head else self.ancestor_checks[commit]
+            return {"total_count": len(checks), "check_runs": checks}
         self.fail(f"Unexpected API endpoint: {endpoint}")
 
     def discover(self):
@@ -549,6 +572,123 @@ class ReleaseTests(unittest.TestCase):
                 self.checks.append({"id": 901, "name": nightly, "status": "completed", "conclusion": "success"})
                 self.assertTrue(self.plan()["ready"])
         self.checks = base
+
+    def set_history(self, *ancestors) -> None:
+        """HEAD's first-parent ancestors, newest first: (sha, check runs, files changed since).
+
+        An ancestor with no file changed since has HEAD's tree.
+        """
+        shas = [self.git("rev-parse", "HEAD"), *(sha for sha, _, _ in ancestors)]
+        trees = ["head-tree", *("head-tree" if not files else f"{sha}-tree" for sha, _, files in ancestors)]
+        self.history = [{"sha": sha, "commit": {"tree": {"sha": tree}}, "parents": [{"sha": parent} for parent in parents]}
+                        for sha, tree, parents in zip(shas, trees, [[parent] for parent in shas[1:]] + [[]])]
+        self.ancestor_checks = {sha: checks for sha, checks, _ in ancestors}
+        self.changes = {sha: files for sha, _, files in ancestors}
+
+    @staticmethod
+    def run_of(name: str, conclusion: str | None = "success", status: str = "completed") -> dict:
+        return {"id": 500, "name": name, "status": status, "conclusion": conclusion}
+
+    def test_a_gated_check_the_push_skipped_inherits_the_last_run_whose_inputs_still_match(self):
+        # ci.yml runs a gated check only when one of its inputs changed, so
+        # after an unrelated merge the newest run on HEAD's history stands for
+        # HEAD, whether the skip left no run or a skipped one.
+        self.track("v0.5.0")
+        base = list(self.checks)
+        self.assertIn(DECISION, update.GATED_CHECKS)
+        for name, gate in sorted(update.GATED_CHECKS.items()):
+            self.assertFalse(update.gate_selects(gate, {"files": [{"filename": UNRELATED}]}))
+            for at_head in ([], [self.run_of(name, "skipped")]):
+                with self.subTest(check=name, at_head=at_head):
+                    self.checks = [check for check in base if check["name"] != name] + at_head
+                    self.set_history((PARENT, [self.run_of(name)], [UNRELATED]))
+                    plan = self.plan()
+                    self.assertTrue(plan["ready"], plan["reasons"])
+                    self.assertEqual(plan["covered_checks"], {name: PARENT})
+        self.checks = base
+
+    def test_skipped_ancestors_are_passed_over_and_a_nightly_run_counts(self):
+        self.track("v0.5.0")
+        self.checks = [check for check in self.checks if check["name"] != DECISION]
+        self.set_history((PARENT, [self.run_of(DECISION, "skipped")], [UNRELATED]),
+                         (GRANDPARENT, [self.run_of("Decision CPU conformance")], [UNRELATED]))
+        plan = self.plan()
+        self.assertTrue(plan["ready"], plan["reasons"])
+        self.assertEqual(plan["covered_checks"], {DECISION: GRANDPARENT})
+
+    def test_an_unchanged_tree_inherits_but_an_unlisted_comparison_does_not(self):
+        # HEAD with the run's tree (a revert) is covered. GitHub lists at most
+        # 300 files, and none for two trees that differ is no proof either.
+        self.track("v0.5.0")
+        self.checks = [check for check in self.checks if check["name"] != DECISION]
+        self.set_history((PARENT, [self.run_of(DECISION)], []))
+        plan = self.plan()
+        self.assertTrue(plan["ready"], plan["reasons"])
+        self.assertEqual(plan["covered_checks"], {DECISION: PARENT})
+        self.history[1]["commit"]["tree"]["sha"] = "other-tree"
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertNotIn("covered_checks", plan)
+        self.set_history((PARENT, [self.run_of(DECISION)], [f"bindings/flutter/lib/{n}.dart" for n in range(300)]))
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertNotIn("covered_checks", plan)
+        self.set_history((PARENT, [self.run_of(DECISION)], [f"bindings/flutter/lib/{n}.dart" for n in range(299)]))
+        self.assertEqual(self.plan()["covered_checks"], {DECISION: PARENT})
+
+    def test_the_walk_reads_only_the_history_page(self):
+        # The page's last commit names a parent the page lacks: the walk stops
+        # before it, so its run does not count, while the same run on the page
+        # does. A merge's second parent past the page does not stop the walk,
+        # which follows first parents.
+        self.track("v0.5.0")
+        self.checks = [check for check in self.checks if check["name"] != DECISION]
+        self.set_history((PARENT, [], [UNRELATED]))
+        self.history[-1]["parents"] = [{"sha": GRANDPARENT}]
+        self.ancestor_checks[GRANDPARENT] = [self.run_of(DECISION)]
+        self.changes[GRANDPARENT] = [UNRELATED]
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertNotIn("covered_checks", plan)
+        self.assertEqual([endpoint for endpoint in self.api_requests if GRANDPARENT in endpoint], [])
+        self.set_history((PARENT, [], [UNRELATED]), (GRANDPARENT, [self.run_of(DECISION)], [UNRELATED]))
+        self.history[1]["parents"].append({"sha": "3" * 40})
+        self.assertEqual(self.plan()["covered_checks"], {DECISION: GRANDPARENT})
+
+    def test_a_skipped_gated_check_waits_unless_a_passing_run_still_covers_head(self):
+        self.track("v0.5.0")
+        self.checks = [check for check in self.checks if check["name"] != DECISION]
+        cases = {
+            "an input changed since the run": [(PARENT, [self.run_of(DECISION)], [UNRELATED, INPUT])],
+            "the newest run failed": [(PARENT, [self.run_of(DECISION, "failure")], [UNRELATED]),
+                                      (GRANDPARENT, [self.run_of(DECISION)], [UNRELATED])],
+            "the newest run is unfinished": [(PARENT, [self.run_of(DECISION, None, "in_progress")], [UNRELATED]),
+                                             (GRANDPARENT, [self.run_of(DECISION)], [UNRELATED])],
+            "no run in the history read": [(PARENT, [], [UNRELATED])],
+            "HEAD is not ahead of the run": [(PARENT, [self.run_of(DECISION)], [UNRELATED])],
+        }
+        for case, ancestors in cases.items():
+            with self.subTest(case=case):
+                self.history_comparison = "diverged" if case.startswith("HEAD") else "ahead"
+                self.set_history(*ancestors)
+                plan = self.plan()
+                self.assertFalse(plan["ready"])
+                self.assertIn(f"Waiting for successful check: {DECISION}", plan["reasons"])
+                self.assertNotIn("covered_checks", plan)
+
+    def test_only_a_check_whose_gate_lists_all_its_inputs_is_inherited(self):
+        # CI Success runs on every push. The llama.cpp validation lane is
+        # gated, but on trigger paths that miss some of what it compiles.
+        self.track("v0.5.0")
+        others = {"CI Success", "llama.cpp stable validation"}
+        self.assertFalse(others & set(update.GATED_CHECKS))
+        self.checks = [check for check in self.checks if check["name"] not in others | {DECISION}]
+        self.set_history((PARENT, [self.run_of(name) for name in sorted(others | {DECISION})], [UNRELATED]))
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertEqual(plan["covered_checks"], {DECISION: PARENT})
+        self.assertEqual([reason for reason in plan["reasons"] if reason.startswith("Waiting")],
+                         [f"Waiting for successful check: {name}" for name in sorted(others)])
 
     def test_other_failed_checks_block_but_automation_does_not_wait_on_itself(self):
         self.track("v0.5.0")

@@ -43,32 +43,46 @@ submodule with no patch. Per request, the oracle calls what the
 `POST /v1/systemone` handler (`post_systemone`,
 `tools/server/server-context.cpp`) calls, in the same order:
 
-- parse: `common_json::parse`, `parse_questions`, `parse_state`,
-  `prepare_state`; with files and no `--mmproj`, the handler's 501.
-- prepare: `fill_task` per question and variant; then, through the shim,
-  `render` (the prompt `fill_task` tokenized, checked by re-tokenizing it and
-  comparing with the task's tokens), `d1_labels` (codes, checked against the
-  task's labels and group sizes) and `get_temperature`.
+- parse: `common_json::parse`, `parse_questions` (no audio input, as without
+  `--mmproj`), `parse_state`, `prepare_state`; with files and no `--mmproj`,
+  the handler's 501.
+- prepare: `fill_task_set` per set of up to `set_size` questions (16 for
+  lfm3-d1), in request order; a model that packs no questions gets
+  `fill_task` per question and variant instead. Then, through the shim,
+  `render` (the texts the task tokenized: the first question's prompt, and for
+  a packed set each later question's prompt rendered with no state, without
+  the prompt head, after the question header when there is a state; checked
+  by tokenizing each and comparing their concatenation with the task's
+  tokens), `d1_labels` (codes, checked against the task's labels and group
+  sizes) and `get_temperature`.
 - evaluate: as a server slot runs a decision prompt it cannot split. The
   model and context come from `common_params_parse(..., LLAMA_EXAMPLE_SERVER)`
   on the same arguments `llama-server` gets, the server's output limits
   (`common_speculative_get_output_limits`) and `common_init_from_params`. The
   batch is a `common_batch` of the whole prompt (sequence 0, positions 0..n-1,
-  output on the last token), run by `llama_process(DECODE)`; the readout is
-  `llama_get_logits_ith(ctx, n - 1)` at the task's labels.
-- finalize: `format_answer` per question; usage sums the tasks' tokens.
+  each token in its question group, output on the last token and at each
+  packed question's last token), run by `llama_process(DECODE)`; the readout
+  is `llama_get_logits_ith` at each output's position, at its labels.
+- finalize: `format_answer` per question, with its slice of its packed task's
+  scores; usage counts each task's tokens once.
 
-Three small pieces mirror server code the oracle cannot call, because it lives
-inside the server's slot loop or HTTP layer. The black-box server check covers
-each: every model-backed case reads group maxima, the budget cases hit the size
-checks, and the refusal cases the status mapping.
+Small pieces mirror server code the oracle cannot call, because it lives inside
+the server's slot loop or HTTP layer. The black-box server check covers each:
+every model-backed case reads group maxima at its positions and is answered
+with its usage, the budget cases hit the size checks, and the refusal cases the
+status mapping.
 
 | Mirror | Upstream |
 |---|---|
-| The prompt-size checks before decoding (`n_tokens > n_ubatch`: 500, `> n_ctx`: 400) and their messages | `update_slots`, the `!slot.can_split()` branch (`server-context.cpp:4077`) |
-| Each group's score is the max of its label logits | `send_decision` (`server-context.cpp:2530`) |
+| The prompt-size checks before decoding (`n_tokens > n_ubatch`: 500, `> n_ctx`: 400) and their messages | `update_slots`, the `!slot.can_split()` branch (`server-context.cpp:4059`) |
+| Each prompt token's question group (llama.cpp's attention scope), and outputs on the last token and at each packed question's last token | `set_batch_decision` (`server-context.cpp:549`), called by `update_slots` (`4475`); the outputs in `update_slots` (`4531`) |
+| Each output reads its labels at its prompt position, and each group's score is the max of its label logits | `send_decision` (`server-context.cpp:2532`) |
+| A packed task's scores split among its questions in order; its tokens counted once | `post_systemone` (`server-context.cpp:6575`) |
 | An exception's HTTP status: `invalid_argument` and JSON errors 400, others 500 | `ex_wrapper` (`server.cpp:64`) |
 
+The texts a packed task tokenized are rebuilt with the prompt head and question
+header `fill_task_set` uses (`D1_HEAD`, `D1_HEADER`,
+`server-decision.cpp:1489`); a changed constant fails the token check above.
 `NOTICE` lists these fragments with upstream's license.
 
 ### The test-access shim
@@ -319,8 +333,10 @@ build/bin/decision-oracle --identity
 ```
 
 `IN.json` is `{"cases": [{"id", "request_text", "select_logits"?, "has_media"?}]}`;
-`select_logits` (per pass, every label logit as an f32 bit pattern) replaces
-the model's. Without a model context (`--vocab-only`) and without
+`select_logits` (per pass, every label logit as an f32 bit pattern, each
+packed question's in turn) replaces the model's. `cases.py` gives synthetic
+scores per question; `oracle.py` runs those cases through `--vocab-only` first
+to learn how their questions pack. Without a model context (`--vocab-only`) and without
 `select_logits`, a case stops after `prepare`. `OUT.json` holds:
 
 - `identity`;
@@ -348,11 +364,12 @@ upstream (`match` where upstream refused, a refusal later than upstream's).
    compile error in `test_access.h` or `oracle.cpp` means an upstream signature
    changed: update the declaration, then check that the routine still means the
    same thing.
-2. Compare the three mirrored pieces above with the new `server-context.cpp`
-   and `server.cpp`, and the order of calls in `post_systemone`; update the
-   line numbers in `NOTICE`.
+2. Compare the mirrored pieces above with the new `server-context.cpp`,
+   `server.cpp` and `server-decision.cpp`, and the order of calls in
+   `post_systemone`; update the line numbers here and in `NOTICE`.
 3. Run `oracle.py`, then review `git diff integration-tests/fixtures/decision`:
-   prompt bytes, token ids, codes and answers. Every difference is an upstream
-   behavior change xybrid has to follow or refuse; record it in the PR.
+   texts, token ids, question groups, output indices, codes and answers. Every
+   difference is an upstream behavior change xybrid has to follow or refuse;
+   record it in the PR.
 4. Model-backed answers move whenever the logits do (a kernel change); that
    alone is expected, a changed prompt or code is not.

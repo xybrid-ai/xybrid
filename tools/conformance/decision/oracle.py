@@ -42,7 +42,7 @@ ARTIFACT = "d1-2b-q4km"
 
 # The llama.cpp commit official observations come from; move it only together with the
 # vendor/llama-cpp gitlink, and regenerate (README.md, "When the llama.cpp pin moves").
-PINNED_LLAMA_CPP = "b1b770d90d94cad9e9ea5b993bdbc383a522fb28"
+PINNED_LLAMA_CPP = "1579b02545274244eb159d204218d8dfab37baf0"
 
 # What an observation depends on: the recipe. The first four are compiled into the executables,
 # whose stamped identity must hash them the same.
@@ -383,36 +383,53 @@ def ask_server(binary, model, args, jobs, work):
 class Job:
     """One request to run: from cases.py or from a case file."""
 
-    def __init__(self, id, request_text, metadata=None, has_media=False, select_logits=None, synthetic=None):
+    def __init__(self, id, request_text, metadata=None, has_media=False, select_logits=None, synthetic=None,
+                 question_logits=None):
         self.id = id
         self.request_text = request_text
         self.metadata = metadata
         self.has_media = has_media
-        self.select_logits = select_logits  # per pass, f32 bit patterns
-        self.synthetic = synthetic          # per pass, one score per option (cases.py only)
+        self.select_logits = select_logits      # per pass, f32 bit patterns (a case file's raw_scores)
+        self.synthetic = synthetic              # per question, one score per option (cases.py only)
+        self.question_logits = question_logits  # per question, f32 bit patterns in select order (cases.py only)
+
+    def given(self):
+        return self.select_logits is not None or self.synthetic is not None or self.question_logits is not None
 
     def sendable(self):
-        return not self.metadata and self.select_logits is None and self.synthetic is None and not self.has_media
+        return not self.metadata and not self.given() and not self.has_media
 
 
 def expand_synthetic(job, prepared):
-    """Synthetic select logits: one score per option, a group's other labels one lower."""
-    if job.select_logits is not None or job.synthetic is None:
+    """A pass's select logits from per-question logits: each question's in turn, in the pass's order.
+
+    Synthetic scores give one score per option; a group's other labels get it minus one.
+    """
+    if job.select_logits is not None or not job.given():
         return job.select_logits
     if prepared is None:
         return []
-    tasks = prepared["prepare"]["tasks"]
-    if len(tasks) != len(job.synthetic):
-        die(f"{job.id}: synthetic scores for {len(job.synthetic)} passes, the request has {len(tasks)}")
-    out = []
-    for task, scores in zip(tasks, job.synthetic):
-        if len(scores) != len(task["label_groups"]):
-            die(f"{job.id}: {len(scores)} scores for {len(task['label_groups'])} options")
+    per_question = job.question_logits if job.question_logits is not None else job.synthetic
+    questions = [q for task in prepared["prepare"]["tasks"] for q in task["questions"]]
+    if len(questions) != len(per_question):
+        die(f"{job.id}: given scores for {len(per_question)} questions, the request has {len(questions)}")
+    out, i = [], 0
+    for task in prepared["prepare"]["tasks"]:
         logits = []
-        for score, n in zip(scores, task["label_groups"]):
-            logits.append(f32_hex(score))
-            for _ in range(n - 1):
-                logits.append(f32_hex(score if isinstance(score, str) else float(score) - 1.0))
+        for q in task["questions"]:
+            given = per_question[i]
+            i += 1
+            if job.question_logits is not None:
+                if len(given) != sum(q["label_groups"]):
+                    die(f"{job.id}: {len(given)} logits for the {sum(q['label_groups'])} labels of {q['id']}")
+                logits.extend(given)
+                continue
+            if len(given) != len(q["label_groups"]):
+                die(f"{job.id}: {len(given)} scores for {len(q['label_groups'])} options")
+            for score, n in zip(given, q["label_groups"]):
+                logits.append(f32_hex(score))
+                for _ in range(n - 1):
+                    logits.append(f32_hex(score if isinstance(score, str) else float(score) - 1.0))
         out.append(logits)
     return out
 
@@ -436,10 +453,10 @@ def run_jobs(jobs, model, settings_id, settings, bin_dir, work):
                 refused[job.id] = f"its metadata variant cannot be built: {err}"
     jobs = [j for j in jobs if j.id not in refused]
 
-    # synthetic scores per option need each pass's group sizes: a prepare-only run first
+    # per-question scores need the passes' questions and group sizes: a prepare-only run first
     prepared, groups = {}, {}
     for job in jobs:
-        if job.synthetic is not None and job.select_logits is None:
+        if job.given() and job.select_logits is None:
             groups.setdefault(str(variants.get(job.id, model)), []).append(job)
     for target, group in groups.items():
         out = run_oracle(oracle_bin, [{"id": j.id, "request_text": j.request_text} for j in group], work,
@@ -533,17 +550,23 @@ def build_upstream(result, facts):
         return up
     passes, answers = [], []
     for i, t in enumerate(prep["tasks"]):
-        passes.append({"question": t["question"], "prompt": t["prompt"], "token_ids": t["token_ids"],
-                       "output_index": t["output_index"], "select": t["select"]})
-        groups, start = [], 0
-        for key, code, n in zip(t["keys"], t["codes"], t["label_groups"]):
-            groups.append({"key": key, "code": code, "range": [start, start + n]})
-            start += n
-        if start != len(t["select"]) or t["variant"] != 0 or not t["no_batching"]:
+        # lfm3-d1 packs every request: each task is a set of questions with question groups
+        if t["variant"] != 0 or not t["no_batching"] or len(t["token_groups"]) != len(t["token_ids"]):
             die(f"{result['id']}: unexpected task layout")
-        answers.append({"question": t["question"], "type": t["type"], "pass": i, "groups": groups,
-                        "temperature": temperature_label(facts, t["type"], len(t["keys"]), t["temperature"]),
-                        "temperature_f32": t["temperature"]})
+        passes.append({"questions": [q["id"] for q in t["questions"]], "texts": t["texts"],
+                       "token_ids": t["token_ids"], "token_groups": t["token_groups"], "select": t["select"]})
+        start = 0
+        for q in t["questions"]:
+            groups = []
+            for key, code, n in zip(q["keys"], q["codes"], q["label_groups"]):
+                groups.append({"key": key, "code": code, "range": [start, start + n]})
+                start += n
+            answers.append({"question": q["id"], "type": q["type"], "pass": i, "output_index": q["output_index"],
+                            "groups": groups,
+                            "temperature": temperature_label(facts, q["type"], len(q["keys"]), q["temperature"]),
+                            "temperature_f32": q["temperature"]})
+        if start != len(t["select"]):
+            die(f"{result['id']}: unexpected task layout")
     up["prepare"] = {"passes": passes, "answers": answers}
     if "evaluate" not in result:
         return up
@@ -754,8 +777,8 @@ def generate(args, artifacts, identity, problems, bin_dir, work):
         defs = [c for c in defs if c.id in set(args.only)]
         if len(defs) != len(set(args.only)):
             die("--only names an unknown case")
-    jobs = [Job(c.id, c.request_text, c.metadata, c.has_media,
-                [[f32_hex(x) for x in t] for t in c.select_logits] if c.select_logits is not None else None, c.synthetic)
+    jobs = [Job(c.id, c.request_text, c.metadata, c.has_media, synthetic=c.synthetic,
+                question_logits=[[f32_hex(x) for x in q] for q in c.select_logits] if c.select_logits is not None else None)
             for c in defs]
     results, facts, server, _ = run_jobs(jobs, model, args.settings, settings, bin_dir, work)
 

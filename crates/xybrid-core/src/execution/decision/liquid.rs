@@ -276,9 +276,7 @@ pub use native::{DecisionVocabulary, LiquidProtocol};
 #[cfg(feature = "llm-llamacpp")]
 mod native {
     use super::DecisionProtocolError as Error;
-    use crate::execution::decision::prepare::{
-        self, PreparationBackend, PreparedQuestion, Profile,
-    };
+    use crate::execution::decision::prepare::{self, PreparationBackend, PreparedPass, Profile};
     use crate::ir::decision::{DecisionQuestion, DecisionRequest, DecisionState};
     use std::sync::atomic::{AtomicBool, Ordering};
     use xybrid_llama::{DecisionRenderer, LlamaModel, VocabularyModel};
@@ -368,7 +366,7 @@ mod native {
             &mut self,
             model: &impl DecisionVocabulary,
             request: &DecisionRequest,
-        ) -> Result<Vec<PreparedQuestion>, Error> {
+        ) -> Result<Vec<PreparedPass>, Error> {
             self.prepare_controlled(model, request, None)
         }
 
@@ -378,8 +376,8 @@ mod native {
             model: &impl DecisionVocabulary,
             request: &DecisionRequest,
             abort: Option<&AtomicBool>,
-        ) -> Result<Vec<PreparedQuestion>, Error> {
-            let check = || {
+        ) -> Result<Vec<PreparedPass>, Error> {
+            let mut check = || {
                 if abort.is_some_and(|a| a.load(Ordering::Acquire)) {
                     Err(Error::Cancelled)
                 } else {
@@ -387,34 +385,29 @@ mod native {
                 }
             };
             check()?;
-            super::validate_request(request)?;
             let mut backend = NativePreparation {
                 model,
                 renderer: &mut self.renderer,
             };
-            let mut prepared = Vec::with_capacity(request.questions().len());
-            for question in request.questions() {
-                check()?;
-                let (_, pass) =
-                    prepare::prepare_one(request.state(), question, &self.profile, &mut backend)?;
-                prepared.push(pass);
-            }
+            let prepared =
+                prepare::prepare_checked(request, &self.profile, &mut backend, &mut check)?;
             check()?;
             Ok(prepared)
         }
 
-        /// Returns prompt bytes for a single independently checked G0 pass.
-        pub fn prepare_one(
+        /// Returns the texts of one independently checked G0 pass, which
+        /// packs `questions` after `state`.
+        pub fn prepare_set(
             &mut self,
             model: &impl DecisionVocabulary,
             state: &DecisionState,
-            question: &DecisionQuestion,
-        ) -> Result<(String, PreparedQuestion), Error> {
+            questions: &[DecisionQuestion],
+        ) -> Result<(Vec<String>, PreparedPass), Error> {
             let mut backend = NativePreparation {
                 model,
                 renderer: &mut self.renderer,
             };
-            prepare::prepare_one(state, question, &self.profile, &mut backend)
+            prepare::prepare_set(state, questions, &self.profile, &mut backend)
         }
     }
 

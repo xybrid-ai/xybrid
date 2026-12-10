@@ -76,6 +76,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_BUILD_JOBS: 2
   RUST_BACKTRACE: 1
+  KOTLIN_MAVEN_BASE: https://repo.maven.apache.org/maven2/ai/xybrid/xybrid-kotlin
 
 jobs:
   # =========================================================================
@@ -576,9 +577,8 @@ jobs:
   # =========================================================================
   publish-kotlin:
     name: Publish Kotlin SDK
-    # Skip on the flutter_only auto re-dispatch — Maven Central rejects
-    # re-deploying an already-published version. Runs on the merge path and on
-    # a manual full-recovery dispatch.
+    # The merge and full recovery paths publish Kotlin. The tag re-dispatch
+    # for pub.dev only publishes Flutter.
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
     needs: [publish-release, verify-spm-checksum]
     runs-on: ubuntu-latest
@@ -647,12 +647,22 @@ jobs:
 
       - name: Publish to Maven Central
         working-directory: bindings/kotlin
-        run: ./gradlew publishAllPublicationsToMavenCentralRepository
         env:
+          VERSION: ${{ needs.publish-release.outputs.version }}
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.OSSRH_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.OSSRH_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_PRIVATE_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          POM="${KOTLIN_MAVEN_BASE}/${VERSION}/xybrid-kotlin-${VERSION}.pom"
+          http_status=$(curl --silent --show-error --head --retry 3 --max-time 20 \
+            --output /dev/null --write-out '%{http_code}' "$POM")
+          case "$http_status" in
+            200) echo "Maven Central already serves xybrid-kotlin ${VERSION}." ;;
+            404) ./gradlew publishAndReleaseToMavenCentral --no-configuration-cache ;;
+            *) echo "::error::Maven Central returned HTTP ${http_status} for ${POM}"; exit 1 ;;
+          esac
 
   # =========================================================================
   # Publish the React Native package (@xybrid/react-native) to npm.
@@ -669,7 +679,7 @@ jobs:
   publish-npm:
     name: Publish React Native (npm)
     if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.flutter_only) }}
-    needs: [publish-release, verify-spm-checksum]
+    needs: [publish-release, verify-spm-checksum, publish-kotlin]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -698,24 +708,22 @@ jobs:
           npm test
           node scripts/check-pack.mjs
 
-      # The package's Android half resolves ai.xybrid:xybrid-kotlin:<version>
-      # from Maven Central. publish-kotlin only uploads a Central Portal
-      # deployment; the version is public once that deployment is released and
-      # synced. Publishing before then ships a package whose Android build fails.
+      # Central Portal validates and publishes the upload asynchronously.
+      # Android consumers need the version to resolve from the public repository.
       - name: Wait for the Kotlin SDK on Maven Central
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
         run: |
           set -euo pipefail
-          POM="https://repo1.maven.org/maven2/ai/xybrid/xybrid-kotlin/${VERSION}/xybrid-kotlin-${VERSION}.pom"
+          POM="${KOTLIN_MAVEN_BASE}/${VERSION}/xybrid-kotlin-${VERSION}.pom"
           for _ in $(seq 60); do
-            if curl -sfI "$POM" >/dev/null; then
+            if http_status=$(curl -sSI --max-time 10 -o /dev/null -w '%{http_code}' "$POM") && [ "$http_status" = 200 ]; then
               echo "Maven Central serves xybrid-kotlin ${VERSION}."
               exit 0
             fi
             sleep 30
           done
-          echo "::error::ai.xybrid:xybrid-kotlin:${VERSION} is not on Maven Central after 30 minutes. Release the deployment at central.sonatype.com if it is waiting, then re-run this job: gh run rerun ${{ github.run_id }} --failed"
+          echo "::error::ai.xybrid:xybrid-kotlin:${VERSION} is still unavailable on Maven Central. Check its deployment at https://central.sonatype.com/publishing/deployments. Once the POM is public, retry with gh run rerun ${GITHUB_RUN_ID} --failed"
           exit 1
 
       - name: Stage for npm approval

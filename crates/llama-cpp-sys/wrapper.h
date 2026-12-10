@@ -134,8 +134,12 @@ struct llama_decision_settings_c {
 bool llama_decision_context_settings_c(const XYBRID_LLAMA_CONTEXT* ctx,
     struct llama_decision_settings_c* settings);
 typedef bool (*llama_decision_abort_c)(void* data);
+/* One whole prompt. groups (NULL for none) gives each token's question: 0 the
+ * shared state, k the k-th question packed after it. selected[i] is the logit
+ * of labels[i] at prompt position positions[i]. */
 int llama_decision_evaluate_c(XYBRID_LLAMA_CONTEXT* ctx,
-    const int32_t* tokens, int n_tokens, const int32_t* labels, int n_labels,
+    const int32_t* tokens, const int32_t* groups, int n_tokens,
+    const int32_t* labels, const int32_t* positions, int n_labels,
     float* selected, llama_decision_abort_c abort_callback, void* abort_data);
 void* llama_decision_renderer_new_c(const char* source, size_t source_len);
 void llama_decision_renderer_free_c(void* renderer);

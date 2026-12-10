@@ -1,6 +1,9 @@
-"""Check release-publish.yml: crate publication order and the checksum gates."""
+"""Check release checksums, package publication order and retries."""
 
 import re
+import subprocess
+import tempfile
+import textwrap
 import tomllib
 import unittest
 from pathlib import Path
@@ -59,6 +62,43 @@ def step_if(step):
 
 
 class PublishDependencyOrderTests(unittest.TestCase):
+    def test_react_native_stages_after_kotlin_is_public(self):
+        job = workflow_jobs()["publish-npm"]
+        self.assertIn("publish-kotlin", needs(job))
+        publish_steps = steps(job)
+        wait = next(i for i, step in enumerate(publish_steps) if "Wait for the Kotlin SDK" in step)
+        stage = next(i for i, step in enumerate(publish_steps) if "npm stage publish" in step)
+        self.assertLess(wait, stage)
+        self.assertIn('xybrid-kotlin-${VERSION}.pom', publish_steps[wait])
+        self.assertIn('exit 1', publish_steps[wait])
+
+    def test_kotlin_publish_only_submits_a_missing_version(self):
+        publish = next(step for step in steps(workflow_jobs()["publish-kotlin"])
+                       if step.startswith("name: Publish to Maven Central\n"))
+        script = textwrap.dedent(publish.split("        run: |\n", 1)[1])
+        # Exercise the actual workflow shell without contacting a registry.
+        probe = 'curl() { printf "%s" "$HTTP_CODE"; return "$CURL_EXIT"; }\n'
+        with tempfile.TemporaryDirectory() as directory:
+            gradle = Path(directory) / "gradlew"
+            gradle.write_text('#!/bin/sh\necho "gradle $*"\n')
+            gradle.chmod(0o755)
+            for http, curl_exit, ok, uploads in [
+                ("200", "0", True, False),
+                ("404", "0", True, True),
+                ("429", "0", False, False),
+                ("000", "7", False, False),
+            ]:
+                with self.subTest(http=http):
+                    result = subprocess.run(
+                        ["bash", "-c", probe + script], cwd=directory, capture_output=True, text=True,
+                        env={"VERSION": "1.0.0", "KOTLIN_MAVEN_BASE": "https://example.invalid",
+                             "HTTP_CODE": http, "CURL_EXIT": curl_exit},
+                    )
+                    self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+                    commands = [line for line in result.stdout.splitlines() if line.startswith("gradle ")]
+                    expected = ["gradle publishAndReleaseToMavenCentral --no-configuration-cache"] if uploads else []
+                    self.assertEqual(commands, expected)
+
     def test_local_dependencies_publish_before_their_consumers(self):
         workflow = WORKFLOW.read_text()
         order = re.findall(r"^\s+publish_crate ([a-z0-9-]+)\s*$", workflow, re.MULTILINE)

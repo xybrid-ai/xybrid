@@ -259,10 +259,17 @@ an `EnvelopeKind::DecisionRequest` on the ordinary `run` / `run_async` /
   `xybrid_llama` keeps its own copy of the rules. Change both together: core
   tests compare them.
 - **`Decision conformance / Decision CPU conformance` gates llama.cpp releases.**
-  `ci.yml` calls `test-decision-conformance.yml` on every change that is not
-  docs-only, and `tools/scripts/llamacpp_update.py` waits on that check name.
+  `ci.yml` calls `test-decision-conformance.yml` when one of its inputs changes
+  (`LANE_PATHS["decision"]` in `tools/scripts/ci_gate.py`; a new input of the
+  suite goes there), its nightly schedule covers what no commit changes (the
+  runner image, a Rust release), and `tools/scripts/llamacpp_update.py` waits
+  on that check name.
   It collects a fresh upstream reference on the runner and compares bit for
-  bit. Never loosen the comparison to make it pass.
+  bit. Never loosen the comparison to make it pass. A release commit whose push
+  skipped the lane inherits the newest run on master's history when no input
+  changed since (`GATED_CHECKS`). Only a check whose gate lists every input its
+  job reads may join that map; the release's other gated checks need a run on
+  the release commit.
 - **The llama.cpp pin has copies the update automation does not rewrite:**
   `tools/conformance/decision/{check.py,oracle.py}`,
   `integration-tests/fixtures/decision/{integrity.json,oracle.json}`,
@@ -679,6 +686,13 @@ is generated from the workflow files, and these rules keep it true:
   configurations (CodeQL `codeql.yml:analyze`, Scorecard `scorecard.yml:analysis`)
   to the path, and `release-publish.yml` and the docs call
   `gh workflow run <file>`. Change `name:` instead.
+- **A `ci.yml` job runs only when its inputs change.** `PATH_FILTERS` and
+  `LANE_PATHS` in `tools/scripts/ci_gate.py` list them. The cargo jobs (`fmt`,
+  both clippy jobs, the `check-*` jobs, `test-llm`) run on `rust`, the Cargo
+  workspace; `test` runs on `rust_tests`, which adds the binding sources a
+  facade test scans. A Rust test or build script that starts reading a file
+  outside the workspace (a fixture under `bindings/`, a script, a doc) adds
+  that path to the flag, or the job skips the change that breaks it.
 - **Add CI by extending `ci.yml`, never with a new workflow file.**
   `gen_workflow_index.py --check` fails on a file missing from its
   `WORKFLOW_FILES`, and on a `pull_request` / `pull_request_target` trigger

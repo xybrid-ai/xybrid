@@ -16,7 +16,7 @@ on:
         description: >-
           Lanes to run, comma-separated: candle, whispercpp, transcribecpp, policy_routing,
           llamacpp, android, apple, flutter, react_native, unity_editor,
-          choice. Empty runs every lane.
+          choice, decision. Empty runs every lane.
         type: string
         required: false
         default: ''
@@ -45,6 +45,10 @@ jobs:
       ort_staging: ${{ steps.filter.outputs.ort_staging }}
       bindings_drift: ${{ steps.filter.outputs.bindings_drift }}
       python_sdk: ${{ steps.filter.outputs.python_sdk }}
+      web: ${{ steps.filter.outputs.web }}
+      observability: ${{ steps.filter.outputs.observability }}
+      rust: ${{ steps.filter.outputs.rust }}
+      rust_tests: ${{ steps.filter.outputs.rust_tests }}
       candle: ${{ steps.filter.outputs.candle }}
       whispercpp: ${{ steps.filter.outputs.whispercpp }}
       transcribecpp: ${{ steps.filter.outputs.transcribecpp }}
@@ -57,6 +61,7 @@ jobs:
       unity_editor: ${{ steps.filter.outputs.unity_editor }}
       choice: ${{ steps.filter.outputs.choice }}
       choice_gguf: ${{ steps.filter.outputs.choice_gguf }}
+      decision: ${{ steps.filter.outputs.decision }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - name: Check changed paths
@@ -202,10 +207,18 @@ jobs:
           python -c "import xybrid; print('xybrid', xybrid.version())"
           python -m pytest bindings/python/tests -q
 
+  # The cargo jobs run when the Cargo workspace changes (ci_gate.py's
+  # PATH_FILTERS["rust"]): its members, vendor/, the manifests, lockfile, cargo
+  # config, rustfmt/clippy configs and the web metadata fixtures xybrid-core's
+  # tests read, plus the Vulkan SDK installer the Vulkan check runs. `test`
+  # uses "rust_tests": the same workspace without that installer, plus the
+  # binding sources one of its tests scans. PIPELINE_PATHS (this file,
+  # .github/actions/, ci_gate.py, the checkout and toolchain config) run them
+  # too. Any other change to a binding, a script or a lane file skips them.
   fmt:
     name: Format
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -240,7 +253,7 @@ jobs:
   clippy:
     name: Clippy
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -251,7 +264,7 @@ jobs:
 
   check-platform-macos:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: check (platform-macos, macos-latest)
     runs-on: macos-latest
     steps:
@@ -278,7 +291,7 @@ jobs:
   # so these checks also cover the vision build on Linux and macOS.
   check-platform-desktop:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: check (platform-desktop, ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
@@ -300,7 +313,7 @@ jobs:
   # repeated check-platform-desktop and check-platform-macos exactly.
   check-vision-platforms:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: check vision (windows)
     runs-on: windows-latest
     steps:
@@ -318,7 +331,7 @@ jobs:
   # FileTracker fails (FTK1011). See the comment in llama-cpp-sys/build.rs.
   check-llamacpp-vulkan:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: check llama.cpp Vulkan (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     # 7-11 min warm. Without a bound, a stalled step holds the runner for
@@ -351,7 +364,7 @@ jobs:
 
   clippy-llm:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: clippy (llm-llamacpp, ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
@@ -374,7 +387,7 @@ jobs:
 
   test-llm:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: test (llm-llamacpp, ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
@@ -392,7 +405,7 @@ jobs:
   # Apple-specific compilation when bindings/apple changes.
   test:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.rust_tests == 'true'
     name: Test (ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
@@ -714,6 +727,8 @@ jobs:
     needs: tooling-changes
     if: needs.tooling-changes.outputs.apple == 'true'
     uses: ./.github/workflows/build-apple.yml
+    secrets:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
 
   flutter:
     name: Flutter
@@ -761,11 +776,12 @@ jobs:
     with:
       gguf: ${{ needs.tooling-changes.outputs.choice_gguf }}
 
-  # Runs on every change that is not docs-only, and reports skipped on one.
+  # About 27 minutes, so it runs only when one of its inputs changes
+  # (LANE_PATHS["decision"]) and reports skipped otherwise.
   decision-conformance:
     name: Decision conformance
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.decision == 'true'
     uses: ./.github/workflows/test-decision-conformance.yml
 
   # (Retired) The cargo linux-CLI build lived here. The required Bazel check
@@ -787,9 +803,11 @@ jobs:
       - name: Check API contract
         run: ./tools/scripts/api-contract-check.sh --check
 
+  # Runs when the observability crate, its JS twin or the SDK and core its
+  # one SDK test compiles change (ci_gate.py's PATH_FILTERS["observability"]).
   observability:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.observability == 'true'
     name: Observability contract (Rust)
     runs-on: ubuntu-latest
     steps:
@@ -834,9 +852,12 @@ jobs:
         working-directory: bindings/observability-js
         run: pnpm test:families
 
+  # 12-14 minutes of Bazel WASM builds and a Chromium run. It runs when the
+  # package, its sibling observability package or the Bazel graph under
+  # //bindings/web/runtime changes (ci_gate.py's PATH_FILTERS["web"]).
   web:
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.full_ci == 'true'
+    if: needs.tooling-changes.outputs.web == 'true'
     name: Web SDK (Rust/WASM)
     runs-on: ubuntu-latest
     timeout-minutes: 45

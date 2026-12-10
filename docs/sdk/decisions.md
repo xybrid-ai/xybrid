@@ -28,9 +28,11 @@ in the message), a file that cannot be loaded and metadata that cannot be read
 are `SdkError::LoadError`.
 
 The reference configuration is CPU-only: 4,096 context, logical batch and
-physical batch tokens, with four CPU threads. Each question is one complete
-model pass. The 4,096-token bound is inclusive; requests are never truncated or
-split into smaller prefill batches. These values are fixed by the profile, not
+physical batch tokens, with four CPU threads. A request is one complete model
+pass, as in llama.cpp's server: the state once, then every question after it,
+each question attending to the state but not to the other questions. The
+4,096-token bound is inclusive and covers that whole pass; requests are never
+truncated or split into smaller prefill batches. These values are fixed by the profile, not
 tunable: `DecisionTemplate` refuses any other value. A device that needs a
 different thread count needs its own qualified profile.
 

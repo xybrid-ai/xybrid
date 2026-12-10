@@ -20,10 +20,10 @@
     "prepare": {
       "passes": [
         {
-          "question": "q",
-          "prompt": "<|startoftext|><|im_start|>user\nQuote \" backslash \\ newline\nend tab\tend bell\u0007 nul\u0000 \u00e9 \u4e2d\u6587 \ud83d\ude00 \u2028 \u200b\n\n\nQUESTION:\n{\"text\": \"Quote \\\" backslash \\\\ newline\\nend tab\\tend bell\\u0007 nul\\u0000 \u00e9 \u4e2d\u6587 \ud83d\ude00 \u2028 \u200b \u007f\"}\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+          "questions": ["q"],
+          "texts": ["<|startoftext|><|im_start|>user\nQuote \" backslash \\ newline\nend tab\tend bell\u0007 nul\u0000 \u00e9 \u4e2d\u6587 \ud83d\ude00 \u2028 \u200b\n\n\nQUESTION:\n{\"text\": \"Quote \\\" backslash \\\\ newline\\nend tab\\tend bell\\u0007 nul\\u0000 \u00e9 \u4e2d\u6587 \ud83d\ude00 \u2028 \u200b \u007f\"}\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
           "token_ids": [124894, 124899, 5922, 207, 6990, 1675, 496, 94400, 577, 92146, 207, 458, 11383, 58279, 20659, 204, 123101, 197, 1024, 50525, 4966, 53841, 231, 486, 110, 54234, 7, 63509, 833, 38184, 1384, 6380, 496, 6990, 1675, 42674, 94400, 12763, 92146, 13198, 458, 11383, 40540, 458, 20659, 65037, 1372, 31, 123101, 65037, 1372, 24, 1024, 50525, 4966, 53841, 231, 486, 110, 54234, 229, 230, 10, 63894, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 77,
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
           "select": [11683, 12447, 2243, 4547, 19598]
         }
       ],
@@ -32,6 +32,7 @@
           "question": "q",
           "type": "noul",
           "pass": 0,
+          "output_index": 77,
           "groups": [
             {
               "key": "true",

@@ -30,6 +30,20 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
 
+# What a cargo invocation over the workspace compiles or reads: every member
+# (the crates, macros, xtask, integration-tests with its fixtures, the Flutter
+# and web runtime crates), the vendored sources the sys crates build, the
+# manifests, lockfile and cargo config, the web metadata fixtures
+# xybrid-core's inline tests compare against, and rustfmt's and clippy's
+# configs. Both tools take theirs from the nearest directory above a member,
+# so outside the member prefixes that means the root, bindings/,
+# bindings/flutter/ and bindings/web/, each with or without a leading dot.
+_RUST_WORKSPACE = (
+    r"crates/|macros/|xtask/|integration-tests/|bindings/flutter/rust/|bindings/web/runtime/"
+    r"|bindings/web/test/fixtures/rust-metadata-|vendor/|Cargo\.(toml|lock)$|\.cargo/"
+    r"|(bindings/((flutter|web)/)?)?\.?(rustfmt|clippy)\.toml$"
+)
+
 PATH_FILTERS = {
     # The ONNX Runtime staging legs download and load the archives the script
     # pins; nothing else in the tree changes what they do.
@@ -44,6 +58,35 @@ PATH_FILTERS = {
     # scenario (tools/scripts/observability_capture/) end to end, so it also
     # covers the SDK and the observability crate that export it.
     "python_sdk": r"^(bindings/python/|tools/scripts/(gen_python_bolt\.py|build-python-bolt\.sh)$|tools/scripts/observability_capture/|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|crates/xybrid-sdk/|crates/xybrid-observability/)",
+    # The Web SDK job lints, tests and packs bindings/web with its sibling
+    # @xybrid/observability, and has Bazel build //bindings/web/runtime:runtime
+    # for CPU and WebGPU: xybrid-llama over llama-cpp-sys and the pinned
+    # llama.cpp (//:llama_browser, stamped by llama_browser_version.py from
+    # the commit .github/llamacpp-version.json records), with the module's
+    # toolchains and patches, crates resolved from the workspace's manifests
+    # and lockfile, and the notices the package copies. No other workspace
+    # crate is in that graph. Loading it also loads the root package, whose
+    # globs and labels reach into the whisper.cpp and transcribe.cpp
+    # submodules, and the //bindings/kotlin package, which holds a toolchain
+    # MODULE.bazel registers. A unit test reads the MNIST metadata fixture.
+    "web": r"^(bindings/web/|bindings/observability-js/|crates/(xybrid-llama|llama-cpp-sys)/|vendor/(llama|whisper|transcribe)-cpp$|MODULE\.bazel$|BUILD\.bazel$|bindings/kotlin/(.*/)?BUILD(\.bazel)?$|\.bazel(rc|version|ignore)$|bazel/|[^/]+\.patch$|tools/scripts/(llama_browser_version\.py|BUILD\.bazel)$|(.*/)?Cargo\.toml$|Cargo\.lock$|NOTICE$|\.github/llamacpp-version\.json$|integration-tests/fixtures/models/mnist/model_metadata\.json$)",
+    # The observability contract job tests the portable crate and its JS twin
+    # against the contract fixtures they share (crates/xybrid-observability/
+    # contract), packs the JS package with the root notice, and runs one SDK
+    # lib test with `test-util`, which compiles xybrid-sdk over xybrid-core
+    # and the macros (`cargo tree -p xybrid-sdk --features test-util`).
+    "observability": r"^(crates/xybrid-(observability|sdk|core)/|macros/|bindings/observability-js/|(.*/)?Cargo\.toml$|Cargo\.lock$|\.cargo/|NOTICE$)",
+    # The cargo jobs: Format, both Clippy jobs, the platform and feature checks
+    # (macOS, desktop, Windows vision, Vulkan) and test-llm. A change to a
+    # binding's own sources or a lane file gives them nothing to compile. The
+    # Vulkan check installs the SDK it builds against with the one script here
+    # (through the setup-vulkan-sdk action).
+    "rust": rf"^({_RUST_WORKSPACE}|tools/scripts/install-vulkan-sdk-linux\.sh$)",
+    # Test runs the whole workspace's tests, and one of them
+    # (xybrid-ffi-facade's every_name_a_binding_registers_is_accepted) scans
+    # every binding's sources for the name it registers. A workspace test that
+    # starts reading a file outside these paths adds it here.
+    "rust_tests": rf"^({_RUST_WORKSPACE}|bindings/.*\.(cs|java|kt|py|rs|swift|ts)$)",
 }
 
 # Lane -> paths, in GitHub's `on.<event>.paths` syntax: `*` stays within a
@@ -187,6 +230,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "Cargo.toml",
         # The shared observability scenario the runtime job runs and checks.
         "tools/scripts/observability_capture/**",
+        # Writes the BuildBuddy cache config the XCFramework build reads.
+        "tools/scripts/write-buildbuddy-rc.sh",
         ".github/workflows/build-apple.yml",
         "!**.md",
     ],
@@ -264,6 +309,44 @@ LANE_PATHS: Dict[str, List[str]] = {
         ".github/workflows/test-choice-conformance.yml",
         "!**.md",
     ],
+    # Decision conformance builds the pinned upstream llama.cpp, collects a
+    # fresh reference and compares xybrid's decision path with it bit for bit
+    # (about 27 minutes). Its inputs: the decision fixtures and tooling, the
+    # d1 model entry and its downloader, the fixtures crate and the suite, the
+    # llama.cpp gitlink and wrapper, and every workspace crate the suite and
+    # the CLI boundary tests compile (`cargo tree -p xybrid-cli --features
+    # llm-llamacpp`). Every member's manifest too: the suite builds with
+    # `--locked`, and a manifest edit that leaves the workspace's lockfile
+    # stale fails it. And the other gitlinks, which its checkout fetches.
+    # No other change can move the numbers, so the release
+    # inherits a skipped run (GATED_CHECKS in llamacpp_update.py); the
+    # nightly schedule covers what no commit changes, such as the runner
+    # image or the Rust release.
+    "decision": [
+        "integration-tests/fixtures/decision/**",
+        "integration-tests/fixtures/models/models.json",
+        "integration-tests/fixtures/models/d1-2b-q4km/**",
+        "integration-tests/download.sh",
+        "integration-tests/build.rs",
+        "integration-tests/src/**",
+        "integration-tests/tests/decision_conformance.rs",
+        "tools/conformance/decision/**",
+        "vendor/llama-cpp",
+        "vendor/whisper-cpp",
+        "vendor/transcribe-cpp",
+        "crates/llama-cpp-sys/**",
+        "crates/xybrid-llama/**",
+        "crates/xybrid-core/**",
+        "crates/xybrid-sdk/**",
+        "crates/xybrid-cli/**",
+        "crates/xybrid-observability/**",
+        "macros/**",
+        "**/Cargo.toml",
+        "Cargo.lock",
+        ".cargo/**",
+        ".github/workflows/test-decision-conformance.yml",
+        "!**.md",
+    ],
     # Not a job of its own: ci.yml passes it to the choice lane as `gguf`,
     # which gates the Qwen GGUF job (a macOS runner). That job rebuilds or
     # re-verifies the GGUFs from what these paths hold: the recipe and
@@ -339,16 +422,39 @@ BAZEL_PATHS = [
 ]
 
 # Paths that select every flag and lane: the pipeline itself, the shared
-# actions its jobs are built from, and this registry.
-PIPELINE_PATHS = [".github/workflows/ci.yml", ".github/actions/**", "tools/scripts/ci_gate.py"]
+# actions its jobs are built from, this registry, and the checkout and
+# toolchain config that applies to the whole tree. A job that checks out
+# submodules fetches what .gitmodules names, actions/checkout writes every
+# file through .gitattributes, and a root rustup toolchain file overrides the
+# stable toolchain setup-rust installs for every cargo call.
+PIPELINE_PATHS = [
+    ".github/workflows/ci.yml",
+    ".github/actions/**",
+    "tools/scripts/ci_gate.py",
+    ".gitmodules",
+    "**/.gitattributes",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+]
 
 # ci.yml job -> the flag that selects it. CI Success accepts a skip only when
 # that flag is false. Every other job it needs runs on any change that is not
 # docs-only (`full_ci`), except ALWAYS_JOBS, which run on every change.
 OPTIONAL_JOBS = {
+    "fmt": "rust",
+    "clippy": "rust",
+    "check-platform-macos": "rust",
+    "check-platform-desktop": "rust",
+    "check-vision-platforms": "rust",
+    "check-llamacpp-vulkan": "rust",
+    "clippy-llm": "rust",
+    "test-llm": "rust",
+    "test": "rust_tests",
     "tooling-tests": "ort_staging",
     "bindings-drift": "bindings_drift",
     "python-sdk": "python_sdk",
+    "web": "web",
+    "observability": "observability",
     "test-candle": "candle",
     "test-whispercpp-integration": "whispercpp",
     "test-transcribecpp-batch": "transcribecpp",
@@ -360,6 +466,7 @@ OPTIONAL_JOBS = {
     "react-native": "react_native",
     "unity-editor": "unity_editor",
     "choice-conformance": "choice",
+    "decision-conformance": "decision",
 }
 ALWAYS_JOBS = {"tooling-changes", "repo-checks"}
 

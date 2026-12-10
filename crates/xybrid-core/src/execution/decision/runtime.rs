@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use xybrid_llama::{DecisionContext, LlamaError, LlamaModel};
+use xybrid_llama::{DecisionContext, DecisionPass, LlamaError, LlamaModel};
 
 use super::liquid::{DecisionProtocolError, LiquidProtocol};
 use crate::execution::template::DecisionTemplate;
@@ -121,21 +121,36 @@ impl DecisionRuntime {
 
     fn evaluate(
         &mut self,
-        prepared: &[super::prepare::PreparedQuestion],
+        prepared: &[super::prepare::PreparedPass],
         abort: Option<&AtomicBool>,
     ) -> Result<Envelope, AdapterError> {
         if self.context.is_none() {
             self.context = Some(DecisionContext::new(&self.model).map_err(native_error)?);
         }
-        let mut answers = Vec::with_capacity(prepared.len());
+        let mut answers = Vec::new();
         let mut tokens = 0u64;
-        for question in prepared {
+        for pass in prepared {
             cancelled(abort)?;
+            // Every question's labels, each read at its question's last token.
+            let mut labels = Vec::new();
+            let mut positions = Vec::new();
+            for question in &pass.questions {
+                labels.extend_from_slice(&question.select);
+                positions.resize(labels.len(), question.output_index);
+            }
             let result = self
                 .context
                 .as_mut()
                 .expect("decision context initialized before evaluating a pass")
-                .evaluate(&question.tokens, &question.select, abort);
+                .evaluate(
+                    &DecisionPass {
+                        tokens: &pass.tokens,
+                        groups: &pass.groups,
+                        labels: &labels,
+                        positions: &positions,
+                    },
+                    abort,
+                );
             let logits = match result {
                 Ok(logits) => logits,
                 Err(error) => {
@@ -146,8 +161,13 @@ impl DecisionRuntime {
                 }
             };
             cancelled(abort)?;
-            answers.push(super::math::finalize(question, &logits)?);
-            tokens += question.tokens.len() as u64;
+            let mut start = 0;
+            for question in &pass.questions {
+                let end = start + question.select.len();
+                answers.push(super::math::finalize(question, &logits[start..end])?);
+                start = end;
+            }
+            tokens += pass.tokens.len() as u64;
         }
         cancelled(abort)?;
         let usage = DecisionUsage::new(prepared.len() as u32, tokens);

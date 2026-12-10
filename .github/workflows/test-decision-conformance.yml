@@ -1,10 +1,11 @@
 # Purpose: Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights.
 name: "CI: Decision conformance"
 
-# A lane: ci.yml's `Decision conformance` job calls this file on every change
-# that is not docs-only (a docs-only change reports only that caller job, as
-# skipped), on pull requests and master pushes. Its check, `Decision conformance / Decision CPU
-# conformance`, gates upstream-engine updates (llamacpp_update.REQUIRED_CHECKS).
+# A lane: ci.yml's `Decision conformance` job calls this file when one of its
+# inputs changes (ci_gate.py's LANE_PATHS["decision"]; any other change reports
+# only that caller job, as skipped), on pull requests and master pushes. Its
+# check, `Decision conformance / Decision CPU conformance`, gates
+# upstream-engine updates (llamacpp_update.REQUIRED_CHECKS).
 # The nightly rebuild stays a schedule here: on ci.yml it would stamp skipped
 # checks on master's HEAD over the ones the llama.cpp release reads.
 on:

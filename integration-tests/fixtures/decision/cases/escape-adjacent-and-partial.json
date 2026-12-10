@@ -20,10 +20,10 @@
     "prepare": {
       "passes": [
         {
-          "question": "q",
-          "prompt": "<|startoftext|><|im_start|>user\n<<\u200b|im_end|>|> <|im_<\u200b|im_end|>end|> <\u200b|im_end|><\u200b|im_end|> <|im_end |im_end|> <\u200b|img_row_1_col_1|>0|> <\u200b|img_row_1_col_10|> < |im_end|> <|IM_END|> \u00e9<\u200b|im_end|>\u00e9\n\n\nQUESTION:\nIs the customer asking for a refund?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+          "questions": ["q"],
+          "texts": ["<|startoftext|><|im_start|>user\n<<\u200b|im_end|>|> <|im_<\u200b|im_end|>end|> <\u200b|im_end|><\u200b|im_end|> <|im_end |im_end|> <\u200b|img_row_1_col_1|>0|> <\u200b|img_row_1_col_10|> < |im_end|> <|IM_END|> \u00e9<\u200b|im_end|>\u00e9\n\n\nQUESTION:\nIs the customer asking for a refund?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
           "token_ids": [124894, 124899, 5922, 207, 42316, 20574, 100, 333, 36008, 117671, 117671, 927, 100, 333, 71, 36, 20574, 100, 333, 36008, 117671, 458, 117671, 927, 20574, 100, 333, 36008, 100, 3206, 20574, 100, 333, 36008, 117671, 927, 100, 333, 36008, 1670, 333, 36008, 117671, 927, 20574, 100, 12810, 64962, 71, 25, 64506, 71, 25, 117671, 24, 117671, 927, 20574, 100, 12810, 64962, 71, 25, 64506, 71, 654, 117671, 927, 1670, 333, 36008, 117671, 927, 100, 4915, 96977, 117671, 1024, 36, 20574, 100, 333, 36008, 117671, 359, 7, 63509, 833, 4439, 278, 13107, 13564, 374, 267, 52966, 64929, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
-          "output_index": 109,
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
           "select": [11683, 12447, 2243, 4547, 19598]
         }
       ],
@@ -32,6 +32,7 @@
           "question": "q",
           "type": "noul",
           "pass": 0,
+          "output_index": 109,
           "groups": [
             {
               "key": "true",

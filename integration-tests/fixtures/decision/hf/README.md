@@ -12,7 +12,15 @@ The collector and comparison scripts are `hf_reference.py` and
 [`tools/conformance/decision`](../../../../tools/conformance/decision/).
 They use one question per call, one batch row, and explicit `set_size=1`.
 The collector records both the raw output-head logits and the log-probabilities
-that the HF runner actually passes to its finalizer.
+that the HF runner actually passes to its finalizer. Since llama.cpp v1.1.0,
+upstream packs a request's questions into one pass, so a request with several
+questions is reported as `packed_preparation`: upstream's prompt, tokens and
+logits belong to the packed pass, never to one question alone. A packed
+question, like one whose preparation differs, is compared by its answer only:
+whether the selected choice or score agrees, and for a yes/no question the
+absolute difference of its `noul` value (`abs_noul_difference`, with its
+maximum in `answer_only_maxima`). Logits and probability distributions are
+compared only where the preparation matches.
 
 In the initial CPU comparison, HF completed 58 of 63 attempted cases and
 refused five; 12 accepted cases differed in preparation, and four

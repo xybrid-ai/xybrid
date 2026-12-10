@@ -1048,7 +1048,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         order = [first(blocks, needle) for needle in (
             "gh release download", "verify_zzz_android.py dist", "verify_zzz_android.py stage-gradle",
             "./gradlew bundleReleaseAar", "verify_zzz_android.py aar",
-            "publishAllPublicationsToMavenCentralRepository")]
+            "./gradlew publishAndReleaseToMavenCentral --no-configuration-cache")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(len(set(order)), 5)  # dist + stage-gradle share one step
         gate = blocks[first(blocks, "verify_zzz_android.py aar")]

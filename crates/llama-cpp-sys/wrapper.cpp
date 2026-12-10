@@ -1519,15 +1519,19 @@ int llama_generate_streaming_c(
 #include <memory>
 #include <string>
 
-// llama.cpp exports this only from its internal staging header
+// llama.cpp exports these only from its internal staging header
 // (src/llama-ext.h), with no public equivalent. Including that header would
 // put llama.cpp's source tree, and a second ggml.h, on every dependent's
 // include path. Declared here with the header's C++ linkage instead; a
 // parameter change upstream fails the link.
 LLAMA_API int32_t llama_model_n_devices(const struct llama_model * model);
+LLAMA_API bool llama_batch_ext_set_attn_scope(struct llama_batch_ext * batch, int32_t idx, int32_t scope);
 
 namespace {
 constexpr uint32_t decision_context_size = 4096;
+// common_init_result gives an lfm3-d1 context this many outputs
+// (COMMON_DECISION_LFM3_D1_SET_SIZE): one per question of a packed prompt.
+constexpr uint32_t decision_max_outputs = 16;
 constexpr size_t decision_byte_limit = 8 * 1024 * 1024;
 
 int copy_decision_text(const char* text, char* out, size_t capacity) {
@@ -1649,7 +1653,7 @@ llama_context* llama_decision_context_new_c(llama_model* model) {
         params.n_batch = decision_context_size;
         params.n_ubatch = decision_context_size;
         params.n_seq_max = 1;
-        params.n_outputs_max = 1;
+        params.n_outputs_max = decision_max_outputs;
         params.n_outputs_max_per_seq = 1;
         params.n_threads = 4;
         params.n_threads_batch = 4;
@@ -1664,18 +1668,34 @@ llama_context* llama_decision_context_new_c(llama_model* model) {
         return ctx;
     } catch (...) { return nullptr; }
 }
-int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, int n_tokens,
-    const int32_t* labels, int n_labels, float* selected,
+int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, const int32_t* groups,
+    int n_tokens, const int32_t* labels, const int32_t* positions, int n_labels, float* selected,
     llama_decision_abort_c abort_callback, void* abort_data) {
     private_native_scope silence;
-    if (!llama_decision_context_valid_c(ctx) || !tokens || !labels || !selected ||
+    if (!llama_decision_context_valid_c(ctx) || !tokens || !labels || !positions || !selected ||
         n_tokens <= 0 || n_tokens > static_cast<int>(decision_context_size) || n_labels <= 0) return -1;
     try {
         const auto* vocab = llama_model_get_vocab(llama_get_model(ctx));
         const int n_vocab = llama_vocab_n_tokens(vocab);
-        if (n_labels > n_vocab) return -1;
-        for (int i = 0; i < n_tokens; ++i) if (tokens[i] < 0 || tokens[i] >= n_vocab) return -1;
-        for (int i = 0; i < n_labels; ++i) if (labels[i] < 0 || labels[i] >= n_vocab) return -1;
+        for (int i = 0; i < n_tokens; ++i) {
+            if (tokens[i] < 0 || tokens[i] >= n_vocab || (groups && groups[i] < 0)) return -1;
+        }
+        // As llama-server runs a decision prompt: output on the last token and
+        // at each question's last token, where its labels are read.
+        std::vector<char> output(static_cast<size_t>(n_tokens), 0);
+        output.back() = 1;
+        uint32_t n_outputs = 1;
+        for (int i = 0; i < n_labels; ++i) {
+            if (labels[i] < 0 || labels[i] >= n_vocab || positions[i] < 0 || positions[i] >= n_tokens) return -1;
+            char& marked = output[static_cast<size_t>(positions[i])];
+            if (!marked) {
+                marked = 1;
+                ++n_outputs;
+            }
+        }
+        // llama.cpp aborts the process (GGML_ASSERT in output_reserve) when a
+        // batch asks for more outputs than the context holds: refuse instead.
+        if (n_outputs > decision_max_outputs) return -1;
         if (abort_callback && abort_callback(abort_data)) return -3;
         std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
             llama_batch_ext_init(ctx), llama_batch_ext_free);
@@ -1684,7 +1704,11 @@ int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, int n_t
             const int32_t idx = llama_batch_ext_add_token(batch.get(), 0, tokens[i]);
             const llama_pos pos = i;
             if (idx != i || !llama_batch_ext_set_pos(batch.get(), idx, &pos) ||
-                !llama_batch_ext_set_output_logits(batch.get(), idx, i == n_tokens - 1)) return -1;
+                !llama_batch_ext_set_output_logits(batch.get(), idx, output[static_cast<size_t>(i)] != 0)) return -1;
+            // Questions packed after a shared state: full attention hides
+            // each question from the others. A group is llama.cpp's attention
+            // scope (scope 0, the state, is the default and is seen by all).
+            if (groups && groups[i] != 0 && !llama_batch_ext_set_attn_scope(batch.get(), idx, groups[i])) return -1;
         }
         llama_set_abort_callback(ctx, abort_callback, abort_data);
         decision_abort_scope clear_callback{ctx};
@@ -1693,9 +1717,12 @@ int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, int n_t
         llama_synchronize(ctx);
         if (abort_callback && abort_callback(abort_data)) return -3;
         if (status != 0) return -2;
-        const float* logits = llama_get_logits_ith(ctx, n_tokens - 1);
-        if (!logits) return -2;
-        for (int i = 0; i < n_labels; ++i) selected[i] = logits[labels[i]];
+        // The whole prompt is the batch, so a prompt position is a batch index.
+        for (int i = 0; i < n_labels; ++i) {
+            const float* logits = llama_get_logits_ith(ctx, positions[i]);
+            if (!logits) return -2;
+            selected[i] = logits[labels[i]];
+        }
         return 0;
     } catch (...) { return -2; }
 }

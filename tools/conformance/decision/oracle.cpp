@@ -5,17 +5,19 @@
 // POST /v1/systemone handler does (post_systemone in tools/server/server-context.cpp):
 //
 //   parse     common_json::parse, parse_questions, parse_state, prepare_state, the media check
-//   prepare   fill_task for every question and variant, in request order
+//   prepare   fill_task_set for every set of up to set_size questions, in request order; or, when
+//             the model packs no questions, fill_task for every question and variant
 //   evaluate  one decode per task, as a server slot runs a decision prompt: the whole prompt in one
-//             batch of sequence 0 at positions 0..n-1, output on the last token only, then the
-//             logits of the labels and the max of each label group (send_decision); or synthetic
-//             logits given with the request
+//             batch of sequence 0 at positions 0..n-1, each token in its question group, output on
+//             the last token and at each packed question's last token, then the logits of each
+//             question's labels at its position and the max of each label group (send_decision);
+//             or synthetic logits given with the request
 //   finalize  format_answer for every question, then the usage
 //
-// It writes every intermediate value as JSON: the rendered prompt, its tokens, the output index,
-// the label codes and token groups, the temperature, the logits and the answers. An exception
-// stops the request at its stage, with the status llama-server would answer. test_access.h lists
-// the private members it reads.
+// It writes every intermediate value as JSON: the texts the routines tokenized, their tokens and
+// question groups, each question's output index, label codes and token groups and temperature,
+// the logits and the answers. An exception stops the request at its stage, with the status
+// llama-server would answer. test_access.h lists the private members it reads.
 //
 // It runs on the ggml CPU backend only: it refuses to start if any other device is registered,
 // and to run if the model was given an offload device. Every output carries the identity stamped
@@ -446,11 +448,20 @@ bool evaluate_task(const oracle_model & m, const server_task & task, std::vector
         return false;
     }
 
+    // update_slots: each prompt token in its question group (set_batch_decision: the token's
+    // attention scope), output on the last token and at the answer of each packed question
+    const auto & decision = task.decision;
     common_batch batch(m.ctx);
     for (int32_t i = 0; i < n_tokens; i++) {
         batch.add(tokens[i], i, 0, false);
+        if (!decision.attn_scope.empty()) {
+            batch.tokens.back().attn_scope = decision.attn_scope[i];
+        }
     }
     batch.set_output(n_tokens - 1, true);
+    for (const int32_t pos : decision.label_pos) {
+        batch.set_output(pos, true);
+    }
 
     const int32_t ret = llama_process(m.ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
     if (ret != 0) {
@@ -461,18 +472,29 @@ bool evaluate_task(const oracle_model & m, const server_task & task, std::vector
     }
     llama_synchronize(m.ctx);
 
-    const float * logits = llama_get_logits_ith(m.ctx, n_tokens - 1);
-    if (logits == nullptr) {
-        err.status  = 500;
-        err.type    = "server_error";
-        err.message = "failed to get logits";
-        return false;
-    }
+    // send_decision: the logits of each output's labels, at its prompt position (the last token if
+    // none is set; the whole prompt is the batch, so a prompt position is a batch index)
     const int32_t n_vocab = llama_vocab_n_tokens(m.vocab);
+    const size_t  n_out   = decision.label_groups.empty() ? decision.labels.size() : decision.label_groups.size();
+    GGML_ASSERT(decision.label_pos.empty() || decision.label_pos.size() == n_out);
     select.clear();
-    for (const llama_token label : task.decision.labels) {
-        GGML_ASSERT(label >= 0 && label < n_vocab);
-        select.push_back(logits[label]);
+    size_t i = 0;
+    for (size_t o = 0; o < n_out; o++) {
+        const int32_t i_out  = decision.label_pos.empty() ? n_tokens - 1 : decision.label_pos[o];
+        const float * logits = llama_get_logits_ith(m.ctx, i_out);
+        if (logits == nullptr) {
+            err.status  = 500;
+            err.type    = "server_error";
+            err.message = "failed to get logits";
+            return false;
+        }
+        const size_t n = decision.label_groups.empty() ? 1 : decision.label_groups[o];
+        GGML_ASSERT(n > 0 && i + n <= decision.labels.size());
+        for (size_t j = i; j < i + n; j++) {
+            GGML_ASSERT(decision.labels[j] >= 0 && decision.labels[j] < n_vocab);
+            select.push_back(logits[decision.labels[j]]);
+        }
+        i += n;
     }
     return true;
 }
@@ -492,15 +514,49 @@ std::vector<float> group_scores(const server_task & task, const std::vector<floa
     return out;
 }
 
+// the two prompt pieces of fill_task_set (D1_HEAD and D1_HEADER, server-decision.cpp): the oracle
+// rebuilds the texts the routine tokenized, and checks them against the task's tokens
+const std::string D1_HEAD   = "<|startoftext|><|im_start|>user\n";
+const std::string D1_HEADER = "QUESTION:\n";
+
+// one task: the questions [first, first + count) of the request, packed, or one variant of one
 struct prepared_task {
-    size_t question;
-    size_t variant;
-    server_task task;
-    std::string prompt;
-    std::vector<std::string> codes;
-    std::vector<llama_tokens> groups;
-    float temperature;
+    size_t first   = 0;
+    size_t count   = 1;
+    size_t variant = 0;
+    server_task task = server_task(SERVER_TASK_TYPE_DECISION);
+    std::vector<std::string> texts;                // what was tokenized, in order
+    std::vector<std::vector<std::string>> codes;   // per question
+    std::vector<std::vector<llama_tokens>> groups; // per question
+    std::vector<float> temperatures;               // per question
 };
+
+// the texts the routines tokenized: the first question's whole prompt (fill_task), then for a packed
+// set each later question's text (fill_task_set: its prompt with no state, minus the head, after the
+// header when there is a state); and each question's labels and temperature. `listed` is the list
+// the routine renders with: the packed set, or every question of the request for fill_task
+void observe(const oracle_model & m, const json & state, const std::vector<server_decision_question> & listed,
+             const std::vector<server_decision_question> & set, size_t n_files, prepared_task & pt) {
+    pt.texts.push_back(decision_oracle::render(m.decision, state, listed, set[0], pt.variant, n_files));
+    for (size_t k = 1; k < set.size(); k++) {
+        const std::string lone = decision_oracle::render(m.decision, json(), listed, set[k], 0, n_files);
+        if (n_files != 0 || !string_starts_with(lone, D1_HEAD)) {
+            throw std::runtime_error("a packed question's prompt does not start with the head the oracle knows");
+        }
+        pt.texts.push_back((state.is_null() ? "" : D1_HEADER) + lone.substr(D1_HEAD.size()));
+    }
+    for (const auto & question : set) {
+        pt.codes.emplace_back();
+        pt.groups.emplace_back();
+        decision_oracle::d1_labels(m.decision, question, pt.codes.back(), pt.groups.back());
+        pt.temperatures.push_back(decision_oracle::get_temperature(m.decision, question));
+    }
+}
+
+// the question a refusal names: the task's only question; a packed set of several names none
+std::string task_question(const std::vector<server_decision_question> & questions, const prepared_task & pt) {
+    return pt.count == 1 ? questions[pt.first].id : std::string();
+}
 
 void run_case(json_writer & w, oracle_model & m, const oracle_case & c) {
     w.begin_object();
@@ -517,7 +573,8 @@ void run_case(json_writer & w, oracle_model & m, const oracle_case & c) {
         w.begin_object();
         try {
             body      = json::parse(c.request_text);
-            questions = m.decision.parse_questions(body);
+            // no --mmproj: the server has no audio input (meta->has_inp_audio)
+            questions = m.decision.parse_questions(body, false);
             state     = m.decision.prepare_state(m.decision.parse_state(body, files));
         } catch (...) {
             write_refusal(w, classify(std::current_exception(), ""));
@@ -553,81 +610,146 @@ void run_case(json_writer & w, oracle_model & m, const oracle_case & c) {
         w.end_object();
     }
 
-    // prepare
+    // prepare: the tasks of post_systemone, one per packed set of questions, else one per variant of
+    // each question
     std::vector<prepared_task> tasks;
+    bool is_packed = false;
     {
         w.key("prepare");
         w.begin_object();
         const mtmd_helper_init_opt init_opt = mtmd_helper_init_opt_default();
-        for (size_t iq = 0; iq < questions.size(); iq++) {
-            const auto & question = questions[iq];
-            for (size_t variant = 0; variant < m.decision.n_variants(question); variant++) {
-                prepared_task pt{iq, variant, server_task(SERVER_TASK_TYPE_DECISION), {}, {}, {}, 0.0f};
+        if (m.decision.is_joint()) {
+            throw std::runtime_error("case " + c.id + ": decision-oracle observes packed and per-question tasks, not a joint head");
+        }
+        const size_t set_size = m.decision.set_size(questions);
+        is_packed = set_size > 0;
+        if (is_packed) {
+            for (size_t first = 0; first < questions.size(); first += set_size) {
+                const std::vector<server_decision_question> set(questions.begin() + first,
+                        questions.begin() + std::min(questions.size(), first + set_size));
+                prepared_task pt;
+                pt.first = first;
+                pt.count = set.size();
                 try {
-                    m.decision.fill_task(state, questions, question, variant, files, nullptr, init_opt, pt.task);
-                    pt.prompt = decision_oracle::render(m.decision, state, questions, question, variant, files.size());
-                    decision_oracle::d1_labels(m.decision, question, pt.codes, pt.groups);
-                    pt.temperature = decision_oracle::get_temperature(m.decision, question);
+                    m.decision.fill_task_set(state, set, files, nullptr, init_opt, pt.task);
                 } catch (...) {
-                    write_refusal(w, classify(std::current_exception(), question.id));
+                    write_refusal(w, classify(std::current_exception(), task_question(questions, pt)));
                     w.end_object();
                     w.end_object();
                     return;
                 }
+                observe(m, state, set, set, files.size(), pt);
                 tasks.push_back(std::move(pt));
+            }
+        } else {
+            for (size_t iq = 0; iq < questions.size(); iq++) {
+                const auto & question = questions[iq];
+                for (size_t variant = 0; variant < m.decision.n_variants(question); variant++) {
+                    prepared_task pt;
+                    pt.first   = iq;
+                    pt.variant = variant;
+                    try {
+                        m.decision.fill_task(state, questions, question, variant, files, nullptr, init_opt, pt.task);
+                    } catch (...) {
+                        write_refusal(w, classify(std::current_exception(), question.id));
+                        w.end_object();
+                        w.end_object();
+                        return;
+                    }
+                    observe(m, state, questions, {question}, files.size(), pt);
+                    tasks.push_back(std::move(pt));
+                }
             }
         }
 
         w.key("tasks");
         w.begin_array();
         for (const auto & pt : tasks) {
-            const auto & question = questions[pt.question];
             const llama_tokens & tokens = pt.task.tokens.get_tokens();
+            const auto & decision = pt.task.decision;
 
-            // the prompt written here is the one fill_task tokenized
-            if (common_tokenize(m.vocab, pt.prompt, false, true) != tokens) {
-                throw std::runtime_error("case " + c.id + ": the rendered prompt does not give the tokens of fill_task");
+            // the texts written here are the ones the routines tokenized, each on its own
+            llama_tokens joined;
+            for (const auto & text : pt.texts) {
+                const llama_tokens part = common_tokenize(m.vocab, text, false, true);
+                joined.insert(joined.end(), part.begin(), part.end());
             }
-            // and the groups are the ones it gave the task
+            if (joined != tokens) {
+                throw std::runtime_error("case " + c.id + ": the texts do not give the tokens of the task");
+            }
+            // the labels are each question's d1_labels, in order
             llama_tokens flat;
             std::vector<int32_t> sizes;
-            for (const auto & g : pt.groups) {
-                flat.insert(flat.end(), g.begin(), g.end());
-                sizes.push_back((int32_t) g.size());
+            for (size_t k = 0; k < pt.count; k++) {
+                if (pt.codes[k].size() != questions[pt.first + k].options.size()) {
+                    throw std::runtime_error("case " + c.id + ": d1_labels does not give one code per option");
+                }
+                for (const auto & g : pt.groups[k]) {
+                    flat.insert(flat.end(), g.begin(), g.end());
+                    sizes.push_back((int32_t) g.size());
+                }
             }
-            if (flat != pt.task.decision.labels || sizes != pt.task.decision.label_groups || pt.codes.size() != question.options.size()) {
-                throw std::runtime_error("case " + c.id + ": d1_labels does not give the labels of fill_task");
+            if (flat != decision.labels || sizes != decision.label_groups) {
+                throw std::runtime_error("case " + c.id + ": d1_labels does not give the labels of the task");
+            }
+            if (!decision.label_pos.empty() && decision.label_pos.size() != sizes.size()) {
+                throw std::runtime_error("case " + c.id + ": the task reads its labels at an unexpected number of positions");
+            }
+            if (!decision.attn_scope.empty() && decision.attn_scope.size() != tokens.size()) {
+                throw std::runtime_error("case " + c.id + ": the task's question groups do not cover its tokens");
             }
 
             w.begin_object();
-            w.key("question");
-            w.str(question.id);
-            w.key("type");
-            w.str(question_type_name(question.type));
             w.key("variant");
             w.num((int64_t) pt.variant);
-            w.key("prompt");
-            w.str(pt.prompt);
-            w.key("token_ids");
-            w.int_array(tokens);
-            w.key("output_index");
-            w.num((int64_t) tokens.size() - 1);
-            w.key("select");
-            w.int_array(pt.task.decision.labels);
-            w.key("label_groups");
-            w.int_array(pt.task.decision.label_groups);
-            w.key("keys");
+            w.key("questions");
             w.begin_array();
-            for (const auto & opt : question.options) {
-                w.str(opt.key);
+            size_t i_group = 0;
+            for (size_t k = 0; k < pt.count; k++) {
+                const auto & question = questions[pt.first + k];
+                // the prompt position all of this question's labels are read at
+                const size_t  n_groups = pt.groups[k].size();
+                const int32_t pos = decision.label_pos.empty() ? (int32_t) tokens.size() - 1 : decision.label_pos[i_group];
+                for (size_t j = 0; j < n_groups && !decision.label_pos.empty(); j++) {
+                    if (decision.label_pos[i_group + j] != pos) {
+                        throw std::runtime_error("case " + c.id + ": a question's labels are read at two positions");
+                    }
+                }
+                w.begin_object();
+                w.key("id");
+                w.str(question.id);
+                w.key("type");
+                w.str(question_type_name(question.type));
+                w.key("keys");
+                w.begin_array();
+                for (const auto & opt : question.options) {
+                    w.str(opt.key);
+                }
+                w.end_array();
+                w.key("codes");
+                w.str_array(pt.codes[k]);
+                w.key("label_groups");
+                w.int_array(std::vector<int32_t>(sizes.begin() + i_group, sizes.begin() + i_group + n_groups));
+                w.key("output_index");
+                w.num(pos);
+                w.key("temperature");
+                w.str(f32_bits(pt.temperatures[k]));
+                w.end_object();
+                i_group += n_groups;
             }
             w.end_array();
-            w.key("codes");
-            w.str_array(pt.codes);
-            w.key("temperature");
-            w.str(f32_bits(pt.temperature));
+            w.key("texts");
+            w.str_array(pt.texts);
+            w.key("token_ids");
+            w.int_array(tokens);
+            w.key("token_groups");
+            w.int_array(decision.attn_scope);
+            w.key("select");
+            w.int_array(decision.labels);
+            w.key("label_groups");
+            w.int_array(decision.label_groups);
             w.key("no_batching");
-            w.boolean(pt.task.decision.no_batching);
+            w.boolean(decision.no_batching);
             w.end_object();
         }
         w.end_array();
@@ -657,7 +779,7 @@ void run_case(json_writer & w, oracle_model & m, const oracle_case & c) {
                 }
             } else {
                 refusal err;
-                err.question = questions[tasks[i].question].id;
+                err.question = task_question(questions, tasks[i]);
                 if (!evaluate_task(m, tasks[i].task, select, err)) {
                     write_refusal(w, err);
                     w.end_object();
@@ -684,16 +806,31 @@ void run_case(json_writer & w, oracle_model & m, const oracle_case & c) {
         w.end_object();
     }
 
-    // finalize
+    // finalize: each question's scores, from its variants' tasks or its slice of a packed task; the
+    // usage counts every task once (post_systemone)
     {
         w.key("finalize");
         w.begin_object();
         std::vector<json> answers;
         size_t i_task  = 0;
+        size_t i_score = 0;
         int64_t n_tokens = 0;
         for (const auto & question : questions) {
             std::vector<std::vector<float>> q_scores;
-            for (size_t variant = 0; variant < m.decision.n_variants(question); variant++) {
+            if (is_packed) {
+                const std::vector<float> & task_scores = scores[i_task];
+                GGML_ASSERT(i_score + question.options.size() <= task_scores.size());
+                q_scores.emplace_back(task_scores.begin() + i_score, task_scores.begin() + i_score + question.options.size());
+                if (i_score == 0) {
+                    n_tokens += tasks[i_task].task.n_tokens();
+                }
+                i_score += question.options.size();
+                if (i_score == task_scores.size()) {
+                    i_task++;
+                    i_score = 0;
+                }
+            }
+            for (size_t variant = 0; !is_packed && variant < m.decision.n_variants(question); variant++) {
                 q_scores.push_back(scores[i_task]);
                 n_tokens += tasks[i_task].task.n_tokens();
                 i_task++;
