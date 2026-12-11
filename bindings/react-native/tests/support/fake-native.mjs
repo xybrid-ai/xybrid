@@ -44,3 +44,10 @@ export function installFakeNative(overrides = {}) {
   globalThis.__xybridNative = fake;
   return calls;
 }
+
+/** The base64 helpers, which are internal and not exported from index. */
+export function loadBase64() {
+  const lib = process.env.XYBRID_RN_LIB;
+  if (!lib) throw new Error('run through tests/run.mjs (XYBRID_RN_LIB is unset)');
+  return require(join(lib, 'base64.js'));
+}

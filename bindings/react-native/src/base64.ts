@@ -36,6 +36,19 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return chunks.join('');
 }
 
+/** Bytes decoded from standard base64. */
+export function base64ToBytes(base64String: string): Uint8Array {
+  const binaryString = atob(base64String);
+
+  const buffer = new Uint8Array(binaryString.length);
+
+  for (let i = 0; i < binaryString.length; i++) {
+    buffer[i] = binaryString.charCodeAt(i);
+  }
+
+  return buffer;
+}
+
 /** Base64 of Float32 PCM samples as little-endian bytes. */
 export function float32ToBase64(samples: Float32Array | ArrayLike<number>): string {
   const floats = samples instanceof Float32Array ? samples : Float32Array.from(samples);

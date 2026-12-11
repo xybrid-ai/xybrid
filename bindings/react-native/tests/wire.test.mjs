@@ -4,10 +4,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { loadLibrary, loadWire } from './support/fake-native.mjs';
+import { loadLibrary, loadWire, loadBase64 } from './support/fake-native.mjs';
 
 const wire = loadWire();
 const { bytesToBase64, float32ToBase64 } = loadLibrary();
+
+const { base64ToBytes } = loadBase64();
 
 test('text sugar folds into metadata and lifts back out', () => {
   const envelope = {
@@ -245,4 +247,17 @@ test('decision results preserve f64 median boundary and negative infinity', () =
   assert.equal(result.decisions.answers[0].distribution[1].probability, 0.5000000018693014);
   assert.equal(JSON.parse(JSON.stringify(result)).decisions.answers[0].distribution[2].rawScore, '-Infinity');
   assert.throws(() => wire.toWireEnvelope(result.envelope), /cannot be used as model input/);
+});
+
+test('base64ToBytes reverses bytesToBase64', () => {
+  const bytes = [new Uint8Array([]), new Uint8Array([0, 255]), new Uint8Array([1, 2, 3])];
+
+  const base64Strings = bytes.map((byte) => bytesToBase64(byte));
+
+  for (let i = 0; i < bytes.length; i++) {
+    const base64String = base64Strings[i];
+    const byte = bytes[i];
+
+    assert.deepEqual(byte, base64ToBytes(base64String));
+  }
 });
