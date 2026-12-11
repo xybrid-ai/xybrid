@@ -24,18 +24,25 @@ val envelope: XybridEnvelope = when (inputType) {
 ### Error Handling
 
 ```kotlin
+import ai.xybrid.XybridError
+
 val result = try {
     model.run(envelope)
-} catch (e: XybridException) {
+} catch (e: XybridError) {
     when (e) {
-        is XybridException.ModelNotFound -> showError("Model ${e.modelId} not found")
-        is XybridException.InferenceFailed -> showError("Failed: ${e.message}")
-        is XybridException.InvalidInput -> showError("Bad input: ${e.message}")
-        is XybridException.IoException -> showError("I/O error: ${e.message}")
+        is XybridError.ModelNotFound -> showError("Model ${e.id} not found")
+        is XybridError.InferenceError -> showError("Failed: ${e.message}")
+        is XybridError.ConfigError -> showError("Bad input: ${e.message}")
+        is XybridError.IoError -> showError("I/O error: ${e.message}")
+        else -> showError(e.message ?: "Inference failed")
     }
     return
 }
 ```
+
+`XybridException` is a typealias for `XybridError`. Use `XybridError` when
+referencing a subtype because Kotlin does not resolve nested types through a
+typealias.
 
 ## Coroutines Integration
 

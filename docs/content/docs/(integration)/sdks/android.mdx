@@ -247,34 +247,36 @@ SDK, and without one the engine falls back to fixed windows.
 
 ## Result Handling
 
+A failed run throws `XybridError` instead of returning a failed result, so no
+`error` property or success branch is needed. Switch on `outputType` to read
+the output:
+
 ```kotlin
+import ai.xybrid.XybridOutputType
+
 val result = model.run(envelope)
 
-if (result.success) {
-    when (result.outputType) {
-        "text" -> println("Text: ${result.text}")
-        "audio" -> playAudio(result.audioBytes!!)
-        "embedding" -> process(result.embedding!!)
-    }
-    println("Latency: ${result.latencyMs}ms")
-    println("Latency: ${result.latencySeconds}s")
-} else {
-    println("Error: ${result.error}")
+when (result.outputType) {
+    XybridOutputType.TEXT -> println("Text: ${result.text ?: ""}")
+    XybridOutputType.AUDIO -> result.audioBytes?.let { playAudio(it) }
+    XybridOutputType.EMBEDDING -> result.embedding?.let { process(it) }
+    else -> Unit
 }
+println("Latency: ${result.latencyMs}ms")
+println("Latency: ${result.latencySeconds}s")
 ```
 
 ### XybridResult Properties
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `success` | `Boolean` | Whether inference succeeded |
-| `error` | `String?` | Error message if failed |
-| `outputType` | `String` | `"text"`, `"audio"`, or `"embedding"` |
+| `success` | `Boolean` | Always `true`; a failed run throws instead |
+| `outputType` | `XybridOutputType` | `TEXT`, `AUDIO`, `EMBEDDING`, or `UNKNOWN` |
 | `text` | `String?` | Text output (ASR, LLM) |
 | `audioBytes` | `ByteArray?` | Audio output (TTS) |
-| `embedding` | `List<Float>?` | Embedding vector |
+| `embedding` | `FloatArray?` | Embedding vector |
 | `latencyMs` | `UInt` | Inference latency in ms |
-| `isFailure` | `Boolean` | Convenience: `!success` |
+| `isFailure` | `Boolean` | `true` when the result carries no output (`outputType == UNKNOWN`) |
 | `latencySeconds` | `Double` | Latency in seconds |
 
 ---
@@ -284,22 +286,28 @@ if (result.success) {
 The SDK uses sealed exception classes for type-safe error handling:
 
 ```kotlin
+import ai.xybrid.XybridError
+import ai.xybrid.displayMessage
+
 try {
     val model = Xybrid.model("kokoro-82m").load()
     val result = model.runAsync(envelope)
-} catch (e: XybridException.ModelNotFound) {
-    println("Model not found: ${e.modelId}")
-} catch (e: XybridException.InferenceFailed) {
+} catch (e: XybridError.ModelNotFound) {
+    println("Model not found: ${e.id}")
+} catch (e: XybridError.InferenceError) {
     println("Inference failed: ${e.message}")
-} catch (e: XybridException.InvalidInput) {
+} catch (e: XybridError.ConfigError) {
     println("Invalid input: ${e.message}")
-} catch (e: XybridException.IoException) {
+} catch (e: XybridError.IoError) {
     println("I/O error: ${e.message}")
-} catch (e: XybridException) {
+} catch (e: XybridError) {
     // Catch-all with user-friendly message
     showError(e.displayMessage)
 }
 ```
+
+Use `XybridError` for subtype catches. `XybridException` is only a typealias,
+and Kotlin does not resolve its nested types.
 
 ---
 

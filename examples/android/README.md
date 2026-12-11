@@ -7,7 +7,7 @@ This is a native Android example app demonstrating how to integrate the Xybrid S
 - **SDK Initialization**: Shows proper SDK startup flow with loading and error states
 - **Model Loading**: Loads models from a local bundle path using `XybridModel.fromBundle()`
 - **TTS Inference**: Runs text-to-speech inference with result display and latency metrics from `XybridResult.latencyMs`
-- **Error Handling**: Displays `XybridException` messages (ModelNotFound, InferenceError, IoError, etc.)
+- **Error Handling**: Displays `XybridError` messages (ModelNotFound, InferenceError, IoError, etc.)
 - **Jetpack Compose UI**: Modern declarative UI with Material 3 design
 - **Proper Async Handling**: Uses Kotlin coroutines for all SDK operations on `Dispatchers.IO`
 
@@ -139,15 +139,15 @@ The app defaults to `<app-files-dir>/models/kokoro-82m` — you can edit the pat
 
 ```kotlin
 import ai.xybrid.XybridModel
-import ai.xybrid.XybridException
+import ai.xybrid.XybridError
 import ai.xybrid.displayMessage
 
 try {
     val model = XybridModel.fromBundle("/path/to/model.xyb")
     // Model ready for inference
-} catch (e: XybridException.ModelNotFound) {
+} catch (e: XybridError.ModelNotFound) {
     println("Model not found: ${e.displayMessage}")
-} catch (e: XybridException.IoError) {
+} catch (e: XybridError.IoError) {
     println("I/O error: ${e.displayMessage}")
 }
 ```
@@ -198,6 +198,7 @@ prompt, and expand the **Reasoning (chain-of-thought)** section under the answer
 ```kotlin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import ai.xybrid.XybridError
 import ai.xybrid.displayMessage
 
 suspend fun loadAndRun(path: String, text: String) {
@@ -206,7 +207,7 @@ suspend fun loadAndRun(path: String, text: String) {
             val model = XybridModel.fromBundle(path)
             val result = model.run(Envelope.text(text))
             // Handle result...
-        } catch (e: XybridException) {
+        } catch (e: XybridError) {
             println("Error: ${e.displayMessage}")
         }
     }
