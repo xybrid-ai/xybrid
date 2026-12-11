@@ -49,6 +49,7 @@ pub(crate) enum SearchProvider {
     Tavily { key: String },
     Brave { key: String },
     Keenable { key: Option<String> },
+    SpecStream { key: String },
 }
 
 /// One search hit, provider-normalized.
@@ -68,8 +69,9 @@ impl SearchProvider {
     /// Resolve the provider from the environment.
     ///
     /// `XYBRID_SEARCH_PROVIDER` selects (`wikipedia` | `tavily` | `brave` |
-    /// `keenable`); keyed providers read `TAVILY_API_KEY` / `BRAVE_API_KEY`,
-    /// and `keenable` optionally reads `KEENABLE_API_KEY`. Anything
+    /// `keenable` | `specstream`); keyed providers read `TAVILY_API_KEY` /
+    /// `BRAVE_API_KEY` / `SPECSTREAM_API_KEY`, and `keenable` optionally reads
+    /// `KEENABLE_API_KEY`. Anything
     /// missing or unknown falls back to Wikipedia, with a warning string the
     /// caller can surface.
     pub(crate) fn from_env() -> (Self, Option<String>) {
@@ -77,6 +79,7 @@ impl SearchProvider {
             std::env::var("XYBRID_SEARCH_PROVIDER").ok().as_deref(),
             std::env::var("TAVILY_API_KEY").ok().as_deref(),
             std::env::var("BRAVE_API_KEY").ok().as_deref(),
+            std::env::var("SPECSTREAM_API_KEY").ok().as_deref(),
         );
         match provider {
             Self::Keenable { .. } => {
@@ -94,6 +97,7 @@ impl SearchProvider {
         provider: Option<&str>,
         tavily_key: Option<&str>,
         brave_key: Option<&str>,
+        specstream_key: Option<&str>,
     ) -> (Self, Option<String>) {
         fn non_empty(v: Option<&str>) -> Option<&str> {
             v.map(str::trim).filter(|s| !s.is_empty())
@@ -116,10 +120,17 @@ impl SearchProvider {
             },
             // Keyless: the optional key is attached by `from_env`.
             Some("keenable") => (Self::Keenable { key: None }, None),
+            Some("specstream") => match non_empty(specstream_key) {
+                Some(key) => (Self::SpecStream { key: key.to_string() }, None),
+                None => (
+                    Self::Wikipedia,
+                    Some("XYBRID_SEARCH_PROVIDER=specstream but SPECSTREAM_API_KEY is not set; using wikipedia".to_string()),
+                ),
+            },
             Some(other) => (
                 Self::Wikipedia,
                 Some(format!(
-                    "unknown XYBRID_SEARCH_PROVIDER '{other}' (expected wikipedia|tavily|brave|keenable); using wikipedia"
+                    "unknown XYBRID_SEARCH_PROVIDER '{other}' (expected wikipedia|tavily|brave|keenable|specstream); using wikipedia"
                 )),
             ),
         }
@@ -132,6 +143,7 @@ impl SearchProvider {
             Self::Tavily { .. } => "tavily",
             Self::Brave { .. } => "brave",
             Self::Keenable { .. } => "keenable",
+            Self::SpecStream { .. } => "specstream",
         }
     }
 
@@ -141,6 +153,7 @@ impl SearchProvider {
             Self::Tavily { key } => tavily_search(key, query, max),
             Self::Brave { key } => brave_search(key, query, max),
             Self::Keenable { key } => keenable_search(key.as_deref(), query, max),
+            Self::SpecStream { key } => specstream_search(key, query, max),
         }
     }
 }
@@ -374,6 +387,112 @@ fn keenable_hits(response: &serde_json::Value) -> Vec<SearchHit> {
                 title: hit["title"].as_str()?.to_string(),
                 snippet: text.chars().take(KEENABLE_SNIPPET_CHARS).collect(),
                 url: hit["url"].as_str().map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+/// SpecStream's `highlights` can run long; keep each hit short.
+const SPECSTREAM_SNIPPET_CHARS: usize = 600;
+/// SpecStream returns at most 20 results per request.
+const SPECSTREAM_MAX_RESULTS: usize = 20;
+
+/// SpecStream search on the fast tier. Redirects are not followed, so the
+/// bearer key never reaches another host (as with Keenable's keyed endpoint).
+fn specstream_search(key: &str, query: &str, max: usize) -> Result<SearchResults, String> {
+    specstream_search_at("https://api.specstream.ai/v1/web-search", key, query, max)
+}
+
+fn specstream_search_at(
+    url: &str,
+    key: &str,
+    query: &str,
+    max: usize,
+) -> Result<SearchResults, String> {
+    let agent = ureq::builder().timeout(SEARCH_TIMEOUT).redirects(0).build();
+    let num = max.clamp(1, SPECSTREAM_MAX_RESULTS).to_string();
+    let result = agent
+        .get(url)
+        .query("q", query)
+        .query("num", &num)
+        .query("speed", "fast")
+        .set("Accept", "application/json")
+        .set("Authorization", &format!("Bearer {key}"))
+        .set("User-Agent", USER_AGENT)
+        .call();
+    let response: serde_json::Value = finish_specstream_http(result)?
+        .into_json()
+        .map_err(|e| format!("specstream parse failed: {e}"))?;
+
+    Ok(SearchResults {
+        summary: None,
+        hits: specstream_hits(&response),
+    })
+}
+
+/// Map a SpecStream response to the body, or to an error carrying the API's
+/// own `error.message` (bad key, out of credit, rate limited).
+fn finish_specstream_http(
+    result: Result<ureq::Response, ureq::Error>,
+) -> Result<ureq::Response, String> {
+    let (code, response) = match result {
+        Ok(response) if (200..300).contains(&response.status()) => return Ok(response),
+        Ok(response) => (response.status(), response),
+        Err(ureq::Error::Status(code, response)) => (code, response),
+        Err(e) => return Err(format!("specstream request failed: {e}")),
+    };
+    if (300..400).contains(&code) {
+        let location = response.header("Location").unwrap_or("(missing)");
+        return Err(format!(
+            "specstream request redirected (HTTP {code} → {location}); refusing to follow"
+        ));
+    }
+    let retry_after = response.header("Retry-After").map(str::to_string);
+    let status_text = response.status_text().to_string();
+    let message = response
+        .into_json::<serde_json::Value>()
+        .ok()
+        .and_then(|body| body["error"]["message"].as_str().map(str::to_string))
+        .unwrap_or(status_text);
+    Err(match retry_after {
+        Some(secs) => {
+            format!("specstream request failed: HTTP {code} {message} (retry after {secs}s)")
+        }
+        None => format!("specstream request failed: HTTP {code} {message}"),
+    })
+}
+
+/// Hits live under `data.sources`. Prefer `snippet`; fall back to the
+/// `highlights` joined with a space. Entries without a url are skipped.
+fn specstream_hits(response: &serde_json::Value) -> Vec<SearchHit> {
+    response["data"]["sources"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|hit| {
+            let url = hit["url"].as_str().filter(|u| !u.is_empty())?;
+            let snippet = hit["snippet"].as_str().unwrap_or_default().trim();
+            let text = if snippet.is_empty() {
+                hit["highlights"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                snippet.to_string()
+            };
+            let title = hit["title"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .unwrap_or(url);
+            Some(SearchHit {
+                title: title.to_string(),
+                snippet: text.trim().chars().take(SPECSTREAM_SNIPPET_CHARS).collect(),
+                url: Some(url.to_string()),
             })
         })
         .collect()
@@ -1106,36 +1225,45 @@ mod tests {
     fn provider_resolution_defaults_and_fallbacks() {
         // Default and explicit wikipedia need no key.
         assert!(matches!(
-            SearchProvider::resolve(None, None, None),
+            SearchProvider::resolve(None, None, None, None),
             (SearchProvider::Wikipedia, None)
         ));
         assert!(matches!(
-            SearchProvider::resolve(Some("Wikipedia"), None, None),
+            SearchProvider::resolve(Some("Wikipedia"), None, None, None),
             (SearchProvider::Wikipedia, None)
         ));
 
         // Keyed providers activate only when their key is present…
         assert!(matches!(
-            SearchProvider::resolve(Some("tavily"), Some("tk"), None),
+            SearchProvider::resolve(Some("tavily"), Some("tk"), None, None),
             (SearchProvider::Tavily { .. }, None)
         ));
         assert!(matches!(
-            SearchProvider::resolve(Some("brave"), None, Some("bk")),
+            SearchProvider::resolve(Some("brave"), None, Some("bk"), None),
             (SearchProvider::Brave { .. }, None)
         ));
 
         // …and fall back to wikipedia (with a warning) when it is missing.
-        let (provider, warning) = SearchProvider::resolve(Some("tavily"), None, None);
+        let (provider, warning) = SearchProvider::resolve(Some("tavily"), None, None, None);
         assert!(matches!(provider, SearchProvider::Wikipedia));
         assert!(warning.unwrap().contains("TAVILY_API_KEY"));
 
         // Keenable needs no key.
         assert!(matches!(
-            SearchProvider::resolve(Some("keenable"), None, None),
+            SearchProvider::resolve(Some("keenable"), None, None, None),
             (SearchProvider::Keenable { key: None }, None)
         ));
 
-        let (provider, warning) = SearchProvider::resolve(Some("altavista"), None, None);
+        // SpecStream is keyed like tavily and brave.
+        assert!(matches!(
+            SearchProvider::resolve(Some("specstream"), None, None, Some("sk")),
+            (SearchProvider::SpecStream { .. }, None)
+        ));
+        let (provider, warning) = SearchProvider::resolve(Some("specstream"), None, None, None);
+        assert!(matches!(provider, SearchProvider::Wikipedia));
+        assert!(warning.unwrap().contains("SPECSTREAM_API_KEY"));
+
+        let (provider, warning) = SearchProvider::resolve(Some("altavista"), None, None, None);
         assert!(matches!(provider, SearchProvider::Wikipedia));
         assert!(warning.unwrap().contains("altavista"));
     }
@@ -1180,6 +1308,112 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].snippet.chars().count(), KEENABLE_SNIPPET_CHARS);
         assert_eq!(hits[1].snippet, "desc b");
+    }
+
+    #[test]
+    fn specstream_search_reads_sources_inside_data() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let search = server.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/web-search")
+                .query_param("q", "xybrid")
+                .query_param("num", "3")
+                .query_param("speed", "fast")
+                .header("Authorization", "Bearer test-key");
+            then.status(200).json_body(serde_json::json!({
+                "sources": [{ "url": "https://top-level.example", "title": "wrong" }],
+                "data": { "sources": [
+                    { "url": "https://a.example", "title": "A", "snippet": "snippet a",
+                      "published": "2026-11-30", "highlights": ["ignored"] },
+                    { "url": "https://b.example", "title": "B", "snippet": "",
+                      "published": null, "highlights": ["first", "second"] },
+                    { "title": "no url", "snippet": "skipped" },
+                ]}
+            }));
+        });
+
+        let results =
+            match specstream_search_at(&server.url("/v1/web-search"), "test-key", "xybrid", 3) {
+                Ok(results) => results,
+                Err(e) => panic!("unexpected error: {e}"),
+            };
+        search.assert();
+        assert!(results.summary.is_none());
+        assert_eq!(results.hits.len(), 2);
+        assert_eq!(results.hits[0].title, "A");
+        assert_eq!(results.hits[0].snippet, "snippet a");
+        assert_eq!(results.hits[0].url.as_deref(), Some("https://a.example"));
+        assert_eq!(results.hits[1].snippet, "first second");
+    }
+
+    #[test]
+    fn specstream_search_surfaces_api_error_message() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let cases = [
+            (401, "invalid API key", None),
+            (402, "out of credit", None),
+            (429, "too many requests", Some("7")),
+        ];
+        for (status, message, retry_after) in cases {
+            let path = format!("/v1/web-search/{status}");
+            let mock = server.mock(|when, then| {
+                when.method(GET).path(path.as_str());
+                let then = then.status(status).json_body(serde_json::json!({
+                    "error": { "code": "e", "message": message, "details": {} }
+                }));
+                if let Some(secs) = retry_after {
+                    then.header("Retry-After", secs);
+                }
+            });
+            let err = match specstream_search_at(&server.url(&path), "test-key", "xybrid", 3) {
+                Err(e) => e,
+                Ok(_) => panic!("expected HTTP {status} error"),
+            };
+            mock.assert();
+            assert!(
+                err.contains(&format!("HTTP {status}")),
+                "unexpected error: {err}"
+            );
+            assert!(err.contains(message), "unexpected error: {err}");
+            if let Some(secs) = retry_after {
+                assert!(
+                    err.contains(&format!("retry after {secs}s")),
+                    "unexpected error: {err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn specstream_search_rejects_redirect() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let redirect = server.mock(|when, then| {
+            when.method(GET).path("/v1/web-search");
+            then.status(302).header("Location", "/destination");
+        });
+        let destination = server.mock(|when, then| {
+            when.path("/destination");
+            then.status(200)
+                .json_body(serde_json::json!({ "data": { "sources": [] } }));
+        });
+
+        let err = match specstream_search_at(&server.url("/v1/web-search"), "test-key", "xybrid", 3)
+        {
+            Err(e) => e,
+            Ok(_) => panic!("expected redirect error"),
+        };
+        redirect.assert();
+        destination.assert_hits(0);
+        assert!(
+            err.contains("redirected (HTTP 302"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
