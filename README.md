@@ -121,7 +121,7 @@ Each badge links to its platform setup. See the full
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.22.0
+  xybrid_flutter: ^0.23.0
 ```
 
 The plugin needs iOS 16.0, macOS 14.0 and Android 9 (API 28) or later; the [Flutter guide](https://docs.xybrid.dev/en/docs/sdks/flutter#requirements) shows how to raise your app's minimums.
@@ -140,7 +140,7 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.22.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
 }
 ```
 
@@ -170,7 +170,7 @@ val pcm = result.audioBytes // 24 kHz mono PCM16, little-endian
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.22.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.23.0")
 ]
 ```
 
@@ -187,7 +187,7 @@ let result = try await model.runAsync(envelope: Envelope.text("Hello world"))
 **Install** in a React Native 0.76+ app with the New Architecture (or an Expo SDK 52+ development build):
 
 ```sh
-npm install @xybrid/react-native@0.22.0
+npm install @xybrid/react-native@0.23.0
 ```
 
 For bare React Native, run `cd ios && pod install`. For Expo, run `npx expo prebuild`; Expo Go cannot load the native module.
@@ -246,7 +246,7 @@ var result = model.Run(Envelope.Text("Hello world"));
 
 ```toml
 [dependencies]
-xybrid = "0.22.0"
+xybrid = "0.23.0"
 ```
 
 **Run a model:**

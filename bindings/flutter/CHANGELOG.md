@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.23.0
+
 ## 0.22.0
 
 * Updated the native llama.cpp runtime to v1.0.0.
