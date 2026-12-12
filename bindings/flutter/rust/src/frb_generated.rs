@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 829598959;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1272878949;
 
 // Section: executor
 
@@ -5676,6 +5676,38 @@ fn wire__crate__api__sdk_client__XybridSdkClient_set_api_key_impl(
         },
     )
 }
+fn wire__crate__api__sdk_client__XybridSdkClient_set_app_label_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "XybridSdkClient_set_app_label",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_label = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Result::<_, ()>::Ok({
+                    crate::api::sdk_client::XybridSdkClient::set_app_label(api_label);
+                })?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__sdk_client__XybridSdkClient_set_auto_release_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -8165,11 +8197,11 @@ fn pde_ffi_dispatcher_primary_impl(
 117 => wire__crate__api__sdk_client__XybridSdkClient_has_cached_model_data_impl(port, ptr, rust_vec_len, data_len),
 124 => wire__crate__api__sdk_client__XybridSdkClient_list_extracted_model_ids_impl(port, ptr, rust_vec_len, data_len),
 126 => wire__crate__api__sdk_client__XybridSdkClient_remove_cached_model_impl(port, ptr, rust_vec_len, data_len),
-136 => wire__crate__api__observability__ffi_observation_options_default_impl(port, ptr, rust_vec_len, data_len),
-137 => wire__crate__api__model__ffi_run_options_default_impl(port, ptr, rust_vec_len, data_len),
-138 => wire__crate__api__observability__flush_observability_impl(port, ptr, rust_vec_len, data_len),
-139 => wire__crate__api__sdk_client__init_app_impl(port, ptr, rust_vec_len, data_len),
-145 => wire__crate__api__observability__shutdown_observability_impl(port, ptr, rust_vec_len, data_len),
+137 => wire__crate__api__observability__ffi_observation_options_default_impl(port, ptr, rust_vec_len, data_len),
+138 => wire__crate__api__model__ffi_run_options_default_impl(port, ptr, rust_vec_len, data_len),
+139 => wire__crate__api__observability__flush_observability_impl(port, ptr, rust_vec_len, data_len),
+140 => wire__crate__api__sdk_client__init_app_impl(port, ptr, rust_vec_len, data_len),
+146 => wire__crate__api__observability__shutdown_observability_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -8405,48 +8437,53 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        129 => wire__crate__api__sdk_client__XybridSdkClient_set_auto_release_impl(
+        129 => wire__crate__api__sdk_client__XybridSdkClient_set_app_label_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        130 => wire__crate__api__sdk_client__XybridSdkClient_set_gateway_url_impl(
+        130 => wire__crate__api__sdk_client__XybridSdkClient_set_auto_release_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        131 => wire__crate__api__sdk_client__XybridSdkClient_set_platform_url_impl(
+        131 => wire__crate__api__sdk_client__XybridSdkClient_set_gateway_url_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        132 => wire__crate__api__sdk_client__XybridSdkClient_set_speculative_cloud_impl(
+        132 => wire__crate__api__sdk_client__XybridSdkClient_set_platform_url_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        133 => wire__crate__api__sdk_client__XybridSdkClient_validate_resource_telemetry_impl(
+        133 => wire__crate__api__sdk_client__XybridSdkClient_set_speculative_cloud_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        134 => wire__crate__api__model__ffi_generation_config_creative_impl(
+        134 => wire__crate__api__sdk_client__XybridSdkClient_validate_resource_telemetry_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        135 => {
+        135 => wire__crate__api__model__ffi_generation_config_creative_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        136 => {
             wire__crate__api__model__ffi_generation_config_greedy_impl(ptr, rust_vec_len, data_len)
         }
-        140 => {
+        141 => {
             wire__crate__api__observability__init_observability_impl(ptr, rust_vec_len, data_len)
         }
-        141 => wire__crate__api__model__json_schema_to_gbnf_impl(ptr, rust_vec_len, data_len),
-        142 => {
+        142 => wire__crate__api__model__json_schema_to_gbnf_impl(ptr, rust_vec_len, data_len),
+        143 => {
             wire__crate__api__observability__observability_stats_impl(ptr, rust_vec_len, data_len)
         }
-        143 => wire__crate__api__observability__record_evaluation_impl(ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__observability__record_feedback_impl(ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__observability__record_evaluation_impl(ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__observability__record_feedback_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

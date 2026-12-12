@@ -125,6 +125,12 @@ abstract class XybridSdkClient implements RustOpaqueInterface {
   static void setApiKey({required String apiKey}) => XybridRustLib.instance.api
       .crateApiSdkClientXybridSdkClientSetApiKey(apiKey: apiKey);
 
+  /// Name a first-party Xybrid app in registry analytics (`app=<label>` in
+  /// the `X-Xybrid-Client` header). A label outside `[a-z][a-z0-9_-]{0,31}`
+  /// is dropped with a warning, and the first label set in a process wins.
+  static void setAppLabel({required String label}) => XybridRustLib.instance.api
+      .crateApiSdkClientXybridSdkClientSetAppLabel(label: label);
+
   /// Enable or disable automatic model release for subsequent loads.
   ///
   /// When enabled, loading a model under device memory pressure first
