@@ -1,0 +1,32 @@
+bindings/godot/addons/xybrid/xybrid.gdextension
+  s_7b67a3e5c1e667::t_c80b401b7623eb 11-12,16,19
+tools/scripts/build-godot.sh
+  s_7b67a3e5c1e667::t_c80b401b7623eb 11-24,31,52,54-61,124,141
+  s_7b67a3e5c1e667::t_5b6d8f22320240 2-10,174,180,183
+bindings/godot/.gitignore
+  s_7b67a3e5c1e667::t_4969c9e088023a 1
+bindings/godot/clean.sh
+  s_7b67a3e5c1e667::t_43a97356179b52 1-5
+examples/godot/starter/.gitignore
+  s_7b67a3e5c1e667::t_00e9a3bc972766 1-2
+examples/godot/starter/clean.sh
+  s_7b67a3e5c1e667::t_c3a8d6e8949485 1-5
+tools/scripts/godot-smoke.sh
+  s_7b67a3e5c1e667::t_50ae25231e3769 2-16,21-22,28-29,32-35,37-42,44-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "db7db6b544fefde6a240971c61d2d5b358ec3366",
+  "prompts": {},
+  "sessions": {
+    "s_7b67a3e5c1e667": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c1507b9b-66bb-4235-9bfa-0a84eab973ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,61 @@
+bindings/godot/rust/src/lib.rs
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-638
+crates/xybrid-sdk/src/lib.rs
+  s_7b67a3e5c1e667::t_8d865190695e96 360-361
+  s_7b67a3e5c1e667::t_a734e9ca75da3e 343-345,359,789
+bindings/godot/addons/xybrid/xybrid.gdextension
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-28
+bindings/godot/README.md
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-106
+docs/content/docs/(integration)/sdks/godot.mdx
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-68
+bindings/godot/rust/Cargo.toml
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-37
+bindings/godot/addons/xybrid/xybrid_async.gd
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-41
+docs/content/docs/(integration)/sdks/meta.json
+  s_7b67a3e5c1e667::t_a734e9ca75da3e 10
+docs/content/docs/(integration)/sdks/godot.zh.mdx
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-68
+docs/telemetry/registry.md
+  s_7b67a3e5c1e667::t_a734e9ca75da3e 72
+  s_7b67a3e5c1e667::t_8d865190695e96 86
+examples/godot/starter/scripts/smoke.gd
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-11
+tools/scripts/godot-smoke.sh
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-27
+examples/godot/starter/main.tscn
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-22
+examples/godot/starter/scripts/main.gd
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-38
+examples/README.md
+  s_7b67a3e5c1e667::t_5affc265e5112e 14-24
+examples/godot/starter/project.godot
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-13
+tools/scripts/build-godot.sh
+  s_7b67a3e5c1e667::t_5affc265e5112e 1-153
+Cargo.toml
+  s_7b67a3e5c1e667::t_a734e9ca75da3e 18
+docs/content/docs/(integration)/sdks/meta.zh.json
+  s_7b67a3e5c1e667::t_a734e9ca75da3e 3
+crates/xybrid-ffi-facade/src/lib.rs
+  s_7b67a3e5c1e667::t_a734e9ca75da3e 3505-3506,3529
+crates/xybrid-sdk/src/registry_client.rs
+  s_7b67a3e5c1e667::t_a734e9ca75da3e 3753
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "7fc7c3f0e24743c873859a56dd6d2a7111588129",
+  "prompts": {},
+  "sessions": {
+    "s_7b67a3e5c1e667": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c1507b9b-66bb-4235-9bfa-0a84eab973ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}

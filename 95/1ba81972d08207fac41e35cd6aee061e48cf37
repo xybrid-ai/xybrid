@@ -1,0 +1,32 @@
+bindings/godot/rust/src/lib.rs
+  s_7b67a3e5c1e667::t_6b95ab9e74e9cd 11,17-19,25-52,69,79-81,84,88-89,92-94,106,138,145-164,166,169,174,177,184,186,189,194-197,205-207,211-213,219-220,225,227-263,265-267,269-272,280,288,297-299,304-306,311-318,325,330,357,360-364,367-369,373-374,390-395,398-399,401-402,409-422,436-437,441,445-452,454-455,457,462,464-468,470,473-485,487,490,492-497,499,502-503,505-509,514,524,526,536,563-571,574,581-627,632-653,660-667,671-674,707,724-725,731-732,735-737,744,758,766,768,789,802,807
+  s_7b67a3e5c1e667::t_e73c83105e92fa 628-631
+bindings/godot/rust/Cargo.toml
+  s_7b67a3e5c1e667::t_451661794704b4 15-16
+Cargo.lock
+  s_7b67a3e5c1e667::t_0fc0a24b8752f4 1939-1944,2257-2262,2281-2354,3354-3368,5968-5977,6623-6632
+crates/xybrid-ffi-facade/src/lib.rs
+  s_7b67a3e5c1e667::t_6fce31284c70f2 5807,5809
+docs/telemetry/registry.md
+  s_7b67a3e5c1e667::t_c170bd7c8cdab6 86
+examples/godot/starter/scripts/main.gd
+  s_7b67a3e5c1e667::t_44ba09a2c4dc46 8
+examples/godot/starter/scripts/smoke.gd
+  s_7b67a3e5c1e667::t_98762be6994a93 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "951ba81972d08207fac41e35cd6aee061e48cf37",
+  "prompts": {},
+  "sessions": {
+    "s_7b67a3e5c1e667": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c1507b9b-66bb-4235-9bfa-0a84eab973ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
