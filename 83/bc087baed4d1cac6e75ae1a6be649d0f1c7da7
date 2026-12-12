@@ -1,0 +1,35 @@
+bindings/godot/rust/Cargo.toml
+  s_f7995e5765d3a1::t_4fe9dda829b294 15-17
+examples/godot/starter/.gitignore
+  s_f7995e5765d3a1::t_bde6537af6aeb0 3
+examples/godot/starter/clean.sh
+  s_f7995e5765d3a1::t_b079981279543e 4
+examples/godot/starter/scripts/smoke.gd
+  s_c84c8dd45f2ebc::t_21ac6f7c2f49af 14,38-40
+tools/scripts/godot-smoke.sh
+  s_c84c8dd45f2ebc::t_cb67ed0e34d101 61-66,68,86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "83bc087baed4d1cac6e75ae1a6be649d0f1c7da7",
+  "prompts": {},
+  "sessions": {
+    "s_c84c8dd45f2ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_f7995e5765d3a1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
