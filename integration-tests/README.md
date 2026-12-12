@@ -47,6 +47,14 @@ integration-tests/
 cargo test -p integration-tests
 ```
 
+For `registry` models, `download.sh` labels its resolve request as a test-model
+download (`X-Xybrid-Client: binding=fixtures`, plus `ci=1` under CI, by the
+SDK's rule), so the registry's usage analytics leave it out.
+`XYBRID_TELEMETRY_OPTOUT=1` drops the label. `XYBRID_TRAFFIC_TOKEN` is for
+Xybrid's own machines and CI: when it is set, the request carries it too. It
+only labels the request. The model files themselves download with no extra
+headers.
+
 ## Running Tests
 
 ### Unit tests (no models needed)
