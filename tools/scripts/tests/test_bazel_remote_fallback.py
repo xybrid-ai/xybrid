@@ -8,6 +8,7 @@ using the cache-only config build through it.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -97,21 +98,25 @@ class BazelRemoteFallbackTests(unittest.TestCase):
         # lanes' --config=remote executes remotely, so it is not covered here.
         lanes = [path for path in sorted(WORKFLOWS.glob("*.yml")) if "remote-cache" in path.read_text()]
         self.assertEqual([path.name for path in lanes], ["build-apple.yml", "build-react-native.yml"])
+        fallback = re.compile(r"tools/scripts/bazel-remote-fallback\.sh build\b")
+        passed_on = re.compile(r"""\bREMOTE=("\$\{?REMOTE\}?"|\$\{?REMOTE\}?) \S*tools/scripts/bazel-remote-fallback\.sh\b""")
         for path in lanes:
             with self.subTest(workflow=path.name):
-                text = path.read_text()
-                builds = [line.strip() for line in text.splitlines()
-                          if not line.lstrip().startswith("#")
-                          and "build" in line and "//bindings/apple:XybridFFI" in line]
+                # One shell command per line: join backslash continuations,
+                # collapse runs of blanks, drop comments.
+                text = re.sub(r"\\\n\s*", " ", path.read_text())
+                lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
+                lines = [line for line in lines if not line.startswith("#")]
+                builds = [line for line in lines
+                          if re.search(r"\bbuild\b", line) and "//bindings/apple:XybridFFI" in line]
                 self.assertTrue(builds, f"{path.name} no longer builds the XCFramework")
                 # $REMOTE reaches the script from GITHUB_ENV, which
                 # `write-buildbuddy-rc.sh remote-cache` writes, or from the
                 # step's own variable, which must be passed on.
-                exported = "tools/scripts/write-buildbuddy-rc.sh remote-cache" in text
+                exported = any(re.search(r"write-buildbuddy-rc\.sh remote-cache\b", line) for line in lines)
                 for line in builds:
-                    self.assertIn("tools/scripts/bazel-remote-fallback.sh build", line,
-                                  f"{path.name} builds the XCFramework without the fallback")
-                    self.assertTrue(exported or 'REMOTE="$REMOTE" tools/scripts/bazel-remote-fallback.sh' in line,
+                    self.assertRegex(line, fallback, f"{path.name} builds the XCFramework without the fallback")
+                    self.assertTrue(exported or passed_on.search(line),
                                     f"{path.name} runs the fallback without passing it $REMOTE")
 
 

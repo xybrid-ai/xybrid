@@ -25,21 +25,21 @@ set -uo pipefail
 
 BAZEL="${BAZEL:-bazelisk}"
 if [ "$#" -eq 0 ]; then
-  echo "usage: $0 <bazel command> [args...]" >&2
+  echo "usage: $0 <bazel subcommand> [args...]" >&2
   exit 2
 fi
-command="$1"
+subcommand="$1"
 shift
 
 if [ -z "${REMOTE:-}" ]; then
-  exec "$BAZEL" "$command" "$@"
+  exec "$BAZEL" "$subcommand" "$@"
 fi
 
-"$BAZEL" "$command" "$REMOTE" "$@"
+"$BAZEL" "$subcommand" "$REMOTE" "$@"
 status=$?
 case "$status" in
   34 | 38 | 39 | 45) ;;
   *) exit "$status" ;;
 esac
-echo "::warning::BuildBuddy failed (Bazel exit $status); running 'bazel $command' again without $REMOTE"
-exec "$BAZEL" "$command" "$@"
+echo "::warning::BuildBuddy failed (Bazel exit $status); running '$BAZEL $subcommand' again without $REMOTE"
+exec "$BAZEL" "$subcommand" "$@"
