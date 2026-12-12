@@ -24,8 +24,12 @@ name: "Release: Publish"
 #      finds an older zip; the job then fails with nothing public (no tag,
 #      no packages). release-prep can only recreate the draft while
 #      release/<tag> exists. If the merge deleted it, push release/<tag>
-#      again from master and merge the new release PR. Otherwise let
-#      release-prep finish, then re-run the failed jobs. The error says which.
+#      again from master, then merge the new release PR, or re-run the
+#      failed jobs when release-prep pushed no checksum commit and so could
+#      open none. Otherwise let release-prep finish, then re-run the failed
+#      jobs. The error says which.
+#      Also verifies the draft’s signed Flutter manifest and native inputs
+#      digest against the merge commit.
 #   3. Retargets the draft release at the PR's merge commit and publishes
 #      it — GitHub atomically creates the git tag v<version> at the merge
 #      commit and flips the asset URLs from collaborator-only to public.
@@ -33,7 +37,8 @@ name: "Release: Publish"
 #      is already published, which is the typical recovery scenario.)
 #   4. Verifies the published tag's Package.swift checksum and React Native
 #      pin match the now-public xcframework zip (sanity belt). Every job that
-#      publishes a package needs this one.
+#      publishes a package needs this one. The Flutter publisher also
+#      downloads and verifies all twelve public Flutter assets.
 #   5. Publishes the language packages: crates.io and Maven Central run on
 #      either trigger, and npm packages once NPM_PUBLISH_ENABLED (React Native)
 #      or NPM_WEB_PUBLISH_ENABLED (Web) is set. pub.dev (publish-flutter) only runs on
@@ -78,7 +83,7 @@ env:
 jobs:
   # =========================================================================
   # Tag, publish the draft release. This is the irreversible step, so it
-  # first checks the draft's XCFramework against the merge commit's pins.
+  # first checks the draft's XCFramework pins and Flutter native inputs.
   # =========================================================================
   publish-release:
     name: Publish GitHub release
@@ -114,16 +119,27 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="$INPUT_TAG"
-            # In dispatch mode the tag should already exist (manual recovery
-            # path). Resolve the commit SHA the tag points at so downstream
-            # jobs that need merge_sha still have something meaningful.
-            MERGE_SHA=$(gh api "repos/${{ github.repository }}/git/refs/tags/${TAG}" --jq .object.sha 2>/dev/null || echo "")
-            if [ -z "$MERGE_SHA" ]; then
+          else
+            TAG="${HEAD_REF#release/}"
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Expected a versioned release tag, for example v0.22.0."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # The full checkout above includes tags. Peel annotated tags to
+            # their commits as well as resolving lightweight tags.
+            if ! MERGE_SHA=$(git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"); then
               echo "::error::Tag ${TAG} not found on origin. Create it (or publish the draft release for ${TAG}) before dispatching."
               exit 1
             fi
-          else
-            TAG="${HEAD_REF#release/}"
+          fi
+          # The checkout is master. Release jobs may execute the selected
+          # revision, so require it to be part of master's history.
+          if [ -z "$MERGE_SHA" ] || ! git merge-base --is-ancestor "$MERGE_SHA" HEAD; then
+            echo "::error::Release ${TAG} must point to a commit on master."
+            exit 1
           fi
           VERSION="${TAG#v}"
 
@@ -156,8 +172,10 @@ jobs:
       # Both scripts read the pins next to them: run the merge commit's copies.
       # release-prep creates the draft with --target release/<tag>, and this
       # repository deletes that branch on merge; without it, cut the release
-      # again.
+      # again. A re-cut whose zip has the checksum master already pins pushes
+      # no commit, so no release PR can open and this run is re-run instead.
       - name: Verify the draft's XCFramework against the merge commit
+        id: draft-xcframework
         if: steps.meta.outputs.already_published == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -170,8 +188,9 @@ jobs:
           if git ls-remote --exit-code --heads origin "release/${TAG}" > /dev/null; then
             NEXT="Let release-prep's run on release/${TAG} recreate the draft (re-run its failed jobs if it stopped), then re-run this job: ${RERUN}"
           else
-            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft. Cut the release again from an up-to-date master (git fetch origin && git push origin origin/master:refs/heads/release/${TAG}), then merge the Release ${TAG} PR that release-prep opens"
+            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft. Cut the release again from an up-to-date master (git fetch origin && git push origin origin/master:refs/heads/release/${TAG}). If release-prep pushes a checksum commit, merge the Release ${TAG} PR it opens. If it pushes none, the branch holds nothing master lacks and GitHub can open no PR (release-prep's Open release PR job fails); once the draft is recreated, re-run this job: ${RERUN}"
           fi
+          echo "next=${NEXT}" >> "$GITHUB_OUTPUT"
           HELD="Nothing was published and no tag was created: the release is still a draft."
           if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
               --pattern "$ZIP" --dir "$RUNNER_TEMP/draft"; then
@@ -184,6 +203,37 @@ jobs:
           ./bindings/react-native/scripts/pin-ios-checksum.sh --check "$RUNNER_TEMP/draft/$ZIP" || ok=false
           if [ "$ok" != true ]; then
             echo "::error::The ${TAG} draft's ${ZIP} is not the zip ${MERGE_SHA} pins in Package.swift and bindings/react-native/package.json. The PR likely merged before release-prep recreated the draft. ${HELD} ${NEXT}."
+            exit 1
+          fi
+
+      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+        if: steps.meta.outputs.already_published == 'false'
+
+      - name: Verify the draft's Flutter natives against the merge commit
+        if: steps.meta.outputs.already_published == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          MERGE_SHA: ${{ steps.meta.outputs.merge_sha }}
+          NEXT: ${{ steps.draft-xcframework.outputs.next }}
+        run: |
+          set -euo pipefail
+          HELD="Nothing was published and no tag was created: the release is still a draft."
+          DRAFT="$RUNNER_TEMP/draft-flutter"
+          if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "xybrid-flutter-${TAG}*" --dir "$DRAFT"; then
+            echo "::error::Could not download Flutter assets from the ${TAG} draft. $HELD After a network error, re-run this job: gh run rerun ${GITHUB_RUN_ID} --failed. If the draft has no Flutter assets: $NEXT."
+            exit 1
+          fi
+          git checkout --quiet --detach "$MERGE_SHA"
+          if ! DIGEST=$(python3 tools/scripts/flutter_native_inputs.py "$MERGE_SHA") ||
+             ! (
+               cd bindings/flutter/cargokit/build_tool
+               dart pub get &&
+               dart run bin/build_tool.dart verify-binaries --manifest-dir ../../rust \
+                 --dir "$DRAFT" --expect-native-inputs-digest "$DIGEST"
+             ); then
+            echo "::error::The ${TAG} draft's Flutter assets failed verification against $MERGE_SHA. $HELD $NEXT."
             exit 1
           fi
 
@@ -232,6 +282,39 @@ jobs:
           curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /tmp/x.zip "$URL"
           ./bindings/apple/scripts/sync-spm-checksum.sh --check /tmp/x.zip
           ./bindings/react-native/scripts/pin-ios-checksum.sh --check /tmp/x.zip
+
+  verify-flutter-natives:
+    name: Verify published Flutter natives
+    # Runs on the merge path and on the flutter_only dispatch from the tag.
+    needs: [publish-release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # Use the verifier pinned by the workflow. Read the released
+          # crate files and Git tree as data for the two digest checks.
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+
+      - name: Download and verify all Flutter assets anonymously
+        working-directory: bindings/flutter/cargokit/build_tool
+        env:
+          TAG: ${{ needs.publish-release.outputs.tag }}
+          MERGE_SHA: ${{ needs.publish-release.outputs.merge_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}")" != "$MERGE_SHA" ]; then
+            echo "::error::Published tag ${TAG} does not match release commit ${MERGE_SHA}."
+            exit 1
+          fi
+          SNAPSHOT=$(mktemp -d)
+          git -C "$GITHUB_WORKSPACE" archive "$MERGE_SHA" bindings/flutter/rust | tar -x -C "$SNAPSHOT"
+          dart pub get
+          DIGEST=$(python3 "$GITHUB_WORKSPACE/tools/scripts/flutter_native_inputs.py" "$MERGE_SHA")
+          dart run bin/build_tool.dart verify-binaries --manifest-dir "$SNAPSHOT/bindings/flutter/rust" \
+            --expect-native-inputs-digest "$DIGEST"
 
   # =========================================================================
   # Publish Rust crates to crates.io.
@@ -352,7 +435,7 @@ jobs:
   # =========================================================================
   publish-flutter:
     name: Publish Flutter to pub.dev
-    needs: [publish-release, verify-spm-checksum]
+    needs: [publish-release, verify-spm-checksum, verify-flutter-natives]
     # Only the workflow_dispatch-from-tag context can satisfy pub.dev's OIDC
     # binding (see comment above). On the pull_request merge path this job is
     # skipped and dispatch-flutter-publish re-fires the workflow from the tag.
@@ -399,6 +482,7 @@ jobs:
     needs:
       - publish-release
       - verify-spm-checksum
+      - verify-flutter-natives
       - publish-crates
       - publish-kotlin
       - publish-swift-branch

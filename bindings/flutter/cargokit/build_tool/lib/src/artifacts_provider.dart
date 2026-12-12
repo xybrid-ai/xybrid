@@ -4,19 +4,20 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:http/http.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as path;
 
-import 'artifact_compression.dart';
 import 'builder.dart';
 import 'crate_hash.dart';
-import 'download_progress.dart';
+import 'natives_manifest.dart';
 import 'options.dart';
-import 'precompile_binaries.dart';
+import 'release_downloads.dart';
 import 'rustup.dart';
 import 'shared_artifact_cache.dart';
 import 'target.dart';
+
+export 'target.dart' show AritifactType;
 
 class Artifact {
   /// File system location of the artifact.
@@ -46,23 +47,6 @@ class Artifact {
 }
 
 final _log = Logger('artifacts_provider');
-
-/// One published form of an artifact: as-is, or gzip-compressed (xybrid).
-class _RemoteForm {
-  const _RemoteForm({
-    required this.fileName,
-    required this.signatureFileName,
-    this.decode,
-  });
-
-  final String fileName;
-
-  /// Signs exactly the bytes served as [fileName].
-  final String signatureFileName;
-
-  /// Turns the verified download into the artifact; `null` when served as-is.
-  final Uint8List Function(List<int> verifiedBytes)? decode;
-}
 
 class ArtifactProvider {
   ArtifactProvider({
@@ -102,7 +86,8 @@ class ArtifactProvider {
       (_sourceBuildBlocker() != null || Rustup.executablePath() == null);
 
   Future<Map<Target, List<Artifact>>> getArtifacts(List<Target> targets) async {
-    final result = await _getPrecompiledArtifacts(targets);
+    final failures = <String>{};
+    final result = await _getPrecompiledArtifacts(targets, failures);
 
     final pendingTargets = List.of(targets);
     pendingTargets.removeWhere((element) => result.containsKey(element));
@@ -120,13 +105,14 @@ class ArtifactProvider {
       throw SourceBuildUnavailableException(
         targets: pendingTargets,
         blocker: blocker,
+        precompiledFailure: failures.join(' '),
         precompiledEnabled: usePrecompiledBinaries &&
             environment.crateOptions.precompiledBinaries != null,
       );
     }
 
     final rustup = Rustup();
-    for (final target in targets) {
+    for (final target in pendingTargets) {
       final builder = RustBuilder(target: target, environment: environment);
       builder.prepare(rustup);
       _log.info('Building ${environment.crateInfo.packageName} for $target');
@@ -213,285 +199,125 @@ class ArtifactProvider {
   }
 
   Future<Map<Target, List<Artifact>>> _getPrecompiledArtifacts(
-      List<Target> targets) async {
-    if (!usePrecompiledBinaries) {
-      _log.info('Precompiled binaries are disabled');
-      return {};
-    }
-    if (environment.crateOptions.precompiledBinaries == null) {
-      _log.fine('Precompiled binaries not enabled for this crate');
+      List<Target> targets, Set<String> failures) async {
+    final config = environment.crateOptions.precompiledBinaries;
+    if (!usePrecompiledBinaries || config == null || targets.isEmpty) {
+      _log.fine('Precompiled binaries are disabled');
       return {};
     }
 
-    final start = Stopwatch()..start();
-    final crateHash = CrateHash.compute(environment.manifestDir,
-        tempStorage: environment.targetTempDir);
-    _log.fine(
-        'Computed crate hash $crateHash in ${start.elapsedMilliseconds}ms');
-
-    final downloadedArtifactsDir =
-        path.join(environment.targetTempDir, 'precompiled', crateHash);
-    Directory(downloadedArtifactsDir).createSync(recursive: true);
-
-    // xybrid addition: the directory above lives under the app's build output,
-    // so `flutter clean` and every new project start from nothing. The shared
-    // cache sits behind it and turns those into a local, re-verified copy.
+    final crate = environment.crateInfo;
+    final crateHash = CrateHash.compute(environment.manifestDir);
+    final appCache = SharedArtifactCache(
+        path.join(environment.targetTempDir, 'precompiled'));
     final sharedCache = _resolveSharedCache();
+    final downloads = NativeReleaseDownloads(config.uriPrefix, crate.version);
 
-    final res = <Target, List<Artifact>>{};
+    VerifiedManifest? readManifest(SharedArtifactCache? cache) =>
+        cache?.readManifest(
+            crate: crate, crateHash: crateHash, publicKey: config.publicKey);
 
-    for (final target in targets) {
-      final requiredArtifacts = getArtifactNames(
-        target: target,
-        libraryName: environment.crateInfo.libName,
-        remote: true,
-      );
-      final artifactsForTarget = <Artifact>[];
-      var downloadedNow = false;
-      var restoredFromSharedCache = false;
-
-      for (final artifact in requiredArtifacts) {
-        final fileName = PrecompileBinaries.fileName(target, artifact);
-        final downloadedPath = path.join(downloadedArtifactsDir, fileName);
-        if (!File(downloadedPath).existsSync()) {
-          // Preference order (xybrid): the compressed form is a third of the
-          // download. The uncompressed form stays as the fallback — it is all
-          // that releases from before compressed assets have, and it covers a
-          // compressed asset that is missing or fails verification.
-          final forms = [
-            _RemoteForm(
-              fileName: PrecompileBinaries.compressedFileName(target, artifact),
-              signatureFileName: PrecompileBinaries.compressedSignatureFileName(
-                  target, artifact),
-              decode: decompressArtifact,
-            ),
-            _RemoteForm(
-              fileName: fileName,
-              signatureFileName:
-                  PrecompileBinaries.signatureFileName(target, artifact),
-            ),
-          ];
-
-          final restored = sharedCache != null &&
-              forms.any((form) => sharedCache.restore(
-                    crateHash: crateHash,
-                    fileName: form.fileName,
-                    signatureFileName: form.signatureFileName,
-                    publicKey:
-                        environment.crateOptions.precompiledBinaries!.publicKey,
-                    destinationPath: downloadedPath,
-                    decode: form.decode,
-                  ));
-          if (restored) {
-            restoredFromSharedCache = true;
-            final size = formatByteSize(File(downloadedPath).lengthSync());
-            _log.info('Reusing $fileName ($size) from the shared cache '
-                '${sharedCache.rootDir} (signature verified)');
-          } else {
-            downloadedNow = true;
-            for (final form in forms) {
-              final downloaded = await _tryDownloadArtifact(
-                crateHash: crateHash,
-                form: form,
-                hasFallback: !identical(form, forms.last),
-                finalPath: downloadedPath,
-                sharedCache: sharedCache,
-              );
-              if (downloaded) {
-                break;
-              }
-            }
-          }
-        }
-        if (File(downloadedPath).existsSync()) {
-          artifactsForTarget.add(Artifact(
-            path: downloadedPath,
-            finalFileName: artifact,
-          ));
-        } else {
-          break;
-        }
-      }
-
-      // Only provide complete set of artifacts.
-      if (artifactsForTarget.length == requiredArtifacts.length) {
-        // INFO on purpose (xybrid): without this line a consumer's build log
-        // never says whether the native library was downloaded, reused from
-        // an earlier build, or compiled.
-        final source = downloadedNow
-            ? 'downloaded'
-            : restoredFromSharedCache
-                ? 'shared cache'
-                : 'cached';
-        _log.info('Using precompiled ${environment.crateInfo.packageName} '
-            'for $target ($source)');
-        res[target] = artifactsForTarget;
-      }
-    }
-
-    return res;
-  }
-
-  static Future<Response> _get(Uri url, {Map<String, String>? headers}) {
-    return _withRetry(url, () => get(url, headers: headers));
-  }
-
-  /// Streams [url] so its size can be announced before the body arrives and
-  /// progress reported while it does (xybrid addition).
-  ///
-  /// A precompiled static library can exceed 100 MB. Upstream fetched it with
-  /// a buffered `get` and logged at FINE, so the build step sat silent for
-  /// minutes and read as "the Rust engine is compiling". A non-200 response
-  /// comes back with an empty body and is logged by the caller.
-  static Future<({int statusCode, Uint8List bodyBytes})> _download(
-    Uri url, {
-    required String label,
-  }) {
-    return _withRetry(url, () async {
-      final client = Client();
-      try {
-        final response = await client.send(Request('GET', url));
-        if (response.statusCode != 200) {
-          await response.stream.drain<void>();
-          return (statusCode: response.statusCode, bodyBytes: Uint8List(0));
-        }
-
-        final total = response.contentLength;
-        final size = total == null ? 'size unknown' : formatByteSize(total);
-        _log.info('Downloading precompiled $label ($size) from $url');
-
-        final progress = DownloadProgress(label: label, totalBytes: total);
-        final stopwatch = Stopwatch()..start();
-        final body = BytesBuilder(copy: false);
-        await for (final chunk in response.stream) {
-          body.add(chunk);
-          final line = progress.add(chunk.length, stopwatch.elapsed);
-          if (line != null) {
-            _log.info(line);
-          }
-        }
-        _log.info(progress.summary(stopwatch.elapsed));
-        return (statusCode: response.statusCode, bodyBytes: body.takeBytes());
-      } finally {
-        client.close();
-      }
-    });
-  }
-
-  /// Runs [attempt], retrying the transport failures the release host is
-  /// known to produce. A retried download starts over from the first byte.
-  static Future<T> _withRetry<T>(
-    Uri url,
-    Future<T> Function() attempt,
-  ) async {
-    int attempts = 0;
-    const maxAttempts = 10;
-    while (true) {
-      try {
-        return await attempt();
-      } on SocketException catch (e) {
-        // Try to detect reset by peer error and retry.
-        if (attempts++ < maxAttempts &&
-            (e.osError?.errorCode == 54 || e.osError?.errorCode == 10054)) {
-          _log.severe(
-              'Failed to download $url: $e, attempt $attempts of $maxAttempts, will retry...');
-          await Future.delayed(Duration(seconds: 1));
-          continue;
-        } else {
-          rethrow;
-        }
-      } on ClientException catch (e) {
-        // The release host sometimes drops the connection mid-response
-        // ("Connection closed before full header was received"). That is a
-        // transport hiccup, not a verdict on whether the artifact exists,
-        // so retry instead of failing the build on it.
-        if (attempts++ < maxAttempts) {
-          _log.severe(
-              'Failed to download $url: $e, attempt $attempts of $maxAttempts, will retry...');
-          await Future.delayed(Duration(seconds: 1));
-          continue;
-        } else {
-          rethrow;
-        }
-      }
-    }
-  }
-
-  /// Downloads one published [form] of an artifact into [finalPath].
-  ///
-  /// Returns whether the artifact is now in place. Every failure is logged and
-  /// reported as `false` so the caller can move on to the next form.
-  /// [hasFallback] only tunes the wording: a release from before compressed
-  /// assets existed answers 404 for them, which is not worth a warning.
-  Future<bool> _tryDownloadArtifact({
-    required String crateHash,
-    required _RemoteForm form,
-    required bool hasFallback,
-    required String finalPath,
-    required SharedArtifactCache? sharedCache,
-  }) async {
-    final precompiledBinaries = environment.crateOptions.precompiledBinaries!;
-    final prefix = precompiledBinaries.uriPrefix;
-    final fileName = form.fileName;
-    final url = Uri.parse('$prefix$crateHash/$fileName');
-    final signatureUrl =
-        Uri.parse('$prefix$crateHash/${form.signatureFileName}');
-    _log.fine('Downloading signature from $signatureUrl');
-    final signature = await _get(signatureUrl);
-    if (signature.statusCode == 404) {
-      if (hasFallback) {
-        _log.fine('$fileName is not published for crate hash $crateHash');
-      } else {
-        _log.warning(
-            'Precompiled binaries not available for crate hash $crateHash ($fileName)');
-      }
-      return false;
-    }
-    if (signature.statusCode != 200) {
-      _log.severe(
-          'Failed to download signature $signatureUrl: status ${signature.statusCode}');
-      return false;
-    }
-    final res = await _download(url, label: fileName);
-    if (res.statusCode != 200) {
-      _log.severe('Failed to download binary $url: status ${res.statusCode}');
-      return false;
-    }
-    if (!signatureVerifies(
-        precompiledBinaries.publicKey, res.bodyBytes, signature.bodyBytes)) {
-      _log.shout('Signature verification failed! Ignoring $fileName.');
-      return false;
-    }
-
-    // Only verified bytes reach the decompressor.
-    final decode = form.decode;
-    final Uint8List artifactBytes;
+    final VerifiedManifest signed;
     try {
-      artifactBytes = decode == null ? res.bodyBytes : decode(res.bodyBytes);
+      final local = readManifest(appCache) ?? readManifest(sharedCache);
+      if (local != null) {
+        signed = local;
+      } else {
+        final name = manifestName(crate.version);
+        final bytes = await downloads.read(name);
+        final signature = await downloads.read('$name.sig');
+        signed = VerifiedManifest.verify(bytes, signature, config.publicKey,
+            crate: crate, crateHash: crateHash);
+        sharedCache?.storeManifest(signed);
+      }
+      appCache.storeManifest(signed);
     } on FormatException catch (e) {
-      _log.warning('Could not decompress $fileName: $e');
-      return false;
-    }
-    writeFileAtomically(finalPath, artifactBytes);
-    if (decode != null) {
-      _log.info(
-          'Unpacked $fileName to ${formatByteSize(artifactBytes.length)}');
+      failures.add(e.message);
+      _log.warning(e.message);
+      return {};
+    } on IOException catch (e) {
+      failures.add('Could not download the Flutter natives manifest: $e');
+      return {};
+    } on ClientException catch (e) {
+      failures.add('Could not download the Flutter natives manifest: $e');
+      return {};
     }
 
-    // The shared cache keeps the form that was downloaded, with the signature
-    // that covers it — for the compressed form that is also a third of the
-    // disk space.
-    if (sharedCache != null) {
-      sharedCache.store(
-        crateHash: crateHash,
-        fileName: fileName,
-        bytes: res.bodyBytes,
-        signatureFileName: form.signatureFileName,
-        signatureBytes: signature.bodyBytes,
-      );
-      sharedCache.pruneStale(keepHash: crateHash);
+    final result = <Target, List<Artifact>>{};
+    for (final target in targets) {
+      final assets = signed.manifest.forTarget(target);
+      if (assets.isEmpty) {
+        failures.add('No precompiled libraries are published for $target.');
+        continue;
+      }
+      try {
+        result[target] = await _restoreTarget(
+            target, assets, crateHash, appCache, sharedCache, downloads);
+      } on FormatException catch (e) {
+        final message = '$target: ${e.message}';
+        failures.add(message);
+        _log.warning(message);
+      } on IOException catch (e) {
+        failures.add('Could not prepare precompiled libraries for $target: $e');
+      } on ClientException catch (e) {
+        failures
+            .add('Could not download precompiled libraries for $target: $e');
+      }
     }
-    return true;
+    return result;
+  }
+
+  Future<List<Artifact>> _restoreTarget(
+    Target target,
+    Iterable<NativeAsset> assets,
+    String crateHash,
+    SharedArtifactCache appCache,
+    SharedArtifactCache? sharedCache,
+    NativeReleaseDownloads downloads,
+  ) async {
+    final unpacked = <NativeAsset, Uint8List>{};
+    var source = 'cached';
+    for (final asset in assets) {
+      var bytes = appCache.readAsset(crateHash, asset);
+      if (bytes == null) {
+        bytes = sharedCache?.readAsset(crateHash, asset);
+        if (bytes == null) {
+          bytes = await _tryDownloadArtifact(downloads, asset);
+          sharedCache?.storeAsset(crateHash, asset, bytes);
+          sharedCache?.pruneStale(keepHash: crateHash);
+          source = 'downloaded';
+        } else if (source == 'cached') {
+          source = 'shared cache';
+        }
+        appCache.storeAsset(crateHash, asset, bytes);
+      }
+      unpacked[asset] = asset.unpack(bytes);
+    }
+
+    // A target is usable only after every file (including a Windows import
+    // library) is verified and decoded.
+    final dir = Directory(path.join(appCache.rootDir, crateHash))
+      ..createSync(recursive: true);
+    final artifacts = <Artifact>[];
+    for (final entry in unpacked.entries) {
+      final file = entry.key.file;
+      final output = path.join(dir.path, '${target.rust}_$file');
+      writeFileAtomically(output, entry.value);
+      artifacts.add(Artifact(path: output, finalFileName: file));
+    }
+    _log.info('Using precompiled ${environment.crateInfo.packageName} '
+        'for $target ($source)');
+    return artifacts;
+  }
+
+  Future<Uint8List> _tryDownloadArtifact(
+      NativeReleaseDownloads downloads, NativeAsset asset) async {
+    final bytes = await downloads.read(asset.asset);
+    if (!asset.matches(bytes)) {
+      throw FormatException(
+          'Verification failed for ${asset.asset}: size or SHA-256 mismatch.');
+    }
+    return bytes;
   }
 }
 
@@ -502,6 +328,7 @@ class SourceBuildUnavailableException implements Exception {
     required this.targets,
     required this.blocker,
     required this.precompiledEnabled,
+    required this.precompiledFailure,
   });
 
   /// Targets left without an artifact.
@@ -512,6 +339,7 @@ class SourceBuildUnavailableException implements Exception {
 
   /// Whether precompiled binaries were attempted before this fallback.
   final bool precompiledEnabled;
+  final String precompiledFailure;
 
   @override
   String toString() {
@@ -519,9 +347,9 @@ class SourceBuildUnavailableException implements Exception {
       ' ',
       'No native library available for: ${targets.join(', ')}.',
       ' ',
+      if (precompiledEnabled) precompiledFailure,
       if (precompiledEnabled)
-        'This package ships precompiled binaries, but none matched. '
-            'Building from source is not possible here:'
+        'Building from source is not possible here:'
       else
         'Precompiled binaries are disabled (`use_precompiled_binaries: false`), '
             'and building from source is not possible here:',
@@ -536,52 +364,5 @@ class SourceBuildUnavailableException implements Exception {
             'with the target above and your Flutter version.',
       ' ',
     ].join('\n');
-  }
-}
-
-enum AritifactType {
-  staticlib,
-  dylib,
-}
-
-AritifactType artifactTypeForTarget(Target target) {
-  if (target.darwinPlatform != null) {
-    return AritifactType.staticlib;
-  } else {
-    return AritifactType.dylib;
-  }
-}
-
-List<String> getArtifactNames({
-  required Target target,
-  required String libraryName,
-  required bool remote,
-  AritifactType? aritifactType,
-}) {
-  aritifactType ??= artifactTypeForTarget(target);
-  if (target.darwinArch != null) {
-    if (aritifactType == AritifactType.staticlib) {
-      return ['lib$libraryName.a'];
-    } else {
-      return ['lib$libraryName.dylib'];
-    }
-  } else if (target.rust.contains('-windows-')) {
-    if (aritifactType == AritifactType.staticlib) {
-      return ['$libraryName.lib'];
-    } else {
-      return [
-        '$libraryName.dll',
-        '$libraryName.dll.lib',
-        if (!remote) '$libraryName.pdb'
-      ];
-    }
-  } else if (target.rust.contains('-linux-')) {
-    if (aritifactType == AritifactType.staticlib) {
-      return ['lib$libraryName.a'];
-    } else {
-      return ['lib$libraryName.so'];
-    }
-  } else {
-    throw Exception("Unsupported target: ${target.rust}");
   }
 }

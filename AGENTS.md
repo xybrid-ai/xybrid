@@ -632,16 +632,22 @@ internal path-dep `version = "..."` pins (e.g. `xybrid-sdk`/`xybrid-core` in
 sibling `Cargo.toml`s). If those drift, lockfile regen fails under `^0.1.x` —
 update them to match and re-run `cargo update -w` when bumping.
 
-**Native changes after the bump need a Flutter crate edit.** cargokit names
-the Flutter precompiled release after a hash of `bindings/flutter/rust` alone,
-and release-prep reuses whatever that release already holds. If anything the
-library is built from (any `Cargo.toml`, workspace crates, `vendor/` gitlinks,
-Bazel config) changes on a release branch after the bump, a master merge
-included, or you rebase or re-cut the branch after release-prep ran, change a
-line of `bindings/flutter/rust/Cargo.toml` too. The Verify release branch job
-runs `tools/scripts/check_flutter_precompiled_inputs.py`, which fails on the
-first case from history and on most of the second from the release's
-publication date.
+**Flutter natives ship on the versioned release.** Release preparation builds
+nine Flutter targets from the release branch, stages ten gzip libraries, and
+signs their manifest with the existing CargoKit key. The staged libraries and
+manifest must pass verification and a packaged Linux consumer build before
+the draft is created. Before tagging, release publication checks the signed
+manifest against the merge commit's Flutter crate hash and native inputs
+digest. If master gained a native change, re-cut from current master so prep
+can rebuild the draft. Use `tools/scripts/flutter_native_inputs.py --diff A B`
+to list changed inputs between the staged commit and merge commit. If prep
+then pushes a checksum commit, merge the `Release v<version>` PR it opens. If
+it pushes none (the rebuilt XCFramework has the checksum master already pins),
+the branch holds nothing master lacks, so GitHub can open no PR and prep's
+`Open release PR` job fails once the draft is recreated: re-run the failed
+publish job (`gh run rerun <run-id> --failed`), which checks the new draft
+against the original merge commit. The pub.dev job waits for anonymous
+verification of the twelve public assets.
 
 **llama.cpp stable updates (POC).** `llamacpp-update.yml` checks official
 `vX.Y.Z` releases daily and opens one version-specific update PR at a time.

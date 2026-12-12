@@ -23,9 +23,15 @@ class ManifestException {
 }
 
 class CrateInfo {
-  CrateInfo({required this.packageName, this.libraryName});
+  CrateInfo({
+    required this.packageName,
+    required this.version,
+    this.libraryName,
+  });
 
   final String packageName;
+  final String version;
+
   /// The library name from [lib] section, if specified.
   /// Falls back to packageName if not set.
   final String? libraryName;
@@ -43,10 +49,16 @@ class CrateInfo {
     if (name == null) {
       throw ManifestException('Missing package name', fileName: fileName);
     }
+    final version = package['version'];
+    if (version is! String ||
+        !RegExp(r'^[0-9][0-9A-Za-z.+-]*$').hasMatch(version)) {
+      throw ManifestException('Expected a literal package version',
+          fileName: fileName);
+    }
     // Check for [lib] section with custom name
     final lib = toml.toMap()['lib'];
     final libName = lib != null ? lib['name'] : null;
-    return CrateInfo(packageName: name, libraryName: libName);
+    return CrateInfo(packageName: name, version: version, libraryName: libName);
   }
 
   static CrateInfo load(String manifestDir) {

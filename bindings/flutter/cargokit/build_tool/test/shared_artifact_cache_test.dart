@@ -1,69 +1,49 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:build_tool/src/natives_manifest.dart';
 import 'package:build_tool/src/shared_artifact_cache.dart';
 import 'package:ed25519_edwards/ed25519_edwards.dart';
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
+import 'native_fixture.dart';
+
 const hash = '0123456789abcdef0123456789abcdef';
 const otherHash = 'fedcba9876543210fedcba9876543210';
-const fileName = 'aarch64-apple-ios_libxybrid_flutter_ffi.a';
-const signatureFileName = '$fileName.sig';
 
 void main() {
+  late NativeFixture fixture;
   late Directory temp;
   late SharedArtifactCache cache;
-  late KeyPair keys;
-  late Uint8List payload;
-  late Uint8List signature;
-  late String destination;
 
   setUp(() {
-    temp = Directory.systemTemp.createTempSync('shared_artifact_cache_test');
+    fixture = NativeFixture()
+      ..writeCrate()
+      ..sign();
+    temp = fixture.root;
     cache = SharedArtifactCache(path.join(temp.path, 'shared'));
-    keys = generateKey();
-    payload = Uint8List.fromList(List.generate(4096, (i) => i % 251));
-    signature = sign(keys.privateKey, payload);
-    destination = path.join(temp.path, 'app', fileName);
-    Directory(path.dirname(destination)).createSync(recursive: true);
   });
 
   tearDown(() => temp.deleteSync(recursive: true));
 
-  void storePayload({String crateHash = hash}) => cache.store(
-        crateHash: crateHash,
-        fileName: fileName,
-        bytes: payload,
-        signatureFileName: signatureFileName,
-        signatureBytes: signature,
-      );
+  VerifiedManifest? readManifest({PublicKey? key}) => cache.readManifest(
+      crate: fixture.crate,
+      crateHash: fixture.hash,
+      publicKey: key ?? fixture.keys.publicKey);
 
-  bool restorePayload({PublicKey? publicKey}) => cache.restore(
-        crateHash: hash,
-        fileName: fileName,
-        signatureFileName: signatureFileName,
-        publicKey: publicKey ?? keys.publicKey,
-        destinationPath: destination,
-      );
+  VerifiedManifest signed() => VerifiedManifest.verify(
+      fixture.assets[fixture.name]!,
+      fixture.assets['${fixture.name}.sig']!,
+      fixture.keys.publicKey,
+      crate: fixture.crate,
+      crateHash: fixture.hash);
 
-  group('signatureVerifies', () {
-    test('accepts a valid signature and rejects a wrong one', () {
-      expect(signatureVerifies(keys.publicKey, payload, signature), isTrue);
-      expect(signatureVerifies(generateKey().publicKey, payload, signature),
+  test('rejects malformed signatures without throwing', () {
+    for (final bytes in [Uint8List(0), Uint8List(3), Uint8List(64)]) {
+      expect(signatureVerifies(fixture.keys.publicKey, signed().bytes, bytes),
           isFalse);
-    });
-
-    test('answers false, never throws, for malformed signatures', () {
-      for (final malformed in [
-        Uint8List(0),
-        Uint8List(3),
-        Uint8List(64),
-        Uint8List(200),
-      ]) {
-        expect(signatureVerifies(keys.publicKey, payload, malformed), isFalse);
-      }
-    });
+    }
   });
 
   group('fromEnvironment', () {
@@ -129,115 +109,63 @@ void main() {
     });
   });
 
-  group('restore', () {
+  group('manifest and asset cache', () {
     test('misses when nothing was stored', () {
-      expect(restorePayload(), isFalse);
-      expect(File(destination).existsSync(), isFalse);
+      expect(readManifest(), isNull);
     });
 
-    test('copies a stored entry whose signature verifies', () {
-      storePayload();
-
-      expect(restorePayload(), isTrue);
-      expect(File(destination).readAsBytesSync(), payload);
+    test('reads a signed manifest and misses with a different key', () {
+      cache.storeManifest(signed());
+      expect(readManifest()!.bytes, signed().bytes);
+      expect(readManifest(key: generateKey().publicKey), isNull);
     });
 
-    test('rejects and deletes an entry that was tampered with', () {
-      storePayload();
-      final entry = File(path.join(cache.rootDir, hash, fileName));
-      entry.writeAsBytesSync([...payload.sublist(1), 0]);
-
-      expect(restorePayload(), isFalse);
-      expect(File(destination).existsSync(), isFalse);
-      expect(entry.existsSync(), isFalse);
+    test('misses when a cached signature is missing or modified', () {
+      cache.storeManifest(signed());
+      final file =
+          File(path.join(cache.rootDir, fixture.hash, '${fixture.name}.sig'));
+      file.writeAsBytesSync(Uint8List(64));
+      expect(readManifest(), isNull);
+      file.deleteSync();
+      expect(readManifest(), isNull);
     });
 
-    test('rejects an entry signed by a different key', () {
-      storePayload();
-
-      expect(restorePayload(publicKey: generateKey().publicKey), isFalse);
-      expect(File(destination).existsSync(), isFalse);
+    test('rechecks cached asset size and hash', () {
+      final asset = signed().manifest.artifacts.first;
+      final payload = fixture.assets[asset.asset]!;
+      cache.storeAsset(fixture.hash, asset, payload);
+      expect(cache.readAsset(fixture.hash, asset), payload);
+      final fil = File(path.join(cache.rootDir, fixture.hash, asset.asset));
+      fil.writeAsBytesSync(payload.sublist(1));
+      expect(cache.readAsset(fixture.hash, asset), isNull);
+      payload[0] ^= 1;
+      fil.writeAsBytesSync(payload);
+      expect(cache.readAsset(fixture.hash, asset), isNull);
     });
 
-    test('treats a malformed signature file as a failed verification', () {
-      storePayload();
-      File(path.join(cache.rootDir, hash, signatureFileName))
-          .writeAsBytesSync([1, 2, 3]);
-
-      expect(restorePayload(), isFalse);
-    });
-
-    test('decodes verified bytes on the way out', () {
-      storePayload();
-
-      final restored = cache.restore(
-        crateHash: hash,
-        fileName: fileName,
-        signatureFileName: signatureFileName,
-        publicKey: keys.publicKey,
-        destinationPath: destination,
-        decode: (bytes) => bytes.reversed.toList(),
-      );
-
-      expect(restored, isTrue);
-      expect(File(destination).readAsBytesSync(), payload.reversed.toList());
-    });
-
-    test('deletes a verified entry that cannot be decoded', () {
-      storePayload();
-
-      final restored = cache.restore(
-        crateHash: hash,
-        fileName: fileName,
-        signatureFileName: signatureFileName,
-        publicKey: keys.publicKey,
-        destinationPath: destination,
-        decode: (_) => throw const FormatException('not gzip'),
-      );
-
-      expect(restored, isFalse);
-      expect(File(destination).existsSync(), isFalse);
-      expect(
-          File(path.join(cache.rootDir, hash, fileName)).existsSync(), isFalse);
-    });
-
-    test('misses when the signature file is absent', () {
-      storePayload();
-      File(path.join(cache.rootDir, hash, signatureFileName)).deleteSync();
-
-      expect(restorePayload(), isFalse);
-    });
-  });
-
-  group('store', () {
-    test('leaves no temporary files behind', () {
-      storePayload();
-
-      final names = Directory(path.join(cache.rootDir, hash))
+    test('stores the files atomically and updates last-used', () {
+      cache.storeManifest(signed());
+      final names = Directory(path.join(cache.rootDir, fixture.hash))
           .listSync()
-          .map((e) => path.basename(e.path))
-          .toSet();
-      expect(names, {fileName, signatureFileName, '.last-used'});
+          .map((file) => path.basename(file.path));
+      expect(names,
+          unorderedEquals([fixture.name, '${fixture.name}.sig', '.last-used']));
     });
 
-    test('does not throw when the cache root cannot be created', () {
-      final blocker = File(path.join(temp.path, 'not-a-directory'))
-        ..writeAsStringSync('x');
-      final broken = SharedArtifactCache(path.join(blocker.path, 'shared'));
-
-      expect(
-          () => broken.store(
-                crateHash: hash,
-                fileName: fileName,
-                bytes: payload,
-                signatureFileName: signatureFileName,
-                signatureBytes: signature,
-              ),
-          returnsNormally);
+    test('misses when the cache cannot be created', () {
+      File(cache.rootDir).writeAsStringSync('not a directory');
+      expect(() => cache.storeManifest(signed()), returnsNormally);
+      expect(readManifest(), isNull);
     });
   });
 
   group('pruneStale', () {
+    void storeEntry(String key) {
+      final manifest = signed().manifest;
+      final asset = manifest.artifacts.first;
+      cache.storeAsset(key, asset, fixture.assets[asset.asset]!);
+    }
+
     final now = DateTime(2026, 9, 18);
 
     void age(String crateHash, Duration age) =>
@@ -245,8 +173,8 @@ void main() {
             .setLastModifiedSync(now.subtract(age));
 
     test('removes entries unused for longer than the maximum age', () {
-      storePayload();
-      storePayload(crateHash: otherHash);
+      storeEntry(hash);
+      storeEntry(otherHash);
       age(otherHash, const Duration(days: 120));
 
       cache.pruneStale(keepHash: hash, now: now);
@@ -257,8 +185,8 @@ void main() {
     });
 
     test('keeps recent entries and always keeps the current hash', () {
-      storePayload();
-      storePayload(crateHash: otherHash);
+      storeEntry(hash);
+      storeEntry(otherHash);
       age(otherHash, const Duration(days: 30));
       age(hash, const Duration(days: 400));
 

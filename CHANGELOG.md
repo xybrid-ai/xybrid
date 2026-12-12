@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.22.0's, at times markedly, and match `llama-server`'s; single-question
   answers are unchanged. The 4,096-token budget covers the whole packed
   prompt, so questions that fit one at a time can be refused together.
+- **Flutter native libraries ship on the versioned GitHub release.** Each
+  release includes ten gzip libraries and their signed manifest. Release
+  preparation verifies the staged libraries, and publication checks that
+  their native inputs match the release PR's merge commit before tagging.
 
 ### Fixed
 

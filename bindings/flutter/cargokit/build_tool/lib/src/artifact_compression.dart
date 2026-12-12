@@ -1,6 +1,6 @@
 /// xybrid addition — not part of upstream cargokit.
 ///
-/// Precompiled binaries are published twice: as-is and gzip-compressed. A
+/// Precompiled libraries are published as gzip assets. A
 /// static library compresses about 3.6x (measured: iOS 119 MB -> 32 MB), and
 /// the download is what a consumer's first build spends its time on.
 ///
@@ -24,7 +24,7 @@ Uint8List compressArtifact(List<int> bytes) =>
 /// Reverses [compressArtifact]. Throws a [FormatException] on input that is not
 /// valid gzip.
 ///
-/// Callers verify the signature of the compressed bytes *before* calling this,
-/// so the decompressor never sees data that did not come from the publisher.
+/// Callers verify the compressed bytes against the signed manifest before
+/// decoding a downloaded or cached asset.
 Uint8List decompressArtifact(List<int> bytes) =>
     Uint8List.fromList(gzip.decode(bytes));

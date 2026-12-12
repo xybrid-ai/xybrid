@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Flutter builds download native libraries from the versioned Xybrid GitHub
+  release. CargoKit verifies the signed manifest and each gzip asset on
+  download and cache reuse.
+
 ## 0.22.0
 
 * Updated the native llama.cpp runtime to v1.0.0.
