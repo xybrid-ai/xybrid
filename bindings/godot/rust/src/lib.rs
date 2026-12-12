@@ -232,10 +232,9 @@ impl XybridModel {
         run_outcome_to_dictionary(outcome)
     }
 
-    /// Run the model on a worker thread, with the arguments of `run`. The task
-    /// completes with the result `run()` returns; `cancel()` stops the run,
-    /// which then completes with `ok == false`. Runs on one model queue behind
-    /// each other.
+    /// Run the model on a worker thread with the arguments of `run`. A
+    /// cancelled task completes with `ok == false` once the backend stops.
+    /// Runs on one model queue behind each other.
     #[func]
     pub fn run_async(
         &self,

@@ -6,6 +6,10 @@
 //! extension's per-frame hook on the main thread, turns finished outcomes into
 //! Godot values and emits `XybridTask.completed`.
 //!
+//! For text generation the worker consumes a stream so the SDK can check for
+//! cancellation at every token. A batch text run only checks before it starts.
+//! GDScript receives one result either way.
+//!
 //! The registry of pending tasks lives in a main-thread `thread_local!`:
 //! `Gd` is not `Send`, so it cannot sit behind a `Mutex` in a `static`.
 
@@ -68,8 +72,8 @@ impl XybridTask {
         self.result.clone().unwrap_or_default()
     }
 
-    /// Ask a run to stop. It then completes with `ok == false`. Does nothing
-    /// for a load, which cannot be cancelled.
+    /// Ask a run to stop. A backend that cannot stop mid-run finishes its
+    /// work before the task reports cancellation. Loads cannot be cancelled.
     #[func]
     pub fn cancel(&self) {
         if let Some(token) = &self.cancel {
@@ -127,14 +131,54 @@ pub(crate) fn start_run(
         Ok(request) => {
             let token = Arc::clone(&cancel);
             spawn_worker("xybrid-godot-run", move || {
-                request
-                    .execute(&model, Some(token))
-                    .map(|result| Outcome::Ran(Box::new(result)))
+                run_cancellable(request, &model, token).map(|result| Outcome::Ran(Box::new(result)))
             })
         }
         Err(failure) => Worker::ready(Err(failure)),
     };
     register(worker, Some(cancel))
+}
+
+/// Run `request` so that `cancel` can stop it while it generates.
+fn run_cancellable(
+    request: RunRequest,
+    model: &facade::XybridModel,
+    cancel: Arc<facade::CancellationToken>,
+) -> Result<facade::InferenceResult, Failure> {
+    // Decision models and decision envelopes have no stream; their batch run
+    // reads the token itself.
+    let decision = model.output_type() == facade::OutputType::Decisions
+        || matches!(
+            request.envelope.kind,
+            facade::EnvelopeKind::DecisionRequest { .. } | facade::EnvelopeKind::Decisions { .. }
+        );
+    if decision || !model.supports_token_streaming() {
+        return request.execute(model, Some(cancel));
+    }
+    let RunRequest {
+        envelope,
+        options,
+        context,
+    } = request;
+    let session = match context {
+        Some(context) => model.run_stream_with_context(envelope, context, options, Some(cancel)),
+        None => model.run_stream(envelope, options, Some(cancel)),
+    }?;
+    finish_stream(|| session.next())
+}
+
+/// Read a stream to its terminal event, skipping the tokens.
+fn finish_stream(
+    mut next: impl FnMut() -> Option<facade::StreamEvent>,
+) -> Result<facade::InferenceResult, Failure> {
+    while let Some(event) = next() {
+        match event {
+            facade::StreamEvent::Token(_) | facade::StreamEvent::Audio(_) => {}
+            facade::StreamEvent::Complete(result) => return Ok(result),
+            facade::StreamEvent::Error(error) => return Err(error.into()),
+        }
+    }
+    Err(refused("the xybrid stream ended without a result"))
 }
 
 fn register(
@@ -157,6 +201,23 @@ fn register(
     task
 }
 
+/// A backend may finish a batch without checking its token again. Suppress
+/// that result if the caller cancelled before delivery. Keep SDK errors intact.
+fn check_cancelled(
+    outcome: Result<Outcome, Failure>,
+    cancel: Option<&facade::CancellationToken>,
+) -> Result<Outcome, Failure> {
+    match outcome {
+        Ok(Outcome::Ran(_)) if cancel.is_some_and(facade::CancellationToken::is_cancelled) => {
+            Err(facade::Error::Cancelled {
+                message: "run cancelled".into(),
+            }
+            .into())
+        }
+        other => other,
+    }
+}
+
 /// Complete every task whose worker finished. Called once per frame.
 pub(crate) fn drain() {
     let finished = with_pending(|pending| {
@@ -167,7 +228,7 @@ pub(crate) fn drain() {
         let mut running = Vec::with_capacity(pending.len());
         for mut entry in pending.drain(..) {
             match entry.worker.poll() {
-                Some(outcome) => finished.push((entry.task, outcome)),
+                Some(outcome) => finished.push((entry.task, entry.cancel, outcome)),
                 None => running.push(entry),
             }
         }
@@ -176,10 +237,14 @@ pub(crate) fn drain() {
     });
 
     // The pending list is back in place, so a handler may start a new task.
-    for (mut task, outcome) in finished {
-        let result = outcome_to_dictionary(outcome);
+    for (mut task, cancel, outcome) in finished {
+        let result = outcome_to_dictionary(check_cancelled(outcome, cancel.as_deref()));
         // A short borrow: no guard may be held while handlers run.
-        task.bind_mut().result = Some(result.clone());
+        {
+            let mut state = task.bind_mut();
+            state.cancel = None;
+            state.result = Some(result.clone());
+        }
         task.signals().completed().emit(&result);
     }
 }
@@ -349,6 +414,83 @@ mod tests {
         assert_eq!(
             refusal(worker.poll().expect("a closed channel reports at once")),
             "the xybrid worker thread ended without a result"
+        );
+    }
+
+    fn stream_result(text: &str) -> facade::InferenceResult {
+        facade::InferenceResult {
+            envelope: facade::Envelope::text(text.to_string()),
+            output_type: facade::OutputType::Text,
+            model_id: "test".to_string(),
+            latency_ms: 0,
+            execution_target: facade::ExecutionTarget::Local,
+            metrics: facade::InferenceMetrics::default(),
+            tool_calls: Vec::new(),
+            observation: None,
+        }
+    }
+
+    fn token(text: &str) -> facade::StreamEvent {
+        facade::StreamEvent::Token(facade::StreamToken {
+            token: text.to_string(),
+            token_id: None,
+            index: 0,
+            cumulative_text: text.to_string(),
+            finish_reason: None,
+            tool_calls: Vec::new(),
+            raw_text: None,
+        })
+    }
+
+    #[test]
+    fn cancellation_before_delivery_discards_success_but_keeps_sdk_errors() {
+        let cancel = facade::CancellationToken::new();
+        let result = || Ok(Outcome::Ran(Box::new(stream_result("answer"))));
+        assert!(check_cancelled(result(), Some(&cancel)).is_ok());
+        cancel.cancel();
+        assert!(matches!(
+            check_cancelled(result(), Some(&cancel)),
+            Err(Failure::Sdk(facade::Error::Cancelled { .. }))
+        ));
+        assert!(matches!(
+            check_cancelled(Err(facade::Error::NotLoaded.into()), Some(&cancel)),
+            Err(Failure::Sdk(facade::Error::NotLoaded))
+        ));
+    }
+
+    #[test]
+    fn a_stream_finishes_with_its_complete_result() {
+        let mut events = vec![
+            token("Pa"),
+            token("ris"),
+            facade::StreamEvent::Complete(stream_result("Paris")),
+        ]
+        .into_iter();
+        let result = finish_stream(|| events.next()).expect("the stream completed");
+        assert_eq!(result.text(), Some("Paris"));
+    }
+
+    #[test]
+    fn a_stream_error_keeps_its_code() {
+        let mut events = vec![
+            token("Pa"),
+            facade::StreamEvent::Error(facade::Error::InferenceError {
+                message: "Execution aborted: user_cancelled".to_string(),
+            }),
+        ]
+        .into_iter();
+        match finish_stream(|| events.next()) {
+            Err(Failure::Sdk(error)) => assert_eq!(error.code(), 6),
+            other => panic!("expected an SDK error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_stream_without_a_terminal_event_is_an_error() {
+        let mut events = vec![token("Pa")].into_iter();
+        assert_eq!(
+            refusal(finish_stream(|| events.next())),
+            "the xybrid stream ended without a result"
         );
     }
 
