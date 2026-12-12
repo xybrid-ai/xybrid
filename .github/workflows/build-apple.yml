@@ -83,6 +83,11 @@ jobs:
           set -euo pipefail
           SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh --start-only)"
           echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+          # EXPERIMENT (not for merge): let the first boot (data migration)
+          # finish during the build, then shut the simulator down so it holds
+          # no memory during the LTO link. The test step's `bootstatus -b`
+          # boots it again.
+          nohup bash -c 'echo "requested $(date -u +%H:%M:%S)"; xcrun simctl bootstatus "$0"; echo "booted $(date -u +%H:%M:%S)"; xcrun simctl shutdown "$0"; echo "shutdown $(date -u +%H:%M:%S) exit=$?"' "$SIM_ID" > "$RUNNER_TEMP/sim-prewarm.log" 2>&1 &
 
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
@@ -298,8 +303,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sim-control-before-${{ github.run_id }}
+          name: sim-control-prewarm-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/bazel-profile.json.gz
             ${{ runner.temp }}/memory.log
+            ${{ runner.temp }}/sim-prewarm.log
           if-no-files-found: warn
