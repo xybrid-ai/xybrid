@@ -18,6 +18,8 @@ For your own project, copy the same folder to `res://addons/xybrid`. Run `tools/
 
 The build uses the host architecture. On macOS it signs `Xybrid Godot.framework` ad hoc. The default ONNX Runtime download has no Intel Mac binary. Runtime tests cover Apple silicon with Godot 4.5.1 and 4.7.2. Linux and Windows x86-64 have compile checks only. Mobile and web exports are outside this preview.
 
+On Linux and Windows the addon does not include ONNX Runtime. ONNX models such as Kokoro need it; GGUF models run through llama.cpp without it. Install ONNX Runtime 1.23.2 where the system loader finds `libonnxruntime.so` or `onnxruntime.dll`, or set `ORT_DYLIB_PATH` to the library's full path before starting Godot. An exported game also finds the library next to its executable. Without it, loading or running an ONNX model returns `ok == false`.
+
 ## Load and run
 
 Attach this script to a Node. The first registry load downloads the model. To run offline with a local model, replace `model_from_registry` with `model_from_directory(path)` for a directory containing `model_metadata.json`, or `model_from_bundle(path)`. Pass a filesystem path, using `ProjectSettings.globalize_path()` for files on disk under `user://`.

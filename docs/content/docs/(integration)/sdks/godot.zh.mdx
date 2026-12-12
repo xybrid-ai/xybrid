@@ -21,6 +21,8 @@ cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
 
 脚本默认针对当前机器的架构构建。在 macOS 上，脚本会为 `Xybrid Godot.framework` 添加临时签名。默认下载的 ONNX Runtime 没有适用于 Intel Mac 的预编译库。运行测试覆盖 Apple 芯片 Mac 上的 Godot 4.5.1 和 4.7.2。Linux 和 Windows x86-64 仅做编译检查。此预览版暂不支持移动端和 Web 导出。
 
+在 Linux 和 Windows 上，插件不包含 ONNX Runtime。Kokoro 等 ONNX 模型需要它；GGUF 模型通过 llama.cpp 运行，不需要它。请安装 ONNX Runtime 1.23.2，确保系统加载器能找到 `libonnxruntime.so` 或 `onnxruntime.dll`，或在启动 Godot 前将 `ORT_DYLIB_PATH` 设为该库的完整路径。导出的游戏也会在可执行文件所在目录中查找该库。缺少该库时，加载或运行 ONNX 模型会返回 `ok == false`。
+
 ## 加载和运行
 
 将以下脚本挂到一个 Node 上。第一次从注册表加载时会下载模型。要离线使用本地模型，可以将 `model_from_registry` 换成 `model_from_directory(path)`，传入含有 `model_metadata.json` 的目录，也可以用 `model_from_bundle(path)` 加载模型包。这些接口需要文件系统路径。访问 `user://` 下的文件时，可用 `ProjectSettings.globalize_path()` 转换路径。
