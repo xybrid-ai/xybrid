@@ -86,25 +86,26 @@ jobs:
       # after about five minutes of analysis, and that call sometimes fails:
       # "Failed to query remote execution capabilities" with a closed channel
       # or a TLS handshake timeout, exit 34. Three of the first seventeen runs
-      # with the cache failed this way, and each passed when re-run. The
+      # with the cache failed this way; the two that were re-run passed. The
       # failure lasts for the rest of the invocation, so the step starts a new
-      # one, which connects again and reuses the server's analysis. Only
-      # Bazel's remote and build-event infrastructure exits are retried (34,
-      # 38 and 39); a build error fails at once.
+      # one, which connects again and reuses the server's analysis. Only exits
+      # 34 (REMOTE_ERROR) and 39 (REMOTE_CACHE_EVICTED) are retried. Exit 38,
+      # a failed build-event upload, is not: Bazel reports it in place of a
+      # build error when the upload fails too. Every other exit ends the step.
       - name: Build XCFramework (Bazel)
         run: |
           for attempt in 1 2 3; do
             status=0
             bazelisk build ${REMOTE:+"$REMOTE"} --config=ios --config=rust-lto //bindings/apple:XybridFFI || status=$?
             case "$status" in
-              34|38|39) ;;
+              34|39) ;;
               *) exit "$status" ;;
             esac
             [ "$attempt" = 3 ] && break
-            echo "::warning::Bazel exited $status, a BuildBuddy cache or build-event error; retrying in 30 s, attempt $((attempt + 1)) of 3"
+            echo "::warning::Bazel exited $status, a BuildBuddy cache error; retrying in 30 s, attempt $((attempt + 1)) of 3"
             sleep 30
           done
-          echo "::error::Bazel exited $status, a BuildBuddy cache or build-event error, on all 3 attempts"
+          echo "::error::Bazel exited $status, a BuildBuddy cache error, on all 3 attempts"
           exit "$status"
 
       - name: Stage XCFramework
