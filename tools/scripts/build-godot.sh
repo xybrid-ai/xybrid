@@ -14,6 +14,7 @@
 # does not build today, because ort-download has no prebuilt ONNX Runtime for
 # it.
 #
+# Requires Python 3 to read Cargo's JSON metadata.
 # Usage: ./tools/scripts/build-godot.sh [debug|release]   (default: release)
 # Optional env overrides:
 #   XYBRID_GODOT_FEATURES        Cargo features (default: platform-macos on
@@ -47,18 +48,19 @@ esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-# Cargo's effective target directory: CARGO_TARGET_DIR, a `build.target-dir`
-# from any Cargo config, or target/. Staging reads the library from there.
-cargo_target_dir() {
-  local dir
-  dir="$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
-    | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | sed 's/\\\\/\\/g')"
-  if [[ -n "$dir" ]] && command -v cygpath >/dev/null 2>&1; then
-    dir="$(cygpath -u "$dir")"
-  fi
-  printf '%s\n' "${dir:-${CARGO_TARGET_DIR:-target}}"
-}
-TARGET_ROOT="$(cargo_target_dir)"
+
+# Honor both CARGO_TARGET_DIR and build.target-dir. Decode JSON escapes
+# before passing a native Windows path to cygpath.
+TARGET_ROOT="$(cargo metadata --format-version 1 --no-deps | python3 -c '
+import json, sys
+path = json.load(sys.stdin.buffer).get("target_directory")
+if not path:
+    sys.exit("cargo metadata did not report target_directory")
+sys.stdout.buffer.write(path.encode("utf-8"))
+')"
+if command -v cygpath >/dev/null 2>&1; then
+  TARGET_ROOT="$(cygpath -u "$TARGET_ROOT")"
+fi
 
 # `${arr[@]+...}` keeps an empty array safe under `set -u` on macOS's Bash 3.2.
 run_cargo_build() {

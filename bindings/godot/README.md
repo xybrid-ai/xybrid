@@ -4,7 +4,7 @@ This desktop GDExtension is built from source. It uses [godot-rust](https://gith
 
 ## Build and install
 
-Use Godot 4.5 or newer, stable Rust and a desktop build toolchain. Build the debug library for the editor from the repository root. These commands install it in the included starter project.
+Use Godot 4.5 or newer, stable Rust, Python 3 (`python3`) and a desktop build toolchain. Build the debug library for the editor from the repository root. These commands install it in the included starter project.
 
 ```bash
 tools/scripts/build-godot.sh debug
