@@ -1,8 +1,8 @@
 # Registry Call Telemetry
 
-The Xybrid SDK attaches a single header — `X-Xybrid-Client` — to every metadata request it makes against the model registry. The header reports the binding that originated the call, the SDK and core versions, the build platform, the active backend feature set, and whether the process runs under CI. It is the only telemetry surface on registry traffic; outcome reporting (`/v1/anon` and friends) is intentionally not part of this path.
+The Xybrid SDK attaches a single header — `X-Xybrid-Client` — to every metadata request it makes against the model registry. The header reports the binding that originated the call, the SDK and core versions, the build platform, the active backend feature set, whether the process runs under CI, and, for Xybrid's own apps, which app made the call. It is the only telemetry surface on registry traffic; outcome reporting (`/v1/anon` and friends) is intentionally not part of this path.
 
-This page documents exactly what is sent, why it exists, how to opt out, and how to label CI runs.
+This page documents exactly what is sent, why it exists, how to opt out, and how CI runs are labelled.
 Resolve requests also carry functional compatibility parameters, including
 an optional runtime OS token; these are separate from the telemetry header.
 
@@ -14,7 +14,7 @@ Set the environment variable before any registry call is made:
 export XYBRID_TELEMETRY_OPTOUT=1
 ```
 
-When the variable is set to any of `1`, `true`, or `yes` (case-insensitive, surrounding whitespace ignored), the SDK omits `X-Xybrid-Client` from every registry request and omits automatically detected device attributes from observability resources. Explicit OpenTelemetry export is configured separately and is not disabled by this variable. Use `OTEL_SDK_DISABLED=true` for the CLI or environment-based OTLP configuration; applications using explicit configurations can omit initialization or call `shutdown_observability`. See the [SDK observability guide](../../crates/xybrid-sdk/README.md#observability-and-local-telemetry). The opt-out does not remove the `backends` or optional `os` query parameters from resolve requests, because they decide which file the registry serves; see [Resolve compatibility](#resolve-compatibility).
+When the variable is set to any of `1`, `true`, or `yes` (case-insensitive, surrounding whitespace ignored), the SDK omits `X-Xybrid-Client` (and `X-Xybrid-Traffic-Token`; see [Xybrid's own traffic](#xybrids-own-traffic)) from every registry request and omits automatically detected device attributes from observability resources. Explicit OpenTelemetry export is configured separately and is not disabled by this variable. Use `OTEL_SDK_DISABLED=true` for the CLI or environment-based OTLP configuration; applications using explicit configurations can omit initialization or call `shutdown_observability`. See the [SDK observability guide](../../crates/xybrid-sdk/README.md#observability-and-local-telemetry). The opt-out does not remove the `backends` or optional `os` query parameters from resolve requests, because they decide which file the registry serves; see [Resolve compatibility](#resolve-compatibility).
 
 The value is read once per process and cached, so changing it after the first registry call has no effect for that run.
 
@@ -43,15 +43,17 @@ Two environment variables decide, in this order (values are case-insensitive, su
 1. `XYBRID_CI`: `1` or `true` labels the run and `0` or `false` doesn't, whatever `CI` says. Any other value is ignored.
 2. `CI`: any value but empty, `0` or `false` labels the run.
 
-GitHub Actions, GitLab CI, CircleCI, Buildkite, Travis CI and most other CI services set `CI` on every job, so nothing needs configuring there. Coding-agent sandboxes and development machines that run tests or scripts against the registry don't set it; label them with:
+GitHub Actions, GitLab CI, CircleCI, Buildkite, Travis CI and most other CI services set `CI` on every job, so nothing needs configuring there. A build service that doesn't set `CI` (Jenkins, for example) can label its jobs with:
 
 ```sh
 export XYBRID_CI=1
 ```
 
-The same works for a build service that doesn't set `CI` (Jenkins, for example). `XYBRID_CI=0` keeps a process that serves real users from being labelled: a CI job that does, or a container image that bakes in `ENV CI=true`, as many Node images do.
+`XYBRID_CI=0` keeps a process that serves real users from being labelled: a CI job that does, or a container image that bakes in `ENV CI=true`, as many Node images do.
 
-`ci=0` is never sent: a run outside CI sends the header without a `ci` key. The opt-out wins over the label: with `XYBRID_TELEMETRY_OPTOUT` set, no header is sent at all. Like the opt-out, both variables are read once per process, on the first registry call, and cached.
+`ci=0` is never sent: a run outside CI sends the header without a `ci` key. The opt-out wins over the label: with `XYBRID_TELEMETRY_OPTOUT` set, no header is sent at all. Like the opt-out, both variables are read once per process, on the first registry call, and cached. They are read at run time only: nothing in the SDK reads them while it is built.
+
+The label only removes a run from the counts. It grants nothing: responses, rate limits and caching are the same with or without it.
 
 ## What is sent
 
@@ -67,13 +69,20 @@ Under CI, the same header ends with `ci=1`:
 X-Xybrid-Client: binding=rust; sdk_version=0.19.0; core_version=0.19.0; platform=linux-x86_64; backends=vision; ci=1
 ```
 
+An app that sets an [app label](#app-first-party-apps) adds `app` before `ci`:
+
+```
+X-Xybrid-Client: binding=flutter; sdk_version=0.23.0; core_version=0.23.0; platform=android-arm64; backends=llm-llamacpp,ort-dynamic,vision; app=offlinegpt
+```
+
 | Field | Type | Description |
 |-------|------|-------------|
-| `binding` | enum string | The platform binding that made the call. One of `rust`, `cli`, `flutter`, `kotlin`, `python`, `react-native`, `swift`, `unity`, `web`. Defaults to `rust` when no binding is registered. |
+| `binding` | enum string | The platform binding that made the call. One of `rust`, `cli`, `flutter`, `kotlin`, `python`, `react-native`, `swift`, `unity`, `web`, `xycloud`. Defaults to `rust` when no binding is registered. `monitor` and `fixtures` are [reserved](#reserved-values-monitor-and-fixtures). |
 | `sdk_version` | semver-ish string | `xybrid-sdk` package version, baked in at compile time via `CARGO_PKG_VERSION`. |
 | `core_version` | semver-ish string | `xybrid-core` package version, baked in via the same mechanism. Usually equal to `sdk_version` but reported independently so version skews surface. |
 | `platform` | enum string | Compile-time target triple summary. See the table below. |
 | `backends` | comma-separated list | Alphabetical list of enabled runtime feature flags from `xybrid_core::features::enabled()`. Never empty: `vision` is reported unconditionally because the vision pipeline is always compiled in. |
+| `app` | string, optional | Present only when a first-party Xybrid app set an app label. The registry keeps it only for Xybrid's own apps. See [`app`: first-party apps](#app-first-party-apps). |
 | `ci` | `1`, optional | Present, always as `ci=1` and last, only when the process runs under CI. See [Labelling CI runs](#labelling-ci-runs). |
 
 ### `binding` values
@@ -89,10 +98,43 @@ X-Xybrid-Client: binding=rust; sdk_version=0.19.0; core_version=0.19.0; platform
 | `swift` | iOS Swift package via BoltFFI. | `Xybrid.initialize()` (`bindings/apple/Sources/Xybrid/Xybrid.swift`); until then, the native library's Apple-platform fallback, set by any model, download or pipeline constructor (`crates/xybrid-bolt/src/lib.rs`) |
 | `unity` | Unity / C# binding via BoltFFI. | Static constructors on the generated types that reach native code (`bindings/unity/Runtime/BoltSupplement/BindingRegistration.cs`) |
 | `web` | Browser SDK (`@xybrid/web`). It sends only `binding`, `sdk_version` and `platform`, and has no opt-out or CI label: browsers have no environment variables. | Every registry resolve request (`bindings/web/src/internal/registry.ts`) |
+| `xycloud` | [xycloud](https://github.com/xybrid-ai/xycloud), the cloud inference node, when it loads a model. Every xycloud instance sends it, whoever runs it, so registry analytics count these requests as operations, not adoption. | `xybrid_sdk::init().binding("xycloud")` at startup (xycloud's `src/model_catalog.rs`) |
 
 The first registration in a process wins. The native library's `swift` / `kotlin` fallback on Apple platforms and Android is not a registration: it applies only until an SDK registers, so React Native, Unity and Python report their own names even if a native call ran first.
 
 Any value containing characters outside `[a-z0-9_-]` is replaced with `rust` before being placed in the header. This is a defensive sanitization step — it prevents user-controlled strings from injecting additional fields or terminators into the header.
+
+#### Reserved values: `monitor` and `fixtures`
+
+Two values belong to Xybrid's own tooling, which calls the registry with `curl`, not through an SDK:
+
+| Value | Sent by | In registry analytics |
+|-------|---------|-----------------------|
+| `monitor` | Xybrid's synthetic production checks | Not recorded |
+| `fixtures` | Xybrid's scripts that download test fixtures | Recorded, but left out of adoption |
+
+No SDK sends them. `set_binding`, `set_fallback_binding`, `init().binding()` and `RegistryClient::with_binding` ignore both and log a warning, and the header builder reports them as `rust`. Like every label, they can only take a request out of the counts; they grant nothing.
+
+### `app`: first-party apps
+
+Xybrid's own apps, such as OfflineGPT, name themselves so their traffic is reported apart from third-party adoption: their users are real, but they are not developers adopting the SDK. Most apps never set it.
+
+```dart
+await Xybrid.init(appLabel: 'offlinegpt');
+```
+
+```rust
+xybrid_sdk::init().app_label("offlinegpt").run();
+```
+
+- The app passes a literal from its source code. A label read at build time (`String.fromEnvironment`, `--dart-define`, `env!`, `option_env!`, a Gradle `buildConfigField`) would ship inside every build of the app, so CI rejects build-time reads of labels.
+- A label matches `[a-z][a-z0-9_-]{0,31}`. The SDK drops any other value and logs a warning; init does not fail.
+- The first label set in a process wins.
+- The registry keeps the label only when it is on its allowlist of Xybrid's own apps (`offlinegpt` today) and records any other well-formed value as `other`, so no third-party app names are collected. A malformed value is dropped.
+- `XYBRID_TELEMETRY_OPTOUT` drops it with the rest of the header.
+- It grants nothing: responses, rate limits and routing are the same with or without it.
+
+Rust and Flutter set it today; the other bindings will follow.
 
 ### `platform` values
 
@@ -149,6 +191,7 @@ The header carries only the fields above. It does **not** carry:
 - No prompts, no inputs, no outputs, no error messages
 - No `device_id` or any session/trace identifier
 - No CI details beyond `ci=1` (no CI service name, repository, job or build identifier)
+- No app names beyond Xybrid's own: the registry records any other `app` value as `other`
 
 The optional `os` query parameter does report a runtime OS or GNU libc version
 for resolve compatibility. It is separate from the header, is excluded from
@@ -165,9 +208,9 @@ We use the aggregate distribution of `binding`, `platform`, and `backends` to pr
 - Which platforms are deployed in the wild (so we know which CI matrices matter)
 - Which backend combinations users assemble (so we know which feature flag combinations to keep working)
 
-`ci=1` keeps test traffic out of those numbers: a CI suite that resolves fake model ids would otherwise read as users failing to find models.
+`ci=1` keeps test traffic out of those numbers: a CI suite that resolves fake model ids would otherwise read as users failing to find models. `app` keeps Xybrid's own apps apart from third-party adoption.
 
-The data is summarized at the fleet level. The registry server stores parsed values bounded to a small allowlist — anything outside the allowlist is recorded as the literal string `unknown` so cardinality stays bounded and a single noisy app cannot pollute the dataset.
+The data is summarized at the fleet level. The registry validates each value's shape: a lowercase letter, then up to 31 lowercase letters, digits, `_` or `-` (free-form fields such as `sdk_version` are length-capped instead). It drops any value that fails, so a malformed header cannot add fields or unbounded values. A `binding` or `backends` value that passes but is not on the registry's list of documented values is kept and flagged, so a new SDK release shows up instead of disappearing. `app` is stricter: only Xybrid's own app names are kept, and every other value becomes `other`.
 
 ## When the header is sent
 
@@ -182,6 +225,21 @@ The SDK adds `X-Xybrid-Client` to the three metadata calls:
 `resolve` also lists, as `&backends=` in its query, the backends that decide which file the registry serves; today those are `asr-transcribecpp`, `asr-whispercpp-coreml`, `llamacpp-lfm3`, `llamacpp-lfm3vl` and `zzz-phonon-31m`. Unlike the header, it is sent when telemetry is opted out too: without it, an opted-out iOS client would get the plain `.bin` instead of the bundle with the Core ML encoder, an opted-out `tts-zzz` client could not resolve `phonon-31m-en`, and an opted-out llama.cpp client could not resolve the LFM3 models. An optional `&os=` supplies the runtime version for OS compatibility. The registry does not record either query parameter's value in analytics.
 
 Bundle download requests are intentionally **not** instrumented in this version. They are downloads, not metadata calls, and a per-byte header is not interesting in aggregate.
+
+## Xybrid's own traffic
+
+`XYBRID_TRAFFIC_TOKEN` is for Xybrid's own CI, monitors, team machines and coding-agent sandboxes. Outside developers don't set it and need nothing in its place: a request without a token is counted as outside use, which it is.
+
+The registry uses the token to label Xybrid's requests in its analytics. It checks the token only after it has answered. A token it recognises marks the request as Xybrid's, by kind (`ci`, `monitor`, `person` or `agent`); one it doesn't recognise is recorded only as invalid. A token grants nothing: responses, rate limits, caching and routing are the same with or without one, and an invalid token is never an error.
+
+The Rust SDK sends it as an `X-Xybrid-Traffic-Token` header:
+
+- It reads `XYBRID_TRAFFIC_TOKEN`, or else the first line of `~/.config/xybrid/traffic-token`, at run time: once per process, on the first registry call. Nothing reads it while the SDK or an app is built, so no token can ship inside a binary, and CI fails on any build-time read.
+- It sends the token only on the three metadata calls above, and only over HTTPS to Xybrid's registry hosts (`registry.xybrid.dev`, `r2.xybrid.dev` and `staging.registry.xybrid.dev`): never to a custom `XYBRID_REGISTRY_URL`, never on a model download, and never in `Authorization`.
+- It sends nothing when telemetry is opted out, or when the value is empty, longer than 4096 bytes, or contains a character outside `[A-Za-z0-9._-]`.
+- It never logs or prints the value.
+
+In Xybrid's GitHub Actions jobs the token is the job's short-lived GitHub identity token, which the registry verifies against GitHub's published keys; on team machines and sandboxes it is a random token whose hash the registry holds.
 
 ## Resolve compatibility
 
@@ -264,7 +322,7 @@ Most users never need to think about `binding` — the platform binding sets it 
 xybrid_sdk::set_binding("my-tool");
 ```
 
-The first `set_binding` call wins — once a value is registered, subsequent calls are silent no-ops, matching the lifecycle of "one process, one binding." The init builder does the same:
+The first `set_binding` call wins — once a value is registered, subsequent calls are silent no-ops, matching the lifecycle of "one process, one binding." The [reserved values](#reserved-values-monitor-and-fixtures) `monitor` and `fixtures` are ignored with a warning and register nothing. The init builder does the same:
 
 ```rust
 xybrid_sdk::init().binding("my-tool").run();

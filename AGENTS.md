@@ -408,7 +408,14 @@ to the facade's `resolve_binding`; a test fails until you do. The table is in
 
 Under CI the same header ends with `ci=1` (`crates/xybrid-sdk/src/ci.rs`:
 `XYBRID_CI` decides when it is `1`/`true` or `0`/`false`, else `CI`), and
-registry analytics can leave those requests out. Coding-agent sandboxes don't set
+registry analytics can leave those requests out. Xybrid's own apps add
+`app=<label>` (`init().app_label`, Flutter `appLabel`); `monitor` and
+`fixtures` are reserved bindings no SDK may send; and the Rust SDK sends
+`XYBRID_TRAFFIC_TOKEN` (`crates/xybrid-sdk/src/traffic_token.rs`) to Xybrid's
+registry hosts only. All of them are read at run time: never read a label or
+the token with `env!`, `option_env!`, `String.fromEnvironment` or a Gradle
+`buildConfigField` (`tools/scripts/check_build_time_labels.py` fails CI). The
+labels only take requests out of the counts and grant nothing. Coding-agent sandboxes don't set
 `CI`: export `XYBRID_CI=1` before running tests or examples that can reach the
 registry, or point `XYBRID_REGISTRY_URL` at a local stub.
 

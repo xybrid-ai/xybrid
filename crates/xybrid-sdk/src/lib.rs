@@ -176,6 +176,7 @@ pub mod stream;
 pub mod streaming;
 pub mod telemetry;
 pub mod telemetry_optout;
+mod traffic_token;
 
 // ============================================================================
 // Re-exports
@@ -338,6 +339,68 @@ static BINDING: OnceLock<&'static str> = OnceLock::new();
 /// Binding reported until [`set_binding`] runs; see [`set_fallback_binding`].
 static FALLBACK_BINDING: OnceLock<&'static str> = OnceLock::new();
 
+/// Bindings reserved for Xybrid's own traffic: `monitor` for synthetic checks
+/// and `fixtures` for test-fixture downloads. Registry analytics leave them
+/// out, so no SDK may report them: [`set_binding`], [`set_fallback_binding`],
+/// [`XybridInit::binding`] and `RegistryClient::with_binding` ignore them, and
+/// the registry header builder reports them as [`DEFAULT_BINDING`].
+pub(crate) const RESERVED_BINDINGS: &[&str] = &["monitor", "fixtures"];
+
+/// Whether `binding` is one of [`RESERVED_BINDINGS`].
+pub(crate) fn is_reserved_binding(binding: &str) -> bool {
+    RESERVED_BINDINGS.contains(&binding)
+}
+
+/// Refuse a reserved binding, logging why. Returns `true` when `binding` may
+/// be registered.
+fn accept_binding(binding: &str, caller: &str) -> bool {
+    if is_reserved_binding(binding) {
+        log::warn!(
+            target: "xybrid_sdk",
+            "{caller}: binding {binding:?} is reserved for Xybrid's own traffic; ignored"
+        );
+        return false;
+    }
+    true
+}
+
+/// First-party app label set by [`XybridInit::app_label`]. First-set-wins.
+static APP_LABEL: OnceLock<String> = OnceLock::new();
+
+/// Longest app label the registry header accepts.
+const MAX_APP_LABEL_LEN: usize = 32;
+
+/// Whether `label` has the shape `[a-z][a-z0-9_-]{0,31}`, the shape the
+/// registry validates labels against.
+fn is_valid_app_label(label: &str) -> bool {
+    let mut chars = label.chars();
+    label.len() <= MAX_APP_LABEL_LEN
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// Register the first-party app label; see [`XybridInit::app_label`].
+fn set_app_label(label: &str) {
+    if !is_valid_app_label(label) {
+        log::warn!(
+            target: "xybrid_sdk",
+            "app label {label:?} ignored: it must match [a-z][a-z0-9_-]{{0,31}}"
+        );
+        return;
+    }
+    if APP_LABEL.set(label.to_string()).is_err() && get_app_label() != Some(label) {
+        log::warn!(
+            target: "xybrid_sdk",
+            "app label {label:?} ignored: the process already set one"
+        );
+    }
+}
+
+/// The app label registered for this process, if any.
+pub(crate) fn get_app_label() -> Option<&'static str> {
+    APP_LABEL.get().map(String::as_str)
+}
+
 /// Default binding identifier reported in the registry telemetry header.
 ///
 /// Each platform binding (Flutter, Kotlin, React Native, Swift, Unity)
@@ -366,8 +429,12 @@ pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `with_url`, `from_env`) read this value via [`get_binding`], so any
 /// `RegistryClient` constructed after [`set_binding`] reports the configured
 /// binding in the `X-Xybrid-Client` header without explicit threading.
+///
+/// The reserved bindings `monitor` and `fixtures` are ignored with a warning.
 pub fn set_binding(binding: &'static str) {
-    let _ = BINDING.set(binding);
+    if accept_binding(binding, "set_binding") {
+        let _ = BINDING.set(binding);
+    }
 }
 
 /// Set the binding reported until one is registered with [`set_binding`].
@@ -377,9 +444,12 @@ pub fn set_binding(binding: &'static str) {
 /// names `swift` on Apple platforms and `kotlin` on Android. Unlike
 /// [`set_binding`] it never blocks a registration, so an SDK that registers
 /// later (Unity, React Native, Python) reports its own name from then on. The
-/// first call wins.
+/// first call wins. The reserved bindings `monitor` and `fixtures` are ignored
+/// with a warning.
 pub fn set_fallback_binding(binding: &'static str) {
-    let _ = FALLBACK_BINDING.set(binding);
+    if accept_binding(binding, "set_fallback_binding") {
+        let _ = FALLBACK_BINDING.set(binding);
+    }
 }
 
 /// Read the process-global binding identifier.
@@ -738,6 +808,7 @@ pub struct XybridInit {
     observability: Option<observability::ObservabilityConfig>,
     resource_telemetry: Option<xybrid_core::device::ResourceTelemetryMode>,
     binding: Option<&'static str>,
+    app_label: Option<String>,
 }
 
 impl XybridInit {
@@ -787,9 +858,25 @@ impl XybridInit {
 
     /// Register the binding identifier for this process (e.g. `"flutter"`,
     /// `"kotlin"`, `"react-native"`, `"swift"`, `"unity"`). Bindings call
-    /// this; host apps rarely need to.
+    /// this; host apps rarely need to. The reserved bindings `monitor` and
+    /// `fixtures` are ignored with a warning.
     pub fn binding(mut self, binding: &'static str) -> Self {
         self.binding = Some(binding);
+        self
+    }
+
+    /// Name a first-party Xybrid app in registry analytics, so its traffic is
+    /// reported apart from third-party adoption. Most apps never call this.
+    ///
+    /// Sent as `app=<label>` in the `X-Xybrid-Client` registry header. The
+    /// registry keeps the label only when it is on its allowlist of Xybrid's
+    /// own apps and records any other as `other`. Pass a string literal: a
+    /// value read at build time (`env!`, `option_env!`) would ship inside the
+    /// binary. The label must match `[a-z][a-z0-9_-]{0,31}`; any other value
+    /// is dropped with a warning. The first label set in a process wins. It
+    /// grants nothing: responses, rate limits and routing are unchanged.
+    pub fn app_label(mut self, label: impl Into<String>) -> Self {
+        self.app_label = Some(label.into());
         self
     }
 
@@ -797,11 +884,14 @@ impl XybridInit {
     /// observability are wired up in the order other code in the SDK expects
     /// them.
     ///
-    /// Idempotent for the cache dir and binding (first-set-wins via
+    /// Idempotent for the cache dir, binding and app label (first-set-wins via
     /// `OnceLock`). A second observability configuration replaces the first.
     pub fn run(self) {
         if let Some(binding) = self.binding {
             set_binding(binding);
+        }
+        if let Some(label) = self.app_label.as_deref() {
+            set_app_label(label);
         }
         if let Some(dir) = self.cache_dir {
             init_sdk_cache_dir(dir);
@@ -1388,6 +1478,49 @@ mod xybrid_init_tests {
             .cache_dir("/tmp/x")
             .gateway_url("https://gateway")
             .resource_telemetry(ResourceTelemetryMode::Off)
-            .binding("rust");
+            .binding("rust")
+            .app_label("offlinegpt");
+    }
+
+    #[test]
+    fn app_label_setter_stores_value() {
+        let builder = init().app_label("offlinegpt");
+        let dbg = format!("{:?}", builder);
+        assert!(dbg.contains("offlinegpt"), "debug = {}", dbg);
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::{is_reserved_binding, is_valid_app_label};
+
+    #[test]
+    fn app_labels_have_the_registry_shape() {
+        for label in ["offlinegpt", "a", "app-2", "my_app", &"a".repeat(32)] {
+            assert!(is_valid_app_label(label), "{label:?} should be accepted");
+        }
+        for label in [
+            "",
+            "OfflineGPT",
+            "2app",
+            "-app",
+            "_app",
+            "app label",
+            "app;binding=monitor",
+            "app=x",
+            "caf\u{e9}",
+            &"a".repeat(33),
+        ] {
+            assert!(!is_valid_app_label(label), "{label:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn monitor_and_fixtures_are_reserved() {
+        assert!(is_reserved_binding("monitor"));
+        assert!(is_reserved_binding("fixtures"));
+        for binding in ["rust", "cli", "flutter", "xycloud", "Monitor", "monitors"] {
+            assert!(!is_reserved_binding(binding), "{binding:?}");
+        }
     }
 }
