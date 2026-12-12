@@ -3727,12 +3727,7 @@ mod tests {
         // that dropped `is_ci()` there would pass every pure-helper test.
         assert_eq!(
             build_client_header("rust"),
-            build_client_header_with(
-                "rust",
-                get_app_label(),
-                is_telemetry_opted_out(),
-                is_ci()
-            )
+            build_client_header_with("rust", get_app_label(), is_telemetry_opted_out(), is_ci())
         );
     }
 
@@ -3827,7 +3822,10 @@ mod tests {
         let labelled = build_client_header_with("flutter", Some("offlinegpt"), false, false)
             .expect("header must be built when not opted out");
         assert_eq!(labelled, format!("{plain}; app=offlinegpt"));
-        assert!(!plain.contains("app="), "no app key without a label: {plain}");
+        assert!(
+            !plain.contains("app="),
+            "no app key without a label: {plain}"
+        );
     }
 
     #[test]

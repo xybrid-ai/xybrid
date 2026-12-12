@@ -259,7 +259,11 @@ mod tests {
 
     #[test]
     fn an_unset_or_blank_variable_falls_back_to_the_file() {
-        for env in [&[][..], &[(TOKEN_ENV_VAR, "")][..], &[(TOKEN_ENV_VAR, " \t")][..]] {
+        for env in [
+            &[][..],
+            &[(TOKEN_ENV_VAR, "")][..],
+            &[(TOKEN_ENV_VAR, " \t")][..],
+        ] {
             let token = resolve(env_of(env), || Some(OTHER.to_string()));
             assert_eq!(value(token).as_deref(), Some(OTHER), "{env:?}");
         }
@@ -293,7 +297,11 @@ mod tests {
         );
 
         std::fs::write(&path, OPAQUE).unwrap();
-        assert_eq!(read_token_file(&path).as_deref(), Some(OPAQUE), "no newline");
+        assert_eq!(
+            read_token_file(&path).as_deref(),
+            Some(OPAQUE),
+            "no newline"
+        );
 
         assert!(read_token_file(&dir.path().join("missing")).is_none());
     }
