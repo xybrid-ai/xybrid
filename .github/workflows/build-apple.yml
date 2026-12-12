@@ -72,6 +72,13 @@ jobs:
         timeout-minutes: 5
         run: bazelisk info release
 
+      # Same --config=rust-lto as release-prep.yml: the steps below compile
+      # the Swift wrapper and run its unit tests against this archive, so they
+      # must exercise the LTO'd build that ships, not a differently-linked one.
+      - name: Build XCFramework (Bazel)
+        run: bazelisk build ${REMOTE:+"$REMOTE"} --config=ios --config=rust-lto --profile="$RUNNER_TEMP/bazel-profile.json.gz" //bindings/apple:XybridFFI
+
+      # EXPERIMENT: started after the Bazel step instead of before it.
       # A fresh simulator spends about two minutes in data migration, which
       # the Swift unit tests used to wait out after the build. Starting it here
       # overlaps that with Bazel. Best effort: when this fails or runs out of
@@ -83,12 +90,6 @@ jobs:
           set -euo pipefail
           SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh --start-only)"
           echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
-
-      # Same --config=rust-lto as release-prep.yml: the steps below compile
-      # the Swift wrapper and run its unit tests against this archive, so they
-      # must exercise the LTO'd build that ships, not a differently-linked one.
-      - name: Build XCFramework (Bazel)
-        run: bazelisk build ${REMOTE:+"$REMOTE"} --config=ios --config=rust-lto --profile="$RUNNER_TEMP/bazel-profile.json.gz" //bindings/apple:XybridFFI
 
       - name: Stage XCFramework
         # Unzip the Bazel output to the path Package.swift's local-natives mode +
@@ -298,7 +299,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sim-control-before-${{ github.run_id }}
+          name: sim-control-after-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/bazel-profile.json.gz
             ${{ runner.temp }}/memory.log
