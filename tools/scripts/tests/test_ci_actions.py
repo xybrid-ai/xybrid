@@ -166,6 +166,11 @@ class SharedActionTests(unittest.TestCase):
         # Maven consumer's, and the SDK's own build gets no mirror (#855).
         for settings in ("bindings/kotlin/consumer-smoke/settings.gradle.kts", "bindings/kotlin/settings.gradle.kts"):
             self.assertNotIn("googleapis", (REPO / settings).read_text(encoding="utf-8"), settings)
+        # And only build-android.yml's emulator jobs, which hold no secrets:
+        # bazel.yml's consumer smoke and test-zzz-android.yml stay on Central.
+        users = sorted(path.name for path in WORKFLOWS.glob("*.yml")
+                       if "maven-central-mirror.init.gradle.kts" in path.read_text(encoding="utf-8"))
+        self.assertEqual(users, ["build-android.yml"])
 
 
 MODELS = REPO / "integration-tests" / "fixtures" / "models" / "models.json"

@@ -4,16 +4,24 @@
 // retries in gradle.properties do not always outlast them: on 2026-12-12 two
 // runs spent about half an hour retrying ':app:classpath' and failed. The
 // committed settings stay a plain Maven consumer's, and bindings/kotlin's own
-// build, which publishes the AAR, still gets no mirror (#855): nothing pins
-// these artifacts, so the mirror is trusted with what this test app resolves,
-// and only that.
+// build, which publishes the AAR, still gets no mirror (#855).
+//
+// Nothing pins these artifacts (no dependency verification), so the mirror is
+// trusted as Central is. What it serves includes the Android and Kotlin Gradle
+// plugins and the Kotlin compiler, which run in these jobs, and on master the
+// jobs save the downloads to the Gradle cache every branch restores. Those
+// jobs hold no secrets and an AAR without the private speech engine.
+// bazel.yml's consumer smoke (its job has the BuildBuddy key in the
+// environment) and test-zzz-android.yml (the engine's AAR) stay on Central.
 //
 // The mirror takes mavenCentral()'s place, so google() still serves AGP and
-// AndroidX first. Gradle moves on to the next repository after a 404 (a module
-// the mirror has not synced yet) and after a 429 once the retries run out, so
-// mavenCentral() still serves what the mirror lacks or throttles. A 5xx or a
-// timeout that outlasts the retries fails the module without asking Central,
-// as Central's own 5xx would. Recheck on a Gradle wrapper bump: this relies on
+// AndroidX first. For a module's metadata (its POM or .module file), Gradle
+// moves on to mavenCentral() after a 404 or 403 (a module the mirror has not
+// synced) and after a 429 once the retries run out. Its jars and AARs then
+// come only from the repository that served the metadata: once the mirror has
+// served a POM, a 404, 429 or 5xx on that module's artifact fails the build,
+// and a 5xx or timeout on metadata fails the module, as the same answers from
+// Central would. Recheck on a Gradle wrapper bump: this relies on
 // settingsEvaluated and on a RepositoryHandler being a list (Gradle 8.5).
 val mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
 val central = "https://repo.maven.apache.org/maven2/"
