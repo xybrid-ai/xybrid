@@ -1,0 +1,21 @@
+bindings/godot/rust/src/lib.rs
+  s_c84c8dd45f2ebc::t_44e6e7da65ced7 235-237
+bindings/godot/rust/src/task.rs
+  s_c84c8dd45f2ebc::t_fe64fed71c90ed 9-12,75-76,134,142-183,204-220,231,240-241,243-247,420-496
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "ac572d3025329575fffcbb57728a07abbda8beb1",
+  "prompts": {},
+  "sessions": {
+    "s_c84c8dd45f2ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
