@@ -443,7 +443,7 @@ test('tool results round-trip through the native envelope builder', async () => 
 });
 
 test('userMessage builds a user multipart and rejects non-images', () => {
-  const image = Envelope.image('iVBO', 'jpg');
+  const image = Envelope.image(new Uint8Array([105, 86, 66, 79]), 'jpg');
   assert.equal(image.format, 'jpeg');
   const message = Envelope.userMessage('what is this?', [image]);
   assert.equal(message.kind, 'multipart');

@@ -36,27 +36,31 @@ test('text sugar folds into metadata and lifts back out', () => {
 });
 
 test('audio input defaults to 16 kHz mono unless told otherwise', () => {
-  assert.deepEqual(wire.toWireEnvelope({ kind: 'audio', bytesBase64: 'AAAA' }).metadata, {
+  const bytesArray = new Uint8Array(4);
+
+  assert.deepEqual(wire.toWireEnvelope({ kind: 'audio', bytes: bytesArray }).metadata, {
     sample_rate: '16000',
     channels: '1',
   });
   assert.deepEqual(
-    wire.toWireEnvelope({ kind: 'audio', bytesBase64: 'AAAA', sampleRate: 24000, channels: 2 }).metadata,
+    wire.toWireEnvelope({ kind: 'audio', bytes: bytesArray, sampleRate: 24000, channels: 2 }).metadata,
     { sample_rate: '24000', channels: '2' },
   );
   assert.deepEqual(
-    wire.toWireEnvelope({ kind: 'audio', bytesBase64: 'AAAA', metadata: { sample_rate: '8000' } }).metadata,
+    wire.toWireEnvelope({ kind: 'audio', bytes: bytesArray, metadata: { sample_rate: '8000' } }).metadata,
     { sample_rate: '8000', channels: '1' },
   );
 });
 
 test('images normalize their format and multipart recurses', () => {
+  const png = new Uint8Array([137, 80, 78, 71]);
+
   const encoded = wire.toWireEnvelope({
     kind: 'multipart',
     role: 'user',
     parts: [
       { kind: 'text', text: 'what is this?' },
-      { kind: 'image', bytesBase64: 'iVBO', format: 'JPG' },
+      { kind: 'image', bytes: png, format: 'JPG' },
     ],
   });
   assert.deepEqual(encoded, {
@@ -64,7 +68,7 @@ test('images normalize their format and multipart recurses', () => {
     metadata: { 'xybrid.role': 'user' },
     parts: [
       { kind: 'text', text: 'what is this?', metadata: {} },
-      { kind: 'image', bytesBase64: 'iVBO', format: 'jpeg', metadata: {} },
+      { kind: 'image', bytesBase64: bytesToBase64(png), format: 'jpeg', metadata: {} },
     ],
   });
   assert.throws(() => wire.normalizeImageFormat('gif'), /Unsupported image format/);
@@ -75,6 +79,7 @@ test('malformed envelopes fail in JS, before the bridge', () => {
   assert.throws(() => wire.toWireEnvelope({ kind: 'text' }), /text envelope/);
   assert.throws(() => wire.toWireEnvelope({ kind: 'embedding', data: 'nope' }), /number array/);
   assert.throws(() => wire.toWireEnvelope(null), /must be an object/);
+  assert.throws(() => wire.toWireEnvelope({ kind: 'audio', bytes: 'AAAA' }), /must be a Uint8Array/);
 });
 
 test('run options carry sampling, platform knobs and handles', () => {
@@ -166,7 +171,9 @@ test('results expose the lossless envelope plus payload shortcuts', () => {
   assert.equal(text.reasoningContent, 'thinking');
   assert.equal(text.executionTarget, 'cloud');
   assert.equal(text.toolCalls.length, 1);
-  assert.equal('audioBytesBase64' in text, false);
+  assert.equal('audioBytes' in text, false);
+
+  const payloadBytes = new Uint8Array([82, 73, 70]);
 
   const audio = wire.fromWireResult({
     envelope: { kind: 'audio', bytesBase64: 'UklG', metadata: { sample_rate: '24000' } },
@@ -177,7 +184,8 @@ test('results expose the lossless envelope plus payload shortcuts', () => {
     metrics,
     toolCalls: [],
   });
-  assert.equal(audio.audioBytesBase64, 'UklG');
+  assert.deepEqual(audio.audioBytes, payloadBytes);
+  assert.equal(audio.audioBytes, audio.envelope.bytes);
   assert.equal(audio.envelope.sampleRate, 24000);
   assert.equal('reasoningContent' in audio, false);
   assert.equal('observation' in audio, false, 'an untraced run has no observation');
@@ -191,6 +199,7 @@ test('an unknown download size reads as undefined on every platform', () => {
 
 test('pipeline results carry each stage with payload shortcuts', () => {
   const metrics = { totalMs: 1, stageLatenciesMs: [] };
+  const payloadBytes = new Uint8Array([0]);
   const result = wire.fromWirePipelineResult({
     envelope: { kind: 'audio', bytesBase64: 'AA==', metadata: {} },
     outputType: 'audio',
@@ -200,9 +209,9 @@ test('pipeline results carry each stage with payload shortcuts', () => {
       { stageId: 'tts', envelope: { kind: 'audio', bytesBase64: 'AA==', metadata: {} }, outputType: 'audio', latencyMs: 20, executionTarget: 'local', metrics },
     ],
   });
-  assert.equal(result.audioBytesBase64, 'AA==');
   assert.equal(result.stages[0].text, 'hi');
-  assert.equal(result.stages[1].audioBytesBase64, 'AA==');
+  assert.deepEqual(result.audioBytes, payloadBytes);
+  assert.deepEqual(result.stages[1].audioBytes, result.audioBytes);
 });
 
 test('base64 matches Node for every length and PCM stays little-endian', () => {
@@ -260,4 +269,30 @@ test('base64ToBytes reverses bytesToBase64', () => {
 
     assert.deepEqual(byte, base64ToBytes(base64String));
   }
+});
+
+test('audio bytes survive encoding-decoding round trip byte-for-byte', () => {
+  const testBytes = new Uint8Array([1, 2, 3, 250]);
+
+  const encoded = wire.toWireEnvelope({
+    kind: 'audio',
+    bytes: testBytes,
+  });
+
+  const decoded = wire.fromWireEnvelope(encoded);
+
+  assert.deepEqual(decoded.bytes, testBytes);
+
+  // A view from a bigger buffer: only its 3 bytes may cross
+  const big = new Uint8Array([9, 9, 9, 9, 1, 2, 3, 9, 9, 9]);
+  const view = new Uint8Array(big.buffer, 4, 3);
+
+  const viewEncoded = wire.toWireEnvelope({
+    kind: 'audio',
+    bytes: view,
+  });
+
+  const viewDecoded = wire.fromWireEnvelope(viewEncoded);
+
+  assert.deepEqual(viewDecoded.bytes, new Uint8Array([1, 2, 3]));
 });

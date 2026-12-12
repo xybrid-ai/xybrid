@@ -7,6 +7,7 @@
 // Pure functions only — no native calls — so tests/wire.test.mjs covers them
 // on Node.
 
+import { base64ToBytes, bytesToBase64 } from './base64';
 import type {
   Decisions,
   DecisionRequest,
@@ -162,20 +163,20 @@ export function toWireEnvelope(envelope: Envelope): WireEnvelope {
       setIfDefined(metadata, KEY_SPEED, envelope.speed);
       return { kind: 'text', text: envelope.text, metadata };
     case 'audio':
-      requireType(envelope.bytesBase64, 'string', 'audio envelope: `bytesBase64`');
+      requireBytes(envelope.bytes, 'audio envelope: `bytes`');
       setIfDefined(metadata, KEY_SAMPLE_RATE, envelope.sampleRate ?? metadata[KEY_SAMPLE_RATE] ?? 16000);
       setIfDefined(metadata, KEY_CHANNELS, envelope.channels ?? metadata[KEY_CHANNELS] ?? 1);
-      return { kind: 'audio', bytesBase64: envelope.bytesBase64, metadata };
+      return { kind: 'audio', bytesBase64: bytesToBase64(envelope.bytes), metadata };
     case 'embedding':
       if (!Array.isArray(envelope.data)) {
         throw new TypeError('embedding envelope: `data` must be a number array');
       }
       return { kind: 'embedding', data: envelope.data, metadata };
     case 'image':
-      requireType(envelope.bytesBase64, 'string', 'image envelope: `bytesBase64`');
+      requireBytes(envelope.bytes, 'image envelope: `bytes`');
       return {
         kind: 'image',
-        bytesBase64: envelope.bytesBase64,
+        bytesBase64: bytesToBase64(envelope.bytes),
         format: normalizeImageFormat(envelope.format),
         metadata,
       };
@@ -221,7 +222,7 @@ export function fromWireEnvelope(wire: WireEnvelope): Envelope {
       const channels = parseNumber(metadata[KEY_CHANNELS]);
       return {
         kind: 'audio',
-        bytesBase64: wire.bytesBase64,
+        bytes: base64ToBytes(wire.bytesBase64),
         ...(sampleRate !== undefined ? { sampleRate } : {}),
         ...(channels !== undefined ? { channels } : {}),
         ...base,
@@ -232,7 +233,7 @@ export function fromWireEnvelope(wire: WireEnvelope): Envelope {
     case 'image':
       return {
         kind: 'image',
-        bytesBase64: wire.bytesBase64,
+        bytes: base64ToBytes(wire.bytesBase64),
         format: normalizeImageFormat(wire.format),
         ...base,
       };
@@ -372,9 +373,9 @@ export function toWireToolResult(result: ToolResult): {
 // -- Results ------------------------------------------------------------------
 
 /** Convenience payload fields derived from an envelope (no copies). */
-function payloadFields(envelope: WireEnvelope): {
+function payloadFields(envelope: Envelope): {
   text?: string;
-  audioBytesBase64?: string;
+  audioBytes?: Uint8Array;
   embedding?: number[];
   decisions?: Decisions;
 } {
@@ -384,7 +385,7 @@ function payloadFields(envelope: WireEnvelope): {
     case 'text':
       return { text: envelope.text };
     case 'audio':
-      return { audioBytesBase64: envelope.bytesBase64 };
+      return { audioBytes: envelope.bytes };
     case 'embedding':
       return { embedding: envelope.data };
     default:
@@ -395,13 +396,14 @@ function payloadFields(envelope: WireEnvelope): {
 export function fromWireResult(wire: WireResult): InferenceResult {
   const tokensIn = parseNumber(wire.envelope.metadata?.tokens_in);
   const tokensOut = parseNumber(wire.envelope.metadata?.tokens_out);
+  const envelope = fromWireEnvelope(wire.envelope);
   return {
     ...(tokensIn !== undefined ? { tokensIn } : {}),
     ...(tokensOut !== undefined ? { tokensOut } : {}),
-    envelope: fromWireEnvelope(wire.envelope),
+    envelope,
     outputType: wire.outputType,
     modelId: wire.modelId,
-    ...payloadFields(wire.envelope),
+    ...payloadFields(envelope),
     ...(wire.reasoningContent !== undefined ? { reasoningContent: wire.reasoningContent } : {}),
     toolCalls: wire.toolCalls ?? [],
     latencyMs: wire.latencyMs,
@@ -416,14 +418,15 @@ export function fromWireStreamToken(wire: WireStreamToken): StreamToken {
 }
 
 function fromWireStage(wire: WireStageResult): StageResult {
-  const payload = payloadFields(wire.envelope);
+  const envelope = fromWireEnvelope(wire.envelope);
+  const payload = payloadFields(envelope);
   return {
     stageId: wire.stageId,
-    envelope: fromWireEnvelope(wire.envelope),
+    envelope,
     outputType: wire.outputType,
     ...(payload.text !== undefined ? { text: payload.text } : {}),
-    ...(payload.audioBytesBase64 !== undefined
-      ? { audioBytesBase64: payload.audioBytesBase64 }
+    ...(payload.audioBytes !== undefined
+      ? { audioBytes: payload.audioBytes }
       : {}),
     latencyMs: wire.latencyMs,
     executionTarget: wire.executionTarget,
@@ -433,13 +436,14 @@ function fromWireStage(wire: WireStageResult): StageResult {
 }
 
 export function fromWirePipelineResult(wire: WirePipelineResult): PipelineResult {
-  const payload = payloadFields(wire.envelope);
+  const envelope = fromWireEnvelope(wire.envelope);
+  const payload = payloadFields(envelope);
   return {
-    envelope: fromWireEnvelope(wire.envelope),
+    envelope,
     outputType: wire.outputType,
     ...(payload.text !== undefined ? { text: payload.text } : {}),
-    ...(payload.audioBytesBase64 !== undefined
-      ? { audioBytesBase64: payload.audioBytesBase64 }
+    ...(payload.audioBytes !== undefined
+      ? { audioBytes: payload.audioBytes }
       : {}),
     latencyMs: wire.latencyMs,
     stages: wire.stages.map(fromWireStage),
@@ -458,6 +462,12 @@ export function fromWireDownloadStatus(wire: DownloadStatus): DownloadStatus {
 
 function requireType(value: unknown, type: 'string', what: string): void {
   if (typeof value !== type) throw new TypeError(`${what} must be a ${type}`);
+}
+
+function requireBytes(value: unknown, what: string): void {
+  if (!(value instanceof Uint8Array)) {
+    throw new TypeError(`${what} must be a Uint8Array`);
+  }
 }
 
 function parseNumber(raw: string | undefined): number | undefined {
