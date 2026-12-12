@@ -1,11 +1,34 @@
 #!/usr/bin/env bash
+# build-godot.sh
+#
+# Build the xybrid-godot GDExtension for the host and stage it in the addon at
+# `bindings/godot/addons/xybrid/bin/<platform>/<profile>/`, with llama.cpp's
+# third-party NOTICE beside it.
+#
+# This is the contributor build: cargo on purpose, like Flutter's dev path.
+# The binding has no Bazel target or release artifact yet.
+#
+# On macOS the library is packaged as `Xybrid Godot.framework` under
+# `bin/macos/<profile>/`, built for the host architecture. Name several targets
+# in XYBRID_GODOT_MACOS_TARGETS for a universal binary; x86_64-apple-darwin
+# does not build today, because ort-download has no prebuilt ONNX Runtime for
+# it.
+#
+# Usage: ./tools/scripts/build-godot.sh [debug|release]   (default: release)
+# Optional env overrides:
+#   XYBRID_GODOT_FEATURES        Cargo features (default: platform-macos on
+#                                macOS, platform-desktop elsewhere)
+#   XYBRID_GODOT_MACOS_TARGETS   Space-separated macOS target triples
+#                                (default: the host's)
+#   XYBRID_GODOT_SKIP_CODESIGN=1 Skip ad-hoc signing of the framework
+#   XYBRID_GODOT_BUNDLE_VERSION  Framework bundle version (default: 1.0.0)
 set -euo pipefail
 
 PROFILE="${1:-release}"
 FEATURES="${XYBRID_GODOT_FEATURES:-}"
 FRAMEWORK_NAME="Xybrid Godot.framework"
 FRAMEWORK_EXECUTABLE="Xybrid Godot"
-FRAMEWORK_COMPAT_DYLIB="libxybrid_godot.dylib"
+ADDON_BIN="bindings/godot/addons/xybrid/bin"
 
 case "$PROFILE" in
   debug)
@@ -26,8 +49,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 TARGET_ROOT="${CARGO_TARGET_DIR:-target}"
 
+# `${arr[@]+...}` keeps an empty array safe under `set -u` on macOS's Bash 3.2.
 run_cargo_build() {
-  cargo build -p xybrid-godot "${CARGO_PROFILE_ARGS[@]}" --features "$FEATURES" "$@"
+  cargo build -p xybrid-godot ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"} \
+    --features "$FEATURES" "$@"
+}
+
+# The library links llama.cpp, so its notice ships with the addon.
+stage_notice() {
+  mkdir -p "$ADDON_BIN"
+  cp crates/llama-cpp-sys/NOTICE "$ADDON_BIN/NOTICE"
 }
 
 write_macos_info_plist() {
@@ -78,7 +109,6 @@ create_macos_framework() {
   ln -s A "$framework_dir/Versions/Current"
   ln -s "Versions/Current/$FRAMEWORK_EXECUTABLE" "$framework_dir/$FRAMEWORK_EXECUTABLE"
   ln -s "Versions/Current/Resources" "$framework_dir/Resources"
-  ln -s "Versions/Current/$FRAMEWORK_EXECUTABLE" "$framework_dir/$FRAMEWORK_COMPAT_DYLIB"
 
   cp "$source_dylib" "$binary_path"
   write_macos_info_plist "$resources_dir"
@@ -91,7 +121,7 @@ create_macos_framework() {
 }
 
 package_macos_framework() {
-  local macos_targets="${XYBRID_GODOT_MACOS_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
+  local macos_targets="${XYBRID_GODOT_MACOS_TARGETS:-$(rustc -vV | sed -n 's/^host: //p')}"
   local target_libs=()
 
   for target in $macos_targets; do
@@ -108,7 +138,7 @@ package_macos_framework() {
     lipo -create "${target_libs[@]}" -output "$universal_lib"
   fi
 
-  local dest="bindings/godot/addons/xybrid/bin/universal-apple-darwin/$PROFILE_DIR"
+  local dest="$ADDON_BIN/macos/$PROFILE_DIR"
   mkdir -p "$dest"
   create_macos_framework "$universal_lib" "$dest"
 
@@ -141,13 +171,15 @@ fi
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   package_macos_framework
+  stage_notice
   exit 0
 fi
 
 run_cargo_build
 
-DEST="bindings/godot/addons/xybrid/bin/$PLATFORM/$PROFILE_DIR"
+DEST="$ADDON_BIN/$PLATFORM/$PROFILE_DIR"
 mkdir -p "$DEST"
 cp "$TARGET_ROOT/$PROFILE_DIR/$LIB_NAME" "$DEST/$LIB_NAME"
+stage_notice
 
 echo "packaged $DEST/$LIB_NAME"
