@@ -195,8 +195,11 @@ Unity, Python and the CLI still ship without it.
 - The two iOS slices are isolated the same way, with Apple's tools:
   `//bazel/zzz:ios_engine` and `:ios_sim_engine` run
   `bazel/zzz/isolate_engine_macho.sh`, which prelinks the archive with
-  Xcode's `ld -r -arch arm64 -force_load ... -exported_symbols_list` (LLVM's
-  objcopy cannot localize Mach-O symbols and ld64.lld has no `-r`). Every
+  Xcode's `ld -r -arch arm64 -platform_version ... -force_load ...
+  -exported_symbols_list` (LLVM's objcopy cannot localize Mach-O symbols and
+  ld64.lld has no `-r`). The platform is explicit because ld otherwise takes
+  it from `IPHONEOS_DEPLOYMENT_TARGET`, which names the device, and refuses
+  the simulator's objects. Every
   definition but the API becomes non-external; the output keeps
   `MH_SUBSECTIONS_VIA_SYMBOLS`, so the app's `-dead_strip` still drops dead
   engine code. The action fails unless exactly the API is left external, the

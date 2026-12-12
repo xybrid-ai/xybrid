@@ -48,11 +48,14 @@ def isolate_bzl():
         "load": lambda *a, **kw: None, "fail": fail, "struct": types.SimpleNamespace,
         "rule": lambda **kw: kw, "Label": str, "use_cc_toolchain": lambda: [],
         "attr": types.SimpleNamespace(string_list=lambda **kw: kw, label=lambda **kw: kw,
-                                      string=lambda **kw: kw),
+                                      string=lambda **kw: kw, bool=lambda **kw: kw),
         "CcInfo": "CcInfo",
-        "apple_support": types.SimpleNamespace(action_required_attrs=lambda: {"_xcode_config": {}}),
+        "apple_support": types.SimpleNamespace(action_required_attrs=lambda: {"_xcode_config": {}},
+                                               platform_constraint_attrs=lambda: {"_ios_constraint": {}}),
         "ACTION_NAMES": types.SimpleNamespace(cpp_link_static_library="c++-link-static-library"),
-        "apple_common": types.SimpleNamespace(XcodeVersionConfig="XcodeVersionConfig"),
+        "apple_common": types.SimpleNamespace(
+            XcodeVersionConfig="XcodeVersionConfig", platform_type=types.SimpleNamespace(ios="ios"),
+            platform=types.SimpleNamespace(ios_device="ios_device", ios_simulator="ios_simulator")),
     }
     path = ROOT / "bazel/zzz/isolate.bzl"
     exec(compile(path.read_text(), str(path), "exec"), namespace)
@@ -131,6 +134,19 @@ class WiringTests(unittest.TestCase):
         # The Android engine stays ELF (the rule's default format).
         self.assertNotIn("object_format", calls["android_engine"])
         self.assertNotIn("arch", calls["android_engine"])
+
+    def test_only_the_fake_engines_print_tool_diagnostics(self):
+        # A real engine's ld/nm/objcopy diagnostics can name its private symbols.
+        for name, call in build_calls("bazel/zzz/BUILD.bazel").items():
+            self.assertNotIn("public_diagnostics", call, name)
+        calls = build_calls("bazel/zzz/selftest/BUILD.bazel")
+        for name in ("fake_engine_isolated", "fake_engine_apple_isolated"):
+            self.assertIn(calls[name]["engine"], (":fake_engine", ":fake_engine_apple"), name)
+            self.assertIs(True, calls[name]["public_diagnostics"], name)
+        # Nor may a build setting or a workflow export the variable to every action.
+        configs = [ROOT / ".bazelrc", *sorted((ROOT / ".github").rglob("*.yml"))]
+        for path in configs:
+            self.assertNotIn("ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS", path.read_text(), path)
 
     def test_zzz_sys_links_android_and_ios_only_through_the_isolation(self):
         deps = build_calls("crates/zzz-sys/BUILD.bazel")["xybrid_zzz_sys"]["deps"]
@@ -399,13 +415,14 @@ class IsolateScriptTests(unittest.TestCase):
         self.output = self.tmp / "out" / "libzzz_embed_isolated.a"
         self.output.parent.mkdir()
 
-    def isolate(self, symbols, tools=None, **extra):
+    def isolate(self, symbols, tools=None, env=None, **extra):
         archive = self.tmp / "libzzz_embed.a"
         extra.setdefault("sections", [".text", ".tbss", ".init_array", ".eh_frame", ".llvm_addrsig"])
         archive.write_text(json.dumps(dict(symbols=symbols, **extra)))
+        environment = {k: v for k, v in os.environ.items() if k != "ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS"}
         result = subprocess.run(["bash", str(SCRIPT), *(tools or self.tools), str(archive), str(self.api),
                                  str(self.output)], capture_output=True, text=True,
-                                env=dict(os.environ, TMPDIR=str(self.scratch)))
+                                env=dict(environment, TMPDIR=str(self.scratch), **(env or {})))
         self.assertEqual([], list(self.scratch.iterdir()), "the scratch directory is left behind")
         self.assertNotIn(SECRET, result.stdout + result.stderr)
         return result
@@ -432,6 +449,12 @@ class IsolateScriptTests(unittest.TestCase):
     def test_a_tool_failure_withholds_its_diagnostics(self):
         result = self.isolate(engine_symbols(), ld_error=f"ld.lld: error: duplicate symbol: {SECRET}")
         self.assertIsolationFails(result, "ld failed; 1 line(s) of its diagnostics withheld")
+
+    def test_a_fake_engine_prints_its_diagnostics(self):
+        message = "ld.lld: error: duplicate symbol: fake_engine_counter"
+        result = self.isolate(engine_symbols(), env={"ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS": "1"}, ld_error=message)
+        self.assertIsolationFails(result, "ld failed (its diagnostics above: a fake engine's)")
+        self.assertIn("  | " + message + "\n", result.stderr)
 
     def test_a_prelink_warning_fails_too(self):
         # -r writes R_*_NONE where a final link refuses a relocation into a
@@ -499,11 +522,13 @@ def is_external(symbol):
 
 tool, args = sys.argv[1], sys.argv[2:]
 if tool == "ld":
-    # ld -r -arch ARCH -force_load ARCHIVE -exported_symbols_list API -o OUT
-    assert args[0] == "-r" and args[1] == "-arch" and args[3] == "-force_load", args
-    assert args[5] == "-exported_symbols_list" and args[7] == "-o" and len(args) == 9, args
-    archive = load(args[4])
-    exported = set(open(args[6]).read().split())
+    # ld -r -arch ARCH -platform_version PLATFORM MIN SDK -force_load ARCHIVE
+    #    -exported_symbols_list API -o OUT
+    assert args[0] == "-r" and args[1] == "-arch" and args[3] == "-platform_version", args
+    assert args[7] == "-force_load" and args[9] == "-exported_symbols_list", args
+    assert args[11] == "-o" and len(args) == 13, args
+    archive = load(args[8])
+    exported = set(open(args[10]).read().split())
     if "ld_error" in archive:
         sys.stderr.write(archive["ld_error"] + "\n")
         sys.exit(1)
@@ -524,7 +549,7 @@ if tool == "ld":
     symbols += [{"name": name, "type": "U"} for name in archive.get("ld_adds", [])]
     # A relocatable link names its anonymous sections: no C-level name.
     symbols.append({"name": "EH_Frame1", "type": "s"})
-    save(args[8], dict(archive, symbols=symbols, arch=args[2]))
+    save(args[12], dict(archive, symbols=symbols, arch=args[2], platform_version=args[4:7]))
 elif tool == "nm":
     path, flags = args[-1], args[:-1]
     prefix = (path + (":engine.o: " if path.endswith(".a") else ": ")) if "-A" in flags else ""
@@ -570,12 +595,14 @@ class IsolateMachoScriptTests(unittest.TestCase):
         self.output = self.tmp / "out" / "libzzz_embed_isolated.a"
         self.output.parent.mkdir()
 
-    def isolate(self, symbols, tools=None, arch="arm64", **extra):
+    def isolate(self, symbols, tools=None, arch="arm64", platform=("ios-simulator", "16.0", "26.2"),
+                env=None, **extra):
         archive = self.tmp / "libzzz_embed.a"
         archive.write_text(json.dumps(dict(symbols=symbols, **extra)))
-        result = subprocess.run(["bash", str(MACHO_SCRIPT), *(tools or self.tools), arch, str(archive),
-                                 str(self.api), str(self.output)], capture_output=True, text=True,
-                                env=dict(os.environ, TMPDIR=str(self.scratch)))
+        environment = {k: v for k, v in os.environ.items() if k != "ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS"}
+        result = subprocess.run(["bash", str(MACHO_SCRIPT), *(tools or self.tools), arch, *platform,
+                                 str(archive), str(self.api), str(self.output)], capture_output=True, text=True,
+                                env=dict(environment, TMPDIR=str(self.scratch), **(env or {})))
         self.assertEqual([], list(self.scratch.iterdir()), "the scratch directory is left behind")
         self.assertNotIn(SECRET, result.stdout + result.stderr)
         return result
@@ -589,10 +616,13 @@ class IsolateMachoScriptTests(unittest.TestCase):
         result = self.isolate(macho_engine_symbols())
         self.assertEqual(0, result.returncode, result.stderr)
         # The member-to-member reference is no import: write and pthread_create are.
-        self.assertEqual("zzz engine isolation (Mach-O, arm64): 8 API symbol(s) kept external, 4 other "
-                         "external definition(s) made local, 2 undefined import(s)\n", result.stdout)
+        self.assertEqual("zzz engine isolation (Mach-O, arm64, ios-simulator 16.0): 8 API symbol(s) kept "
+                         "external, 4 other external definition(s) made local, 2 undefined import(s)\n",
+                         result.stdout)
         output = json.loads(self.output.read_text())
         self.assertEqual("arm64", output["arch"])
+        # The platform ld builds for, never one it guesses from the environment.
+        self.assertEqual(["ios-simulator", "16.0", "26.2"], output["platform_version"])
         types_by_name = {s["name"]: s["type"] for s in output["symbols"]}
         self.assertEqual({"_" + name: "T" for name in API},
                          {n: t for n, t in types_by_name.items() if t in "TWDBS"})
@@ -602,6 +632,25 @@ class IsolateMachoScriptTests(unittest.TestCase):
     def test_a_tool_failure_withholds_its_diagnostics(self):
         result = self.isolate(macho_engine_symbols(), ld_error=f"ld: duplicate symbol '_{SECRET}'")
         self.assertIsolationFails(result, "ld failed; 1 line(s) of its diagnostics withheld")
+
+    def test_a_fake_engine_prints_its_diagnostics(self):
+        message = "ld: building for 'iOS', but linking in object file built for 'iOS-simulator'"
+        result = self.isolate(macho_engine_symbols(), env={"ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS": "1"},
+                              ld_error=message)
+        self.assertIsolationFails(result, "ld failed (its diagnostics above: a fake engine's)")
+        self.assertIn("  | " + message + "\n", result.stderr)
+
+    def test_the_platform_version_is_required(self):
+        # Outside an iOS target the rule passes empty strings: never run ld so.
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), platform=("", "", "")),
+                                  "unsupported platform '' (not an iOS target?)")
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), platform=("macos", "14.0", "26.2")),
+                                  "unsupported platform 'macos' (not an iOS target?)")
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), platform=("ios", "16.0", "")),
+                                  "-platform_version ios needs a minimum OS and an SDK version; got '16.0' ''")
+        result = self.isolate(macho_engine_symbols(), platform=("ios", "16.0", "26.2.1"))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["ios", "16.0", "26.2.1"], json.loads(self.output.read_text())["platform_version"])
 
     def test_common_symbols_are_refused(self):
         result = self.isolate(macho_engine_symbols() + [{"name": "_" + SECRET + "_common", "type": "C"}])
@@ -641,7 +690,7 @@ class IsolateMachoScriptTests(unittest.TestCase):
 class RuleFormatTests(unittest.TestCase):
     """The rule's format switch, run on the real Starlark with fake contexts."""
 
-    def run_rule(self, object_format, arch):
+    def run_rule(self, object_format, arch, os_name="ios", environment="simulator", public_diagnostics=False):
         namespace = isolate_bzl()
         calls = {}
 
@@ -666,11 +715,25 @@ class RuleFormatTests(unittest.TestCase):
             calls["apple"] = (xcode_config, apple_fragment)
             actions.run(**kwargs)
 
+        def from_constraints(value):
+            # apple_support.target_*_from_rule_ctx: None when no constraint
+            # matches, never a failure (the exec configuration analyzes it too).
+            def resolve(ctx, fail_on_missing_constraint=True):
+                assert fail_on_missing_constraint is False
+                return value
+            return resolve
+
+        # XcodeVersionConfig: --ios_minimum_os and the Xcode's SDK per platform.
+        xcode = types.SimpleNamespace(
+            minimum_os_for_platform_type=lambda platform_type: {"ios": "16.0"}[platform_type],
+            sdk_version_for_platform=lambda platform: {"ios_device": "26.2", "ios_simulator": "26.2.1"}[platform])
+
         actions = types.SimpleNamespace(
             declare_file=lambda name: name, write=lambda *a, **kw: None, args=Args, run=run)
         ctx = types.SimpleNamespace(
             attr=types.SimpleNamespace(engine={"CcInfo": engine}, api=list(API), object_format=object_format,
-                                       arch=arch, _xcode_config={"XcodeVersionConfig": "xcode"}),
+                                       arch=arch, public_diagnostics=public_diagnostics,
+                                       _xcode_config={"XcodeVersionConfig": xcode}),
             label=types.SimpleNamespace(name="engine"), actions=actions, features=[], disabled_features=[],
             fragments=types.SimpleNamespace(apple="apple-fragment"),
             executable=types.SimpleNamespace(_isolate="isolate_engine.sh", _isolate_macho="isolate_engine_macho.sh"))
@@ -679,7 +742,9 @@ class RuleFormatTests(unittest.TestCase):
         namespace["CC_TOOLCHAIN_TYPE"] = "cc"
         namespace["DefaultInfo"] = lambda **kw: kw
         namespace["CcInfo"] = "CcInfo"
-        namespace["apple_support"] = types.SimpleNamespace(run=apple_run)
+        namespace["apple_support"] = types.SimpleNamespace(
+            run=apple_run, target_os_from_rule_ctx=from_constraints(os_name),
+            target_environment_from_rule_ctx=from_constraints(environment))
         namespace["cc_common"] = types.SimpleNamespace(
             configure_features=lambda **kw: None, create_library_to_link=lambda **kw: kw,
             create_linker_input=lambda **kw: kw, create_linking_context=lambda **kw: kw,
@@ -692,7 +757,7 @@ class RuleFormatTests(unittest.TestCase):
         ctx.attr.engine = {namespace["CcInfo"]: engine}
         impl.__globals__.update(namespace)
         impl(ctx)
-        return dict(calls["run"], apple=calls.get("apple"))
+        return dict(calls["run"], apple=calls.get("apple"), xcode=xcode)
 
     def test_elf_runs_the_objcopy_script_with_four_tools(self):
         run = self.run_rule("elf", "")
@@ -706,12 +771,32 @@ class RuleFormatTests(unittest.TestCase):
         run = self.run_rule("macho", "arm64")
         self.assertEqual("isolate_engine_macho.sh", run["executable"])
         # The static-link action's tool (apple_support's libtool wrapper), not
-        # ar_executable, which apple_support does not point at it.
-        self.assertEqual(["ld", "nm", "libtool-wrapper", "arm64", "libzzz_embed.a", "engine/api.txt",
-                          "engine/libzzz_embed_isolated.a"], run["arguments"][0].values)
-        self.assertEqual(("xcode", "apple-fragment"), run["apple"])
+        # ar_executable, which apple_support does not point at it; then ld's
+        # -platform_version, as apple_support's toolchain derives it.
+        self.assertEqual(["ld", "nm", "libtool-wrapper", "arm64", "ios-simulator", "16.0", "26.2.1",
+                          "libzzz_embed.a", "engine/api.txt", "engine/libzzz_embed_isolated.a"],
+                         run["arguments"][0].values)
+        self.assertEqual((run["xcode"], "apple-fragment"), run["apple"])
         self.assertEqual(("ZzzIsolateEngine", ["engine/libzzz_embed_isolated.a"]),
                          (run["mnemonic"], run["outputs"]))
+        self.assertNotIn("env", run)
+
+    def test_macho_platform_follows_the_target_constraints(self):
+        # A device slice: the device SDK. No environment constraint: a device.
+        for environment in ("device", None):
+            run = self.run_rule("macho", "arm64", environment=environment)
+            self.assertEqual(["ios", "16.0", "26.2"], run["arguments"][0].values[4:7], environment)
+        # Not an iOS target (rules_rust's exec configuration): empty strings,
+        # which the script refuses if the action ever runs; analysis passes.
+        for os_name in ("macos", None):
+            run = self.run_rule("macho", "arm64", os_name=os_name)
+            self.assertEqual(["", "", ""], run["arguments"][0].values[4:7], os_name)
+
+    def test_public_diagnostics_reach_the_script_as_an_env_var(self):
+        for object_format, arch in (("elf", ""), ("macho", "arm64")):
+            run = self.run_rule(object_format, arch, public_diagnostics=True)
+            self.assertEqual({"ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS": "1"}, run["env"], object_format)
+        self.assertNotIn("env", self.run_rule("elf", ""))
 
     def test_the_arch_belongs_to_macho_only(self):
         with self.assertRaisesRegex(RuleFailure, "needs its -arch"):

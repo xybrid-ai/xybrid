@@ -9,7 +9,9 @@
 #
 # Only counts and the API names (public: crates/zzz-sys/src/api.rs declares
 # them) are printed. Tool diagnostics can name private engine symbols, so a
-# failing tool is reported by name and line count only. Besides the four tools
+# failing tool is reported by name and line count only, unless
+# ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS=1: the rule's public_diagnostics, which only
+# the self-test's fake engines set. Besides the four tools
 # it needs only bash, coreutils, diffutils, grep and sed, which the bare RBE
 # image (ubuntu:22.04) has; no Python.
 set -euo pipefail
@@ -33,11 +35,15 @@ count() {
 }
 
 # run OUTFILE TOOL ARGS...: TOOL's stdout to OUTFILE; on failure, withhold
-# its diagnostics.
+# its diagnostics (a fake engine's are printed).
 run() {
   local into=$1
   shift
   if ! "$@" > "$into" 2> "$work/diagnostics"; then
+    if [ "${ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS:-}" = 1 ]; then
+      sed -e 's/^/  | /' "$work/diagnostics" >&2
+      fail "$(basename "$1") failed (its diagnostics above: a fake engine's)"
+    fi
     fail "$(basename "$1") failed; $(count "$work/diagnostics") line(s) of its diagnostics withheld (they can name private engine symbols)"
   fi
 }

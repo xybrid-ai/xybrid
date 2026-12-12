@@ -74,6 +74,8 @@ cc_library(
 
 zzz_isolated_engine(
     name = "fake_engine_isolated",
+    # A fake engine: its tools' diagnostics name nothing private.
+    public_diagnostics = True,
     api = ZZZ_EMBED_API,
     engine = ":fake_engine",
     target_compatible_with = _AAR_ARM64,
@@ -134,6 +136,8 @@ cc_library(
 
 zzz_isolated_engine(
     name = "fake_engine_apple_isolated",
+    # A fake engine: its tools' diagnostics name nothing private.
+    public_diagnostics = True,
     api = ZZZ_EMBED_API,
     arch = "arm64",
     engine = ":fake_engine_apple",
