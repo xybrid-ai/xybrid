@@ -1,0 +1,21 @@
+crates/xybrid-core/src/execution/executor.rs
+  s_c84c8dd45f2ebc::t_c99c6f8a7d0141 6328-6331
+  s_c84c8dd45f2ebc::t_dbffb3e685c983 3474-3491,3494,6291,6294,6306-6307,6325-6327,6417
+  s_c84c8dd45f2ebc::t_8d84f58a7d51fe 3451-3455,3469-3473,6339,6359-6360,6388,6415-6416
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "4b09017efdb81941c1569a13d342a3c60d492f35",
+  "prompts": {},
+  "sessions": {
+    "s_c84c8dd45f2ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
