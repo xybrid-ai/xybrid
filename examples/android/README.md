@@ -80,7 +80,9 @@ adb shell am force-stop ai.xybrid.example   # applies on the next start
 
 `run-as` only works on debuggable builds, which is what Android Studio
 installs. To remove the key:
-`adb shell run-as ai.xybrid.example rm no_backup/xybrid.properties`.
+`adb shell run-as ai.xybrid.example rm no_backup/xybrid.properties`, then
+`adb shell am force-stop ai.xybrid.example` (a running app keeps the key it
+started with).
 
 The key stays in the app's `no_backup` directory: other apps can't read it,
 and it is left out of device backups. Both values are optional: without a key

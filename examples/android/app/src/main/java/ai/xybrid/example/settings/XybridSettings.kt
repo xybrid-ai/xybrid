@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AtomicFile
 import android.util.Log
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.Properties
 
@@ -45,15 +46,24 @@ data class XybridSettings(
 
         private const val TAG = "XybridExample"
 
-        /** Reads the saved settings; a missing or unreadable file reads as unset. */
+        /**
+         * Reads the saved settings. A missing, unreadable or malformed file
+         * reads as unset, so a bad hand-edited file never stops the app from
+         * starting (the key card can then replace or remove it).
+         */
         fun load(context: Context): XybridSettings {
-            val file = file(context)
-            if (!file.exists()) return XybridSettings()
             val properties = Properties()
             try {
-                AtomicFile(file).openRead().use { properties.load(it) }
+                // openRead also recovers a save that was interrupted.
+                AtomicFile(file(context)).openRead().use { properties.load(it) }
+            } catch (e: FileNotFoundException) {
+                return XybridSettings()
             } catch (e: IOException) {
                 Log.w(TAG, "Could not read $FILE_NAME; running without a key", e)
+                return XybridSettings()
+            } catch (e: IllegalArgumentException) {
+                // Properties.load rejects a malformed Unicode escape this way.
+                Log.w(TAG, "$FILE_NAME is malformed; running without a key")
                 return XybridSettings()
             }
             return XybridSettings(

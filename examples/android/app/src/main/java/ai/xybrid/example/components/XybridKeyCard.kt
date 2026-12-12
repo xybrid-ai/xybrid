@@ -37,7 +37,7 @@ fun XybridKeyCard(
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = current.apiKey?.let { "Key ${maskKey(it)}: trace export is on." }
+                text = current.apiKey?.let { "Key ${maskKey(it)} is set. The app starts trace export with it." }
                     ?: "No key: on-device inference only, no trace export.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -92,7 +92,13 @@ fun XybridKeyCard(
                     ) {
                         Text("Save & restart")
                     }
-                    OutlinedButton(onClick = { editing = false }) {
+                    OutlinedButton(onClick = {
+                        // Drop the draft, so a later save can't apply a
+                        // key that was canceled here.
+                        apiKey = ""
+                        tracesEndpoint = current.tracesEndpoint ?: ""
+                        editing = false
+                    }) {
                         Text("Cancel")
                     }
                 }
