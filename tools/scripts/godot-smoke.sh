@@ -58,21 +58,15 @@ cat > "$MODEL_DIR/model_metadata.json" <<'EOF'
 }
 EOF
 
-# A fresh project learns the extension's classes only after an import.
-#
-# Godot 4.5.1 and 4.7.2 crash while a headless import that loaded a GDExtension
-# shuts down: the extension-doc generation the editor deferred runs after its
-# docs are freed. The import has written its caches by then, so the check is
-# that the extension was registered, not the exit status.
-import_status=0
-"$GODOT_BIN" --headless --path "$PROJECT" --import >"$STAGE/import.log" 2>&1 || import_status=$?
-if ! grep -qx 'res://addons/xybrid/xybrid.gdextension' "$PROJECT/.godot/extension_list.cfg" 2>/dev/null; then
+# Load the extension at startup. Discovering it midway through a headless
+# import can crash Godot 4.5.1 and 4.7.2 during editor shutdown.
+mkdir -p "$PROJECT/.godot"
+printf '%s\n' 'res://addons/xybrid/xybrid.gdextension' >"$PROJECT/.godot/extension_list.cfg"
+if ! "$GODOT_BIN" --headless --path "$PROJECT" --import >"$STAGE/import.log" 2>&1 ||
+    grep -qE 'SCRIPT ERROR|Parse Error|^ERROR:' "$STAGE/import.log"; then
   cat "$STAGE/import.log"
-  echo "godot-smoke: the editor import did not register the extension" >&2
+  echo "godot-smoke: editor import failed" >&2
   exit 1
-fi
-if [[ "$import_status" -ne 0 ]]; then
-  echo "godot-smoke: the import registered the extension, then exited with status $import_status while shutting down"
 fi
 
 status=0
@@ -89,7 +83,7 @@ if grep -qE 'SCRIPT ERROR|Parse Error' "$STAGE/smoke.log"; then
   echo "godot-smoke: the output reports a script error" >&2
   exit 1
 fi
-if ! grep -q 'xybrid godot smoke ok' "$STAGE/smoke.log"; then
+if ! grep -qx 'xybrid godot smoke ok' "$STAGE/smoke.log"; then
   echo "godot-smoke: the success line is missing" >&2
   exit 1
 fi

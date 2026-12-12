@@ -11,6 +11,7 @@ var _completions := 0
 
 
 func _initialize() -> void:
+	create_timer(15.0).timeout.connect(func() -> void: _fail("timed out waiting for completed"))
 	var runtime := XybridRuntime.new()
 	var init_result := runtime.init("", "", OS.get_user_data_dir().path_join("xybrid-cache"))
 	if not init_result.ok:
@@ -33,6 +34,9 @@ func _initialize() -> void:
 		result = await _complete(model.run_async({"kind": "text", "text": "smoke"}, {}, {}))
 	if result.ok:
 		_fail("the async chain succeeded without model weights")
+		return
+	if result.code == 0 or not "model.onnx" in result.message:
+		_fail("expected missing model weights, got %s" % result.message)
 		return
 
 	# A second emission would arrive on a later frame.
