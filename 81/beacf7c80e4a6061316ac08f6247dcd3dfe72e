@@ -1,0 +1,22 @@
+tools/scripts/build-godot.sh
+  s_c84c8dd45f2ebc::t_c253ddda88a516 102-105,138-139
+tools/scripts/tests/test_build_godot.py
+  s_c84c8dd45f2ebc::t_c253ddda88a516 7,78-97
+  s_c84c8dd45f2ebc::t_03f71ff98e0962 98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "81beacf7c80e4a6061316ac08f6247dcd3dfe72e",
+  "prompts": {},
+  "sessions": {
+    "s_c84c8dd45f2ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
