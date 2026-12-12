@@ -2,7 +2,7 @@
 
 `.github/workflows/trusted-zzz-sdk.yml` is a manual, protected-master producer
 for the existing Apple device/ARM-simulator SDK, using the actual opt-in
-notice-bearing Bazel target. The current six engine pins use published `v0.1.0-rc.9` schema-5 archives.
+notice-bearing Bazel target. The current six engine pins use published `v0.1.0-rc.10` schema-5 archives.
 All six passed actual inspection, private staging and staged-byte verification.
 This enables producer preflight to accept their notice contract; default
 features, the public release workflow and publication path remain unchanged.

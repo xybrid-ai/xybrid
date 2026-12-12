@@ -90,7 +90,7 @@ The `phonon-kitten-tts2` profile supplies exactly those two models in one
 archive and exposes only the `zzz_embed` API. Single-model archives export
 overlapping symbols and cannot be linked together. Staging verifies all 18
 payload files, the exact model/API declarations and the archive's SHA-256
-before either Cargo or Bazel links it. This SDK pins engine `v0.1.0-rc.9`
+before either Cargo or Bazel links it. This SDK pins engine `v0.1.0-rc.10`
 with receipt schema 5. The full `combined` engine is not accepted.
 
 Receipt schema 4 remains accepted only for the frozen `rc.8` release. The

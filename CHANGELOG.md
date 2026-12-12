@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **zzz speech engine:** update the pinned engine to `v0.1.0-rc.10`
+  (`crates/zzz-sys/natives-manifest.json`), the Phonon and Kitten TTS 2
+  engine that the Android AAR's arm64-v8a slice links (Kotlin, React Native)
+  and custom `tts-zzz` builds stage. Only the six archives and their SHA-256
+  pins change: the `phonon-kitten-tts2` profile, the `zzz_embed` ABI 1,
+  receipt schema 5 and its fourteen notices, and every slice's CPU target,
+  deployment minimum and system libraries are as in `v0.1.0-rc.9`.
 - **llama.cpp:** update to [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1) (commit `1579b02545274244eb159d204218d8dfab37baf0`).
 - **llama.cpp:** update to [v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) (commit `171527522610996f5f0acf12334e185156ca8f44`).
 - **Liquid d1 decisions answer every question of a request in one pass.** As
