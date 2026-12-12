@@ -1,0 +1,45 @@
+docs/content/docs/(integration)/sdks/godot.zh.mdx
+  s_c84c8dd45f2ebc::t_c0bd24ef0cd1b0 24-26
+  s_c84c8dd45f2ebc::t_36569836548460 22
+bindings/godot/README.md
+  s_c84c8dd45f2ebc::t_c0bd24ef0cd1b0 21-23
+  s_c84c8dd45f2ebc::t_3c4a11c524279e 19,120
+docs/content/docs/(integration)/sdks/godot.mdx
+  s_c84c8dd45f2ebc::t_c0bd24ef0cd1b0 24-26
+  s_c84c8dd45f2ebc::t_95fbfea0220bd4 22
+tools/scripts/tests/test_build_godot.py
+  s_c84c8dd45f2ebc::t_67307a42197344 3,11,15,27-44,64,74,77-121
+  s_c84c8dd45f2ebc::t_32d32744a60706 122
+Cargo.lock
+  s_c84c8dd45f2ebc::t_082872b8edd5ad 6628
+bindings/godot/addons/xybrid/xybrid.gdextension
+  s_c84c8dd45f2ebc::t_5e986da2dd8689 15-34
+bindings/godot/rust/Cargo.toml
+  s_c84c8dd45f2ebc::t_3e6a80e2b7bc99 22-26
+bindings/godot/rust/src/lib.rs
+  s_c84c8dd45f2ebc::t_242fac56e80115 44-45,61-95
+examples/godot/starter/scripts/smoke.gd
+  s_c84c8dd45f2ebc::t_c2243d047d9e7b 7-8,42-62
+tools/scripts/build-godot.sh
+  s_c84c8dd45f2ebc::t_0a4db9c5bb4e48 6,196-200
+tools/scripts/godot-smoke.sh
+  s_c84c8dd45f2ebc::t_4ce89d9925ae9c 6-8,74
+tools/scripts/stage_unity_desktop_ort.py
+  s_c84c8dd45f2ebc::t_93ee8cc892c7c9 2,73,152,161-170,180-185,191,194-196,204-218,221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "4079f4086f09859dae4a2edfe0d2781ac8c57e87",
+  "prompts": {},
+  "sessions": {
+    "s_c84c8dd45f2ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
