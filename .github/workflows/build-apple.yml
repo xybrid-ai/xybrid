@@ -81,8 +81,10 @@ jobs:
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
       # must exercise the LTO'd build that ships, not a differently-linked one.
+      # The cache is an optimization: when BuildBuddy fails, the script builds
+      # again without it rather than failing the lane.
       - name: Build XCFramework (Bazel)
-        run: bazelisk build ${REMOTE:+"$REMOTE"} --config=ios --config=rust-lto //bindings/apple:XybridFFI
+        run: tools/scripts/bazel-remote-fallback.sh build --config=ios --config=rust-lto //bindings/apple:XybridFFI
 
       - name: Stage XCFramework
         # Unzip the Bazel output to the path Package.swift's local-natives mode +
