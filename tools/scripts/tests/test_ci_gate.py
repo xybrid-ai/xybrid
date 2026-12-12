@@ -17,6 +17,7 @@ from ci_gate import (
     BAZEL_PATHS,
     LANE_PATHS,
     OPTIONAL_JOBS,
+    OWN_NIGHTLY_LANES,
     PATH_FILTERS,
     PIPELINE_PATHS,
     SUB_LANES,
@@ -25,6 +26,7 @@ from ci_gate import (
     classify,
     dispatch,
     glob_regex,
+    nightly,
     path_selected,
 )
 
@@ -587,6 +589,64 @@ class LaneTests(unittest.TestCase):
             with self.subTest(lanes=lanes), contextlib.redirect_stderr(io.StringIO()):
                 self.assertTrue(all(value == "true" for value in dispatch(lanes, "refs/heads/master").values()))
         self.assertEqual(dispatch("llamacpp", "refs/heads/topic")["whispercpp"], "false")
+
+
+    def test_the_nightly_runs_every_job_but_the_lanes_with_their_own(self):
+        outputs = nightly()
+        skipped = {key for key, value in outputs.items() if value == "false"}
+        self.assertEqual(skipped, {lane for lane in LANE_PATHS
+                                   if lane in OWN_NIGHTLY_LANES or SUB_LANES.get(lane) in OWN_NIGHTLY_LANES})
+        self.assertEqual(set(outputs), {"full_ci", *PATH_FILTERS, *LANE_PATHS})
+        self.assertTrue(all(value in ("true", "false") for value in outputs.values()))
+
+    def test_own_nightly_lanes_are_the_called_lane_files_with_a_schedule(self):
+        # A scheduled lane file left in ci.yml's nightly would rebuild twice
+        # (cold: its cache steps skip on the schedule event); one left out
+        # without a schedule of its own would never run nightly.
+        scheduled = set()
+        for job in ci_jobs().values():
+            if job.uses:
+                callee = gen_workflow_index.parse_workflow(WORKFLOWS / job.uses.rsplit("/", 1)[1])
+                if "schedule" in callee.events:
+                    scheduled.add(OPTIONAL_JOBS[job.id])
+        self.assertEqual(scheduled, set(OWN_NIGHTLY_LANES))
+        self.assertLessEqual(set(OWN_NIGHTLY_LANES), set(LANE_PATHS))
+
+
+class NightlyScheduleTests(unittest.TestCase):
+    """ci.yml's scheduled run: selected by ci_gate.py nightly, done before the release plan."""
+
+    @staticmethod
+    def daily_minute(workflow: str) -> int:
+        text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+        crons = re.findall(r"^\s+- cron: '(\d+) (\d+) \* \* \*'(?:\s+#.*)?$", text, re.M)
+        if len(crons) != 1:
+            raise AssertionError(f"{workflow} should have exactly one daily cron, found {crons}")
+        minute, hour = crons[0]
+        return int(hour) * 60 + int(minute)
+
+    def test_the_gate_selects_the_nightly_before_any_diff_lookup(self):
+        # A schedule event has no `before` commit and no pull request, so the
+        # compare lookup below the dispatch branch would fail.
+        step = job_text("ci.yml", "tooling-changes")
+        nightly_branch = step.index('if [ "$EVENT_NAME" = "schedule" ]; then\n'
+                                    '            python3 tools/scripts/ci_gate.py nightly | tee -a "$GITHUB_OUTPUT"\n'
+                                    '            exit 0\n')
+        self.assertLess(nightly_branch, step.index("compare/$BEFORE_SHA...$CURRENT_SHA"))
+
+    def test_the_nightly_has_its_own_concurrency_group(self):
+        # Under github.ref it would share a group with nothing today, but a
+        # push or manual run must never cancel it, nor it them.
+        workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        group = re.search(r"^concurrency:\n  group: (.*)$", workflow, re.M)[1]
+        self.assertIn("github.event_name == 'schedule' && 'nightly'", group)
+
+    def test_it_finishes_before_the_release_plan_reads_heads_checks(self):
+        # check_problems() counts an unfinished check as not passed, so a
+        # nightly still running at the release plan delays the release a day.
+        nightly = self.daily_minute("ci.yml")
+        release_plan = self.daily_minute("llamacpp-update.yml")
+        self.assertGreaterEqual(release_plan - nightly, 4 * 60)
 
 
 class BazelGateTests(unittest.TestCase):

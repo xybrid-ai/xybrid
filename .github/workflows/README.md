@@ -121,7 +121,7 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 | [`bazel.yml`](bazel.yml) | CI: Bazel | push to `master`, pull_request to `master`, workflow_dispatch | none | Bazel graph analysis and remote-execution targets; a required check that skips when no Bazel input changed. |
 | [`test-choice-conformance.yml`](test-choice-conformance.yml) | CI: Choice conformance | called by `ci.yml`, schedule (`23 5 * * *`), workflow_dispatch | none | Regenerate and verify choice-scoring conformance artifacts against pinned sha256s, then score FORMS through core, the Rust SDK and the CLI; daily cold rebuild. |
 | [`test-decision-conformance.yml`](test-decision-conformance.yml) | CI: Decision conformance | called by `ci.yml`, schedule (`41 5 * * *`), workflow_dispatch | none | Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights. |
-| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges. |
+| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges, and runs nightly on master. |
 | [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator. |
 | [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch and verify the pinned Phonon/Kitten-only engine slices and link them into Rust tests on each pinned target. |
 
@@ -234,8 +234,8 @@ and so on. The conformance lanes are called files too:
 `test-choice-conformance.yml` (when its paths change; its Qwen GGUF job, a macOS
 runner, only when the paths that job reads change) and
 `test-decision-conformance.yml` (when its paths change). Each
-keeps its nightly cold rebuild as its own `schedule`: on `ci.yml` it would put
-skipped checks on master's HEAD over the ones the llama.cpp release reads.
+keeps its nightly cold rebuild as its own `schedule`, and `ci.yml`'s nightly
+leaves them out.
 `tools/scripts/ci_gate.py` holds each lane's paths (`LANE_PATHS`, in GitHub's
 `paths:` syntax), and an edit to `ci.yml`, `.github/actions/` or `ci_gate.py`
 runs them all. So does an edit to the checkout and toolchain config the jobs
@@ -250,6 +250,17 @@ To run lanes by hand, dispatch a lane file, or dispatch `ci.yml` with `lanes`
 master's HEAD, `ci_gate.py` ignores `lanes` and runs every lane: a skipped lane
 would put a newer, skipped check on HEAD under a name the llama.cpp release
 requires to succeed. To retry one lane there, re-run the push run's failed jobs.
+
+**Nightly.** A push runs only what its diff selects, so a lane can go weeks
+without running while something no commit changes breaks it: a runner image, a
+toolchain or package release, an upstream download. `ci.yml` therefore also
+runs on a schedule (02:29 UTC), on master's HEAD, with every job and lane
+selected (`ci_gate.py nightly`) except the conformance lanes, whose own
+nightlies already rebuild them cold (`OWN_NIGHTLY_LANES`). Its checks replace
+the push run's on HEAD, so the llama.cpp release plan (07:43 UTC) reads them: a
+failed nightly holds that release until its failed jobs pass on a re-run or the
+next push to master runs again. It also refreshes the master caches the shared
+actions save, which a lane that has not run for a week would otherwise lose.
 
 **Bazel.** `bazel.yml` runs on every pull request so its required job can
 report; its `changes` job skips the build unless a path in `BAZEL_PATHS`

@@ -1,4 +1,4 @@
-# Purpose: The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges.
+# Purpose: The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges, and runs nightly on master.
 name: "CI: Workspace"
 
 # The one workflow that validates pull requests (with bazel.yml). New coverage
@@ -20,13 +20,22 @@ on:
         type: string
         required: false
         default: ''
+  # Every job and lane on master's HEAD but the conformance lanes, whose files
+  # keep their own nightly (ci_gate.py nightly): a push runs only what its
+  # diff selects, and what no commit changes (runner images, toolchains,
+  # upstream downloads) can break a lane meanwhile. 02:29 UTC, so it finishes
+  # before the llama.cpp release plan (llamacpp-update.yml, 07:43) reads
+  # HEAD's checks; a failure holds that release until a rerun or a push.
+  schedule:
+    - cron: '29 2 * * *'
 
 # A pull request or manual run cancels its superseded run. A master push never
 # does (its group is its commit): each push selects lanes from its own diff, so
 # a later push would not run the earlier one's lanes again, and only master
-# runs save the shared caches.
+# runs save the shared caches. The nightly has a group of its own, so neither
+# kind cancels it.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions: read-all
@@ -78,6 +87,10 @@ jobs:
           LANES: ${{ inputs.lanes }}
           REF: ${{ github.ref }}
         run: |
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            python3 tools/scripts/ci_gate.py nightly | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             # Check runs attach to the commit, not the branch: a run on any
             # branch whose tip is master's HEAD counts as a run on master, and
@@ -777,7 +790,7 @@ jobs:
   # `Choice conformance / Provenance and fixture digests` and
   # `Decision conformance / Decision CPU conformance` before it cuts a
   # llama.cpp release: never rename these caller jobs. Each lane file keeps
-  # its own nightly schedule (a cold rebuild).
+  # its own nightly schedule (a cold rebuild), so ci.yml's nightly skips them.
   # ---------------------------------------------------------------------------
 
   choice-conformance:

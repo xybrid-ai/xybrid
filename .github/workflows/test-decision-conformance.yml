@@ -6,8 +6,9 @@ name: "CI: Decision conformance"
 # only that caller job, as skipped), on pull requests and master pushes. Its
 # check, `Decision conformance / Decision CPU conformance`, gates
 # upstream-engine updates (llamacpp_update.REQUIRED_CHECKS).
-# The nightly rebuild stays a schedule here: on ci.yml it would stamp skipped
-# checks on master's HEAD over the ones the llama.cpp release reads.
+# The nightly rebuild stays a schedule here, and ci.yml's own nightly leaves
+# this lane out (ci_gate.OWN_NIGHTLY_LANES): a run there would build it a second
+# time, and its schedule event would skip the caches as this one does.
 on:
   workflow_call:
   schedule:

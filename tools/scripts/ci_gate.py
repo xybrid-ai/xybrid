@@ -3,9 +3,9 @@
 
 This file is the path registry: the one place that decides which ci.yml jobs a
 change needs. `changes` prints one `key=true|false` line per flag for the
-`tooling-changes` job's outputs; `check` reads `toJSON(needs)` in CI Success
-and fails unless every required job passed or was skipped for a recorded
-reason.
+`tooling-changes` job's outputs (`dispatch` and `nightly` for a manual and the
+scheduled run); `check` reads `toJSON(needs)` in CI Success and fails unless
+every required job passed or was skipped for a recorded reason.
 
 Two kinds of flag:
 
@@ -369,6 +369,12 @@ LANE_PATHS: Dict[str, List[str]] = {
 # manual run that names the lane selects them too.
 SUB_LANES = {"choice_gguf": "choice"}
 
+# Lanes whose file keeps its own nightly `schedule`, a cold rebuild that skips
+# its caches. ci.yml's nightly leaves them out, sub-lanes included, rather than
+# run them a second time. test_ci_gate.py keeps this equal to the lane files
+# ci.yml calls that declare a schedule.
+OWN_NIGHTLY_LANES = ("choice", "decision")
+
 # bazel.yml's required job (`Bazel graph + RBE targets`) and its Vulkan lane
 # run on a pull request when one of these paths changes (`ci_gate.py bazel`),
 # and bazel.yml's push trigger lists the same paths (test_ci_gate.py keeps the
@@ -606,6 +612,27 @@ def dispatch(lanes: str, ref: str = "") -> Dict[str, str]:
     return {key: str(value).lower() for key, value in selected.items()}
 
 
+def nightly() -> Dict[str, str]:
+    """ci.yml's scheduled run on master: every job and every lane but OWN_NIGHTLY_LANES.
+
+    A push runs only what its diff selects, so a lane can go weeks without a
+    run while what no commit changes (the runner image, a toolchain or package
+    release, an upstream download) breaks it. The scheduled run checks HEAD as
+    a whole. Its checks land on master's HEAD under the push run's names, so
+    llamacpp_update.check_problems() reads them: a failed nightly holds the
+    llama.cpp release until a rerun passes or the next push. The lanes left out
+    report their caller job as skipped, a name no release check reads; their
+    own nightlies report the checks it does.
+    """
+    selected = {"full_ci": True}
+    selected.update({key: True for key in PATH_FILTERS})
+    selected.update({
+        lane: lane not in OWN_NIGHTLY_LANES and SUB_LANES.get(lane) not in OWN_NIGHTLY_LANES
+        for lane in LANE_PATHS
+    })
+    return {key: str(value).lower() for key, value in selected.items()}
+
+
 def check_jobs(needs: dict) -> None:
     detector = needs.get("tooling-changes", {})
     if detector.get("result") != "success":
@@ -637,6 +664,7 @@ def main() -> int:
     manual = commands.add_parser("dispatch", help="select jobs for a workflow_dispatch run")
     manual.add_argument("lanes", nargs="?", default="", help="comma-separated lanes; empty selects every lane")
     manual.add_argument("--ref", default="", help="the run's github.ref")
+    commands.add_parser("nightly", help="select jobs for the scheduled run on master")
     commands.add_parser("check", help="verify CI Success's needs (JSON on stdin)")
     args = parser.parse_args()
     try:
@@ -646,6 +674,8 @@ def main() -> int:
             outputs = bazel(args.event, json.loads(args.files.read_text()))
         elif args.command == "dispatch":
             outputs = dispatch(args.lanes, args.ref)
+        elif args.command == "nightly":
+            outputs = nightly()
         else:
             check_jobs(json.load(sys.stdin))
             print("All required CI jobs passed or were correctly skipped.")
