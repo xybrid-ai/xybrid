@@ -113,9 +113,11 @@ jobs:
           set -euo pipefail
           REMOTE=""; [ -n "$BUILDBUDDY_API_KEY" ] && REMOTE="--config=remote-cache"
           # Repo fetches out of this runner occasionally fail TLS verification
-          # mid-analysis; only a fresh invocation later recovers.
+          # mid-analysis; only a fresh invocation later recovers. A BuildBuddy
+          # failure is handled inside each attempt: the script builds again
+          # without the cache.
           for i in 1 2 3; do
-            bazelisk build $REMOTE --config=ios //bindings/apple:XybridFFI && break
+            REMOTE="$REMOTE" tools/scripts/bazel-remote-fallback.sh build --config=ios //bindings/apple:XybridFFI && break
             [ "$i" = 3 ] && { echo "::error::bazel build failed after 3 attempts"; exit 1; }
             echo "::warning::bazel build attempt $i failed; retrying in 30s"; sleep 30
           done
