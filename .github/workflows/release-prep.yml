@@ -398,6 +398,19 @@ jobs:
           cp -L bazel-bin/bindings/apple/XybridFFI.xcframework.zip \
             "dist/XybridFFI-${TAG}.xcframework.zip"
 
+      # The bytes SPM and the React Native pod install, gated before they are
+      # attested and pinned (tools/scripts/verify_zzz_apple.py): both slices,
+      # no speech engine name, notice or runtime, and no external memcpy,
+      # strlen, expf, ... that would serve the customer's app instead of
+      # libSystem (with the libc canary as the scan's control). This release
+      # ships without speech; a speech-enabled XCFramework is gated --speech.
+      - name: Gate the XCFramework (speech-free, libc canary)
+        env:
+          TAG: ${{ needs.check-release-branch.outputs.tag }}
+        run: |
+          python3 tools/scripts/verify_zzz_apple.py xcframework \
+            "dist/XybridFFI-${TAG}.xcframework.zip" --nm nm --no-speech
+
       - name: Attest XCFramework provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:

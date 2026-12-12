@@ -123,7 +123,8 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 | [`test-decision-conformance.yml`](test-decision-conformance.yml) | CI: Decision conformance | called by `ci.yml`, schedule (`41 5 * * *`), workflow_dispatch | none | Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights. |
 | [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges. |
 | [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator. |
-| [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch and verify the pinned Phonon/Kitten-only engine slices and link them into Rust tests on each pinned target. |
+| [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Build the speech XCFramework on master with the pinned engine, gate it, then synthesize Phonon speech through the Swift package on an arm64 iOS Simulator. |
+| [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests. |
 
 ### SDK
 
@@ -301,6 +302,19 @@ limit it to maintainers and the release automation. `test-zzz-android.yml` prove
 build, gates and Gradle packaging on `master` with the master-only
 `zzz-engine` environment, which `test-zzz-engine.yml` and `trusted-zzz-sdk.yml`
 also use.
+
+**Apple speech.** The same engine links into both iOS slices of
+`//bindings/apple:XybridFFI_zzz` (`--//:tts_zzz=true`), isolated so only its C
+API stays external. Pull requests have no engine: `build-apple.yml` gates the
+speech-free XCFramework with `tools/scripts/verify_zzz_apple.py --no-speech`
+and proves the isolation on a fake engine. `test-zzz-apple.yml` is the proof
+lane on `master`, with the master-only `zzz-engine` environment: it stages the
+device and simulator slices, builds the default and the speech XCFramework,
+gates both, deletes the staged inputs, then runs `SpeechRuntimeTests` (Phonon
+batch, streaming and cancellation) through the Swift package on an arm64 iOS
+Simulator, and fails if a Phonon test was skipped. Kitten TTS 2 needs private
+weights and is skipped there with a notice. Dispatching it on `master` uploads
+the speech XCFramework for on-device testing (kept one day).
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on

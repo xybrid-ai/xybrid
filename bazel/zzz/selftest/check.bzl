@@ -36,10 +36,8 @@ def _isolation_selftest_impl(ctx):
     )
     return [DefaultInfo(files = depset([report]))]
 
-isolation_selftest = rule(
-    implementation = _isolation_selftest_impl,
-    doc = "Fails the build unless `engine` isolates `raw` and `library` links it without interposition.",
-    attrs = {
+def _selftest_attrs(extension, check):
+    return {
         "api": attr.string_list(mandatory = True, doc = "The only symbols `engine` may define globally."),
         "collected": attr.string_list(
             mandatory = True,
@@ -47,16 +45,30 @@ isolation_selftest = rule(
         ),
         "engine": attr.label(mandatory = True, providers = [CcInfo], doc = "The isolated fake engine."),
         "imports": attr.string_list(mandatory = True, doc = "Undefined dynamic symbols `library` must have."),
-        "library": attr.label(mandatory = True, allow_single_file = [".so"], doc = "Linked from the host and `engine`."),
+        "library": attr.label(mandatory = True, allow_single_file = [extension], doc = "Linked from the host and `engine`."),
         "local": attr.string_list(mandatory = True, doc = "Global in `raw`, local in `engine`, never exported by `library`."),
         "raw": attr.label(mandatory = True, providers = [CcInfo], doc = "The fake engine before isolation."),
         "undefined": attr.string_list(mandatory = True, doc = "Imports of the fake engine that must stay undefined in `engine`."),
         "_check": attr.label(
-            default = Label(":check.sh"),
+            default = check,
             allow_single_file = True,
             executable = True,
             cfg = "exec",
         ),
-    },
+    }
+
+isolation_selftest = rule(
+    implementation = _isolation_selftest_impl,
+    doc = "Fails the build unless `engine` isolates `raw` and `library` links it without interposition.",
+    attrs = _selftest_attrs(".so", Label(":check.sh")),
+    toolchains = use_cc_toolchain(),
+)
+
+# The Apple slices' variant (isolate_engine_macho.sh): `library` is a dylib for
+# the Apple-silicon iOS simulator, and check_macho.sh reads Darwin nm output.
+macho_isolation_selftest = rule(
+    implementation = _isolation_selftest_impl,
+    doc = "The Mach-O isolation_selftest: `library` is a dylib linked against libSystem.",
+    attrs = _selftest_attrs(".dylib", Label(":check_macho.sh")),
     toolchains = use_cc_toolchain(),
 )

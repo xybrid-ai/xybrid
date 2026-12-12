@@ -1,0 +1,556 @@
+"""Offline tests for verify_zzz_apple.py, the Apple XCFramework speech gate.
+
+Slice archives are JSON symbol specs behind a magic prefix; a fake nm renders
+them the way Darwin's LLVM nm prints `nm -A -P -g` for a static archive. The
+notice contract is patched with three small fake notices. No Xcode, no
+subprocess beyond the fake nm. Python 3.11+ (zzz_pull.py), standard library only.
+"""
+
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import plistlib
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+SPEC = importlib.util.spec_from_file_location(
+    "verify_zzz_apple_under_test", ROOT / "tools/scripts/verify_zzz_apple.py")
+GATE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = GATE
+SPEC.loader.exec_module(GATE)
+
+NOTICES = {
+    "RUNTIME_TERMS.md": b"runtime terms\n",
+    "THIRD_PARTY_NOTICES.md": b"third party\n",
+    "LICENSES/Zig-MIT.txt": b"zig mit\n",
+}
+NOTICE_PINS = {name: hashlib.sha256(data).hexdigest() for name, data in NOTICES.items()}
+FRAMEWORK = "XybridFFI.xcframework"
+SECRET = "_zzz_private_engine_symbol"
+MAGIC = b"FAKE-MACHO-ARCHIVE\n"
+
+FAKE_NM = r'''
+import json, sys
+args = sys.argv[1:]
+assert args[:3] == ["-A", "-P", "-g"] and len(args) == 4, args
+data = open(args[3], "rb").read()
+magic = b"FAKE-MACHO-ARCHIVE\n"
+assert data.startswith(magic), "not a fake archive"
+spec = json.loads(data[len(magic):].split(b"\n", 1)[0])
+if spec.get("nm_fails"):
+    sys.stderr.write("nm: error naming " + spec["nm_fails"] + "\n")
+    sys.exit(1)
+for member, symbols in spec["members"].items():
+    for name, kind in symbols:
+        if kind.isupper() or kind in ("U",):
+            print("%s[%s]: %s %s 0 0" % (args[3], member, name, kind))
+for line in spec.get("extra_lines", []):
+    print(line)
+'''
+
+
+def library(members, marker=False, **extra):
+    """A fake static archive: members -> [(name, nm type)], plus the bytes the
+    marker check reads."""
+    body = json.dumps(dict(members=members, **extra)).encode() + b"\n"
+    return MAGIC + body + (GATE.MARKER + b": reason\n" if marker else b"")
+
+
+def xybrid_member(engine=False):
+    """xybrid's own code: calls libc and, with speech, the engine's API."""
+    symbols = [(name, "U") for name in GATE.LIBC_CANARY]
+    symbols += [("_xybrid_run", "T"), ("_rust_begin_unwind", "T")]
+    if engine:
+        symbols += [(name, "U") for name in GATE.API]
+    return symbols
+
+
+def engine_member():
+    """The isolated engine: only the API external, imports undefined."""
+    return [(name, "T") for name in GATE.API] + [("_write", "U"), ("__tlv_bootstrap", "U")]
+
+
+def speech_library(**overrides):
+    members = {"xybrid_bolt.o": xybrid_member(engine=True), "zzz_embed_isolated.o": engine_member()}
+    members.update(overrides.pop("members", {}))
+    return library(members, marker=overrides.pop("marker", True), **overrides)
+
+
+def plain_library(**overrides):
+    members = {"xybrid_bolt.o": xybrid_member()}
+    members.update(overrides.pop("members", {}))
+    return library(members, marker=overrides.pop("marker", False), **overrides)
+
+
+def info_plist():
+    return plistlib.dumps({"CFBundlePackageType": "XFWK", "AvailableLibraries": [
+        {"LibraryIdentifier": "ios-arm64", "LibraryPath": "XybridFFI.framework",
+         "SupportedArchitectures": ["arm64"], "SupportedPlatform": "ios"},
+        {"LibraryIdentifier": "ios-arm64-simulator", "LibraryPath": "XybridFFI.framework",
+         "SupportedArchitectures": ["arm64"], "SupportedPlatform": "ios", "SupportedPlatformVariant": "simulator"},
+    ]})
+
+
+def write_zip(path, libraries, notices=None):
+    files = {f"{FRAMEWORK}/Info.plist": info_plist(), f"{FRAMEWORK}/Notices/llama/NOTICE": b"llama\n"}
+    for slice_name in GATE.SLICES:
+        base = f"{FRAMEWORK}/{slice_name}/XybridFFI.framework/"
+        files[base + "XybridFFI"] = libraries[slice_name]
+        files[base + "Info.plist"] = b"<plist/>"
+        files[base + "Headers/xybrid-bolt.h"] = b"// header\n"
+        files[base + "Modules/module.modulemap"] = b"module XybridFFI {}\n"
+    for name, data in (notices or {}).items():
+        files[f"{FRAMEWORK}/Notices/zzz/{name}"] = data
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(files.items()):
+            info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, data)
+
+
+class GateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        script = self.tmp / "fake_nm.py"
+        script.write_text(FAKE_NM)
+        self.nm = self.tmp / "nm"
+        self.nm.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{script}" "$@"\n')
+        self.nm.chmod(0o755)
+        patcher = mock.patch.dict(GATE.PACK.PULL.SCHEMA5_NOTICE_FILES, NOTICE_PINS, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.zip = self.tmp / "XybridFFI.xcframework.zip"
+
+    def gate(self, libraries, speech, notices=None):
+        if not isinstance(libraries, dict):
+            libraries = {slice_name: libraries for slice_name in GATE.SLICES}
+        write_zip(self.zip, libraries, notices)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = GATE.main(["xcframework", str(self.zip), "--nm", str(self.nm),
+                              "--speech" if speech else "--no-speech"])
+        output = stdout.getvalue() + stderr.getvalue()
+        self.assertNotIn(SECRET, output)
+        self.assertNotIn(str(self.tmp), output)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def assertFails(self, result, message):
+        code, _, stderr = result
+        self.assertEqual(1, code, stderr)
+        self.assertIn(message, stderr)
+
+    def test_speech_xcframework_passes(self):
+        code, stdout, stderr = self.gate(speech_library(), speech=True, notices=NOTICES)
+        self.assertEqual(0, code, stderr)
+        self.assertIn(f"{FRAMEWORK}/Notices/zzz/: 3 notices byte-exact", stdout)
+        for slice_name in GATE.SLICES:
+            self.assertIn(f"{slice_name}/XybridFFI.framework/XybridFFI: speech engine linked "
+                          "(8 API functions, nothing else of it external); libc canary OK", stdout)
+
+    def test_speech_free_xcframework_passes(self):
+        code, stdout, stderr = self.gate(plain_library(), speech=False)
+        self.assertEqual(0, code, stderr)
+        self.assertEqual(2, stdout.count("speech-free; libc canary OK"), stdout)
+
+    def test_speech_requires_every_notice_byte_exact(self):
+        self.assertFails(self.gate(speech_library(), speech=True),
+                         "XCFramework payload or complete notice inventory is missing")
+        changed = dict(NOTICES, **{"RUNTIME_TERMS.md": b"edited\n"})
+        self.assertFails(self.gate(speech_library(), speech=True, notices=changed),
+                         "packaged notice bytes differ from the immutable schema-5 contract")
+
+    def test_speech_free_carries_no_notices(self):
+        self.assertFails(self.gate(plain_library(), speech=False, notices=NOTICES),
+                         "the speech-free XCFramework carries zzz notices")
+
+    def test_speech_needs_the_engine_in_both_slices(self):
+        result = self.gate({"ios-arm64": speech_library(), "ios-arm64-simulator": plain_library(marker=True)},
+                           speech=True, notices=NOTICES)
+        self.assertFails(result, "ios-arm64-simulator/XybridFFI.framework/XybridFFI: the speech engine is not "
+                                 "linked (missing zzz_embed_abi_version, zzz_embed_supports_model")
+
+    def test_speech_needs_the_runtime_marker(self):
+        self.assertFails(self.gate(speech_library(marker=False), speech=True, notices=NOTICES),
+                         "ios-arm64/XybridFFI.framework/XybridFFI: built without the tts-zzz runtime")
+
+    def test_an_unisolated_engine_fails_on_its_runtime(self):
+        # The raw archive: its memcpy and expf are external definitions.
+        members = {"zzz_embed_isolated.o": engine_member() + [("_memcpy", "T"), ("_expf", "T"), (SECRET, "T")]}
+        self.assertFails(self.gate(speech_library(members=members), speech=True, notices=NOTICES),
+                         "ios-arm64/XybridFFI.framework/XybridFFI: defines expf, memcpy externally, which "
+                         "would serve the app instead of libSystem")
+
+    def test_a_private_engine_name_left_external_is_counted_not_named(self):
+        members = {"zzz_embed_isolated.o": engine_member() + [("_zzz_embed_private_internal", "T")]}
+        self.assertFails(self.gate(speech_library(members=members), speech=True, notices=NOTICES),
+                         "1 external zzz_embed_* definition(s) beyond the 8 API functions (the engine is not "
+                         "isolated)")
+
+    def test_an_api_defined_twice_fails(self):
+        members = {"second.o": [("_zzz_embed_close", "T")]}
+        self.assertFails(self.gate(speech_library(members=members), speech=True, notices=NOTICES),
+                         "zzz_embed_close defined by more than one member")
+
+    def test_speech_free_must_not_name_the_engine(self):
+        self.assertFails(self.gate(speech_library(), speech=False),
+                         "must ship without speech, but it names the engine's API")
+        references = {"xybrid_bolt.o": xybrid_member(engine=True)}
+        self.assertFails(self.gate(plain_library(members=references), speech=False),
+                         "must ship without speech, but it names the engine's API")
+        self.assertFails(self.gate(plain_library(marker=True), speech=False),
+                         "must ship without speech, but it carries the tts-zzz runtime")
+
+    def test_the_canary_control_and_runtime_names(self):
+        # An archive that no longer references memcpy: the scan proves nothing.
+        members = {"xybrid_bolt.o": [(name, "U") for name in GATE.LIBC_CANARY if name != "_memcpy"]}
+        self.assertFails(self.gate(plain_library(members=members), speech=False),
+                         "the archive no longer references memcpy; the libc canary would prove nothing")
+        # Any member defining a runtime name externally fails, speech or not.
+        members = {"other.o": [("___stack_chk_fail", "T")]}
+        self.assertFails(self.gate(plain_library(members=members), speech=False),
+                         "defines __stack_chk_fail externally")
+
+    def test_nm_failures_and_unparsable_output_withhold_it(self):
+        self.assertFails(self.gate(plain_library(nm_fails=SECRET), speech=False),
+                         "nm failed on the slice archive; its output is withheld")
+        self.assertFails(self.gate(plain_library(extra_lines=[SECRET]), speech=False),
+                         "nm printed a line this gate cannot parse; its output is withheld")
+
+    def test_a_missing_nm_or_zip_fails_cleanly(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = GATE.main(["xcframework", str(self.zip), "--nm", str(self.tmp / "absent"), "--no-speech"])
+        self.assertEqual((1, True), (code, "nm not found" in stderr.getvalue()))
+        with contextlib.redirect_stderr(stderr):
+            code = GATE.main(["xcframework", str(self.tmp / "absent.zip"), "--nm", str(self.nm), "--no-speech"])
+        self.assertEqual(1, code)
+
+
+class ContractTests(unittest.TestCase):
+    def test_api_is_isolate_bzl_api_with_underscores(self):
+        text = (ROOT / "bazel/zzz/isolate.bzl").read_text()
+        body = re.search(r"^ZZZ_EMBED_API = \[(.*?)^\]", text, re.MULTILINE | re.DOTALL).group(1)
+        self.assertEqual(sorted("_" + name for name in re.findall(r'"([^"]+)"', body)), sorted(GATE.API))
+
+    def test_canary_is_the_android_gates(self):
+        android = importlib.util.spec_from_file_location(
+            "verify_zzz_android_for_apple", ROOT / "tools/scripts/verify_zzz_android.py")
+        module = importlib.util.module_from_spec(android)
+        sys.modules[android.name] = module
+        android.loader.exec_module(module)
+        self.assertEqual(tuple("_" + name for name in module.LIBC_CANARY), GATE.LIBC_CANARY)
+        self.assertEqual(module.MARKER, GATE.MARKER)
+        self.assertTrue(set(GATE.LIBC_CANARY) <= GATE.RUNTIME_NAMES)
+
+
+
+# --- workflow hygiene: test-zzz-apple.yml (string level; no YAML parser) ------
+# The helpers mirror test_verify_zzz_android.py's, which hold the Android
+# proof lane to the same security model.
+
+WORKFLOWS = ROOT / ".github/workflows"
+SPEECH_TESTS = ROOT / "bindings/apple/Tests/XybridTests/SpeechRuntimeTests.swift"
+IOS_TARGETS = ("aarch64-apple-ios", "aarch64-apple-ios-sim")
+PHONON_MARKERS = ("phonon-batch", "phonon-stream", "phonon-cancel")
+# The pins every other workflow uses.
+CHECKOUT = "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5"
+UPLOAD = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+DELETE = 'rm -rf "$RUNNER_TEMP"/zzz-*'
+# What compiles or runs the package's code, Apple's simulator tooling or a
+# third-party action: none of it may run while the staged inputs exist.
+AFTER_DELETION = ("xcodebuild", "set-natives-mode", "boot-ci-simulator", "simctl", "swift build",
+                  "swift test", "upload-artifact")
+
+
+def workflow_text(name):
+    return (WORKFLOWS / name).read_text()
+
+
+def workflow_job(text, job_id):
+    lines = text.splitlines()
+    start = lines.index(f"  {job_id}:")
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[index]) or re.match(r"^\S", lines[index]):
+            end = index
+            break
+    return "\n".join(lines[start:end])
+
+
+def job_header(job_text):
+    return job_text.split("\n    steps:\n", 1)[0]
+
+
+def job_steps(job_text):
+    """Each step's text, full-line comments dropped."""
+    blocks = []
+    for line in job_text.split("\n    steps:\n", 1)[1].splitlines():
+        if line.startswith("      - "):
+            blocks.append([line])
+        elif blocks and not line.lstrip().startswith("#"):
+            blocks[-1].append(line)
+    return ["\n".join(block) for block in blocks]
+
+
+def first_step(blocks, *needles):
+    return min(i for i, block in enumerate(blocks) if any(needle in block for needle in needles))
+
+
+def without_comments(text):
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
+class WorkflowHygieneTests(unittest.TestCase):
+    """test-zzz-apple.yml, the master-only iOS speech proof lane."""
+
+    def setUp(self):
+        self.text = workflow_text("test-zzz-apple.yml")
+        self.job = workflow_job(self.text, "speech-xcframework")
+        self.blocks = job_steps(self.job)
+        self.delete = first_step(self.blocks, DELETE)
+
+    def test_names_triggers_and_concurrency(self):
+        lines = self.text.splitlines()
+        self.assertTrue(lines[0].startswith("# Purpose: "))
+        self.assertEqual('name: "CI: zzz Apple XCFramework"', lines[1])
+        on = self.text.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
+        for absent in ("pull_request", "workflow_call", "schedule", "tags:"):
+            self.assertNotIn(absent, on)
+        self.assertIn("  push:\n    branches: [master]\n", on)
+        self.assertIn("\n  workflow_dispatch:", on)
+        for path in ("crates/zzz-sys/**", "bazel/zzz/**", "BUILD.bazel", "MODULE.bazel", ".bazelrc",
+                     "Cargo.lock", "Package.swift", "bindings/apple/**", "crates/xybrid-bolt/**",
+                     "crates/xybrid-core/src/runtime_adapter/zzz/**", "crates/xybrid-core/BUILD.bazel",
+                     "crates/xybrid-sdk/BUILD.bazel", "vendor/llama-cpp", "crates/llama-cpp-sys/**",
+                     "tools/scripts/verify_zzz_apple.py", ".github/workflows/test-zzz-apple.yml",
+                     # What the build steps run: the llama selects, the simulator ORT rule and helpers.
+                     "bazel/ggml/**", "bazel/ort_ios_sim.bzl", "tools/scripts/bazel-output.sh",
+                     ".github/actions/bazel-repo-cache/**",
+                     # What SpeechRuntimeTests asserts: the registry backend, the speech metadata
+                     # and the streamed and cancelled synthesis paths.
+                     "crates/xybrid-core/src/features.rs", "crates/xybrid-core/src/execution/tts_stream.rs",
+                     "crates/xybrid-sdk/src/model.rs", "crates/xybrid-ffi-facade/**"):
+            self.assertIn(f"      - '{path}'\n", on)
+            self.assertTrue((ROOT / path.removesuffix("/**")).exists(), path)
+        paths = re.findall(r"^      - '([^']+)'$", on, re.MULTILINE)
+        self.assertEqual("!**.md", paths[-1], "the markdown exclusion must come last")
+        self.assertIn("\nconcurrency:\n  group: test-zzz-apple-${{ github.ref }}\n  cancel-in-progress: true\n",
+                      self.text)
+        self.assertIn("\npermissions: read-all\n", self.text)
+
+    def test_one_master_only_job_in_the_engine_environment(self):
+        jobs = re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", self.text.split("\njobs:\n", 1)[1], re.MULTILINE)
+        self.assertEqual(["speech-xcframework"], jobs)
+        head = job_header(self.job)
+        for line in ("    name: Speech XCFramework (build, gate, SPM simulator test)",
+                     "    if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'",
+                     "    environment: zzz-engine", "    runs-on: macos-26", "    timeout-minutes: 120",
+                     "      staged: ${{ steps.stage.outputs.staged }}"):
+            self.assertIn(line + "\n", head + "\n")
+        self.assertEqual(1, self.text.count("environment:"))
+        self.assertNotIn("zzz-release", without_comments(self.text))
+
+    def test_one_secret_bearing_step_straight_after_checkout(self):
+        blocks = self.blocks
+        self.assertIn(f"uses: {CHECKOUT}", blocks[0])
+        self.assertIn("persist-credentials: false", blocks[0])
+        self.assertIn("submodules: true", blocks[0])
+        with_secrets = [i for i, block in enumerate(blocks) if "secrets." in block]
+        self.assertEqual([1], with_secrets, "only the staging step, straight after checkout, sees secrets")
+        stage = blocks[1]
+        self.assertIn("id: stage", stage)
+        self.assertIn("if: env.ZZZ_CI_ENABLED == 'true'", stage)
+        self.assertEqual(1, stage.count("${{ secrets.ZZZ_GITHUB_TOKEN }}"))
+        self.assertEqual(1, stage.count("${{ secrets.ZZZ_RELEASE_REPOSITORY }}"))
+        self.assertEqual(2, stage.count("secrets."))
+        for needle in ("set -euo pipefail", "umask 077", 'inputs="$RUNNER_TEMP/zzz-inputs"',
+                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(IOS_TARGETS)}; do",
+                       'python3 -I tools/scripts/zzz_pull.py --target "$target"',
+                       '--cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging"',
+                       'if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then',
+                       'mv -- "$slice" "$inputs/$target"',
+                       'rm -rf "$RUNNER_TEMP/zzz-cache" "$RUNNER_TEMP/zzz-staging"',
+                       'echo "staged=true" >> "$GITHUB_OUTPUT"'):
+            self.assertIn(needle, stage)
+        self.assertEqual(1, stage.count("zzz_pull.py"))
+        # BSD mv has no -T: the existence check stands in for it.
+        self.assertNotIn("mv -T", stage)
+        self.assertLess(stage.index('if [ -e "$inputs/$target" ]'), stage.index('mv -- "$slice"'))
+        for forbidden in ("uses:", "bazelisk", "bazel-repo-cache", "brew", "xcodebuild", "XYBRID_ZZZ_PREBUILT_DIR",
+                          "actions/cache"):
+            self.assertNotIn(forbidden, stage)
+        # Job env: a boolean presence flag only; no other secret in the file.
+        head = job_header(self.job)
+        self.assertIn("      ZZZ_CI_ENABLED: ${{ secrets.ZZZ_GITHUB_TOKEN != '' }}\n", head)
+        self.assertEqual(1, head.count("secrets."))
+        self.assertEqual(3, without_comments(self.text).count("secrets."))
+        self.assertNotIn("set -x", self.text)
+
+    def test_exactly_the_two_ios_slices_verified_without_credentials(self):
+        named = set(re.findall(r"\b(?:aarch64|x86_64|armv7|i686)-[a-z0-9_-]+", without_comments(self.text)))
+        self.assertEqual(set(IOS_TARGETS), named)
+        verify = first_step(self.blocks, "--verify-only")
+        self.assertEqual(3, verify, "verification follows the staging step and the notice")
+        block = self.blocks[verify]
+        self.assertIn("if: steps.stage.outputs.staged == 'true'", block)
+        self.assertIn('test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700', block)
+        self.assertIn(f"for target in {' '.join(IOS_TARGETS)}; do", block)
+        self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', block)
+        self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', block)
+
+    def test_without_secrets_everything_but_the_deletion_skips(self):
+        notice = first_step(self.blocks, "::notice title=zzz Apple lane skipped")
+        self.assertEqual(2, notice)
+        self.assertIn("if: env.ZZZ_CI_ENABLED != 'true'", self.blocks[notice])
+        for index in range(notice + 1, len(self.blocks)):
+            if index != self.delete:
+                self.assertIn("if: steps.stage.outputs.staged == 'true'", self.blocks[index])
+
+    def test_only_bazel_and_the_gate_run_while_the_inputs_exist(self):
+        blocks, delete = self.blocks, self.delete
+        self.assertIn("if: always()", blocks[delete])
+        self.assertEqual(delete, first_step(blocks, "verify_zzz_apple.py xcframework") + 1,
+                         "the gate is the last step before the deletion")
+        for block in blocks[1:delete]:
+            for used in re.findall(r"uses: (\S+)", block):
+                self.assertEqual("./.github/actions/bazel-repo-cache", used, block)
+            for needle in AFTER_DELETION:
+                self.assertNotIn(needle, block)
+        for needle in ("xcodebuild", "set-natives-mode", "boot-ci-simulator", "upload-artifact"):
+            uses = [i for i, block in enumerate(blocks) if needle in block]
+            self.assertTrue(uses, needle)
+            self.assertTrue(all(i > delete for i in uses), needle)
+        self.assertFalse(any("zzz-inputs" in block for block in blocks[delete + 1:]))
+        cache = blocks[first_step(blocks, "bazel-repo-cache")]
+        self.assertIn("macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}", cache)
+
+    def test_host_tools_are_build_apples_but_never_installed(self):
+        # build-apple.yml installs a missing tool with Homebrew; here formula
+        # code would run beside the staged inputs, so a missing tool fails.
+        apple = job_steps(workflow_job(workflow_text("build-apple.yml"), "build-xcframework"))
+        wanted = re.findall(r"which (\S+) >/dev/null \|\| brew install", apple[first_step(apple, "brew install")])
+        self.assertEqual(["cmake", "pkg-config", "xz"], wanted)
+        tools = first_step(self.blocks, 'command -v "$tool"')
+        block = self.blocks[tools]
+        self.assertIn(f"for tool in {' '.join(wanted)}; do", block)
+        self.assertIn('if ! command -v "$tool" >/dev/null; then', block)
+        self.assertIn("::error", block)
+        self.assertIn("exit 1", block)
+        self.assertLess(first_step(self.blocks, "--verify-only"), tools)
+        self.assertLess(tools, first_step(self.blocks, "bazelisk build"))
+        for index, step in enumerate(self.blocks):
+            self.assertNotRegex(step, r"\bbrew\b", f"step {index} runs Homebrew")
+
+    def test_builds_both_xcframeworks_and_gates_them(self):
+        build = self.blocks[first_step(self.blocks, "bazelisk build")]
+        order = [build.index(needle) for needle in (
+            "bazelisk build --config=ios --config=rust-lto //bindings/apple:XybridFFI\n",
+            "tools/scripts/bazel-output.sh //bindings/apple:XybridFFI --config=ios --config=rust-lto)",
+            '"$out/default.zip"',
+            'bazelisk build --config=ios --config=rust-lto "${zzz[@]}" //bindings/apple:XybridFFI_zzz\n',
+            'tools/scripts/bazel-output.sh //bindings/apple:XybridFFI_zzz --config=ios --config=rust-lto "${zzz[@]}")',
+            '"$out/speech.zip"')]
+        self.assertEqual(sorted(order), order, "each zip is copied right after its own build")
+        for flag in ("--//:tts_zzz=true", '"--repo_env=XYBRID_ZZZ_PREBUILT_DIR=$RUNNER_TEMP/zzz-inputs"',
+                     '"--repo_env=XYBRID_ZZZ_PYTHON=$(command -v python3)"', "cp -L"):
+            self.assertIn(flag, build)
+        self.assertEqual(2, build.count("bazelisk build"))
+        # bazel-bin follows the last build: only bazel-output.sh resolves each zip.
+        self.assertEqual(2, build.count("cp -L"))
+        self.assertNotIn("bazel-bin", build)
+        self.assertNotIn("--config=remote", self.text)
+        gate = self.blocks[first_step(self.blocks, "verify_zzz_apple.py xcframework")]
+        self.assertIn('python3 tools/scripts/verify_zzz_apple.py xcframework "$RUNNER_TEMP/xcframeworks/default.zip" '
+                      '\\\n            --nm nm --no-speech', gate)
+        self.assertIn('python3 tools/scripts/verify_zzz_apple.py xcframework "$RUNNER_TEMP/xcframeworks/speech.zip" '
+                      '\\\n            --nm nm --speech', gate)
+        self.assertEqual(2, gate.count("verify_zzz_apple.py"))
+
+    def test_the_simulator_runs_the_speech_xcframework_and_every_phonon_test(self):
+        blocks, delete = self.blocks, self.delete
+        order = [first_step(blocks, needle) for needle in (
+            DELETE, 'unzip -q -o "$RUNNER_TEMP/xcframeworks/speech.zip" -d "$DEST"', "xcodebuild test",
+            "for test in phonon-", "upload-artifact@")]
+        self.assertEqual(sorted(set(order)), order)
+        self.assertEqual(delete, order[0])
+        stage = blocks[order[1]]
+        self.assertIn('DEST="bindings/apple/XCFrameworks"', stage)
+        self.assertIn("./bindings/apple/scripts/set-natives-mode.sh --set-local", stage)
+        run = blocks[order[2]]
+        for needle in ('SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"', "TEST_RUNNER_XYBRID_SPEECH=1 \\",
+                       "TEST_RUNNER_XYBRID_CI=1 \\", '"TEST_RUNNER_XYBRID_SPEECH_RESULTS=$results" \\',
+                       "-scheme Xybrid", '-destination "platform=iOS Simulator,id=$SIM_ID"',
+                       '-derivedDataPath "$RUNNER_TEMP/DerivedData"',
+                       "-only-testing:XybridTests/SpeechRuntimeTests", "-skipPackagePluginValidation",
+                       "CODE_SIGNING_ALLOWED=NO", "timeout-minutes:"):
+            self.assertIn(needle, run)
+        check = blocks[order[3]]
+        self.assertIn(f"for test in {' '.join(PHONON_MARKERS)}; do", check)
+        self.assertIn('if [ -s "$results/$test.txt" ]; then', check)
+        self.assertIn("::error", check)
+        self.assertIn('exit "$missing"', check)
+        self.assertIn('if [ -s "$results/kitten-batch.txt" ]; then', check)
+        self.assertIn("::notice", check)
+
+    def test_markers_and_gates_match_speech_runtime_tests(self):
+        swift = SPEECH_TESTS.read_text()
+        self.assertIn("final class SpeechRuntimeTests: XCTestCase", swift)
+        self.assertIn("\nimport Xybrid\n", swift)
+        self.assertNotRegex(swift, r"(?m)^\s*@testable", "the installed-package test uses the public API only")
+        markers = re.findall(r'try saveResult\(\s*"([a-z-]+)"', swift)
+        self.assertEqual(sorted(PHONON_MARKERS + ("kitten-batch",)), sorted(markers))
+        for needle in ('environmentValue("XYBRID_SPEECH") == "1"', 'environmentValue("XYBRID_KITTEN_DIR")',
+                       'environmentValue("XYBRID_SPEECH_RESULTS")', "throw XCTSkip(", '"phonon-31m-en"',
+                       "continueAfterFailure = false"):
+            self.assertIn(needle, swift)
+        # The marker is the last thing a test writes, after its WAV.
+        save = swift[swift.index("private func saveResult("):]
+        self.assertLess(save.index('name + ".wav"'), save.index('name + ".txt"'))
+
+    def test_upload_only_on_dispatch_for_a_day(self):
+        uploads = [block for block in self.blocks if "upload-artifact" in block]
+        self.assertEqual(1, len(uploads))
+        upload = uploads[0]
+        self.assertIn(f"uses: {UPLOAD}", upload)
+        self.assertIn("if: steps.stage.outputs.staged == 'true' && github.event_name == 'workflow_dispatch'", upload)
+        for needle in ("retention-days: 1", "compression-level: 0", "if-no-files-found: error"):
+            self.assertIn(needle, upload)
+        path = upload.split("path:", 1)[1].split("\n", 1)[0].strip()
+        self.assertEqual("${{ runner.temp }}/xcframeworks/speech.zip", path)
+
+    def test_actions_are_the_repository_pins(self):
+        self.assertEqual({CHECKOUT, UPLOAD, "./.github/actions/bazel-repo-cache"},
+                         set(re.findall(r"uses: (\S+)", self.text)))
+        for name in ("build-apple.yml", "test-zzz-android.yml"):
+            other = workflow_text(name)
+            self.assertIn(CHECKOUT, other)
+            self.assertIn(UPLOAD, other)
+
+    def test_listed_but_outside_the_pull_request_macos_budget(self):
+        spec = importlib.util.spec_from_file_location(
+            "gen_workflow_index_for_apple", ROOT / "tools/scripts/gen_workflow_index.py")
+        index = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = index
+        spec.loader.exec_module(index)
+        self.assertIn("test-zzz-apple.yml", index.WORKFLOW_FILES)
+        self.assertNotIn("test-zzz-apple.yml", index.PULL_REQUEST_FILES)
+        # Not called from ci.yml, so no pull request starts its macOS job.
+        self.assertFalse([job for job in index.macos_jobs(WORKFLOWS) if job.startswith("test-zzz-apple.yml")])
+        self.assertNotIn("test-zzz-apple.yml", workflow_text("ci.yml"))
+
+
+if __name__ == "__main__":
+    unittest.main()

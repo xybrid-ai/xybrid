@@ -38,9 +38,29 @@ and, with the target C++ toolchain's own tools, runs isolate_engine.sh:
 The result is returned as a CcInfo with the dep's link flags and headers, so it
 drops in where the raw archive was. Only counts and the public API names are
 ever printed: tool diagnostics can name private engine symbols, so the script
-withholds them.
+withholds them. Only the self-test's fake engines (bazel/zzz/selftest) set
+`public_diagnostics`, which prints them: nothing in a fake engine is private.
+
+Apple slices (`object_format = "macho"`) take isolate_engine_macho.sh instead:
+ld64.lld has no -r and llvm-objcopy cannot localize a Mach-O symbol, so the
+Apple toolchain's own ld does both steps at once. `ld -r -force_load` with
+`-exported_symbols_list` (the API, with Mach-O's leading underscore) prelinks
+every member and marks every other definition private extern, which a
+relocatable link turns non-external. `-platform_version` names the slice's
+platform (iOS or the iOS simulator), minimum OS and SDK, as apple_support's own
+toolchain derives them: without it ld takes the platform from the environment,
+where --config=ios-sim's IPHONEOS_DEPLOYMENT_TARGET names the device, and
+refuses the simulator's objects. The output keeps
+MH_SUBSECTIONS_VIA_SYMBOLS, so the final link's -dead_strip still drops dead
+engine code symbol by symbol. The same checks follow (exactly the API
+external, imports a subset of the archive's, every C-level definition kept, no
+common symbol) and the toolchain's libtool archives the object. Its static
+library ships inside the XCFramework, so the app that links it is where the
+engine's runtime would otherwise interpose on libSystem.
 """
 
+load("@build_bazel_apple_support//lib:apple_support.bzl", "apple_support")
+load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_TYPE", "find_cc_toolchain", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
@@ -97,6 +117,27 @@ def zzz_engine_library(linker_inputs):
         additional_inputs = additional_inputs,
     )
 
+def _ios_platform_version(ctx, xcode_config):
+    """ld's `-platform_version` for the target iOS slice: platform, minimum OS, SDK.
+
+    Empty strings outside an iOS target: rules_rust analyzes this rule in the
+    exec configuration too (see below), where it is never built. The script
+    refuses them, so a build never runs ld without the platform.
+    """
+    if apple_support.target_os_from_rule_ctx(ctx, fail_on_missing_constraint = False) != "ios":
+        return ["", "", ""]
+    environment = apple_support.target_environment_from_rule_ctx(ctx, fail_on_missing_constraint = False)
+    simulator = environment == "simulator"
+    minimum_os = xcode_config.minimum_os_for_platform_type(apple_common.platform_type.ios)
+    sdk_version = xcode_config.sdk_version_for_platform(
+        apple_common.platform.ios_simulator if simulator else apple_common.platform.ios_device,
+    )
+    return [
+        "ios-simulator" if simulator else "ios",
+        str(minimum_os) if minimum_os else "",
+        str(sdk_version) if sdk_version else "",
+    ]
+
 def _zzz_isolated_engine_impl(ctx):
     cc_toolchain = find_cc_toolchain(ctx)
     engine_info = ctx.attr.engine[CcInfo]
@@ -115,16 +156,14 @@ def _zzz_isolated_engine_impl(ctx):
     # shows which of the two each link consumes.
     output = ctx.actions.declare_file(ctx.label.name + "/libzzz_embed_isolated.a")
 
+    feature_configuration = cc_common.configure_features(
+        ctx = ctx,
+        cc_toolchain = cc_toolchain,
+        requested_features = ctx.features,
+        unsupported_features = ctx.disabled_features,
+    )
     arguments = ctx.actions.args()
-    arguments.add_all([
-        cc_toolchain.ld_executable,
-        cc_toolchain.objcopy_executable,
-        cc_toolchain.nm_executable,
-        cc_toolchain.ar_executable,
-    ])
-    arguments.add_all([engine.archive, api, output])
-    ctx.actions.run(
-        executable = ctx.executable._isolate,
+    run = dict(
         arguments = [arguments],
         # all_files: the tools must reach a remote executor as action inputs.
         inputs = depset([engine.archive, api], transitive = [cc_toolchain.all_files]),
@@ -134,13 +173,45 @@ def _zzz_isolated_engine_impl(ctx):
         progress_message = "Isolating the static speech engine %{label}",
         toolchain = CC_TOOLCHAIN_TYPE,
     )
+    if ctx.attr.public_diagnostics:
+        run["env"] = {"ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS": "1"}
+    if ctx.attr.object_format == "macho":
+        if not ctx.attr.arch:
+            fail("zzz_isolated_engine: a Mach-O engine needs its -arch (arch = \"arm64\")")
 
-    feature_configuration = cc_common.configure_features(
-        ctx = ctx,
-        cc_toolchain = cc_toolchain,
-        requested_features = ctx.features,
-        unsupported_features = ctx.disabled_features,
-    )
+        # apple_support's toolchain: /usr/bin/ld and /usr/bin/nm (xcrun shims)
+        # and, for static archives, its libtool wrapper (`xcrun libtool`). Its
+        # ar_executable is not that wrapper's usable path, and it declares no
+        # objcopy (none is needed). apple_support.run sets DEVELOPER_DIR and
+        # SDKROOT, which the wrapper requires, and the Xcode execution
+        # requirements, so all three tools come from the build's Xcode.
+        libtool = cc_common.get_tool_for_action(
+            feature_configuration = feature_configuration,
+            action_name = ACTION_NAMES.cpp_link_static_library,
+        )
+        xcode_config = ctx.attr._xcode_config[apple_common.XcodeVersionConfig]
+        arguments.add_all([cc_toolchain.ld_executable, cc_toolchain.nm_executable, libtool, ctx.attr.arch])
+        arguments.add_all(_ios_platform_version(ctx, xcode_config))
+        arguments.add_all([engine.archive, api, output])
+        apple_support.run(
+            actions = ctx.actions,
+            xcode_config = xcode_config,
+            apple_fragment = ctx.fragments.apple,
+            executable = ctx.executable._isolate_macho,
+            **run
+        )
+    else:
+        if ctx.attr.arch:
+            fail("zzz_isolated_engine: arch applies to Mach-O engines only")
+        arguments.add_all([
+            cc_toolchain.ld_executable,
+            cc_toolchain.objcopy_executable,
+            cc_toolchain.nm_executable,
+            cc_toolchain.ar_executable,
+        ])
+        arguments.add_all([engine.archive, api, output])
+        ctx.actions.run(executable = ctx.executable._isolate, **run)
+
     library = cc_common.create_library_to_link(
         actions = ctx.actions,
         feature_configuration = feature_configuration,
@@ -177,14 +248,35 @@ zzz_isolated_engine = rule(
             mandatory = True,
             providers = [CcInfo],
         ),
+        "object_format": attr.string(
+            doc = "`elf` (ld.lld -r + llvm-objcopy) or `macho` (Apple ld -r -exported_symbols_list).",
+            default = "elf",
+            values = ["elf", "macho"],
+        ),
+        "arch": attr.string(
+            doc = "The Mach-O slice's -arch name (arm64); Mach-O only.",
+            default = "",
+        ),
+        "public_diagnostics": attr.bool(
+            doc = "Print the tools' diagnostics when one fails. Only for the self-test's fake " +
+                  "engines: a real engine's can name its private symbols.",
+            default = False,
+        ),
         "_isolate": attr.label(
             default = Label("//bazel/zzz:isolate_engine.sh"),
             allow_single_file = True,
             executable = True,
             cfg = "exec",
         ),
-    },
-    fragments = ["cpp"],
+        "_isolate_macho": attr.label(
+            default = Label("//bazel/zzz:isolate_engine_macho.sh"),
+            allow_single_file = True,
+            executable = True,
+            cfg = "exec",
+        ),
+    } | apple_support.action_required_attrs() | apple_support.platform_constraint_attrs(),
+    # apple: apple_support.run's Xcode environment for the Mach-O path.
+    fragments = ["apple", "cpp"],
     toolchains = use_cc_toolchain(),
     provides = [CcInfo],
 )
