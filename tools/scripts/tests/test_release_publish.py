@@ -174,7 +174,9 @@ class ChecksumGateTests(unittest.TestCase):
         merge = re.search(r"git checkout .*\"\$MERGE_SHA\"", step)
         self.assertIsNotNone(merge, "check out the merge commit before the --check scripts")
         self.assertLess(merge.start(), first_check)
-        self.assertEqual(len(re.findall(r"\bgit (?:checkout|switch|reset|restore)\b", step)), 1,
+        # NEXT holds advice for the operator, not commands this step runs.
+        commands = re.sub(r'NEXT="[^"\n]*"', 'NEXT=""', step)
+        self.assertEqual(len(re.findall(r"\bgit (?:checkout|switch|reset|restore)\b", commands)), 1,
                          "nothing may move the tree off the merge commit")
         # Both scripts run so both report; a failure in either must still fail.
         self.assertEqual(re.findall(r"\bok=true\b", step), ["ok=true"], "only the initial ok=true")
@@ -187,19 +189,40 @@ class ChecksumGateTests(unittest.TestCase):
         script, recorded, _ = script.partition('echo "next=${NEXT}" >> "$GITHUB_OUTPUT"')
         self.assertTrue(recorded, "the Flutter check reads this step's `next` output")
         recut = "git push origin origin/master:refs/heads/release/v1.2.3"
-        for branch_exists in (True, False):
-            with self.subTest(branch_exists=branch_exists):
+        recut_with_commit = "git commit --allow-empty"
+        rerun = "gh run rerun 42 --failed"
+        # Stand-ins for flutter_native_inputs.py: master's digest, then the
+        # merge commit's. A failing script must not read as "unchanged".
+        same = 'echo aaaa'
+        changed = 'case "$2" in origin/master) echo bbbb;; *) echo aaaa;; esac'
+        unreadable = 'return 1'
+        cases = [  # branch exists, digests, re-cut, re-cut with a commit, re-run
+            (True, same, False, False, True),
+            (False, same, True, False, True),
+            (False, changed, False, True, False),
+            (False, unreadable, False, True, False),
+        ]
+        for branch_exists, digests, plain, with_commit, rerun_resumes in cases:
+            with self.subTest(branch_exists=branch_exists, digests=digests):
                 # Stands in for `git ls-remote --exit-code`: 2 is "no such branch".
-                probe = f"git() {{ return {0 if branch_exists else 2}; }}\n"
+                probe = (f"git() {{ return {0 if branch_exists else 2}; }}\n"
+                         f"python3() {{ {digests}; }}\n")
                 result = subprocess.run(
                     ["bash", "-c", probe + script + 'printf "%s" "$NEXT"\n'],
-                    capture_output=True, text=True, env={"TAG": "v1.2.3", "GITHUB_RUN_ID": "42"},
+                    capture_output=True, text=True,
+                    env={"TAG": "v1.2.3", "GITHUB_RUN_ID": "42", "MERGE_SHA": "abc123"},
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(recut in result.stdout, not branch_exists)
+                self.assertEqual(recut in result.stdout, plain)
+                self.assertEqual(recut_with_commit in result.stdout, with_commit)
                 # A re-cut that rebuilds the zip master already pins pushes no
-                # commit and opens no release PR: only a re-run resumes it.
-                self.assertIn("gh run rerun 42 --failed", result.stdout)
+                # commit and opens no release PR: only a re-run resumes it, and
+                # only while the merge commit's native inputs match master's.
+                # When they differ the re-run cannot pass, so it is not offered.
+                self.assertEqual(rerun in result.stdout, rerun_resumes)
+                if with_commit:
+                    self.assertIn("flutter_native_inputs.py --diff abc123 origin/master",
+                                  result.stdout)
 
     def test_publish_release_checks_the_flutter_assets_before_publishing(self):
         job = steps(self.jobs["publish-release"])

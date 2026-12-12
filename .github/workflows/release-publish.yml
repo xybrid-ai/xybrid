@@ -26,8 +26,10 @@ name: "Release: Publish"
 #      release/<tag> exists. If the merge deleted it, push release/<tag>
 #      again from master, then merge the new release PR, or re-run the
 #      failed jobs when release-prep pushed no checksum commit and so could
-#      open none. Otherwise let release-prep finish, then re-run the failed
-#      jobs. The error says which.
+#      open none. That re-run passes only while master's Flutter native
+#      inputs match the merge commit's; when they changed, the re-cut adds
+#      an empty commit so a release PR always opens. Otherwise let
+#      release-prep finish, then re-run the failed jobs. The error says which.
 #      Also verifies the draft’s signed Flutter manifest and native inputs
 #      digest against the merge commit.
 #   3. Retargets the draft release at the PR's merge commit and publishes
@@ -174,6 +176,9 @@ jobs:
       # repository deletes that branch on merge; without it, cut the release
       # again. A re-cut whose zip has the checksum master already pins pushes
       # no commit, so no release PR can open and this run is re-run instead.
+      # That re-run checks the merge commit, so it passes only while master's
+      # Flutter native inputs match it; otherwise the re-cut carries one more
+      # commit, so a release PR opens and its merge is checked instead.
       - name: Verify the draft's XCFramework against the merge commit
         id: draft-xcframework
         if: steps.meta.outputs.already_published == 'false'
@@ -188,7 +193,18 @@ jobs:
           if git ls-remote --exit-code --heads origin "release/${TAG}" > /dev/null; then
             NEXT="Let release-prep's run on release/${TAG} recreate the draft (re-run its failed jobs if it stopped), then re-run this job: ${RERUN}"
           else
-            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft. Cut the release again from an up-to-date master (git fetch origin && git push origin origin/master:refs/heads/release/${TAG}). If release-prep pushes a checksum commit, merge the Release ${TAG} PR it opens. If it pushes none, the branch holds nothing master lacks and GitHub can open no PR (release-prep's Open release PR job fails); once the draft is recreated, re-run this job: ${RERUN}"
+            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft."
+            # A re-cut builds the Flutter natives from master, and a re-run of
+            # this job checks them against MERGE_SHA, so a re-run can pass only
+            # while master's native inputs still match MERGE_SHA's. A digest
+            # that cannot be read counts as changed: that advice always works.
+            MASTER_INPUTS=$(python3 tools/scripts/flutter_native_inputs.py origin/master) || MASTER_INPUTS=unknown
+            MERGE_INPUTS=$(python3 tools/scripts/flutter_native_inputs.py "$MERGE_SHA") || MERGE_INPUTS=
+            if [ "$MASTER_INPUTS" = "$MERGE_INPUTS" ]; then
+              NEXT="${NEXT} Cut the release again from an up-to-date master (git fetch origin && git push origin origin/master:refs/heads/release/${TAG}). If release-prep pushes a checksum commit, merge the Release ${TAG} PR it opens. If it pushes none, the branch holds nothing master lacks and GitHub can open no PR (release-prep's Open release PR job fails); once the draft is recreated, re-run this job: ${RERUN}"
+            else
+              NEXT="${NEXT} Master's Flutter native inputs changed after ${MERGE_SHA} (python3 tools/scripts/flutter_native_inputs.py --diff ${MERGE_SHA} origin/master lists them), so re-running this job, which checks the draft against ${MERGE_SHA}, cannot pass. Cut the release again from master plus one commit master lacks, so release-prep opens a Release ${TAG} PR whether or not it pushes a checksum commit, and merge that PR: git fetch origin && git switch -c release/${TAG} origin/master && git commit --allow-empty -m 'chore(release): re-cut ${TAG}' && git push -u origin release/${TAG}"
+            fi
           fi
           echo "next=${NEXT}" >> "$GITHUB_OUTPUT"
           HELD="Nothing was published and no tag was created: the release is still a draft."

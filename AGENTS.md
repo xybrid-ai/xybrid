@@ -644,10 +644,16 @@ to list changed inputs between the staged commit and merge commit. If prep
 then pushes a checksum commit, merge the `Release v<version>` PR it opens. If
 it pushes none (the rebuilt XCFramework has the checksum master already pins),
 the branch holds nothing master lacks, so GitHub can open no PR and prep's
-`Open release PR` job fails once the draft is recreated: re-run the failed
-publish job (`gh run rerun <run-id> --failed`), which checks the new draft
-against the original merge commit. The pub.dev job waits for anonymous
-verification of the twelve public assets.
+`Open release PR` job fails once the draft is recreated. A re-run of the
+failed publish job (`gh run rerun <run-id> --failed`) checks the new draft
+against the original merge commit, so it passes only while master's native
+inputs still match that commit's. When they changed, re-cut with one empty
+commit on top of master instead, so prep always opens a PR, and merge it. The
+failed publish job prints the right one of these steps. The digest leaves out
+the build settings `release-prep.yml` holds itself (`NDK_VERSION` and LTO for
+the i686 slice, the Bazel `--config` flags per target): changing one after
+prep built the draft needs a re-cut by hand, which nothing enforces. The
+pub.dev job waits for anonymous verification of the twelve public assets.
 
 **llama.cpp stable updates (POC).** `llamacpp-update.yml` checks official
 `vX.Y.Z` releases daily and opens one version-specific update PR at a time.
