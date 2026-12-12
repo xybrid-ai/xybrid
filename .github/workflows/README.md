@@ -78,8 +78,10 @@ Jobs are built from the composite actions in [`../actions/`](../actions), not
 from copied setup blocks: `setup-rust` (toolchain and cargo cache),
 `install-boltffi` (the pinned boltffi CLI, cached), `fetch-model` (a pinned
 test model, cached and checksummed), `free-disk-space`, `setup-vulkan-sdk`,
-`bazel-repo-cache` and `empty-registry` (a loopback model registry that lists
-nothing, so tests never ask the production one). A change under
+`bazel-repo-cache`, `empty-registry` (a loopback model registry that lists
+nothing, so tests never ask the production one) and `registry-traffic-token`
+(a GitHub OIDC token that labels the registry requests of `fetch-model` as
+this repository's CI, for jobs that grant `id-token: write`). A change under
 `.github/actions/` selects every gated job, in `ci.yml` and in `bazel.yml`.
 
 **Caches.** A cache saved by a pull request is visible to that pull request
@@ -119,7 +121,7 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 | [`bazel.yml`](bazel.yml) | CI: Bazel | push to `master`, pull_request to `master`, workflow_dispatch | none | Bazel graph analysis and remote-execution targets; a required check that skips when no Bazel input changed. |
 | [`test-choice-conformance.yml`](test-choice-conformance.yml) | CI: Choice conformance | called by `ci.yml`, schedule (`23 5 * * *`), workflow_dispatch | none | Regenerate and verify choice-scoring conformance artifacts against pinned sha256s, then score FORMS through core, the Rust SDK and the CLI; daily cold rebuild. |
 | [`test-decision-conformance.yml`](test-decision-conformance.yml) | CI: Decision conformance | called by `ci.yml`, schedule (`41 5 * * *`), workflow_dispatch | none | Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights. |
-| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, workflow_dispatch | checks | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges. |
+| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges. |
 | [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator. |
 | [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch and verify the pinned Phonon/Kitten-only engine slices and link them into Rust tests on each pinned target. |
 
