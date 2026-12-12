@@ -82,16 +82,18 @@ jobs:
       # the Swift wrapper and run its unit tests against this archive, so they
       # must exercise the LTO'd build that ships, not a differently-linked one.
       #
-      # Bazel first reaches BuildBuddy's cache when the first action runs,
-      # after about five minutes of analysis, and that call sometimes fails:
-      # "Failed to query remote execution capabilities" with a closed channel
-      # or a TLS handshake timeout, exit 34. Three of the first seventeen runs
-      # with the cache failed this way; the two that were re-run passed. The
-      # failure lasts for the rest of the invocation, so the step starts a new
-      # one, which connects again and reuses the server's analysis. Only exits
-      # 34 (REMOTE_ERROR) and 39 (REMOTE_CACHE_EVICTED) are retried. Exit 38,
-      # a failed build-event upload, is not: Bazel reports it in place of a
-      # build error when the upload fails too. Every other exit ends the step.
+      # Bazel queries BuildBuddy's capabilities in the background when the
+      # command starts, and that call sometimes fails (a closed channel or a
+      # TLS handshake timeout). The failure is stored, and the first action
+      # that uses the cache, after about five minutes of analysis, reports it:
+      # "Failed to query remote execution capabilities", exit 34. Three of the
+      # first seventeen runs with the cache failed this way; the two that were
+      # re-run passed. The failure lasts for the rest of the invocation, so the
+      # step starts a new one, which queries again and reuses the server's
+      # analysis. Only exits 34 (REMOTE_ERROR) and 39 (REMOTE_CACHE_EVICTED)
+      # are retried. Exit 38, a failed build-event upload, is not: Bazel
+      # reports it in place of a build error when the upload fails too. Every
+      # other exit ends the step.
       - name: Build XCFramework (Bazel)
         run: |
           for attempt in 1 2 3; do
