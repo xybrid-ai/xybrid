@@ -1,0 +1,39 @@
+bindings/godot/README.md
+  s_f7995e5765d3a1::t_91d256c1e6d94f 1,3,5,7,11-12,15,17,19,21,23,25-55,58,60,62-67,70-74,76,78-85,87,89,92-97,100,102,104-112,114,116,118-119,121-129
+AGENTS.md
+  s_c84c8dd45f2ebc::t_130c7d568b25c2 119-125,371,373,438
+  s_c84c8dd45f2ebc::t_7754c985ea49cd 410-412
+docs/content/docs/(integration)/sdks/godot.mdx
+  s_f7995e5765d3a1::t_91d256c1e6d94f 3,6,8,10,13-15,18,20,22,24,26,29-58,61,63-65,68-70,73-77,79,81-92,95-100,103-115
+examples/README.md
+  s_c84c8dd45f2ebc::t_130c7d568b25c2 14,20-35
+docs/content/docs/(integration)/sdks/godot.zh.mdx
+  s_f7995e5765d3a1::t_91d256c1e6d94f 3,6,8,10,13-15,18,20,22,24,26,29-58,61,63-65,68-70,73-77,79,81-92,95-100,103-115
+CHANGELOG.md
+  s_c84c8dd45f2ebc::t_7754c985ea49cd 49-50
+  s_c84c8dd45f2ebc::t_130c7d568b25c2 12-16,48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "fe2fade599affe1d44ceffadd5b5fabb732a1b68",
+  "prompts": {},
+  "sessions": {
+    "s_c84c8dd45f2ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_f7995e5765d3a1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
