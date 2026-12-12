@@ -24,6 +24,12 @@ type Dictionary = VarDictionary;
 /// The name this binding reports in the `X-Xybrid-Client` registry header.
 const GODOT_BINDING: &str = "godot";
 
+/// How deep `multipart` envelopes may nest. Godot dictionaries hold
+/// references, so a script can build one that contains itself; the bound
+/// turns that into a refusal instead of unbounded recursion on the main
+/// thread.
+const MAX_ENVELOPE_DEPTH: usize = 8;
+
 struct XybridGodotExtension;
 
 // SAFETY: godot-rust owns the generated GDExtension entry point for this
@@ -192,9 +198,9 @@ impl XybridModelLoader {
     /// Load the model, blocking until it is ready.
     #[func]
     pub fn load(&self) -> Dictionary {
-        match self.inner.load() {
+        match task::guarded(|| self.inner.load().map_err(Failure::from)) {
             Ok(model) => ok_variant(model_to_gd(model).to_variant()),
-            Err(error) => err(error),
+            Err(failure) => failure_to_dictionary(failure),
         }
     }
 
@@ -228,7 +234,7 @@ impl XybridModel {
         run_options: Dictionary,
     ) -> Dictionary {
         let outcome = RunRequest::from_dictionaries(&envelope, &generation_config, &run_options)
-            .and_then(|request| request.execute(&self.inner, None));
+            .and_then(|request| task::guarded(|| request.execute(&self.inner, None)));
         run_outcome_to_dictionary(outcome)
     }
 
@@ -248,18 +254,12 @@ impl XybridModel {
 
     #[func]
     pub fn warmup(&self) -> Dictionary {
-        match self.inner.warmup() {
-            Ok(()) => ok_nil(),
-            Err(error) => err(error),
-        }
+        unit_outcome_to_dictionary(task::guarded(|| self.inner.warmup().map_err(Failure::from)))
     }
 
     #[func]
     pub fn unload(&self) -> Dictionary {
-        match self.inner.unload() {
-            Ok(()) => ok_nil(),
-            Err(error) => err(error),
-        }
+        unit_outcome_to_dictionary(task::guarded(|| self.inner.unload().map_err(Failure::from)))
     }
 }
 
@@ -277,7 +277,7 @@ impl RunRequest {
         generation_config: &Dictionary,
         run_options: &Dictionary,
     ) -> Result<Self, Failure> {
-        let envelope = dictionary_to_envelope(envelope)?;
+        let envelope = dictionary_to_envelope(envelope, 0)?;
         let mut options = dictionary_to_run_options(run_options)?;
         options.generation_config = dictionary_to_generation_config(generation_config);
         let context = run_options_context(run_options)?;
@@ -333,14 +333,14 @@ impl IRefCounted for XybridConversationContext {
 impl XybridConversationContext {
     #[func]
     pub fn push(&self, envelope: Dictionary) -> Dictionary {
-        let outcome = dictionary_to_envelope(&envelope)
+        let outcome = dictionary_to_envelope(&envelope, 0)
             .and_then(|envelope| self.inner.push(envelope).map_err(Failure::from));
         unit_outcome_to_dictionary(outcome)
     }
 
     #[func]
     pub fn set_system(&self, envelope: Dictionary) -> Dictionary {
-        let outcome = dictionary_to_envelope(&envelope)
+        let outcome = dictionary_to_envelope(&envelope, 0)
             .and_then(|envelope| self.inner.set_system(envelope).map_err(Failure::from));
         unit_outcome_to_dictionary(outcome)
     }
@@ -409,7 +409,9 @@ fn failure_to_dictionary(failure: Failure) -> Dictionary {
     dict
 }
 
-fn dictionary_to_envelope(dict: &Dictionary) -> Result<facade::Envelope, Failure> {
+/// Convert an envelope Dictionary. `depth` counts the `multipart` envelopes
+/// around this one.
+fn dictionary_to_envelope(dict: &Dictionary, depth: usize) -> Result<facade::Envelope, Failure> {
     let kind = get_string(dict, "kind").ok_or_else(|| refused("envelope.kind is required"))?;
     let mut envelope = match kind.as_str() {
         "text" => facade::Envelope::text(get_string(dict, "text").unwrap_or_default()),
@@ -420,9 +422,14 @@ fn dictionary_to_envelope(dict: &Dictionary) -> Result<facade::Envelope, Failure
             get_string(dict, "format").unwrap_or_else(|| "png".to_string()),
         ),
         "multipart" => {
+            if depth >= MAX_ENVELOPE_DEPTH {
+                return Err(refused(format!(
+                    "multipart envelopes nest deeper than {MAX_ENVELOPE_DEPTH} levels"
+                )));
+            }
             let parts = get_dictionary_array(dict, "parts")?
                 .into_iter()
-                .map(|part| dictionary_to_envelope(&part))
+                .map(|part| dictionary_to_envelope(&part, depth + 1))
                 .collect::<Result<Vec<_>, _>>()?;
             facade::Envelope::multipart(parts)
         }
@@ -740,7 +747,16 @@ fn get_i64(dict: &Dictionary, key: &str) -> Option<i64> {
 }
 
 fn get_f64(dict: &Dictionary, key: &str) -> Option<f64> {
-    get_variant(dict, key).and_then(|v| v.try_to::<f64>().ok())
+    get_variant(dict, key).and_then(|v| variant_to_f64(&v))
+}
+
+/// A number as `f64`. GDScript stores `0` as an INT and `0.0` as a FLOAT, so
+/// both count; any other type does not.
+fn variant_to_f64(value: &Variant) -> Option<f64> {
+    value
+        .try_to::<f64>()
+        .ok()
+        .or_else(|| value.try_to::<i64>().ok().map(|v| v as f64))
 }
 
 fn get_bytes(dict: &Dictionary, key: &str) -> Result<Vec<u8>, Failure> {
@@ -792,13 +808,16 @@ fn get_f32s(dict: &Dictionary, key: &str) -> Result<Vec<f32>, Failure> {
         return values
             .iter_shared()
             .map(|v| {
-                v.try_to::<f64>()
+                variant_to_f64(&v)
                     .map(|value| value as f32)
-                    .map_err(|_| refused(format!("{key} contains non-float value")))
+                    .ok_or_else(|| refused(format!("{key} contains non-numeric value")))
             })
             .collect();
     }
     if let Ok(values) = value.try_to::<Array<f64>>() {
+        return Ok(values.iter_shared().map(|v| v as f32).collect());
+    }
+    if let Ok(values) = value.try_to::<Array<i64>>() {
         return Ok(values.iter_shared().map(|v| v as f32).collect());
     }
 
@@ -858,7 +877,7 @@ mod tests {
         dict.set("text", "hello");
         dict.set("role", "user");
 
-        let envelope = dictionary_to_envelope(&dict).unwrap();
+        let envelope = dictionary_to_envelope(&dict, 0).unwrap();
         assert_eq!(envelope.role(), Some(facade::MessageRole::User));
 
         let back = envelope_to_dictionary(&envelope);

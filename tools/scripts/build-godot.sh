@@ -47,7 +47,18 @@ esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-TARGET_ROOT="${CARGO_TARGET_DIR:-target}"
+# Cargo's effective target directory: CARGO_TARGET_DIR, a `build.target-dir`
+# from any Cargo config, or target/. Staging reads the library from there.
+cargo_target_dir() {
+  local dir
+  dir="$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
+    | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | sed 's/\\\\/\\/g')"
+  if [[ -n "$dir" ]] && command -v cygpath >/dev/null 2>&1; then
+    dir="$(cygpath -u "$dir")"
+  fi
+  printf '%s\n' "${dir:-${CARGO_TARGET_DIR:-target}}"
+}
+TARGET_ROOT="$(cargo_target_dir)"
 
 # `${arr[@]+...}` keeps an empty array safe under `set -u` on macOS's Bash 3.2.
 run_cargo_build() {

@@ -279,6 +279,19 @@ struct Worker<T> {
     handle: Option<JoinHandle<()>>,
 }
 
+/// Run `work` on the calling thread, turning a panic into an error outcome.
+///
+/// An ONNX model on Linux or Windows without a loadable ONNX Runtime, for
+/// one, panics inside the SDK; the script gets `ok == false` instead.
+pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
+        Err(refused(format!(
+            "xybrid panicked: {}",
+            panic_message(&*payload)
+        )))
+    })
+}
+
 /// Run `work` on a named thread. A panic becomes an error outcome instead of
 /// a silent end, as Flutter's `spawn_reporting_panics` does.
 fn spawn_worker<T, W>(name: &str, work: W) -> Worker<T>
@@ -290,12 +303,7 @@ where
     let spawned = std::thread::Builder::new()
         .name(name.to_string())
         .spawn(move || {
-            let outcome = catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
-                Err(refused(format!(
-                    "xybrid panicked: {}",
-                    panic_message(&*payload)
-                )))
-            });
+            let outcome = guarded(work);
             // Fails only when the task was dropped at shutdown.
             let _ = sender.send(outcome);
         });
@@ -391,6 +399,13 @@ mod tests {
             refusal(wait(&mut worker)),
             "xybrid panicked: tokenizer exploded"
         );
+    }
+
+    #[test]
+    fn a_panic_on_the_calling_thread_becomes_an_error() {
+        let outcome: Result<u32, Failure> = guarded(|| panic!("ONNX Runtime missing"));
+        assert_eq!(refusal(outcome), "xybrid panicked: ONNX Runtime missing");
+        assert_eq!(guarded(|| Ok(3_u32)).unwrap(), 3);
     }
 
     #[test]
