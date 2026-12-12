@@ -13,8 +13,9 @@ things true that nothing else would catch:
     traffic token (`id-token: write`), so its requests are labelled as this
     repository's CI rather than counted as an unknown caller.
 
-It also pins the Android consumer jobs' Gradle dependency cache, which keeps
-Maven Central's rate limit away from their builds.
+It also pins the Android consumer jobs' Gradle dependency cache and the init
+script that resolves their Maven Central modules from Google's mirror, which
+keep Central's rate limit away from their builds.
 """
 
 import json
@@ -25,6 +26,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 ACTIONS = REPO / ".github" / "actions"
 WORKFLOWS = REPO / ".github" / "workflows"
+MIRROR_FLAG = '--init-script "$GITHUB_WORKSPACE/bindings/kotlin/consumer-smoke/maven-central-mirror.init.gradle.kts"'
 
 # Workflows whose Rust toolchain, cargo cache, boltffi install and disk cleanup
 # come from the shared actions. Release and zzz workflows keep their own copies,
@@ -145,6 +147,25 @@ class SharedActionTests(unittest.TestCase):
                               "steps.consumer-gradle.outputs.cache-hit != 'true'\n", save)
                 self.assertIn("path: ~/.gradle/caches/modules-2\n", save)
                 self.assertIn("key: ${{ steps.consumer-gradle.outputs.cache-primary-key }}\n", save)
+                # A cold or evicted cache resolves from Google's mirror of
+                # Maven Central. The path is absolute: Gradle resolves a
+                # relative one against -p's directory.
+                for i in gradle:
+                    self.assertEqual(steps[i].count("gradlew"), steps[i].count(MIRROR_FLAG),
+                                     f"every Gradle call in {job} passes the mirror init script")
+
+    def test_mirror_init_script_puts_the_mirror_in_centrals_place(self):
+        script = (REPO / "bindings/kotlin/consumer-smoke/maven-central-mirror.init.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('"https://maven-central.storage-download.googleapis.com/maven2/"', script)
+        self.assertIn('"https://repo.maven.apache.org/maven2/"', script)
+        self.assertIn("settingsEvaluated {", script)
+        self.assertIn("pluginManagement.repositories, dependencyResolutionManagement.repositories", script)
+        self.assertIn("check(index >= 0)", script)
+        self.assertIn("repositories.add(index, repository)", script)
+        # Only the CI consumer uses it: the committed settings stay a plain
+        # Maven consumer's, and the SDK's own build gets no mirror (#855).
+        for settings in ("bindings/kotlin/consumer-smoke/settings.gradle.kts", "bindings/kotlin/settings.gradle.kts"):
+            self.assertNotIn("googleapis", (REPO / settings).read_text(encoding="utf-8"), settings)
 
 
 MODELS = REPO / "integration-tests" / "fixtures" / "models" / "models.json"
