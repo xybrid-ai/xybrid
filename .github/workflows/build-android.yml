@@ -319,6 +319,23 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      # The consumer resolves AGP, Kotlin and its test libraries from Maven
+      # Central, which throttles GitHub's runners: all five failures of this
+      # job and the observability scenario from 2026-11-21 to 12-10 were 429s
+      # on that resolution, four of them despite the retries in
+      # consumer-smoke/gradle.properties. Restore the dependencies this job
+      # saved on master: modules-2 only, what Gradle downloads rather than
+      # what it derives. Each job keeps its own key, saved from master only
+      # like the shared actions' caches, so each restores a complete set.
+      - name: Restore the consumer's Gradle dependencies
+        id: consumer-gradle
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: consumer-gradle-${{ runner.os }}-dlopen-gate-${{ hashFiles('bindings/kotlin/consumer-smoke/**/*.gradle.kts', 'bindings/kotlin/consumer-smoke/gradle.properties', 'bindings/kotlin/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: consumer-gradle-${{ runner.os }}-dlopen-gate-
+
       - name: Stage the shipped AAR for the instrumented consumer
         run: |
           mkdir -p bindings/kotlin/consumer-smoke/app/libs
@@ -389,6 +406,15 @@ jobs:
             bash tools/scripts/android-dlopen-gate.sh dlopen-gate
             bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke :app:connectedDebugAndroidTest --no-daemon --console=plain
 
+      # After the connected tests, which resolve the androidTest libraries and
+      # the test platform the release build does not.
+      - name: Save the consumer's Gradle dependencies
+        if: github.ref == 'refs/heads/master' && steps.consumer-gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.consumer-gradle.outputs.cache-primary-key }}
+
   # The observability runtime lane: the shared scenario
   # (tools/scripts/observability_capture/scenario.md) through the public Kotlin
   # wrapper, inside the dlopen gate's consumer APK and shipped x86_64 AAR on the
@@ -426,6 +452,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Maven Central throttles the consumer's dependency resolution; see the
+      # dlopen gate's restore step. This job's cache has its own key.
+      - name: Restore the consumer's Gradle dependencies
+        id: consumer-gradle
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: consumer-gradle-${{ runner.os }}-observability-scenario-${{ hashFiles('bindings/kotlin/consumer-smoke/**/*.gradle.kts', 'bindings/kotlin/consumer-smoke/gradle.properties', 'bindings/kotlin/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: consumer-gradle-${{ runner.os }}-observability-scenario-
+
       # Built before the emulator boots, so a compile error fails here and the
       # emulator step only installs and runs.
       - name: Build the consumer and its instrumentation APK
@@ -434,6 +470,14 @@ jobs:
           cp dlopen-gate/xybrid-kotlin.aar bindings/kotlin/consumer-smoke/app/libs/
           bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke \
             :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --console=plain
+
+      # The emulator step below runs no Gradle, so the cache is complete here.
+      - name: Save the consumer's Gradle dependencies
+        if: github.ref == 'refs/heads/master' && steps.consumer-gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.consumer-gradle.outputs.cache-primary-key }}
 
       # Same retrying pre-install as the dlopen gate: the emulator-runner
       # action's single `sdkmanager --install emulator` intermittently lands a
