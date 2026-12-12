@@ -31,17 +31,19 @@ from typing import Dict, Iterable, List, Sequence, Tuple
 
 
 # What a cargo invocation over the workspace compiles or reads: every member
-# (the crates, macros, xtask, integration-tests with its fixtures, the Flutter
-# and web runtime crates), the vendored sources the sys crates build, the
+# (the crates, macros, xtask, integration-tests with its fixtures, the Flutter,
+# Godot and web runtime crates), the vendored sources the sys crates build, the
 # manifests, lockfile and cargo config, the web metadata fixtures
 # xybrid-core's inline tests compare against, and rustfmt's and clippy's
 # configs. Both tools take theirs from the nearest directory above a member,
 # so outside the member prefixes that means the root, bindings/,
-# bindings/flutter/ and bindings/web/, each with or without a leading dot.
+# bindings/flutter/, bindings/godot/ and bindings/web/, each with or without a
+# leading dot.
 _RUST_WORKSPACE = (
-    r"crates/|macros/|xtask/|integration-tests/|bindings/flutter/rust/|bindings/web/runtime/"
-    r"|bindings/web/test/fixtures/rust-metadata-|vendor/|Cargo\.(toml|lock)$|\.cargo/"
-    r"|(bindings/((flutter|web)/)?)?\.?(rustfmt|clippy)\.toml$"
+    r"crates/|macros/|xtask/|integration-tests/|bindings/flutter/rust/|bindings/godot/rust/"
+    r"|bindings/web/runtime/|bindings/web/test/fixtures/rust-metadata-|vendor/"
+    r"|Cargo\.(toml|lock)$|\.cargo/"
+    r"|(bindings/((flutter|godot|web)/)?)?\.?(rustfmt|clippy)\.toml$"
 )
 
 PATH_FILTERS = {
@@ -410,6 +412,9 @@ BAZEL_PATHS = [
     "integration-tests/**",
     "xtask/**",
     "bindings/flutter/rust/**",
+    # No Bazel target builds the Godot crate, but the lockfile resolution
+    # reads every member's manifest, so a manifest edit can break it.
+    "bindings/godot/rust/Cargo.toml",
     "tools/windows-smoke/**",
     "bindings/unity/Runtime/Bolt/XybridBolt.cs",
     "bindings/web/test/fixtures/rust-metadata-*.json",

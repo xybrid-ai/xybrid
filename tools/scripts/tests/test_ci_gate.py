@@ -252,15 +252,16 @@ class ChangeSelectionTests(unittest.TestCase):
             # Fixtures the crates' own tests read.
             "integration-tests/fixtures/choice/specs/cua-s1-forms.json",
             "bindings/web/test/fixtures/rust-metadata-gguf.json",
-            # The two members outside crates/.
-            "bindings/flutter/rust/src/lib.rs", "bindings/web/runtime/src/lib.rs",
+            # The three members outside crates/.
+            "bindings/flutter/rust/src/lib.rs", "bindings/godot/rust/src/lib.rs",
+            "bindings/web/runtime/src/lib.rs", "bindings/godot/rust/Cargo.toml",
             # Sources the sys crates build.
             "vendor/llama-cpp", "vendor/whisper-cpp", "vendor/transcribe-cpp",
             "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
             # rustfmt and clippy read the config nearest each member, so a
             # directory above one counts too.
             "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml", "bindings/rustfmt.toml",
-            "bindings/flutter/.rustfmt.toml", "bindings/web/clippy.toml",
+            "bindings/flutter/.rustfmt.toml", "bindings/godot/rustfmt.toml", "bindings/web/clippy.toml",
         ):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))
@@ -282,6 +283,7 @@ class ChangeSelectionTests(unittest.TestCase):
             "tools/scripts/version-sync.sh", "tools/conformance/decision/oracle.py",
             ".github/workflows/build-apple.yml", "MODULE.bazel", "bazel/ggml/android.bzl",
             "Package.swift", "justfile", "bindings/kotlin/clippy.toml", "tools/rustfmt.toml",
+            "bindings/godot/addons/xybrid/xybrid.gdextension", "tools/scripts/build-godot.sh",
         ):
             with self.subTest(path=path):
                 outputs = classify("pull_request", pr_files(path))
@@ -603,6 +605,7 @@ class BazelGateTests(unittest.TestCase):
             "integration-tests/fixtures/models/models.json",
             "xtask/src/main.rs", "bindings/flutter/rust/src/lib.rs", "tools/windows-smoke/Program.cs",
             "bindings/unity/Runtime/Bolt/XybridBolt.cs", "bindings/web/test/fixtures/rust-metadata-gguf.json",
+            "bindings/godot/rust/Cargo.toml",
             ".github/actions/free-disk-space/action.yml", ".github/workflows/bazel.yml",
         ):
             with self.subTest(path=path):
@@ -614,6 +617,8 @@ class BazelGateTests(unittest.TestCase):
             "crates/xybrid-core/docs/guide.mdx", ".github/workflows/ci.yml",
             "bindings/flutter/lib/xybrid.dart", "bindings/apple/Sources/Xybrid/Xybrid.swift",
             "bindings/web/test/fixtures/hf-tree-smollm2-gguf.json",
+            # Nothing in Bazel builds the Godot crate; only its manifest counts.
+            "bindings/godot/rust/src/lib.rs",
         ):
             with self.subTest(path=path):
                 self.assertFalse(self.relevant(path))
