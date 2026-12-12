@@ -3448,13 +3448,11 @@ impl TemplateExecutor {
     /// of a long text) into the audio envelope.
     ///
     /// The waveform goes through postprocessing as a single-tensor map keyed
-    /// by the waveform output's name. When `spans` (phoneme sample spans on
-    /// that waveform) are given and `TTSAudioEncode` reports which samples it
-    /// kept, they become [`PhonemeTiming`](crate::ir::PhonemeTiming)s on the
-    /// returned PCM, stored as JSON under
-    /// [`Envelope::PHONEME_TIMINGS_METADATA_KEY`]. Otherwise, or when no
-    /// phoneme is left once the audio is trimmed, the envelope is exactly what
-    /// [`Self::run_postprocessing`] returns.
+    /// by the waveform output's name. The mono PCM from `TTSAudioEncode`
+    /// carries its sample rate and channel count just like streamed chunks.
+    /// When phoneme spans survive trimming, the envelope also includes
+    /// [`PhonemeTiming`](crate::ir::PhonemeTiming)s as JSON under
+    /// [`Envelope::PHONEME_TIMINGS_METADATA_KEY`].
     fn finish_tts_batch(
         &mut self,
         metadata: &ModelMetadata,
@@ -3468,28 +3466,32 @@ impl TemplateExecutor {
             ndarray::Array1::from_vec(audio).into_dyn(),
         );
         let raw = self.run_postprocessing_raw(metadata, RawOutputs::TensorMap(outputs))?;
-        match (raw, spans) {
-            (RawOutputs::TtsAudio { pcm, kept }, Some(spans)) => {
-                let sample_rate = Self::tts_output_sample_rate(metadata);
-                let timings = tts_timing::finish(spans, kept, sample_rate);
-                debug!(
-                    target: "xybrid_core",
-                    "TTS: {} phoneme timing(s) over {} PCM samples",
-                    timings.len(),
-                    pcm.len() / 2
-                );
-                // The same envelope `RawOutputs::to_envelope` builds, without
-                // copying the PCM.
-                let mut envelope = Envelope::new(EnvelopeKind::Audio(pcm));
-                if let Some(json) = tts_timing::metadata_json(&timings) {
-                    envelope
-                        .metadata
-                        .insert(Envelope::PHONEME_TIMINGS_METADATA_KEY.to_string(), json);
-                }
-                Ok(envelope)
+        let RawOutputs::TtsAudio { pcm, kept } = raw else {
+            return raw.to_envelope();
+        };
+        let sample_rate = Self::tts_output_sample_rate(metadata);
+        let mut envelope = Envelope::new(EnvelopeKind::Audio(pcm));
+        envelope.metadata.insert("format".into(), "pcm16".into());
+        envelope
+            .metadata
+            .insert("sample_rate".into(), sample_rate.to_string());
+        envelope.metadata.insert("channels".into(), "1".into());
+        if let Some(spans) = spans {
+            let samples = kept.len();
+            let timings = tts_timing::finish(spans, kept, sample_rate);
+            debug!(
+                target: "xybrid_core",
+                "TTS: {} phoneme timing(s) over {} PCM samples",
+                timings.len(),
+                samples
+            );
+            if let Some(json) = tts_timing::metadata_json(&timings) {
+                envelope
+                    .metadata
+                    .insert(Envelope::PHONEME_TIMINGS_METADATA_KEY.to_string(), json);
             }
-            (raw, _) => raw.to_envelope(),
         }
+        Ok(envelope)
     }
 
     /// Resolve Phonon template defaults and request overrides before opening or reusing a session.
@@ -6286,10 +6288,10 @@ mod tests {
         samples
     }
 
-    fn tts_encode_metadata() -> ModelMetadata {
+    fn tts_encode_metadata(sample_rate: u32) -> ModelMetadata {
         ModelMetadata::onnx("test-tts", "1.0", "model.onnx").with_postprocessing(
             super::super::template::PostprocessingStep::TTSAudioEncode {
-                sample_rate: 24_000,
+                sample_rate,
                 apply_postprocessing: true,
                 trim_trailing_silence: false,
             },
@@ -6301,8 +6303,8 @@ mod tests {
     }
 
     #[test]
-    fn tts_batch_without_spans_is_the_plain_postprocessed_audio() {
-        let metadata = tts_encode_metadata();
+    fn tts_batch_without_spans_preserves_pcm_and_reports_the_configured_format() {
+        let metadata = tts_encode_metadata(22_050);
         let audio = padded_tone(4800, 12_000, 7200);
         let mut executor = TemplateExecutor::with_base_path("/models");
 
@@ -6320,6 +6322,13 @@ mod tests {
 
         assert!(matches!(plain.kind, EnvelopeKind::Audio(_)));
         assert_eq!(finished.kind, plain.kind);
+        let decoded = finished.to_audio_samples().unwrap().expect("raw PCM16");
+        assert_eq!(decoded.sample_rate, 22_050);
+        assert_eq!(decoded.channels, 1);
+        assert_eq!(
+            decoded.samples.len() * 2,
+            plain.audio_bytes().unwrap().len()
+        );
         assert!(!finished
             .metadata
             .contains_key(Envelope::PHONEME_TIMINGS_METADATA_KEY));
@@ -6327,7 +6336,7 @@ mod tests {
 
     #[test]
     fn tts_batch_maps_spans_onto_the_trimmed_pcm() {
-        let metadata = tts_encode_metadata();
+        let metadata = tts_encode_metadata(24_000);
         let audio = padded_tone(4800, 12_000, 7200);
         let (_, kept) = crate::phonemizer::postprocess_tts_audio_with_range(&audio, 24_000);
         assert!(kept.start > 2400 && kept.end < audio.len(), "{kept:?}");
@@ -6347,6 +6356,8 @@ mod tests {
             panic!("expected audio, got {:?}", envelope.kind);
         };
         assert_eq!(pcm.len() / 2, kept.len());
+        assert_eq!(envelope.metadata["sample_rate"], "24000");
+        assert_eq!(envelope.metadata["channels"], "1");
         let timings: Vec<crate::ir::PhonemeTiming> = serde_json::from_str(
             envelope
                 .metadata
@@ -6374,7 +6385,7 @@ mod tests {
 
     #[test]
     fn tts_batch_reports_no_timings_when_none_survive_the_trim() {
-        let metadata = tts_encode_metadata();
+        let metadata = tts_encode_metadata(24_000);
         let audio = padded_tone(4800, 12_000, 7200);
         let mut executor = TemplateExecutor::with_base_path("/models");
         let envelope = executor
@@ -6401,6 +6412,9 @@ mod tests {
             )
             .unwrap();
 
+        assert!(!envelope.metadata.contains_key("sample_rate"));
+        assert!(!envelope.metadata.contains_key("channels"));
+        assert_eq!(envelope.audio_format(), None);
         assert!(!envelope
             .metadata
             .contains_key(Envelope::PHONEME_TIMINGS_METADATA_KEY));
