@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,10 +11,20 @@ import 'natives_manifest.dart';
 final _log = Logger('release_downloads');
 
 class NativeReleaseDownloads {
-  NativeReleaseDownloads(this.prefix, this.version);
+  NativeReleaseDownloads(this.prefix, this.version,
+      {this.stallTimeout = const Duration(seconds: 60)});
 
   final String prefix;
   final String version;
+
+  /// How long a download may wait for the response headers, and then for each
+  /// next piece of the body, before it counts as stalled (xybrid addition).
+  ///
+  /// package:http sets no timeout. A host that sent headers and then went
+  /// quiet without closing the connection hung the build: nothing threw, so
+  /// nothing retried. A stall now fails the attempt as a [ClientException],
+  /// which [_withRetry] retries and callers report like any failed download.
+  final Duration stallTimeout;
 
   Future<Uint8List> read(String name) async {
     final url = releaseAssetUri(prefix, version, name);
@@ -36,16 +47,18 @@ class NativeReleaseDownloads {
   /// a buffered `get` and logged at FINE, so the build step sat silent for
   /// minutes and read as "the Rust engine is compiling". A non-200 response
   /// comes back with an empty body and is logged by the caller.
-  static Future<({int statusCode, Uint8List bodyBytes})> _download(
+  Future<({int statusCode, Uint8List bodyBytes})> _download(
     Uri url, {
     required String label,
   }) {
     return _withRetry(url, () async {
       final client = Client();
       try {
-        final response = await client.send(Request('GET', url));
+        final response =
+            await client.send(Request('GET', url)).timeout(stallTimeout);
+        final stream = response.stream.timeout(stallTimeout);
         if (response.statusCode != 200) {
-          await response.stream.drain<void>();
+          await stream.drain<void>();
           return (statusCode: response.statusCode, bodyBytes: Uint8List(0));
         }
 
@@ -56,7 +69,7 @@ class NativeReleaseDownloads {
         final progress = DownloadProgress(label: label, totalBytes: total);
         final stopwatch = Stopwatch()..start();
         final body = BytesBuilder(copy: false);
-        await for (final chunk in response.stream) {
+        await for (final chunk in stream) {
           body.add(chunk);
           final line = progress.add(chunk.length, stopwatch.elapsed);
           if (line != null) {
@@ -65,7 +78,12 @@ class NativeReleaseDownloads {
         }
         _log.info(progress.summary(stopwatch.elapsed));
         return (statusCode: response.statusCode, bodyBytes: body.takeBytes());
+      } on TimeoutException {
+        throw ClientException(
+            'The release host sent nothing for ${stallTimeout.inSeconds} s',
+            url);
       } finally {
+        // Also drops a stalled connection, so the retry starts a fresh one.
         client.close();
       }
     });

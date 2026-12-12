@@ -40,7 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Flutter native libraries ship on the versioned GitHub release.** Each
   release includes ten gzip libraries and their signed manifest. Release
   preparation verifies the staged libraries, and publication checks that
-  their native inputs match the release PR's merge commit before tagging.
+  their native inputs match the release PR's merge commit before tagging. A
+  library download that sends nothing for 60 seconds is retried instead of
+  hanging the build.
 
 ### Fixed
 

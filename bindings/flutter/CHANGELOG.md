@@ -4,7 +4,8 @@
 
 * Flutter builds download native libraries from the versioned Xybrid GitHub
   release. CargoKit verifies the signed manifest and each gzip asset on
-  download and cache reuse.
+  download and cache reuse. A download that sends nothing for 60 seconds is
+  retried instead of hanging the build.
 
 ## 0.22.0
 

@@ -37,7 +37,12 @@ void main() {
     fixture.root.deleteSync(recursive: true);
   });
 
-  ArtifactProvider provider(String app, {bool useSharedCache = true}) =>
+  ArtifactProvider provider(
+    String app, {
+    bool useSharedCache = true,
+    bool? usePrecompiledBinaries,
+    Future<List<Artifact>> Function(Target target)? buildFromSource,
+  }) =>
       ArtifactProvider(
         environment: BuildEnvironment(
           configuration: BuildConfiguration.debug,
@@ -49,8 +54,10 @@ void main() {
           isAndroid: false,
         ),
         userOptions: CargokitUserOptions(
-            usePrecompiledBinaries: null, verboseLogging: false),
+            usePrecompiledBinaries: usePrecompiledBinaries,
+            verboseLogging: false),
         resolveSharedCache: () => useSharedCache ? shared : null,
+        buildFromSource: buildFromSource,
       );
 
   String linuxAsset() => fixture.assets.keys
@@ -95,6 +102,17 @@ void main() {
     expect(fixture.requests, isEmpty);
   });
 
+  test('leaves an unchanged per-app copy untouched', () async {
+    final first = await provider('app').getArtifacts([linux]);
+    final file = File(first[linux]!.single.path);
+    final old = DateTime(2020);
+    file.setLastModifiedSync(old);
+    await provider('app').getArtifacts([linux]);
+    // A rewrite would bump the timestamp and make Xcode or CMake relink.
+    expect(file.lastModifiedSync(), old);
+    expect(file.readAsStringSync(), 'libxybrid_flutter_ffi.so');
+  });
+
   test('provides both Windows files only when both have verified', () async {
     final importLib =
         fixture.assets.keys.singleWhere((name) => name.endsWith('.dll.lib.gz'));
@@ -110,6 +128,27 @@ void main() {
     final result = await provider('app').getArtifacts([windows]);
     expect(result[windows]!.map((file) => file.finalFileName),
         ['xybrid_flutter_ffi.dll', 'xybrid_flutter_ffi.dll.lib']);
+  });
+
+  test('builds every target from source when one has no precompiled library',
+      () async {
+    // A monorepo checkout, where a source build is possible, that opted into
+    // precompiled binaries. Linux restores from the release; Windows cannot.
+    File(path.join(fixture.root.path, 'Cargo.toml'))
+        .writeAsStringSync('[workspace]\nmembers = ["rust"]\n');
+    fixture.assets.remove(fixture.assets.keys
+        .singleWhere((name) => name.endsWith('.dll.lib.gz')));
+    final built = <Target>[];
+    final result = await provider('app', usePrecompiledBinaries: true,
+        buildFromSource: (target) async {
+      built.add(target);
+      return [Artifact(path: 'built-$target', finalFileName: 'lib')];
+    }).getArtifacts([linux, windows]);
+    // The downloaded Linux library may hold different workspace code than a
+    // local build, so it must not ship next to one.
+    expect(built, [linux, windows]);
+    expect(result[linux]!.single.path, 'built-$linux');
+    expect(result[windows]!.single.path, 'built-$windows');
   });
 
   test('rejects corrupted bytes even at the signed size', () async {
