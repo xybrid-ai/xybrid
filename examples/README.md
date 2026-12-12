@@ -11,13 +11,28 @@ Platform-specific reference implementations demonstrating how to integrate the X
 | [iOS (Swift)](#ios-swift) | `ios/` | `open ios/XybridExample.xcodeproj` | [README](ios/README.md) |
 | [Android (Kotlin)](#android-kotlin) | `android/` | `cd android && ./gradlew assembleDebug` | [README](android/README.md) |
 | [Unity](#unity) | `unity/` | Open in Unity Hub | [xybrid-unity-tavern](https://github.com/xybrid-ai/xybrid-unity-tavern) |
-| [Godot](#godot) | `godot/starter/` | `tools/scripts/godot-smoke.sh` | [README](../bindings/godot/README.md) |
+| [Godot](#godot) | `godot/starter/` | `../tools/scripts/godot-smoke.sh` | [README](../bindings/godot/README.md) |
 
 ---
 
 ## Godot
 
-Godot 4.5+ starter project using the GDExtension binding. Build the native extension first with `tools/scripts/build-godot.sh debug`, then open `godot/starter/` in Godot or run the headless smoke script.
+The Godot 4.5+ desktop starter uses `load_async()` and `run_async()` to keep the scene responsive.
+Build the [GDExtension](../bindings/godot/README.md) from source and copy it into the project.
+Run these commands from the repository root.
+
+```bash
+tools/scripts/build-godot.sh debug
+mkdir -p examples/godot/starter/addons
+cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
+XYBRID_GODOT_MODEL=lfm2.5-230m godot --editor --path examples/godot/starter
+```
+
+Press **F5** to run the model. The first load downloads it. Without `XYBRID_GODOT_MODEL`,
+the scene only initializes the SDK. The addon uses godot-rust (MPL-2.0).
+
+For a headless check without model weights, run the smoke script from the repository root.
+It builds and stages the addon automatically. Set `GODOT_BIN` if needed.
 
 ```bash
 tools/scripts/godot-smoke.sh

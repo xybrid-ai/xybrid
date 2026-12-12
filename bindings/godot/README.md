@@ -1,106 +1,129 @@
-# Xybrid Godot SDK
+# Xybrid for Godot
 
-Godot 4.5+ GDExtension binding for Xybrid. The binding is implemented in Rust with the `godot` crate from godot-rust/gdext and routes all SDK translation through `xybrid-ffi-facade`.
+This desktop GDExtension is built from source. It uses [godot-rust](https://github.com/godot-rust/gdext) (MPL-2.0) and the shared `xybrid-ffi-facade`. No prebuilt addon is published.
 
-## Requirements
+## Build and install
 
-- Godot 4.5 or newer.
-- Rust stable new enough for `godot = 0.5.4`.
-- Desktop targets are supported in v1: macOS, Linux, and Windows.
-- macOS packaging uses an Apple framework, matching Godot's export layout.
-
-Android, iOS, and Web are intentionally not part of this first binding because godot-rust still treats those paths as experimental or under-documented.
-
-## Build
-
-From the repository root:
+Use Godot 4.5 or newer, stable Rust and a desktop build toolchain. Build the debug library for the editor from the repository root. These commands install it in the included starter project.
 
 ```bash
 tools/scripts/build-godot.sh debug
-tools/scripts/build-godot.sh release
+mkdir -p examples/godot/starter/addons
+cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
 ```
 
-The script builds `xybrid-godot` and copies the native artifact into `bindings/godot/addons/xybrid/bin/<platform>/<profile>/`.
+Open `examples/godot/starter/project.godot` in the editor. Launch Godot with `XYBRID_GODOT_MODEL=lfm2.5-230m` and press **F5** to run a prompt. With no model ID, the starter only initializes the SDK.
 
-On macOS the artifact is not a bare `.dylib`. The script builds both `aarch64-apple-darwin` and `x86_64-apple-darwin`, combines them with `lipo`, and packages the result as:
+For your own project, copy the same folder to `res://addons/xybrid`. Run `tools/scripts/build-godot.sh release` before a release export and copy the addon again. Restart the editor after replacing native code. Hot reload is disabled while the extension owns worker threads.
 
-```text
-bindings/godot/addons/xybrid/bin/universal-apple-darwin/<profile>/Xybrid Godot.framework
-```
+The build uses the host architecture. On macOS it signs `Xybrid Godot.framework` ad hoc. The default ONNX Runtime download has no Intel Mac binary. Runtime tests cover Apple silicon with Godot 4.5.1 and 4.7.2. Linux and Windows x86-64 have compile checks only. Mobile and web exports are outside this preview.
 
-Install the Rust targets first if needed:
+## Load and run
 
-```bash
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-```
-
-For local single-architecture testing on macOS, override the target list:
-
-```bash
-XYBRID_GODOT_MACOS_TARGETS=aarch64-apple-darwin tools/scripts/build-godot.sh debug
-```
-
-Set `XYBRID_GODOT_SKIP_CODESIGN=1` to skip ad-hoc signing during local experiments.
-
-For local development you can also run:
-
-```bash
-cargo build -p xybrid-godot --features platform-desktop
-```
-
-Use `platform-macos` on macOS when you want CoreML/Metal features linked.
-
-## Install
-
-Copy `bindings/godot/addons/xybrid` into your Godot project as `res://addons/xybrid`.
-
-The included `xybrid.gdextension` file declares `compatibility_minimum = 4.5` and points to the packaged desktop libraries. On macOS it also declares the framework as an export dependency so Godot places it under `Contents/Frameworks` in exported apps.
-
-## Quick Start
+Attach this script to a Node. The first registry load downloads the model. To run offline with a local model, replace `model_from_registry` with `model_from_directory(path)` for a directory containing `model_metadata.json`, or `model_from_bundle(path)`. Pass a filesystem path, using `ProjectSettings.globalize_path()` for files on disk under `user://`.
 
 ```gdscript
-var runtime := XybridRuntime.new()
-var init_result := runtime.init("", "", "", OS.get_user_data_dir().path_join("xybrid-cache"))
-if not init_result.ok:
-	push_error(init_result.message)
-	return
+extends Node
 
-var loader_result := runtime.model_from_registry("kokoro-82m")
-if not loader_result.ok:
-	push_error(loader_result.message)
-	return
+var model: XybridModel
 
-var loader: XybridModelLoader = loader_result.value
-var model_result := loader.load()
-if not model_result.ok:
-	push_error(model_result.message)
-	return
+func _ready() -> void:
+	var runtime := XybridRuntime.new()
+	var cache := OS.get_user_data_dir().path_join("xybrid-cache")
+	var configured := runtime.init("", "", cache)
+	if not configured.ok:
+		push_error(configured.message)
+		return
 
-var model: XybridModel = model_result.value
-var run_result := model.run({"kind": "text", "text": "Hello from Godot"}, {}, {})
-if run_result.ok:
-	print(run_result.value.text)
-else:
-	push_error(run_result.message)
+	var source := runtime.model_from_registry("lfm2.5-230m")
+	if not source.ok:
+		push_error(source.message)
+		return
+
+	var loader: XybridModelLoader = source.value
+	var loaded: Dictionary = await loader.load_async().completed
+	if not loaded.ok:
+		push_error(loaded.message)
+		return
+	model = loaded.value
+
+	var prompt := {"kind": "text", "text": "What is the capital of France?"}
+	var result: Dictionary = await model.run_async(prompt, {"max_tokens": 32}, {}).completed
+	if result.ok:
+		print(result.value.text)
+	else:
+		push_error(result.message)
 ```
 
-`load`, `run`, `warmup`, and `unload` are blocking calls. Use `addons/xybrid/xybrid_async.gd` when calling them from gameplay UI.
+All three arguments to `init(api_key, gateway_url, cache_dir)` default to empty strings. Local inference needs no API key. A key configures the cloud gateway and does not enable telemetry export. The first cache path set in the process wins. Both `init` and `set_cache_dir` reject a later change to a different path.
 
-## Dictionary Shapes
+## Tasks and cancellation
 
-Fallible calls return:
+Call the extension on the main thread. `load_async()` and `run_async(envelope, generation_config, run_options)` return an `XybridTask`. The worker delivers one result through the main thread's `completed` signal. Await it immediately as above. A late listener misses the signal, so check `is_done()` if you kept the task.
 
 ```gdscript
-{"ok": true, "value": value}
-{"ok": false, "code": 6, "retryable": false, "message": "Inference failed: ..."}
+var task := model.run_async(prompt, {}, {})
+# Store the task to cancel it later with task.cancel().
+var result: Dictionary = task.result() if task.is_done() else await task.completed
 ```
 
-Envelope input:
+- `cancel()` requests cancellation of a run. The task finishes with `ok == false` once the backend stops. Text generation checks between tokens. A batch backend may finish computing before the task discards the answer. Loads cannot be cancelled.
+- Calls on the same model run one at a time. The blocking equivalents are `load()` and `run(envelope, generation_config, run_options)`. `warmup()` and `unload()` also block.
+- On shutdown the extension cancels runs and waits up to two seconds. A worker still running then is detached. Let loads finish before quitting, especially on Windows where shutdown is untested.
+
+## Inputs and results
+
+Calls that can fail return either `{"ok": true, "value": ...}` or `{"ok": false, "code": ..., "retryable": ..., "message": ...}`. A successful run includes `model_id`, `output_type`, `latency_ms`, `metrics`, `execution_target` (`local` or `cloud`), `envelope` and `metadata`. Read the payload from `text`, `audio_bytes`, `embedding` or `decisions` as appropriate.
+
+| Envelope `kind` | Input fields |
+| --- | --- |
+| `text` | `text`, optional `role` of `system`, `user` or `assistant` |
+| `audio` | `bytes` as a `PackedByteArray` |
+| `embedding` | `values` as a `PackedFloat32Array` |
+| `image` | `bytes` and `format` (defaults to `png`) |
+| `multipart` | `parts` as an array of envelopes |
+| `decision_request` | `json` as a decision request string for a compatible local model |
+
+Envelope `metadata` is a dictionary of strings. For Kokoro, pass `{"voice_id": "af_bella", "speed": "1.0"}` in `metadata`. Kokoro returns little-endian PCM16 audio (`metadata.format` is `pcm16`). Read `int(result.value.metadata.sample_rate)` and `int(result.value.metadata.channels)` before playback. A decision result contains `decisions.answers`, `passes` and `input_tokens`. Leave generation settings empty for decisions.
+
+`generation_config` accepts `max_tokens`, `temperature`, `top_p`, `min_p`, `top_k`, `repetition_penalty`, `stop_sequences` and `grammar`. Pass conversation history through `run_options.context` and add turns yourself.
 
 ```gdscript
-{"kind": "text", "text": "prompt", "role": "user"}
-{"kind": "audio", "bytes": PackedByteArray(...)}
-{"kind": "embedding", "values": PackedFloat32Array(...)}
-{"kind": "image", "bytes": PackedByteArray(...), "format": "png"}
-{"kind": "multipart", "parts": [text_envelope, image_envelope]}
+var history := XybridConversationContext.new()
+history.set_system({"kind": "text", "role": "system", "text": "Be concise."})
+history.push({"kind": "text", "role": "user", "text": "My name is Ada."})
+var prompt := {"kind": "text", "role": "user", "text": "What is my name?"}
+var task := model.run_async(prompt, {}, {"context": history})
+var answer: Dictionary = await task.completed
 ```
+
+## Error codes
+
+Codes in each row correspond to the errors in order. Cancellation can also arrive as an inference error (6) when generation stops inside the backend. Only codes 11, 12, 17 and 18 set `retryable`.
+
+| Code | Error |
+| --- | --- |
+| 0 | Invalid binding input or worker failure |
+| 1–5 | `ModelNotFound`, `DirectoryNotFound`, `MetadataNotFound`, `MetadataInvalid`, `LoadError` |
+| 6–10 | `InferenceError`, `AbortedForCloudFallback`, `StreamingNotSupported`, `NotLoaded`, `ConfigError` |
+| 11–15 | `NetworkError`, `Offline`, `IoError`, `CacheError`, `PipelineError` |
+| 16–19 | `CircuitOpen`, `RateLimited`, `Timeout`, `MissingArtifact` |
+| 20–22 | `UnsupportedModelCapability`, `UnsupportedBackendCapability`, `InvalidImage` |
+| 23–24 | `Cancelled`, `TelemetryDelivery` |
+
+## Contributor checks
+
+Run the headless smoke test from the repository root. It builds the debug addon and exercises a missing-weights error without downloading a model. Set `GODOT_BIN` to the executable if it is outside your path.
+
+```bash
+tools/scripts/godot-smoke.sh
+```
+
+The build script stages the library under `bindings/godot/addons/xybrid/bin/<platform>/<profile>/` and puts the llama.cpp notice in `bin/NOTICE`. Keep that notice when distributing the addon. The macOS framework lives under `bin/macos/<profile>/`.
+
+| Build variable | Effect |
+| --- | --- |
+| `XYBRID_GODOT_FEATURES` | Overrides `platform-macos` on macOS or `platform-desktop` elsewhere. |
+| `XYBRID_GODOT_MACOS_TARGETS` | Space-separated Rust targets for a custom macOS build. A universal build needs ONNX Runtime for both architectures. |
+| `XYBRID_GODOT_SKIP_CODESIGN=1` | Skips ad hoc signing for local experiments. |
+| `XYBRID_GODOT_SKIP_BUILD=1` | Runs the smoke test against the staged debug library. |

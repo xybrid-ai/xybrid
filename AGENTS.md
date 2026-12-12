@@ -116,6 +116,13 @@ After editing `bindings/flutter/rust`, regenerate the Dart glue with
 `flutter_rust_bridge` in `bindings/flutter/rust/Cargo.toml`); `flutter run` then
 rebuilds the native lib via cargokit.
 
+The desktop Godot GDExtension is built from source with Cargo through
+`tools/scripts/build-godot.sh debug` (editor) or `release` (release export).
+It has no Bazel target or release artifact yet. Copy the built
+`bindings/godot/addons/xybrid` into the project's `addons/` directory.
+`tools/scripts/godot-smoke.sh` stages its own copy and runs a headless check.
+Set `GODOT_BIN` if the Godot executable is outside the shell's path.
+
 **The arm64 AAR links llama.cpp dynamically; everything else statically.**
 Only the Kotlin AAR's arm64 slice (so Kotlin and React Native) uses
 `//:llama_android_dl`: ggml built with `GGML_BACKEND_DL` +
@@ -361,8 +368,9 @@ Cargo workspace, `resolver = "2"`, edition 2021, MSRV not pinned. Members:
 | `crates/xybrid-observability`  | Portable OpenTelemetry instrumentation and OTLP export; no xybrid dependencies (JS twin: `bindings/observability-js`) | lib |
 | `crates/xybrid-cli`            | `xybrid` binary                                            | bin      |
 | `crates/xybrid-ffi-facade`     | FFI-agnostic POD/Arc facade over the SDK (one canonical translation) | FFI |
-| `crates/xybrid-bolt`           | BoltFFI bindings: Swift / Kotlin / Java / C# (Unity) / WASM + C header — the sole native binding crate | FFI |
+| `crates/xybrid-bolt`           | BoltFFI bindings: Swift / Kotlin / Java / C# (Unity) / WASM + C header | FFI |
 | `bindings/flutter/rust`        | flutter_rust_bridge wrapper for Dart                       | FFI      |
+| `bindings/godot/rust`          | Godot 4.5+ desktop GDExtension over the FFI facade         | FFI      |
 | `macros`                       | proc-macros (`xybrid-macros`); syn/quote only              | proc     |
 | `xtask`                        | build / codegen automation                                 | tool     |
 | `integration-tests`            | end-to-end tests with real models & fixtures               | test     |
@@ -399,8 +407,9 @@ release-prep pins in its `package.json`.
 Every SDK names itself in registry requests and telemetry (`binding=` in
 `X-Xybrid-Client`), and the first registration in a process wins. Flutter
 registers in its `#[frb(init)]` hook, Python on import, Unity from static
-constructors and React Native before every bridged call. Until an SDK
-registers, `xybrid-bolt` reports a fallback: `swift` on Apple platforms,
+constructors and React Native before every bridged call. Godot registers
+`godot` in `on_stage_init(InitStage::Scene)` when the extension loads.
+Until an SDK registers, `xybrid-bolt` reports `swift` on Apple platforms and
 `kotlin` on Android. A registration always replaces it, whenever it happens,
 so a new binding there reports theirs only until it registers. Add a new name
 to the facade's `resolve_binding`; a test fails until you do. The table is in
@@ -426,6 +435,7 @@ stages that same archive for npm approval. Setup is in
 xybrid-cli  ──────────────────────► xybrid-sdk ─► xybrid-core
 xybrid-bolt ──► xybrid-ffi-facade ─► xybrid-sdk ─► xybrid-core
 flutter rust──► xybrid-ffi-facade ─► xybrid-sdk ─► xybrid-core
+xybrid-godot ─► xybrid-ffi-facade ─► xybrid-sdk ─► xybrid-core
 xtask ────────────────────────────► xybrid-core
 integration-tests ────────────────► xybrid-core
 xybrid-sdk, xybrid-cli ───────────► xybrid-observability (depends on no xybrid crate)
