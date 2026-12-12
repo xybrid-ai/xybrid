@@ -1,0 +1,55 @@
+.github/actions/fetch-model/action.yml
+  s_f7995e5765d3a1::t_b2483f0d336c7a 53-60
+.github/actions/registry-traffic-token/action.yml
+  s_f7995e5765d3a1::t_dea2b8c01b5ffa 1-24
+.github/dependabot.yml
+  s_f7995e5765d3a1::t_0f8bdf32c013b2 29
+.github/workflows/README.md
+  s_f7995e5765d3a1::t_0cb8cfb867da38 81-84,124
+.github/workflows/ci.yml
+  s_f7995e5765d3a1::t_b36537013242cd 484-489,528-533
+examples/android/.gitignore
+  s_f7995e5765d3a1::t_ef49cca4096bfb 24-26
+examples/android/README.md
+  s_f7995e5765d3a1::t_c149784841aea6 58-74,77-78,81-88,91-93,231,233,241
+examples/android/app/build.gradle.kts
+  s_f7995e5765d3a1::t_400d841d75f964 8-12,17-30,71
+examples/android/app/src/main/java/ai/xybrid/example/MainActivity.kt
+  s_f7995e5765d3a1::t_9421ade2c09ec5 9-10,13,20,22,36-41,48,61-65,70-84
+examples/android/app/src/main/java/ai/xybrid/example/XybridExampleApp.kt
+  s_f7995e5765d3a1::t_d72d4c6033888e 42-43,49-52,55-59,230-236
+examples/android/app/src/main/java/ai/xybrid/example/components/XybridKeyCard.kt
+  s_f7995e5765d3a1::t_1acb74f17a32e6 1-119
+examples/android/app/src/main/java/ai/xybrid/example/settings/XybridSettings.kt
+  s_f7995e5765d3a1::t_d9c6ce0c3f4010 1-89
+examples/android/xybrid.properties.example
+  s_f7995e5765d3a1::t_77827ea413c783 1-4,6-8
+examples/flutter/README.md
+  s_f7995e5765d3a1::t_f302ec280dea10 72-78
+integration-tests/README.md
+  s_f7995e5765d3a1::t_55908aa8f62e6f 50-57
+integration-tests/download.sh
+  s_f7995e5765d3a1::t_77e1441342bb1a 132-207,254,655-659
+tools/scripts/tests/test_ci_actions.py
+  s_f7995e5765d3a1::t_8a6a00bf592ee9 4,12-14,17,112-173
+tools/scripts/tests/test_download_sh.py
+  s_f7995e5765d3a1::t_b8b35c14f208e6 1-134
+tools/scripts/tests/test_traffic_tokens.py
+  s_f7995e5765d3a1::t_61acb485255867 1-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "ac7964643fe0c377f2cf946885692657f177861a",
+  "prompts": {},
+  "sessions": {
+    "s_f7995e5765d3a1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
