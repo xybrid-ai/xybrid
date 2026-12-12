@@ -1,0 +1,23 @@
+bindings/godot/README.md
+  s_7b67a3e5c1e667::t_56618cc2e6296a 21-22
+docs/content/docs/(integration)/sdks/godot.zh.mdx
+  s_7b67a3e5c1e667::t_56618cc2e6296a 24-25
+docs/content/docs/(integration)/sdks/godot.mdx
+  s_7b67a3e5c1e667::t_56618cc2e6296a 24-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "8f030ae43ab3e463f94dbe6e4e33e0c0cb5cde34",
+  "prompts": {},
+  "sessions": {
+    "s_7b67a3e5c1e667": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c1507b9b-66bb-4235-9bfa-0a84eab973ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
