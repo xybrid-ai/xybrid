@@ -25,8 +25,10 @@ name: "CI: Choice conformance"
 # A lane: ci.yml's `Choice conformance` job calls this file when one of the
 # paths in LANE_PATHS["choice"] (tools/scripts/ci_gate.py) changes, on pull
 # requests and master pushes; its checks are named `Choice conformance / <job>`.
-# The nightly cold rebuild stays a schedule here: on ci.yml it would stamp
-# skipped checks on master's HEAD over the ones the llama.cpp release reads.
+# The nightly cold rebuild stays a schedule here, and ci.yml's own nightly
+# leaves this lane and its GGUF job out (ci_gate.OWN_NIGHTLY_LANES): a run
+# there would build them a second time, and its schedule event would skip the
+# caches as this one does.
 on:
   workflow_call:
     inputs:
