@@ -2,10 +2,14 @@ extends Control
 
 @onready var output: Label = $Output
 
+var _runtime := XybridRuntime.new()
+# Kept in a member so the model outlives this function.
+var _model: XybridModel
+
+
 func _ready() -> void:
-	var runtime := XybridRuntime.new()
 	var cache_dir := OS.get_user_data_dir().path_join("xybrid-cache")
-	var init_result := runtime.init("", "", cache_dir)
+	var init_result := _runtime.init("", "", cache_dir)
 	if not init_result.ok:
 		output.text = init_result.message
 		return
@@ -15,24 +19,24 @@ func _ready() -> void:
 		output.text = "Xybrid initialized. Set XYBRID_GODOT_MODEL to run a registry model."
 		return
 
-	var loader_result := runtime.model_from_registry(model_id)
+	var loader_result := _runtime.model_from_registry(model_id)
 	if not loader_result.ok:
 		output.text = loader_result.message
 		return
 
-	var async := XybridAsync.new()
-	async.completed.connect(_on_model_loaded)
-	async.load_model(loader_result.value)
 	output.text = "Loading %s..." % model_id
-
-func _on_model_loaded(result: Dictionary) -> void:
-	if not result.ok:
-		output.text = result.message
+	var loader: XybridModelLoader = loader_result.value
+	# Await `completed` in the statement that starts the task.
+	var loaded: Dictionary = await loader.load_async().completed
+	if not loaded.ok:
+		output.text = loaded.message
 		return
+	_model = loaded.value
 
-	var model: XybridModel = result.value
-	var run_result := model.run({"kind": "text", "text": "Hello from Godot"}, {}, {})
-	if run_result.ok:
-		output.text = run_result.value.get("text", str(run_result.value))
-	else:
-		output.text = run_result.message
+	output.text = "Running %s..." % model_id
+	var envelope := {"kind": "text", "text": "Hello from Godot"}
+	var ran: Dictionary = await _model.run_async(envelope, {}, {}).completed
+	if not ran.ok:
+		output.text = ran.message
+		return
+	output.text = ran.value.get("text", str(ran.value))

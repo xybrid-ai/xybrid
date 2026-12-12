@@ -3,6 +3,11 @@
 //! The Godot-facing API uses `Dictionary` records so GDScript can branch on
 //! `{ ok = true }` / `{ ok = false }` without exceptions crossing the extension
 //! boundary. All SDK translation routes through `xybrid-ffi-facade`.
+//!
+//! Blocking calls (`load`, `run`) have async twins (`load_async`,
+//! `run_async`) that return an `XybridTask`; see the `task` module.
+
+mod task;
 
 use std::sync::Arc;
 
@@ -11,6 +16,8 @@ use godot::classes::{IRefCounted, RefCounted};
 use godot::init::InitStage;
 use godot::prelude::*;
 use xybrid_ffi_facade as facade;
+
+pub use task::XybridTask;
 
 type Dictionary = VarDictionary;
 
@@ -28,6 +35,17 @@ unsafe impl ExtensionLibrary for XybridGodotExtension {
         // `XybridRuntime.init()` still reports this binding.
         if stage == InitStage::Scene {
             facade::set_binding(GODOT_BINDING.to_string());
+        }
+    }
+
+    fn on_main_loop_frame() {
+        task::drain();
+    }
+
+    fn on_stage_deinit(stage: InitStage) {
+        // The engine is still alive here, so pending tasks can be dropped.
+        if stage == InitStage::MainLoop {
+            task::shutdown();
         }
     }
 }
@@ -179,6 +197,13 @@ impl XybridModelLoader {
             Err(error) => err(error),
         }
     }
+
+    /// Load the model on a worker thread. The task completes with the
+    /// result `load()` returns. A load cannot be cancelled.
+    #[func]
+    pub fn load_async(&self) -> Gd<XybridTask> {
+        task::start_load(Arc::clone(&self.inner))
+    }
 }
 
 /// Created by `XybridModelLoader.load()`.
@@ -205,6 +230,21 @@ impl XybridModel {
         let outcome = RunRequest::from_dictionaries(&envelope, &generation_config, &run_options)
             .and_then(|request| request.execute(&self.inner, None));
         run_outcome_to_dictionary(outcome)
+    }
+
+    /// Run the model on a worker thread, with the arguments of `run`. The task
+    /// completes with the result `run()` returns; `cancel()` stops the run,
+    /// which then completes with `ok == false`. Runs on one model queue behind
+    /// each other.
+    #[func]
+    pub fn run_async(
+        &self,
+        envelope: Dictionary,
+        generation_config: Dictionary,
+        run_options: Dictionary,
+    ) -> Gd<XybridTask> {
+        let request = RunRequest::from_dictionaries(&envelope, &generation_config, &run_options);
+        task::start_run(Arc::clone(&self.inner), request)
     }
 
     #[func]
