@@ -208,7 +208,8 @@ jobs:
           python -m pytest bindings/python/tests -q
 
   # The cargo jobs run when the Cargo workspace changes (ci_gate.py's
-  # PATH_FILTERS["rust"]): its members, vendor/, the manifests, lockfile, cargo
+  # PATH_FILTERS["rust"]): its members (bindings/godot/rust among them),
+  # vendor/, the manifests, lockfile, cargo
   # config, rustfmt/clippy configs and the web metadata fixtures xybrid-core's
   # tests read, plus the Vulkan SDK installer the Vulkan check runs. `test`
   # uses "rust_tests": the same workspace without that installer, plus the
@@ -277,6 +278,10 @@ jobs:
           cache-bin: 'false'
       - name: Check platform-macos
         run: cargo check -p xybrid-sdk --features platform-macos
+      # The Godot binding is cargo-built and has no lane yet: compile its macOS
+      # build here. Linux compiles it through the workspace jobs.
+      - name: Check the Godot binding (platform-macos)
+        run: cargo check -p xybrid-godot --features platform-macos
       - name: Test native Core ML bundle ownership
         # ort-coreml as well, so features::tests runs where ONNX Runtime's Core
         # ML provider is linked: ExecutionProviderInfo reports that list as
@@ -325,6 +330,8 @@ jobs:
           cache-key: windows-vision-platform
       - name: Check vision build without model artifacts
         run: cargo check -p xybrid-sdk --features platform-desktop,llm-llamacpp-vision
+      - name: Check the Godot binding (platform-desktop)
+        run: cargo check -p xybrid-godot --features platform-desktop
 
   # Linux only. Windows cannot build ggml's `vulkan-shaders-gen` under cargo's
   # OUT_DIR: the nested CMake ExternalProject blows past MAX_PATH and MSBuild's

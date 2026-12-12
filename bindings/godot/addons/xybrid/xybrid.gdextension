@@ -1,0 +1,20 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.5
+reloadable = false
+
+[libraries]
+linux.debug.x86_64 = "bin/linux/debug/libxybrid_godot.so"
+linux.release.x86_64 = "bin/linux/release/libxybrid_godot.so"
+windows.debug.x86_64 = "bin/windows/debug/xybrid_godot.dll"
+windows.release.x86_64 = "bin/windows/release/xybrid_godot.dll"
+macos.debug = "bin/macos/debug/Xybrid Godot.framework"
+macos.release = "bin/macos/release/Xybrid Godot.framework"
+
+[dependencies]
+macos.debug = {
+  "bin/macos/debug/Xybrid Godot.framework" : "Contents/Frameworks"
+}
+macos.release = {
+  "bin/macos/release/Xybrid Godot.framework" : "Contents/Frameworks"
+}

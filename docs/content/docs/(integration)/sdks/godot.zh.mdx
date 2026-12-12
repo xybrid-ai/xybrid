@@ -1,0 +1,117 @@
+---
+title: Godot
+description: 为 Godot 4.5+ 桌面项目构建扩展，用 GDScript 在本地运行模型
+---
+
+从源码构建 [Godot 插件](https://github.com/xybrid-ai/xybrid/tree/master/bindings/godot)，即可用 GDScript 加载模型并运行推理。桌面预览版基于 [godot-rust](https://github.com/godot-rust/gdext)（MPL-2.0）。
+
+## 构建与安装
+
+准备 Godot 4.5 或更高版本、稳定版 Rust、Python 3（`python3`）和桌面平台的构建工具链。在仓库根目录运行以下命令，构建编辑器所需的调试库并安装到示例项目。
+
+```bash
+tools/scripts/build-godot.sh debug
+mkdir -p examples/godot/starter/addons
+cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
+```
+
+在编辑器中打开 `examples/godot/starter/project.godot`。启动 Godot 前设置环境变量 `XYBRID_GODOT_MODEL=lfm2.5-230m`，按 **F5** 即可运行一次推理。如果没有指定模型，示例只会初始化 SDK。
+
+在自己的项目中，将同一个插件目录复制到 `res://addons/xybrid`。导出发布版之前，运行 `tools/scripts/build-godot.sh release` 并重新复制插件。扩展会启动工作线程，因此禁用了热重载。替换原生库后请重启编辑器。
+
+脚本默认针对当前机器的架构构建。在 macOS 上，脚本会为 `Xybrid Godot.framework` 添加临时签名。默认下载的 ONNX Runtime 没有适用于 Intel Mac 的预编译库。运行测试覆盖 Apple 芯片 Mac 上的 Godot 4.5.1 和 4.7.2。Linux 和 Windows x86-64 仅做编译检查。此预览版暂不支持移动端和 Web 导出。
+
+在 Linux 和 Windows 上，插件不包含 ONNX Runtime。Kokoro 等 ONNX 模型需要它；GGUF 模型通过 llama.cpp 运行，不需要它。请安装 ONNX Runtime 1.23.2，确保系统加载器能找到 `libonnxruntime.so` 或 `onnxruntime.dll`，或在启动 Godot 前将 `ORT_DYLIB_PATH` 设为该库的完整路径。导出的游戏也会在可执行文件所在目录中查找该库。缺少该库时，加载或运行 ONNX 模型会返回 `ok == false`。
+
+## 加载和运行
+
+将以下脚本挂到一个 Node 上。第一次从注册表加载时会下载模型。要离线使用本地模型，可以将 `model_from_registry` 换成 `model_from_directory(path)`，传入含有 `model_metadata.json` 的目录，也可以用 `model_from_bundle(path)` 加载模型包。这些接口需要文件系统路径。访问 `user://` 下的文件时，可用 `ProjectSettings.globalize_path()` 转换路径。
+
+```gdscript
+extends Node
+
+var model: XybridModel
+
+func _ready() -> void:
+	var runtime := XybridRuntime.new()
+	var cache := OS.get_user_data_dir().path_join("xybrid-cache")
+	var configured := runtime.init("", "", cache)
+	if not configured.ok:
+		push_error(configured.message)
+		return
+
+	var source := runtime.model_from_registry("lfm2.5-230m")
+	if not source.ok:
+		push_error(source.message)
+		return
+
+	var loader: XybridModelLoader = source.value
+	var loaded: Dictionary = await loader.load_async().completed
+	if not loaded.ok:
+		push_error(loaded.message)
+		return
+	model = loaded.value
+
+	var prompt := {"kind": "text", "text": "What is the capital of France?"}
+	var result: Dictionary = await model.run_async(prompt, {"max_tokens": 32}, {}).completed
+	if result.ok:
+		print(result.value.text)
+	else:
+		push_error(result.message)
+```
+
+`init(api_key, gateway_url, cache_dir)` 的三个参数默认为空字符串。本地推理无需 API 密钥。传入密钥可配置云网关，但不会开启遥测数据导出。进程首次设置缓存路径后，如果尝试通过 `init` 或 `set_cache_dir` 更改路径，调用会返回错误。
+
+## 异步任务和取消
+
+请在主线程调用扩展。`load_async()` 和 `run_async(envelope, generation_config, run_options)` 返回 `XybridTask`。工作线程完成后，主线程会发送一次 `completed` 信号，携带完整结果。建议像上例一样立即等待信号。如果保存任务后再读取结果，请先检查 `is_done()`，因为已经发送的信号不会重放。
+
+```gdscript
+var task := model.run_async(prompt, {}, {})
+# 保留任务引用，之后可调用 task.cancel()。
+var result: Dictionary = task.result() if task.is_done() else await task.completed
+```
+
+- `cancel()` 请求取消推理。后端停止后，任务返回 `ok == false`。文本生成会在两个词元之间检查取消请求。批处理后端可能会先完成计算，随后任务会丢弃结果。加载任务无法取消。
+- 同一模型上的多次推理会依次执行。同步接口为 `load()` 和 `run(envelope, generation_config, run_options)`。`warmup()` 和 `unload()` 也会阻塞调用线程。
+- 退出时，扩展会请求取消所有推理并等待最多两秒。超时后仍在运行的工作线程会被分离。建议等模型加载完成后再退出，尤其是在尚未验证退出行为的 Windows 上。
+
+## 输入和结果
+
+可能失败的调用会返回 `{"ok": true, "value": ...}` 或 `{"ok": false, "code": ..., "retryable": ..., "message": ...}`。成功的推理结果包含 `model_id`、`output_type`、`latency_ms`、`metrics`、`execution_target`（`local` 或 `cloud`）、`envelope` 和 `metadata`。按输出类型读取 `text`、`audio_bytes`、`embedding` 或 `decisions`。
+
+| 输入的 `kind` | 字段 |
+| --- | --- |
+| `text` | `text`，可选的 `role` 为 `system`、`user` 或 `assistant` |
+| `audio` | `bytes`，类型为 `PackedByteArray` |
+| `embedding` | `values`，类型为 `PackedFloat32Array` |
+| `image` | `bytes` 和 `format`（默认 `png`） |
+| `multipart` | `parts`，由多个输入字典组成的数组 |
+| `decision_request` | `json`，传给兼容本地模型的决策请求字符串 |
+
+输入和输出的 `metadata` 均为字符串字典。例如，使用 Kokoro 时可以传入 `{"voice_id": "af_bella", "speed": "1.0"}` 作为 `metadata`。Kokoro 返回小端序 PCM16 音频（`metadata.format` 为 `pcm16`）。播放前，请用 `int(result.value.metadata.sample_rate)` 和 `int(result.value.metadata.channels)` 读取采样率和声道数。决策结果的 `decisions` 包含 `answers`、`passes` 和 `input_tokens`。决策请求的生成参数应留空。
+
+`generation_config` 支持 `max_tokens`、`temperature`、`top_p`、`min_p`、`top_k`、`repetition_penalty`、`stop_sequences` 和 `grammar`。用 `run_options.context` 传入对话历史，后续轮次需自行添加。
+
+```gdscript
+var history := XybridConversationContext.new()
+history.set_system({"kind": "text", "role": "system", "text": "Be concise."})
+history.push({"kind": "text", "role": "user", "text": "My name is Ada."})
+var prompt := {"kind": "text", "role": "user", "text": "What is my name?"}
+var task := model.run_async(prompt, {}, {"context": history})
+var answer: Dictionary = await task.completed
+```
+
+## 错误码
+
+每行中的错误按编号顺序列出。当后端在生成期间停止时，取消也可能返回推理错误（6）。只有错误码 11、12、17 和 18 的 `retryable` 为真。
+
+| 编号 | 错误 |
+| --- | --- |
+| 0 | 绑定层输入无效或工作线程失败 |
+| 1–5 | `ModelNotFound`, `DirectoryNotFound`, `MetadataNotFound`, `MetadataInvalid`, `LoadError` |
+| 6–10 | `InferenceError`, `AbortedForCloudFallback`, `StreamingNotSupported`, `NotLoaded`, `ConfigError` |
+| 11–15 | `NetworkError`, `Offline`, `IoError`, `CacheError`, `PipelineError` |
+| 16–19 | `CircuitOpen`, `RateLimited`, `Timeout`, `MissingArtifact` |
+| 20–22 | `UnsupportedModelCapability`, `UnsupportedBackendCapability`, `InvalidImage` |
+| 23–24 | `Cancelled`, `TelemetryDelivery` |
