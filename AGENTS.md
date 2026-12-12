@@ -649,12 +649,14 @@ between the staged commit and merge commit. If prep pushes no checksum commit
 holds nothing master lacks, so GitHub can open no PR and prep's
 `Open release PR` job fails once the draft is recreated: re-run the failed
 publish job (`gh run rerun <run-id> --failed`). If it pushes one, merge the
-`Release v<version>` PR it opens instead. The failed publish job prints these
-steps with the merge commit filled in. The digest leaves out the build
-settings `release-prep.yml` holds itself (`NDK_VERSION` and LTO for the i686
-slice, the Bazel `--config` flags per target): changing one after prep built
-the draft needs a re-cut by hand, which nothing enforces. The pub.dev job
-waits for anonymous verification of the twelve public assets.
+`Release v<version>` PR it opens instead, and soon: that merge is checked
+against master as it is then, so a native change merged since the first merge
+costs another round. The failed publish job prints these steps with the merge
+commit filled in. The digest leaves out the build settings
+`release-prep.yml` holds itself (`NDK_VERSION` and LTO for the i686 slice, the
+Bazel `--config` flags per target): changing one after prep built the draft
+needs a re-cut by hand, which nothing enforces. The pub.dev job waits for
+anonymous verification of the twelve public assets.
 
 **llama.cpp stable updates (POC).** `llamacpp-update.yml` checks official
 `vX.Y.Z` releases daily and opens one version-specific update PR at a time.
