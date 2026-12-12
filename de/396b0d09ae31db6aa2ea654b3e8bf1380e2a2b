@@ -1,0 +1,19 @@
+crates/xybrid-sdk/src/pipeline/mod.rs
+  s_c84c8dd45f2ebc::t_c3b55de53ef392 1265,1409,1430,1434,1454,2170-2186,2213-2214,2224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "de396b0d09ae31db6aa2ea654b3e8bf1380e2a2b",
+  "prompts": {},
+  "sessions": {
+    "s_c84c8dd45f2ebc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267c9-5f30-7d20-8519-0795509417c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
