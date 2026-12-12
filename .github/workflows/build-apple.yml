@@ -95,6 +95,20 @@ jobs:
       - name: Build XCFramework (Bazel)
         run: bazelisk build ${REMOTE:+"$REMOTE"} --config=ios --config=rust-lto --profile="$RUNNER_TEMP/bazel-profile.json.gz" //bindings/apple:XybridFFI
 
+      # EXPERIMENT (not for merge): boot the migrated simulator again now, so
+      # its second (migration-free) boot settles during staging, verify and
+      # the wrapper compile instead of at the start of the test step. A
+      # watcher still waiting for the first boot is stopped: the simulator is
+      # then still booted, which is what this step wants.
+      - name: Boot the test simulator again
+        if: env.SIM_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          pkill -f "simctl bootstatus $SIM_ID" || true
+          echo "reboot-requested $(date -u +%H:%M:%S) state=$(xcrun simctl list devices | grep "$SIM_ID" | sed 's/.*(\(.*\))[^()]*$/\1/')" >> "$RUNNER_TEMP/sim-prewarm.log"
+          xcrun simctl boot "$SIM_ID" 2>&1 || true
+
       - name: Stage XCFramework
         # Unzip the Bazel output to the path Package.swift's local-natives mode +
         # the artifact upload expect. apple_static_xcframework's zip root is
@@ -303,7 +317,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sim-control-prewarm-${{ github.run_id }}
+          name: sim-control-reboot-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/bazel-profile.json.gz
             ${{ runner.temp }}/memory.log
