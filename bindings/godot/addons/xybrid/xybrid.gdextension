@@ -32,9 +32,3 @@ windows.release.x86_64 = {
   "bin/windows/release/onnxruntime-NOTICE.txt" : "licenses/xybrid",
   "bin/NOTICE" : "licenses/xybrid"
 }
-macos.debug = {
-  "bin/macos/debug/Xybrid Godot.framework" : "Contents/Frameworks"
-}
-macos.release = {
-  "bin/macos/release/Xybrid Godot.framework" : "Contents/Frameworks"
-}

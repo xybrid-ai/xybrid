@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -73,6 +74,27 @@ exit "$BUILD_STATUS"
         return subprocess.run(
             ["bash", str(self.script), profile], env=env, capture_output=True, text=True
         )
+
+    def test_macos_exports_the_framework_once_with_its_own_metadata(self):
+        self.stub("uname", "echo Darwin")
+        self.stub("install_name_tool", "exit 0")
+        library = self.root / "libxybrid_godot.dylib"
+        library.write_bytes(b"fixture")
+        result = self.build(
+            library,
+            XYBRID_GODOT_MACOS_TARGETS="aarch64-apple-darwin",
+            XYBRID_GODOT_SKIP_CODESIGN="1",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        framework = "bin/macos/debug/Xybrid Godot.framework"
+        resources = self.root / ADDON / framework / "Resources"
+        plist = plistlib.loads((resources / "Info.plist").read_bytes())
+        self.assertEqual(plist["CFBundleSupportedPlatforms"], ["MacOSX"])
+        self.assertEqual((resources / "NOTICE").read_text(), "notice")
+        descriptor = (SCRIPT.parents[2] / ADDON / "xybrid.gdextension").read_text()
+        # Listing the same framework as a dependency duplicates its symlinks.
+        self.assertIn(f'macos.debug = "{framework}"', descriptor)
+        self.assertNotIn("Xybrid Godot.framework", descriptor.split("[dependencies]")[1])
 
     def test_desktop_runtime_is_beside_extension_and_exported_for_each_profile(self):
         descriptor = (SCRIPT.parents[2] / ADDON / "xybrid.gdextension").read_text()

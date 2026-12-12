@@ -99,6 +99,10 @@ write_macos_info_plist() {
   <string>FMWK</string>
   <key>CFBundleShortVersionString</key>
   <string>$version</string>
+  <key>CFBundleSupportedPlatforms</key>
+  <array>
+    <string>MacOSX</string>
+  </array>
   <key>CFBundleSignature</key>
   <string>????</string>
   <key>CFBundleVersion</key>
@@ -131,6 +135,8 @@ create_macos_framework() {
     lipo -create "$@" -output "$binary_path"
   fi
   write_macos_info_plist "$resources_dir"
+  # Godot exports the framework itself, without the surrounding bin directory.
+  cp crates/llama-cpp-sys/NOTICE "$resources_dir/NOTICE"
 
   install_name_tool -id "@rpath/$FRAMEWORK_NAME/Versions/A/$FRAMEWORK_EXECUTABLE" "$binary_path"
 
