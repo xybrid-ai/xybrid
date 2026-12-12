@@ -343,3 +343,6 @@ pub mod testing;
 
 /// Cloud LLM provider implementations (internal)
 pub(crate) mod cloud_llm;
+
+// EXPERIMENT (not for merge): apple-sim-control before round 2. A new comment
+// makes xybrid-core and every crate above it miss the remote cache.
