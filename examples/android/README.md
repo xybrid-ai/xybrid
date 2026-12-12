@@ -55,34 +55,40 @@ Or build from the command line:
 
 ### 3. Set your API key (optional)
 
-The app reads `XYBRID_API_KEY` (and optionally `XYBRID_TRACES_ENDPOINT`, a
-full OTLP trace URL) through `BuildConfig`, wired in
-`app/build.gradle.kts` from one of three sources (first one wins) — so neither
-lands in the repo:
+The app reads its Xybrid API key (and optionally a trace endpoint, a full OTLP
+trace URL) **at run time** from its own private storage. Nothing is compiled
+into the APK, so building the app never puts a key inside it, whatever your
+environment, `local.properties` or Gradle properties hold. (Earlier versions
+built `XYBRID_API_KEY` into `BuildConfig`. That shipped the key to everyone
+who installed the APK. The build now ignores those settings and prints a
+warning.)
 
-| Source | Best for | How |
-|--------|----------|-----|
-| `local.properties` | Android Studio (just press Run) | `xybrid.apiKey=sk_test_...` / `xybrid.tracesEndpoint=https://...` |
-| Gradle property | one-liner / CI | `-PXYBRID_API_KEY=sk_test_...` / `-PXYBRID_TRACES_ENDPOINT=https://...` |
-| Env variable | shells / CI | `export XYBRID_API_KEY=sk_test_...` / `export XYBRID_TRACES_ENDPOINT=https://...` |
+**In the app.** Open the **Xybrid API key** card, tap **Set key**, paste
+your key (and a trace endpoint if you want one), and tap **Save & restart**.
+The SDK reads its configuration once per process, so the app restarts to apply
+it. **Remove key & restart** goes back to anonymous.
 
-The Gradle-property form is the Android analog of Flutter's
-`flutter run --dart-define=...`:
+**With adb (debug builds).** Copy
+[`xybrid.properties.example`](xybrid.properties.example) to
+`xybrid.properties` (gitignored), fill in your key, and push it into the app's
+private storage:
 
 ```bash
-./gradlew installDebug \
-  -PXYBRID_API_KEY=sk_test_... \
-  -PXYBRID_TRACES_ENDPOINT=https://your-platform.example.com/v1/traces
+adb shell "run-as ai.xybrid.example sh -c 'mkdir -p no_backup && cat > no_backup/xybrid.properties'" < xybrid.properties
+adb shell am force-stop ai.xybrid.example   # applies on the next start
 ```
 
-For Android Studio, copy
-[`local.properties.example`](local.properties.example) to `local.properties`
-(already gitignored) and fill in your values. Both are optional: without a key
+`run-as` only works on debuggable builds, which is what Android Studio
+installs. To remove the key:
+`adb shell run-as ai.xybrid.example rm no_backup/xybrid.properties`.
+
+The key stays in the app's `no_backup` directory: other apps can't read it,
+and it is left out of device backups. Both values are optional: without a key
 the app runs anonymously (on-device inference, no trace export). With a key,
 `MainActivity` passes it to `Xybrid.init` and also starts trace export with
-`Xybrid.Observability.xybrid(apiKey).start()` — the SDK never exports on the
-key alone. `XYBRID_TRACES_ENDPOINT` points those traces at a self-hosted or
-tunneled endpoint instead of Xybrid. Get a key at
+`Xybrid.Observability.xybrid(apiKey).start()`. The SDK never exports on the
+key alone. A trace endpoint points those traces at a self-hosted or tunneled
+endpoint instead of Xybrid. Get a key at
 [console.xybrid.dev](https://console.xybrid.dev).
 
 ### 4. Obtain Model Files
@@ -220,8 +226,9 @@ android/
 ├── app/
 │   ├── src/main/
 │   │   ├── java/ai/xybrid/example/
-│   │   │   ├── MainActivity.kt         # Activity entry point
+│   │   │   ├── MainActivity.kt         # Activity entry point (reads the key at run time)
 │   │   │   ├── XybridExampleApp.kt      # Main Compose UI with real SDK calls
+│   │   │   ├── settings/                # The run-time API key store
 │   │   │   └── ui/theme/                # Material 3 theme
 │   │   ├── res/                         # Android resources
 │   │   └── AndroidManifest.xml
@@ -229,6 +236,7 @@ android/
 ├── build.gradle.kts                     # Root build config
 ├── settings.gradle.kts                  # Module includes (Xybrid SDK enabled)
 ├── gradle.properties                    # Gradle settings
+├── xybrid.properties.example            # API key file to push with adb
 └── README.md                            # This file
 ```
 

@@ -69,9 +69,13 @@ Both are optional. Without a key the app runs anonymously (on-device inference,
 telemetry disabled); without a platform URL it uses the default Xybrid
 endpoint. `XYBRID_PLATFORM_URL` is handy for pointing a debug build at a
 self-hosted or tunneled (e.g. ngrok) platform. Get a key at
-[console.xybrid.dev](https://console.xybrid.dev). The iOS and Android
-native examples use the equivalent Xcode scheme / Gradle `BuildConfig`
-mechanisms — see their READMEs.
+[console.xybrid.dev](https://console.xybrid.dev).
+
+`--dart-define` values are compiled into the app. Use a key this way only for
+local runs, and never share or publish a build made with one: anyone who has
+the build can read the key out of it. The iOS and Android native examples read
+their key at run time instead (an Xcode scheme environment variable, and the
+app's own settings); see their READMEs.
 
 ## Project Structure
 
