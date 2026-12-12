@@ -4,6 +4,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as path;
@@ -53,12 +54,18 @@ class ArtifactProvider {
     required this.environment,
     required this.userOptions,
     SharedArtifactCache? Function()? resolveSharedCache,
-  }) : _resolveSharedCache =
-            resolveSharedCache ?? SharedArtifactCache.fromEnvironment;
+    Future<List<Artifact>> Function(Target target)? buildFromSource,
+  })  : _resolveSharedCache =
+            resolveSharedCache ?? SharedArtifactCache.fromEnvironment,
+        _buildOverride = buildFromSource;
 
   /// Where the user-level cache lives. A seam for tests, which must not read
   /// or write the real `~/.xybrid`.
   final SharedArtifactCache? Function() _resolveSharedCache;
+
+  /// Builds one target from source. A seam for tests, which must not run
+  /// cargo; `null` runs [_buildFromSource].
+  final Future<List<Artifact>> Function(Target target)? _buildOverride;
 
   final BuildEnvironment environment;
   final CargokitUserOptions userOptions;
@@ -111,37 +118,47 @@ class ArtifactProvider {
       );
     }
 
-    final rustup = Rustup();
-    for (final target in pendingTargets) {
-      final builder = RustBuilder(target: target, environment: environment);
-      builder.prepare(rustup);
-      _log.info('Building ${environment.crateInfo.packageName} for $target');
-      final targetDir = await builder.build();
-      // For local build accept both static and dynamic libraries.
-      final artifactNames = <String>{
-        ...getArtifactNames(
-          target: target,
-          libraryName: environment.crateInfo.libName,
-          aritifactType: AritifactType.dylib,
-          remote: false,
-        ),
-        ...getArtifactNames(
-          target: target,
-          libraryName: environment.crateInfo.libName,
-          aritifactType: AritifactType.staticlib,
-          remote: false,
-        )
-      };
-      final artifacts = artifactNames
-          .map((artifactName) => Artifact(
-                path: path.join(targetDir, artifactName),
-                finalFileName: artifactName,
-              ))
-          .where((element) => File(element.path).existsSync())
-          .toList();
-      result[target] = artifacts;
+    // Rebuild every requested target, including the ones a precompiled library
+    // already covers, as upstream cargokit does. [CrateHash] does not cover
+    // the workspace crates, so a precompiled library can hold different
+    // xybrid-core code than a local build, and keeping it next to one would put
+    // two revisions in one app (an APK's arm64 and x86_64 slices, say).
+    final build = _buildOverride ?? _buildFromSource;
+    for (final target in targets) {
+      result[target] = await build(target);
     }
     return result;
+  }
+
+  late final Rustup _rustup = Rustup();
+
+  Future<List<Artifact>> _buildFromSource(Target target) async {
+    final builder = RustBuilder(target: target, environment: environment);
+    builder.prepare(_rustup);
+    _log.info('Building ${environment.crateInfo.packageName} for $target');
+    final targetDir = await builder.build();
+    // For local build accept both static and dynamic libraries.
+    final artifactNames = <String>{
+      ...getArtifactNames(
+        target: target,
+        libraryName: environment.crateInfo.libName,
+        aritifactType: AritifactType.dylib,
+        remote: false,
+      ),
+      ...getArtifactNames(
+        target: target,
+        libraryName: environment.crateInfo.libName,
+        aritifactType: AritifactType.staticlib,
+        remote: false,
+      )
+    };
+    return artifactNames
+        .map((artifactName) => Artifact(
+              path: path.join(targetDir, artifactName),
+              finalFileName: artifactName,
+            ))
+        .where((element) => File(element.path).existsSync())
+        .toList();
   }
 
   /// Returns a description of why this crate cannot be built from source in
@@ -302,7 +319,12 @@ class ArtifactProvider {
     for (final entry in unpacked.entries) {
       final file = entry.key.file;
       final output = path.join(dir.path, '${target.rust}_$file');
-      writeFileAtomically(output, entry.value);
+      // Rewrite only a missing or different copy. Comparing reads the file;
+      // rewriting writes a temporary copy of a library that can exceed 100 MB,
+      // flushes and renames it, on every warm build.
+      if (!_holds(output, entry.value)) {
+        writeFileAtomically(output, entry.value);
+      }
       artifacts.add(Artifact(path: output, finalFileName: file));
     }
     _log.info('Using precompiled ${environment.crateInfo.packageName} '
@@ -319,6 +341,14 @@ class ArtifactProvider {
     }
     return bytes;
   }
+}
+
+/// Whether [file] exists and holds exactly [bytes].
+bool _holds(String file, List<int> bytes) {
+  final existing = File(file);
+  return existing.existsSync() &&
+      existing.lengthSync() == bytes.length &&
+      const ListEquality<int>().equals(existing.readAsBytesSync(), bytes);
 }
 
 /// Thrown when precompiled binaries did not cover every target and the crate

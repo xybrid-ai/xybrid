@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart';
+import 'package:http/io_client.dart';
 import 'package:logging/logging.dart';
 
 import 'download_progress.dart';
@@ -10,10 +12,33 @@ import 'natives_manifest.dart';
 final _log = Logger('release_downloads');
 
 class NativeReleaseDownloads {
-  NativeReleaseDownloads(this.prefix, this.version);
+  NativeReleaseDownloads(this.prefix, this.version,
+      {this.connectTimeout = const Duration(seconds: 30),
+      this.stallTimeout = const Duration(seconds: 60)});
 
   final String prefix;
   final String version;
+
+  /// How long a download may take to connect to the release host (xybrid
+  /// addition).
+  ///
+  /// A host that never accepts the connection fails the download with a
+  /// [SocketException], which [_withRetry] does not retry, as before
+  /// [stallTimeout] existed. Without this limit the operating system's
+  /// connect timeout applies, about two minutes on Linux, and [stallTimeout]
+  /// would fire first and retry the dead host ten times.
+  final Duration connectTimeout;
+
+  /// How long a download may receive nothing before it counts as stalled
+  /// (xybrid addition): at most [stallTimeout] between pieces of the body,
+  /// and at most [connectTimeout] + [stallTimeout] from the request to the
+  /// response headers, because one bound covers the connect and that wait.
+  ///
+  /// package:http sets no timeout. A host that sent headers and then went
+  /// quiet without closing the connection hung the build: nothing threw, so
+  /// nothing retried. A stall now fails the attempt as a [ClientException],
+  /// which [_withRetry] retries and callers report like any failed download.
+  final Duration stallTimeout;
 
   Future<Uint8List> read(String name) async {
     final url = releaseAssetUri(prefix, version, name);
@@ -36,16 +61,21 @@ class NativeReleaseDownloads {
   /// a buffered `get` and logged at FINE, so the build step sat silent for
   /// minutes and read as "the Rust engine is compiling". A non-200 response
   /// comes back with an empty body and is logged by the caller.
-  static Future<({int statusCode, Uint8List bodyBytes})> _download(
+  Future<({int statusCode, Uint8List bodyBytes})> _download(
     Uri url, {
     required String label,
   }) {
     return _withRetry(url, () async {
-      final client = Client();
+      final client = IOClient(HttpClient()..connectionTimeout = connectTimeout);
       try {
-        final response = await client.send(Request('GET', url));
+        // send() connects too. The connect timeout fails that part first, so
+        // this bound only ends a wait for headers on a live connection.
+        final response = await client
+            .send(Request('GET', url))
+            .timeout(connectTimeout + stallTimeout);
+        final stream = response.stream.timeout(stallTimeout);
         if (response.statusCode != 200) {
-          await response.stream.drain<void>();
+          await stream.drain<void>();
           return (statusCode: response.statusCode, bodyBytes: Uint8List(0));
         }
 
@@ -56,7 +86,7 @@ class NativeReleaseDownloads {
         final progress = DownloadProgress(label: label, totalBytes: total);
         final stopwatch = Stopwatch()..start();
         final body = BytesBuilder(copy: false);
-        await for (final chunk in response.stream) {
+        await for (final chunk in stream) {
           body.add(chunk);
           final line = progress.add(chunk.length, stopwatch.elapsed);
           if (line != null) {
@@ -65,7 +95,13 @@ class NativeReleaseDownloads {
         }
         _log.info(progress.summary(stopwatch.elapsed));
         return (statusCode: response.statusCode, bodyBytes: body.takeBytes());
+      } on TimeoutException catch (e) {
+        // e.duration is the bound that fired: headers or the next body piece.
+        final waited = e.duration ?? stallTimeout;
+        throw ClientException(
+            'The release host sent nothing for ${waited.inSeconds} s', url);
       } finally {
+        // Also drops a stalled connection, so the retry starts a fresh one.
         client.close();
       }
     });
