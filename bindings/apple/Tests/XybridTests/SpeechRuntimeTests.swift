@@ -291,18 +291,19 @@ private struct SpeechTestFailure: Error, CustomStringConvertible, LocalizedError
     var errorDescription: String? { description }
 }
 
-/// The result slot shared with the worker thread.
+/// The result slot shared with the worker thread. `Swift.Result`: the Xybrid
+/// module's `Result` is its inference result (`XybridResult`).
 private final class Outcome<T>: @unchecked Sendable {
     private let lock = NSLock()
-    private var result: Result<T, Error>?
+    private var result: Swift.Result<T, Error>?
 
-    func set(_ value: Result<T, Error>) {
+    func set(_ value: Swift.Result<T, Error>) {
         lock.lock()
         result = value
         lock.unlock()
     }
 
-    var value: Result<T, Error>? {
+    var value: Swift.Result<T, Error>? {
         lock.lock()
         defer { lock.unlock() }
         return result
@@ -315,7 +316,7 @@ private func bounded<T>(_ what: String, seconds: TimeInterval, _ body: @escaping
     let outcome = Outcome<T>()
     let finished = DispatchSemaphore(value: 0)
     DispatchQueue.global(qos: .userInitiated).async {
-        outcome.set(Result(catching: body))
+        outcome.set(Swift.Result(catching: body))
         finished.signal()
     }
     guard finished.wait(timeout: .now() + seconds) == .success, let result = outcome.value else {
