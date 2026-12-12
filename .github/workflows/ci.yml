@@ -481,6 +481,12 @@ jobs:
     if: needs.tooling-changes.outputs.candle == 'true'
     runs-on: macos-15
     timeout-minutes: 60
+    # id-token: fetch-model labels the registry request with a GitHub OIDC
+    # token (.github/actions/registry-traffic-token). A job-level block
+    # replaces the workflow's read-all, so contents: read is restated.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - id: rust
@@ -519,6 +525,12 @@ jobs:
     if: needs.tooling-changes.outputs.whispercpp == 'true'
     runs-on: macos-15
     timeout-minutes: 60
+    # id-token: fetch-model labels the registry request with a GitHub OIDC
+    # token (.github/actions/registry-traffic-token). A job-level block
+    # replaces the workflow's read-all, so contents: read is restated.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - uses: ./.github/actions/setup-rust
