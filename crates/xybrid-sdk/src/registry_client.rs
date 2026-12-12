@@ -42,7 +42,10 @@ use crate::model::{ModelLoader, SdkError};
 use crate::platform::current_platform;
 use crate::source::detect_platform;
 use crate::telemetry_optout::is_telemetry_opted_out;
-use crate::{get_binding, DEFAULT_BINDING, SDK_VERSION};
+use crate::{
+    get_app_label, get_binding, is_reserved_binding, is_valid_app_label, traffic_token,
+    DEFAULT_BINDING, SDK_VERSION,
+};
 use chrono::{DateTime, Utc};
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
@@ -84,27 +87,35 @@ pub const CLIENT_HEADER_NAME: &str = "X-Xybrid-Client";
 ///
 /// The `binding` argument is sanitized: if it contains any character outside
 /// `[a-z0-9_-]`, or is empty, it is replaced with [`DEFAULT_BINDING`] to
-/// prevent user-supplied junk from being smuggled into the header value.
+/// prevent user-supplied junk from being smuggled into the header value. The
+/// reserved bindings `monitor` and `fixtures` are replaced the same way.
 ///
 /// # Format
 ///
 /// `binding={b}; sdk_version={v}; core_version={cv}; platform={p}; backends={list}`
 ///
 /// `backends` is the comma-separated, alphabetical output of
-/// [`xybrid_core::features::enabled`]. When the process runs under CI
-/// (`XYBRID_CI=1`, or `CI` set and `XYBRID_CI` not `0`/`false`; see
-/// `docs/telemetry/registry.md`) the value ends with `; ci=1`. Nothing is
-/// appended otherwise: `ci=0` is never sent.
+/// [`xybrid_core::features::enabled`]. When a first-party app set a label
+/// with [`crate::XybridInit::app_label`], `; app={label}` follows. When the
+/// process runs under CI (`XYBRID_CI=1`, or `CI` set and `XYBRID_CI` not
+/// `0`/`false`; see `docs/telemetry/registry.md`) the value ends with
+/// `; ci=1`. Nothing is appended otherwise: `ci=0` is never sent.
 pub fn build_client_header(binding: &str) -> Option<String> {
-    build_client_header_with(binding, is_telemetry_opted_out(), is_ci())
+    build_client_header_with(binding, get_app_label(), is_telemetry_opted_out(), is_ci())
 }
 
 /// Pure helper underlying [`build_client_header`].
 ///
-/// Takes the opt-out and CI decisions as parameters so unit tests can
-/// exercise every branch without depending on the process-global `OnceLock`
-/// caches that [`is_telemetry_opted_out`] and [`is_ci`] keep.
-fn build_client_header_with(binding: &str, opted_out: bool, ci: bool) -> Option<String> {
+/// Takes the app label and the opt-out and CI decisions as parameters so unit
+/// tests can exercise every branch without depending on the process-global
+/// `OnceLock` caches that [`get_app_label`], [`is_telemetry_opted_out`] and
+/// [`is_ci`] read.
+fn build_client_header_with(
+    binding: &str,
+    app_label: Option<&str>,
+    opted_out: bool,
+    ci: bool,
+) -> Option<String> {
     if opted_out {
         return None;
     }
@@ -118,6 +129,12 @@ fn build_client_header_with(binding: &str, opted_out: bool, ci: bool) -> Option<
         current_platform(),
         backends,
     );
+    // The setter validates the label; checking again keeps any other value
+    // from adding fields to the header.
+    if let Some(label) = app_label.filter(|label| is_valid_app_label(label)) {
+        header.push_str("; app=");
+        header.push_str(label);
+    }
     if ci {
         header.push_str("; ci=1");
     }
@@ -436,6 +453,7 @@ fn classify_download_source(url: &str) -> &'static str {
 
 fn sanitize_binding(binding: &str) -> &str {
     let valid = !binding.is_empty()
+        && !is_reserved_binding(binding)
         && binding
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
@@ -587,9 +605,16 @@ impl RegistryClient {
     ///
     /// Each platform binding (Flutter, Kotlin, Swift, Unity) calls this with
     /// its own identifier so registry calls are attributed correctly. Defaults
-    /// to [`DEFAULT_BINDING`] when not set.
+    /// to [`DEFAULT_BINDING`] when not set. The reserved bindings `monitor`
+    /// and `fixtures` are ignored with a warning: the client keeps its binding.
     pub fn with_binding(mut self, binding: &'static str) -> Self {
-        self.binding = binding;
+        if is_reserved_binding(binding) {
+            warn!(
+                "RegistryClient::with_binding: binding {binding:?} is reserved for Xybrid's own traffic; ignored"
+            );
+        } else {
+            self.binding = binding;
+        }
         self
     }
 
@@ -607,28 +632,34 @@ impl RegistryClient {
         self
     }
 
-    /// Apply the [`CLIENT_HEADER_NAME`] header to a request when telemetry is opted in.
+    /// Apply the [`CLIENT_HEADER_NAME`] header to a registry metadata request
+    /// when telemetry is opted in, and the traffic token when the request goes
+    /// to a Xybrid registry host (see [`crate::traffic_token`]).
     ///
     /// When [`is_telemetry_opted_out`] is true, returns the request unchanged so
-    /// no header is set on the wire.
+    /// neither header is set on the wire. Model downloads never come through
+    /// here.
     fn apply_client_header(&self, req: ureq::Request) -> ureq::Request {
         let req = xybrid_core::tracing::inject_trace_headers(req);
-        self.apply_client_header_with(req, is_telemetry_opted_out(), is_ci())
+        let opted_out = is_telemetry_opted_out();
+        let req = self.apply_client_header_with(req, get_app_label(), opted_out, is_ci());
+        traffic_token::apply(req, opted_out)
     }
 
-    /// Same as [`Self::apply_client_header`] but takes the opt-out and CI
-    /// flags explicitly.
+    /// Same as [`Self::apply_client_header`] without the traffic token, taking
+    /// the app label and the opt-out and CI flags explicitly.
     ///
     /// Tests use this to exercise every branch without depending on the
-    /// process-global `OnceLock` caches that [`is_telemetry_opted_out`] and
-    /// [`is_ci`] keep.
+    /// process-global `OnceLock` caches that [`get_app_label`],
+    /// [`is_telemetry_opted_out`] and [`is_ci`] read.
     fn apply_client_header_with(
         &self,
         req: ureq::Request,
+        app_label: Option<&str>,
         opted_out: bool,
         ci: bool,
     ) -> ureq::Request {
-        match build_client_header_with(self.binding, opted_out, ci) {
+        match build_client_header_with(self.binding, app_label, opted_out, ci) {
             Some(value) => req.set(CLIENT_HEADER_NAME, &value),
             None => req,
         }
@@ -3645,7 +3676,7 @@ mod tests {
 
     #[test]
     fn build_client_header_default_binding_has_all_fields() {
-        let header = build_client_header_with("rust", false, false)
+        let header = build_client_header_with("rust", None, false, false)
             .expect("header must be built when not opted out");
         assert!(
             header.starts_with("binding=rust;"),
@@ -3679,14 +3710,14 @@ mod tests {
         // Tests the inner helper directly so it doesn't fight the OnceLock-
         // cached opt-out state owned by `is_telemetry_opted_out` in other tests.
         // The opt-out drops the whole header, CI label included.
-        assert!(build_client_header_with("rust", true, false).is_none());
-        assert!(build_client_header_with("rust", true, true).is_none());
+        assert!(build_client_header_with("rust", None, true, false).is_none());
+        assert!(build_client_header_with("rust", None, true, true).is_none());
     }
 
     #[test]
     fn build_client_header_ends_with_ci_label_under_ci() {
-        let plain = build_client_header_with("rust", false, false).unwrap();
-        let labelled = build_client_header_with("rust", false, true).unwrap();
+        let plain = build_client_header_with("rust", None, false, false).unwrap();
+        let labelled = build_client_header_with("rust", None, false, true).unwrap();
         assert_eq!(labelled, format!("{plain}; ci=1"));
     }
 
@@ -3696,13 +3727,18 @@ mod tests {
         // that dropped `is_ci()` there would pass every pure-helper test.
         assert_eq!(
             build_client_header("rust"),
-            build_client_header_with("rust", is_telemetry_opted_out(), is_ci())
+            build_client_header_with(
+                "rust",
+                get_app_label(),
+                is_telemetry_opted_out(),
+                is_ci()
+            )
         );
     }
 
     #[test]
     fn build_client_header_never_sends_ci_zero() {
-        let header = build_client_header_with("rust", false, false).unwrap();
+        let header = build_client_header_with("rust", None, false, false).unwrap();
         assert!(!header.contains("ci="), "no ci key outside CI: {header}");
         assert!(
             header.ends_with(&format!(
@@ -3715,7 +3751,7 @@ mod tests {
 
     #[test]
     fn build_client_header_malformed_binding_falls_back_to_default() {
-        let header = build_client_header_with("flutter; injected", false, false)
+        let header = build_client_header_with("flutter; injected", None, false, false)
             .expect("header must be built when not opted out");
         assert!(
             header.starts_with("binding=rust;"),
@@ -3731,7 +3767,7 @@ mod tests {
 
     #[test]
     fn build_client_header_uppercase_binding_falls_back_to_default() {
-        let header = build_client_header_with("FLUTTER", false, false).unwrap();
+        let header = build_client_header_with("FLUTTER", None, false, false).unwrap();
         assert!(
             header.starts_with("binding=rust;"),
             "uppercase binding is not in the [a-z0-9_-] allowlist: {}",
@@ -3741,7 +3777,7 @@ mod tests {
 
     #[test]
     fn build_client_header_empty_binding_falls_back_to_default() {
-        let header = build_client_header_with("", false, false).unwrap();
+        let header = build_client_header_with("", None, false, false).unwrap();
         assert!(header.starts_with("binding=rust;"));
     }
 
@@ -3755,7 +3791,7 @@ mod tests {
             "swift",
             "unity",
         ] {
-            let header = build_client_header_with(binding, false, false).unwrap();
+            let header = build_client_header_with(binding, None, false, false).unwrap();
             let prefix = format!("binding={};", binding);
             assert!(
                 header.starts_with(&prefix),
@@ -3767,13 +3803,76 @@ mod tests {
     }
 
     #[test]
+    fn build_client_header_refuses_reserved_bindings() {
+        // `monitor` and `fixtures` are Xybrid's own probes and fixture
+        // scripts; an SDK caller that names them reports the default.
+        for binding in ["monitor", "fixtures"] {
+            let header = build_client_header_with(binding, None, false, false).unwrap();
+            assert!(header.starts_with("binding=rust;"), "{binding}: {header}");
+        }
+        // Bindings outside the reserved pair, xycloud's and the CLI's
+        // included, are unchanged.
+        for binding in ["xycloud", "cli", "monitoring", "fixture"] {
+            let header = build_client_header_with(binding, None, false, false).unwrap();
+            assert!(
+                header.starts_with(&format!("binding={binding};")),
+                "{binding}: {header}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_client_header_appends_the_app_label() {
+        let plain = build_client_header_with("flutter", None, false, false).unwrap();
+        let labelled = build_client_header_with("flutter", Some("offlinegpt"), false, false)
+            .expect("header must be built when not opted out");
+        assert_eq!(labelled, format!("{plain}; app=offlinegpt"));
+        assert!(!plain.contains("app="), "no app key without a label: {plain}");
+    }
+
+    #[test]
+    fn build_client_header_puts_the_ci_label_after_the_app_label() {
+        let plain = build_client_header_with("rust", None, false, false).unwrap();
+        let labelled = build_client_header_with("rust", Some("offlinegpt"), false, true).unwrap();
+        assert_eq!(labelled, format!("{plain}; app=offlinegpt; ci=1"));
+    }
+
+    #[test]
+    fn build_client_header_drops_a_malformed_app_label() {
+        // The setter refuses these too; the builder must never let one add or
+        // override a field.
+        let plain = build_client_header_with("rust", None, false, false).unwrap();
+        for label in [
+            "",
+            "OfflineGPT",
+            "2app",
+            "app;binding=monitor",
+            "app; ci=1",
+            "app=x",
+            &"a".repeat(33),
+        ] {
+            assert_eq!(
+                build_client_header_with("rust", Some(label), false, false).unwrap(),
+                plain,
+                "{label:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn opting_out_drops_the_app_label_with_the_header() {
+        assert!(build_client_header_with("rust", Some("offlinegpt"), true, false).is_none());
+        assert!(build_client_header_with("rust", Some("offlinegpt"), true, true).is_none());
+    }
+
+    #[test]
     fn build_client_header_renders_empty_backends_list_without_panic() {
         // We can't dynamically clear the compiled-in features table at runtime,
         // but we can assert the header always includes the literal `backends=`
         // key and never panics when the value is empty (the join on an empty
         // slice yields ""). When no features are enabled, the header would end
         // with `backends=` — and that is valid output, not a panic surface.
-        let header = build_client_header_with("rust", false, false).unwrap();
+        let header = build_client_header_with("rust", None, false, false).unwrap();
         assert!(
             header.contains("backends="),
             "header always carries the backends key: {}",
@@ -3895,7 +3994,7 @@ mod tests {
                 &["tts-zzz", "zzz-phonon-31m"],
                 Some(os),
             );
-            let request = client.apply_client_header_with(client.agent.get(&url), true, true);
+            let request = client.apply_client_header_with(client.agent.get(&url), None, true, true);
             assert_eq!(request.header(CLIENT_HEADER_NAME), None);
             assert_eq!(
                 request.url(),
@@ -4791,7 +4890,7 @@ mod tests {
         // by `is_telemetry_opted_out` and `is_ci`.
         let client = RegistryClient::with_url("http://127.0.0.1:1").unwrap();
         let req = client.agent.get("http://127.0.0.1:1/v1/models");
-        let req = client.apply_client_header_with(req, false, false);
+        let req = client.apply_client_header_with(req, None, false, false);
         let header = req.header(CLIENT_HEADER_NAME);
         assert!(header.is_some(), "header must be set when opt-out is false");
         let value = header.unwrap();
@@ -4809,7 +4908,7 @@ mod tests {
             .unwrap()
             .with_binding("python");
         let req = client.agent.get("http://127.0.0.1:1/v1/models");
-        let req = client.apply_client_header_with(req, false, true);
+        let req = client.apply_client_header_with(req, None, false, true);
         let value = req.header(CLIENT_HEADER_NAME).unwrap();
         assert!(value.starts_with("binding=python;"), "value: {}", value);
         assert!(value.ends_with("; ci=1"), "value: {}", value);
@@ -4820,7 +4919,7 @@ mod tests {
         let client = RegistryClient::with_url("http://127.0.0.1:1").unwrap();
         for ci in [false, true] {
             let req = client.agent.get("http://127.0.0.1:1/v1/models");
-            let req = client.apply_client_header_with(req, true, ci);
+            let req = client.apply_client_header_with(req, None, true, ci);
             assert_eq!(
                 req.header(CLIENT_HEADER_NAME),
                 None,
@@ -4835,13 +4934,40 @@ mod tests {
             .unwrap()
             .with_binding("flutter");
         let req = client.agent.get("http://127.0.0.1:1/v1/models");
-        let req = client.apply_client_header_with(req, false, false);
+        let req = client.apply_client_header_with(req, None, false, false);
         let value = req.header(CLIENT_HEADER_NAME).unwrap();
         assert!(
             value.starts_with("binding=flutter;"),
             "configured binding must flow into the header: {}",
             value
         );
+    }
+
+    #[test]
+    fn with_binding_refuses_reserved_bindings() {
+        for binding in ["monitor", "fixtures"] {
+            let client = RegistryClient::with_url("http://127.0.0.1:1")
+                .unwrap()
+                .with_binding("flutter")
+                .with_binding(binding);
+            assert_eq!(client.binding(), "flutter", "{binding} is refused");
+        }
+        let client = RegistryClient::with_url("http://127.0.0.1:1")
+            .unwrap()
+            .with_binding("xycloud");
+        assert_eq!(client.binding(), "xycloud");
+    }
+
+    #[test]
+    fn apply_client_header_carries_the_app_label() {
+        let client = RegistryClient::with_url("http://127.0.0.1:1")
+            .unwrap()
+            .with_binding("flutter");
+        let req = client.agent.get("http://127.0.0.1:1/v1/models");
+        let req = client.apply_client_header_with(req, Some("offlinegpt"), false, false);
+        let value = req.header(CLIENT_HEADER_NAME).unwrap();
+        assert!(value.starts_with("binding=flutter;"), "{value}");
+        assert!(value.ends_with("; app=offlinegpt"), "{value}");
     }
 
     // ------------------------------------------------------------------------
@@ -4866,9 +4992,10 @@ mod tests {
         // as a test failure, not a silent pass.
         use httpmock::prelude::*;
 
-        // The wire path reads the process's CI decision, so the expected
-        // value does too (`; ci=1` when the suite itself runs under CI).
-        let expected = build_client_header_with("flutter", false, is_ci())
+        // The wire path reads the process's app label and CI decision, so the
+        // expected value does too (`; ci=1` when the suite itself runs under
+        // CI).
+        let expected = build_client_header_with("flutter", get_app_label(), false, is_ci())
             .expect("header must be built when not opted out");
 
         let server = MockServer::start();
@@ -4963,7 +5090,7 @@ mod tests {
 
         let client = RegistryClient::with_url(server.base_url()).unwrap();
         let url = format!("{}/v1/models", server.base_url());
-        let req = client.apply_client_header_with(client.agent.get(&url), true, true);
+        let req = client.apply_client_header_with(client.agent.get(&url), None, true, true);
         let response = req.call().expect("request should reach mock server");
         assert_eq!(response.status(), 200);
 

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **App label for Xybrid's own apps.** `xybrid_sdk::init().app_label("…")`
+  (Rust) and `Xybrid.init(appLabel: '…')` (Flutter) add `app=<label>` to the
+  `X-Xybrid-Client` registry header, so first-party apps such as OfflineGPT
+  are reported apart from third-party adoption. The registry keeps only its
+  allowlisted first-party names and records any other value as `other`. A
+  label must match `[a-z][a-z0-9_-]{0,31}`; any other value is dropped with a
+  warning, and init does not fail. Pass a string literal: CI now fails when a
+  label, `XYBRID_CI` or `XYBRID_TRAFFIC_TOKEN` is read at build time
+  (`tools/scripts/check_build_time_labels.py`). Other bindings will follow.
+- **Traffic token for Xybrid's own traffic.** The Rust SDK sends
+  `X-Xybrid-Traffic-Token` on registry metadata calls when
+  `XYBRID_TRAFFIC_TOKEN` or `~/.config/xybrid/traffic-token` holds one, so
+  the registry can label requests from Xybrid's CI, monitors, team machines
+  and coding-agent sandboxes. It is read at run time, sent only over HTTPS to
+  Xybrid's registry hosts (never to a custom registry URL or a model
+  download), never logged, and not sent when telemetry is opted out. Outside
+  developers have no token and need none. It grants nothing: responses and
+  rate limits are unchanged. See `docs/telemetry/registry.md`.
+
 - **Inkling chat protocol on llama.cpp.** Thinking Machines' Inkling 2 models
   write each part of a turn as its own message block. xybrid now splits their
   turns by block on every chat, streaming and tool-continuation path: `text`
@@ -27,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The registry bindings `monitor` and `fixtures` are reserved** for
+  Xybrid's synthetic checks and test-fixture downloads, which registry
+  analytics leave out. `set_binding`, `set_fallback_binding`,
+  `init().binding()` and `RegistryClient::with_binding` now ignore them with
+  a warning, and `build_client_header` reports them as `rust`.
 - **llama.cpp:** update to [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1) (commit `1579b02545274244eb159d204218d8dfab37baf0`).
 - **llama.cpp:** update to [v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) (commit `171527522610996f5f0acf12334e185156ca8f44`).
 - **Liquid d1 decisions answer every question of a request in one pass.** As

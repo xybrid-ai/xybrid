@@ -5904,6 +5904,9 @@ stages:
             "React Native",
             "react_native",
             "reactnative",
+            // Reserved for Xybrid's synthetic checks and fixture downloads.
+            "monitor",
+            "fixtures",
         ] {
             assert_eq!(resolve_binding(binding), sdk::DEFAULT_BINDING);
         }

@@ -25,6 +25,15 @@ classes:
           - { name: gatewayUrl, type: "String?" }
           - { name: ingestUrl, type: "String?" }
           - { name: resourceTelemetry, type: "String?" }
+          # First-party app label, sent as `app=<label>` in X-Xybrid-Client.
+          # A literal from source, never a build-time value; shape
+          # [a-z][a-z0-9_-]{0,31}, anything else is dropped with a warning.
+          # The registry keeps allowlisted labels and records others as
+          # `other`. Rust: xybrid_sdk::init().app_label(..). See "App label"
+          # in API_REFERENCE.md section 1.
+          - name: appLabel
+            type: "String?"
+            status: { rust: implemented, dart: implemented, kotlin: planned, swift: planned, csharp: planned }
         # apiKey-bundled init shipped across all four bindings: Dart
         # Xybrid.init, Kotlin Xybrid.init(context, …), Swift
         # Xybrid.initialize(apiKey:), Unity XybridClient.Initialize(apiKey:).
@@ -1222,7 +1231,11 @@ classes:
       bindings register the binding identifier themselves, at the entry points
       listed in `docs/telemetry/registry.md`; they do not expose `SdkConfig`
       directly. The `binding` field and its methods are deprecated: nothing
-      reads them. Rust apps use `set_binding` or `init().binding()`.
+      reads them. Rust apps use `set_binding` or `init().binding()`. The
+      bindings `monitor` and `fixtures` are reserved: `set_binding`,
+      `set_fallback_binding`, `init().binding()` and
+      `RegistryClient::with_binding` ignore them with a warning, and
+      `build_client_header` reports them as `rust`.
     properties:
       cache_dir:
         type: "Option<PathBuf>"
