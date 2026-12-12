@@ -29,9 +29,10 @@ class NativeReleaseDownloads {
   /// would fire first and retry the dead host ten times.
   final Duration connectTimeout;
 
-  /// How long a connected download may wait for the response headers, and
-  /// then for each next piece of the body, before it counts as stalled
-  /// (xybrid addition).
+  /// How long a download may receive nothing before it counts as stalled
+  /// (xybrid addition): at most [stallTimeout] between pieces of the body,
+  /// and at most [connectTimeout] + [stallTimeout] from the request to the
+  /// response headers, because one bound covers the connect and that wait.
   ///
   /// package:http sets no timeout. A host that sent headers and then went
   /// quiet without closing the connection hung the build: nothing threw, so
@@ -94,10 +95,11 @@ class NativeReleaseDownloads {
         }
         _log.info(progress.summary(stopwatch.elapsed));
         return (statusCode: response.statusCode, bodyBytes: body.takeBytes());
-      } on TimeoutException {
+      } on TimeoutException catch (e) {
+        // e.duration is the bound that fired: headers or the next body piece.
+        final waited = e.duration ?? stallTimeout;
         throw ClientException(
-            'The release host sent nothing for ${stallTimeout.inSeconds} s',
-            url);
+            'The release host sent nothing for ${waited.inSeconds} s', url);
       } finally {
         // Also drops a stalled connection, so the retry starts a fresh one.
         client.close();
