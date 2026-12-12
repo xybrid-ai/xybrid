@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart';
+import 'package:http/io_client.dart';
 import 'package:logging/logging.dart';
 
 import 'download_progress.dart';
@@ -12,13 +13,25 @@ final _log = Logger('release_downloads');
 
 class NativeReleaseDownloads {
   NativeReleaseDownloads(this.prefix, this.version,
-      {this.stallTimeout = const Duration(seconds: 60)});
+      {this.connectTimeout = const Duration(seconds: 30),
+      this.stallTimeout = const Duration(seconds: 60)});
 
   final String prefix;
   final String version;
 
-  /// How long a download may wait for the response headers, and then for each
-  /// next piece of the body, before it counts as stalled (xybrid addition).
+  /// How long a download may take to connect to the release host (xybrid
+  /// addition).
+  ///
+  /// A host that never accepts the connection fails the download with a
+  /// [SocketException], which [_withRetry] does not retry, as before
+  /// [stallTimeout] existed. Without this limit the operating system's
+  /// connect timeout applies, about two minutes on Linux, and [stallTimeout]
+  /// would fire first and retry the dead host ten times.
+  final Duration connectTimeout;
+
+  /// How long a connected download may wait for the response headers, and
+  /// then for each next piece of the body, before it counts as stalled
+  /// (xybrid addition).
   ///
   /// package:http sets no timeout. A host that sent headers and then went
   /// quiet without closing the connection hung the build: nothing threw, so
@@ -52,10 +65,13 @@ class NativeReleaseDownloads {
     required String label,
   }) {
     return _withRetry(url, () async {
-      final client = Client();
+      final client = IOClient(HttpClient()..connectionTimeout = connectTimeout);
       try {
-        final response =
-            await client.send(Request('GET', url)).timeout(stallTimeout);
+        // send() connects too. The connect timeout fails that part first, so
+        // this bound only ends a wait for headers on a live connection.
+        final response = await client
+            .send(Request('GET', url))
+            .timeout(connectTimeout + stallTimeout);
         final stream = response.stream.timeout(stallTimeout);
         if (response.statusCode != 200) {
           await stream.drain<void>();

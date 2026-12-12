@@ -108,7 +108,7 @@ void main() {
     final old = DateTime(2020);
     file.setLastModifiedSync(old);
     await provider('app').getArtifacts([linux]);
-    // A rewrite would bump the timestamp and make Xcode or CMake relink.
+    // A rewrite, even of the same bytes, would bump the timestamp.
     expect(file.lastModifiedSync(), old);
     expect(file.readAsStringSync(), 'libxybrid_flutter_ffi.so');
   });

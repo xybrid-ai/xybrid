@@ -22,9 +22,12 @@ void main() {
     await server.close(force: true);
   });
 
-  NativeReleaseDownloads downloads() => NativeReleaseDownloads(
-      'http://127.0.0.1:${server.port}/download/', '1.2.3',
-      stallTimeout: const Duration(milliseconds: 300));
+  NativeReleaseDownloads downloads(
+          [String prefix = 'http://127.0.0.1:{port}/download/']) =>
+      NativeReleaseDownloads(
+          prefix.replaceFirst('{port}', '${server.port}'), '1.2.3',
+          connectTimeout: const Duration(milliseconds: 300),
+          stallTimeout: const Duration(milliseconds: 300));
 
   /// Serves the first request with [stall], every later one in full.
   List<String> serve(Future<void> Function(HttpResponse response) stall) {
@@ -63,5 +66,15 @@ void main() {
     final requests = serve((response) => holdOpen());
     expect(await downloads().read('lib.so.gz'), body);
     expect(requests, hasLength(2));
+  });
+
+  test('fails at once when the host never accepts the connection', () async {
+    // Not routable: the connect is dropped (the timeout fires) or refused at
+    // once. Either way one SocketException, not ten retries of a stall.
+    final stopwatch = Stopwatch()..start();
+    await expectLater(
+        downloads('http://10.255.255.1/download/').read('lib.so.gz'),
+        throwsA(isA<SocketException>()));
+    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
   });
 }

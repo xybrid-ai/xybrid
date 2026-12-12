@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   preparation verifies the staged libraries, and publication checks that
   their native inputs match the release PR's merge commit before tagging. A
   library download that sends nothing for 60 seconds is retried instead of
-  hanging the build.
+  hanging the build; a release host that does not accept the connection
+  within 30 seconds fails the download without retries.
 
 ### Fixed
 

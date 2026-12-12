@@ -319,8 +319,9 @@ class ArtifactProvider {
     for (final entry in unpacked.entries) {
       final file = entry.key.file;
       final output = path.join(dir.path, '${target.rust}_$file');
-      // Rewrite only a missing or different copy. An unchanged library keeps
-      // its timestamp, so a warm build does not make Xcode or CMake relink it.
+      // Rewrite only a missing or different copy. Comparing reads the file;
+      // rewriting writes a temporary copy of a library that can exceed 100 MB,
+      // flushes and renames it, on every warm build.
       if (!_holds(output, entry.value)) {
         writeFileAtomically(output, entry.value);
       }
