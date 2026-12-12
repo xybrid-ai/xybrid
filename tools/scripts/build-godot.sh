@@ -14,7 +14,7 @@
 # does not build today, because ort-download has no prebuilt ONNX Runtime for
 # it.
 #
-# Requires Python 3 to read Cargo's JSON metadata.
+# Requires Python 3 to read Cargo's JSON build output.
 # Usage: ./tools/scripts/build-godot.sh [debug|release]   (default: release)
 # Optional env overrides:
 #   XYBRID_GODOT_FEATURES        Cargo features (default: platform-macos on
@@ -49,23 +49,25 @@ esac
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-# Honor both CARGO_TARGET_DIR and build.target-dir. Decode JSON escapes
-# before passing a native Windows path to cygpath.
-TARGET_ROOT="$(cargo metadata --format-version 1 --no-deps | python3 -c '
-import json, sys
-path = json.load(sys.stdin.buffer).get("target_directory")
-if not path:
-    sys.exit("cargo metadata did not report target_directory")
-sys.stdout.buffer.write(path.encode("utf-8"))
-')"
-if command -v cygpath >/dev/null 2>&1; then
-  TARGET_ROOT="$(cygpath -u "$TARGET_ROOT")"
-fi
-
+# Cargo's target directory can contain both targeted and untargeted builds.
+# Only stage the cdylib reported by this invocation, even on a cache hit.
 # `${arr[@]+...}` keeps an empty array safe under `set -u` on macOS's Bash 3.2.
-run_cargo_build() {
+build_library() {
   cargo build -p xybrid-godot ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"} \
-    --features "$FEATURES" "$@"
+    --features "$FEATURES" "$@" --message-format=json-render-diagnostics | python3 -c '
+import json, ntpath, sys
+
+name = sys.argv[1]
+paths = []
+for line in sys.stdin.buffer:
+    message = json.loads(line)
+    if message["reason"] == "compiler-artifact" and message["target"]["name"] == "xybrid_godot":
+        # ntpath.basename accepts both Windows and POSIX separators.
+        paths.extend(p for p in message["filenames"] if ntpath.basename(p) == name)
+if len(paths) != 1:
+    sys.exit(f"Expected one {name} from Cargo, found {len(paths)}")
+sys.stdout.buffer.write(paths[0].encode("utf-8"))
+' "$LIB_NAME"
 }
 
 # The library links llama.cpp, so its notice ships with the addon.
@@ -109,8 +111,8 @@ EOF
 }
 
 create_macos_framework() {
-  local source_dylib="$1"
-  local dest_dir="$2"
+  local dest_dir="$1"
+  shift
   local framework_dir="$dest_dir/$FRAMEWORK_NAME"
   local version_dir="$framework_dir/Versions/A"
   local resources_dir="$version_dir/Resources"
@@ -123,7 +125,11 @@ create_macos_framework() {
   ln -s "Versions/Current/$FRAMEWORK_EXECUTABLE" "$framework_dir/$FRAMEWORK_EXECUTABLE"
   ln -s "Versions/Current/Resources" "$framework_dir/Resources"
 
-  cp "$source_dylib" "$binary_path"
+  if [[ "$#" -eq 1 ]]; then
+    cp "$1" "$binary_path"
+  else
+    lipo -create "$@" -output "$binary_path"
+  fi
   write_macos_info_plist "$resources_dir"
 
   install_name_tool -id "@rpath/$FRAMEWORK_NAME/Versions/A/$FRAMEWORK_EXECUTABLE" "$binary_path"
@@ -136,30 +142,23 @@ create_macos_framework() {
 package_macos_framework() {
   local macos_targets="${XYBRID_GODOT_MACOS_TARGETS:-$(rustc -vV | sed -n 's/^host: //p')}"
   local target_libs=()
+  local target library
 
   for target in $macos_targets; do
-    run_cargo_build --target "$target"
-    target_libs+=("$TARGET_ROOT/$target/$PROFILE_DIR/libxybrid_godot.dylib")
+    library="$(build_library --target "$target")"
+    target_libs+=("$library")
   done
-
-  local universal_lib="$TARGET_ROOT/$PROFILE_DIR/libxybrid_godot_universal.dylib"
-  mkdir -p "$TARGET_ROOT/$PROFILE_DIR"
-
-  if [[ "${#target_libs[@]}" -eq 1 ]]; then
-    cp "${target_libs[0]}" "$universal_lib"
-  else
-    lipo -create "${target_libs[@]}" -output "$universal_lib"
-  fi
 
   local dest="$ADDON_BIN/macos/$PROFILE_DIR"
   mkdir -p "$dest"
-  create_macos_framework "$universal_lib" "$dest"
+  create_macos_framework "$dest" "${target_libs[@]}"
 
   echo "packaged $dest/$FRAMEWORK_NAME"
 }
 
 case "$(uname -s)" in
   Darwin)
+    LIB_NAME="libxybrid_godot.dylib"
     DEFAULT_FEATURES="platform-macos"
     ;;
   Linux)
@@ -188,11 +187,14 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   exit 0
 fi
 
-run_cargo_build
+LIBRARY="$(build_library)"
+if command -v cygpath >/dev/null 2>&1; then
+  LIBRARY="$(cygpath -u "$LIBRARY")"
+fi
 
 DEST="$ADDON_BIN/$PLATFORM/$PROFILE_DIR"
 mkdir -p "$DEST"
-cp "$TARGET_ROOT/$PROFILE_DIR/$LIB_NAME" "$DEST/$LIB_NAME"
+cp "$LIBRARY" "$DEST/$LIB_NAME"
 stage_notice
 
 echo "packaged $DEST/$LIB_NAME"
