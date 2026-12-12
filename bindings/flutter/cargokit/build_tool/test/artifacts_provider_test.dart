@@ -113,6 +113,21 @@ void main() {
     expect(file.readAsStringSync(), 'libxybrid_flutter_ffi.so');
   });
 
+  test('replaces a per-app copy it cannot read', () async {
+    final first = await provider('app').getArtifacts([linux]);
+    final file = File(first[linux]!.single.path);
+    Process.runSync('chmod', ['000', file.path]);
+    try {
+      file.readAsBytesSync();
+      markTestSkipped('this user can still read a mode 000 file');
+      return;
+    } on FileSystemException {
+      // Unreadable, as intended.
+    }
+    await provider('app').getArtifacts([linux]);
+    expect(file.readAsStringSync(), 'libxybrid_flutter_ffi.so');
+  }, testOn: '!windows');
+
   test('provides both Windows files only when both have verified', () async {
     final importLib =
         fixture.assets.keys.singleWhere((name) => name.endsWith('.dll.lib.gz'));

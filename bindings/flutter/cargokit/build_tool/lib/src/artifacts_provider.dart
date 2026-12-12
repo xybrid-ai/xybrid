@@ -346,9 +346,14 @@ class ArtifactProvider {
 /// Whether [file] exists and holds exactly [bytes].
 bool _holds(String file, List<int> bytes) {
   final existing = File(file);
-  return existing.existsSync() &&
-      existing.lengthSync() == bytes.length &&
-      const ListEquality<int>().equals(existing.readAsBytesSync(), bytes);
+  try {
+    return existing.existsSync() &&
+        existing.lengthSync() == bytes.length &&
+        const ListEquality<int>().equals(existing.readAsBytesSync(), bytes);
+  } on FileSystemException {
+    // An unreadable copy is replaced, as it was before this check existed.
+    return false;
+  }
 }
 
 /// Thrown when precompiled binaries did not cover every target and the crate
