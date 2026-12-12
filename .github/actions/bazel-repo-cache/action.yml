@@ -3,7 +3,8 @@ description: >
   Persist hermetic-llvm's macOS SDK and apple_support archives, with bounded
   retries and checksum verification for cold apple_support downloads, seed
   rules_rs's pinned zlib package with a checksum-verified Launchpad fallback,
-  and give pinned Maven Central downloads a mirror and a fallback.
+  give pinned Maven Central downloads a mirror and a fallback, and fetch
+  Bazel Central Registry module archives from the registry's mirror first.
 
 # WHY THIS EXISTS. hermetic-llvm pins the macOS SDK to a swcdn.apple.com URL plus
 # one web.archive.org mirror. Apple's URL now returns 403 permanently (verified
@@ -120,6 +121,27 @@ runs:
         else
           echo "macOS SDK not cached; this job has to fetch it (see the action's notes)."
         fi
+
+    # GitHub answered 504 Gateway Time-out for rules_license's source archive on
+    # 2026-12-10, and Build Android died in analysis (run 48662995500). Bazel
+    # retries a 5xx on the same URL for about 13 s (8 attempts, backing off from
+    # 100 ms) and then moves on only to another URL. The Bazel Central Registry
+    # lists one URL per module, nearly always on github.com, and Bazel 9 adds no
+    # module mirror by default, so that one URL was all it had.
+    #
+    # --module_mirrors puts the registry's own mirror in front of it: an R2
+    # bucket the BCR fills from each module's source.json, which Bazel's own
+    # .bazelrc uses the same way. GitHub stays as the fallback. A module the
+    # mirror lacks answers 404, and Bazel falls through to GitHub at once. Bazel
+    # checks each archive against the registry's integrity hash, so the mirror
+    # serves exactly the pinned bytes or fails.
+    #
+    # It covers module source archives only. Toolchains that module extensions
+    # download (Rust, LLVM, Python, Kotlin) and the emsdk git_override still
+    # come from GitHub alone; the registry mirror holds none of them.
+    - name: Mirror Bazel Central Registry module archives
+      shell: bash
+      run: echo "common --module_mirrors=https://bcr.cloudflaremirrors.com" >> .context/local.bazelrc
 
     - name: Fetch apple_support on a cache miss
       shell: bash
