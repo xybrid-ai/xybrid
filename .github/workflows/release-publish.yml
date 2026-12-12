@@ -24,10 +24,9 @@ name: "Release: Publish"
 #      finds an older zip; the job then fails with nothing public (no tag,
 #      no packages). release-prep can only recreate the draft while
 #      release/<tag> exists. If the merge deleted it, push release/<tag>
-#      again from master, then merge the new release PR, or re-run the
-#      failed jobs when release-prep pushed no checksum commit and so could
-#      open none. Otherwise let release-prep finish, then re-run the failed
-#      jobs. The error says which.
+#      again at the merge commit, then re-run the failed jobs, or merge the
+#      new release PR if release-prep pushed a checksum commit. Otherwise let
+#      release-prep finish, then re-run the failed jobs. The error says which.
 #      Also verifies the draft’s signed Flutter manifest and native inputs
 #      digest against the merge commit.
 #   3. Retargets the draft release at the PR's merge commit and publishes
@@ -172,8 +171,12 @@ jobs:
       # Both scripts read the pins next to them: run the merge commit's copies.
       # release-prep creates the draft with --target release/<tag>, and this
       # repository deletes that branch on merge; without it, cut the release
-      # again. A re-cut whose zip has the checksum master already pins pushes
-      # no commit, so no release PR can open and this run is re-run instead.
+      # again, from the merge commit: a re-run of this job checks the draft
+      # against MERGE_SHA, and master may have moved on since. A re-cut whose
+      # zip has the checksum MERGE_SHA already pins pushes no commit, so no
+      # release PR can open and this run is re-run instead. A re-cut that
+      # pushes one opens a release PR, whose own merge is checked: a native
+      # change merged to master meanwhile costs another round.
       - name: Verify the draft's XCFramework against the merge commit
         id: draft-xcframework
         if: steps.meta.outputs.already_published == 'false'
@@ -188,7 +191,7 @@ jobs:
           if git ls-remote --exit-code --heads origin "release/${TAG}" > /dev/null; then
             NEXT="Let release-prep's run on release/${TAG} recreate the draft (re-run its failed jobs if it stopped), then re-run this job: ${RERUN}"
           else
-            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft. Cut the release again from an up-to-date master (git fetch origin && git push origin origin/master:refs/heads/release/${TAG}). If release-prep pushes a checksum commit, merge the Release ${TAG} PR it opens. If it pushes none, the branch holds nothing master lacks and GitHub can open no PR (release-prep's Open release PR job fails); once the draft is recreated, re-run this job: ${RERUN}"
+            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft. Cut the release again from the merge commit, so the new draft is built from the commit this job checks: git fetch origin && git push origin ${MERGE_SHA}:refs/heads/release/${TAG}. If release-prep pushes no checksum commit, the branch holds nothing master lacks and GitHub can open no PR (release-prep's Open release PR job fails); once the draft is recreated, re-run this job: ${RERUN}. If it pushes one, merge the Release ${TAG} PR it opens instead, and soon: its merge is checked against master as it is then, so a native change merged since ${MERGE_SHA} fails it again"
           fi
           echo "next=${NEXT}" >> "$GITHUB_OUTPUT"
           HELD="Nothing was published and no tag was created: the release is still a draft."

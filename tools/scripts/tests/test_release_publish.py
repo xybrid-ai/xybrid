@@ -186,20 +186,26 @@ class ChecksumGateTests(unittest.TestCase):
         # Run the workflow's own lines up to where it records the message.
         script, recorded, _ = script.partition('echo "next=${NEXT}" >> "$GITHUB_OUTPUT"')
         self.assertTrue(recorded, "the Flutter check reads this step's `next` output")
-        recut = "git push origin origin/master:refs/heads/release/v1.2.3"
+        # A re-run checks the draft against MERGE_SHA, so a re-cut must
+        # rebuild it from MERGE_SHA, not from wherever master has moved since.
+        recut = "git push origin abc123:refs/heads/release/v1.2.3"
         for branch_exists in (True, False):
             with self.subTest(branch_exists=branch_exists):
                 # Stands in for `git ls-remote --exit-code`: 2 is "no such branch".
                 probe = f"git() {{ return {0 if branch_exists else 2}; }}\n"
                 result = subprocess.run(
                     ["bash", "-c", probe + script + 'printf "%s" "$NEXT"\n'],
-                    capture_output=True, text=True, env={"TAG": "v1.2.3", "GITHUB_RUN_ID": "42"},
+                    capture_output=True, text=True,
+                    env={"TAG": "v1.2.3", "GITHUB_RUN_ID": "42", "MERGE_SHA": "abc123"},
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(recut in result.stdout, not branch_exists)
-                # A re-cut that rebuilds the zip master already pins pushes no
-                # commit and opens no release PR: only a re-run resumes it.
+                self.assertNotIn("origin/master:", result.stdout)
+                # A re-cut that rebuilds the zip MERGE_SHA already pins pushes
+                # no commit and opens no release PR: only a re-run resumes it.
                 self.assertIn("gh run rerun 42 --failed", result.stdout)
+                if not branch_exists:
+                    self.assertIn("merge the Release v1.2.3 PR it opens instead", result.stdout)
 
     def test_publish_release_checks_the_flutter_assets_before_publishing(self):
         job = steps(self.jobs["publish-release"])
