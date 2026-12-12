@@ -4,7 +4,8 @@ extends SceneTree
 #
 # The script stages a model directory with valid metadata and no weights, so
 # the async chain (load_async, then run_async if the load succeeds) must end
-# with ok == false. Every task must emit `completed` exactly once.
+# with ok == false. A second model exercises ONNX Runtime with real weights.
+# Every task must emit `completed` exactly once.
 
 var _started := 0
 var _completions := 0
@@ -38,6 +39,27 @@ func _initialize() -> void:
 	if result.code == 0 or not "model.onnx" in result.message:
 		_fail("expected missing model weights, got %s" % result.message)
 		return
+	print("xybrid godot smoke: async chain ended with code %d: %s" % [result.code, result.message])
+
+	# Missing weights fail before ORT loads. Run a tiny offline graph too so a
+	# missing or undiscoverable shared library cannot pass the smoke test.
+	var tts_dir := OS.get_environment("XYBRID_GODOT_SMOKE_TTS_DIR")
+	var tts_loader := runtime.model_from_directory(tts_dir)
+	if not tts_loader.ok:
+		_fail("TTS fixture: %s" % tts_loader.message)
+		return
+	var loaded := await _complete(tts_loader.value.load_async())
+	if not loaded.ok:
+		_fail("TTS load: %s" % loaded.message)
+		return
+	var tts: XybridModel = loaded.value
+	var audio := await _complete(tts.run_async({"kind": "text", "text": "Hello"}, {}, {}))
+	if not audio.ok:
+		_fail("TTS inference: %s" % audio.message)
+		return
+	if audio.value.audio_bytes.is_empty() or int(audio.value.metadata.sample_rate) != 24000:
+		_fail("expected nonempty 24 kHz audio")
+		return
 
 	# A second emission would arrive on a later frame.
 	for i in 3:
@@ -46,7 +68,6 @@ func _initialize() -> void:
 		_fail("%d tasks emitted completed %d times" % [_started, _completions])
 		return
 
-	print("xybrid godot smoke: async chain ended with code %d: %s" % [result.code, result.message])
 	print("xybrid godot smoke ok")
 	quit(0)
 

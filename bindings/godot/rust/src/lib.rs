@@ -41,6 +41,8 @@ unsafe impl ExtensionLibrary for XybridGodotExtension {
         // `XybridRuntime.init()` still reports this binding.
         if stage == InitStage::Scene {
             facade::set_binding(GODOT_BINDING.to_string());
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            load_bundled_ort();
         }
     }
 
@@ -52,6 +54,41 @@ unsafe impl ExtensionLibrary for XybridGodotExtension {
         // The engine is still alive here, so pending tasks can be dropped.
         if stage == InitStage::MainLoop {
             task::shutdown();
+        }
+    }
+}
+
+/// The editor executable lives outside the addon. Godot resolves the actual
+/// extension path both in the project and after export, where it copies the
+/// extension and its dependencies next to the game executable.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn load_bundled_ort() {
+    use godot::sys::{self, GodotFfi};
+    use std::path::PathBuf;
+
+    // Let ort honor an explicit override without changing Godot's environment.
+    if std::env::var("ORT_DYLIB_PATH").is_ok_and(|path| !path.is_empty()) {
+        return;
+    }
+
+    // SAFETY: Scene initialization runs on the main thread with a live
+    // library handle. get_library_path constructs one String in the slot.
+    let library = unsafe {
+        GString::new_with_uninit(|out| {
+            (sys::get_interface().get_library_path)(sys::get_library(), out.cast())
+        })
+    };
+    let runtime = PathBuf::from(library.to_string()).with_file_name(if cfg!(windows) {
+        "onnxruntime.dll"
+    } else {
+        "libonnxruntime.so"
+    });
+    if runtime.is_absolute() && runtime.is_file() {
+        match ort::init_from(&runtime) {
+            Ok(builder) => {
+                builder.commit();
+            }
+            Err(error) => godot_warn!("Could not load {}: {error}", runtime.display()),
         }
     }
 }

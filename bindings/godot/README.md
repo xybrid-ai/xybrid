@@ -16,9 +16,11 @@ Open `examples/godot/starter/project.godot` in the editor. Launch Godot with `XY
 
 For your own project, copy the same folder to `res://addons/xybrid`. Run `tools/scripts/build-godot.sh release` before a release export and copy the addon again. Restart the editor after replacing native code. Hot reload is disabled while the extension owns worker threads.
 
-The build uses the host architecture. On macOS it signs `Xybrid Godot.framework` ad hoc. The default ONNX Runtime download has no Intel Mac binary. Runtime tests cover Apple silicon with Godot 4.5.1 and 4.7.2. Linux and Windows x86-64 have compile checks only. Mobile and web exports are outside this preview.
+The build uses the host architecture. On macOS it signs `Xybrid Godot.framework` ad hoc. The default ONNX Runtime download has no Intel Mac binary. Runtime tests cover Apple silicon with Godot 4.5.1 and 4.7.2, and Linux x86-64 with Godot 4.5.1. Mobile and web exports are outside this preview.
 
-On Linux and Windows the addon does not include ONNX Runtime. ONNX models such as Kokoro need it; GGUF models run through llama.cpp without it. Install ONNX Runtime 1.23.2 where the system loader finds `libonnxruntime.so` or `onnxruntime.dll`, or set `ORT_DYLIB_PATH` to the library's full path before starting Godot. An exported game also finds the library next to its executable. Without it, loading or running an ONNX model returns `ok == false`.
+On Linux and Windows x86-64, the build downloads ONNX Runtime 1.23.2 from Microsoft’s NuGet package, verifies its SHA-256 and caches it in Cargo’s target directory. Copy the whole addon so `libonnxruntime.so` or `onnxruntime.dll` stays beside the extension. Godot exports both libraries next to the game executable and their notices under `licenses/xybrid`.
+
+Windows machines also need the [x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). To use a different ONNX Runtime library, set `ORT_DYLIB_PATH` to its full path before starting Godot or the game.
 
 ## Load and run
 
@@ -115,7 +117,7 @@ Codes in each row correspond to the errors in order. Cancellation can also arriv
 
 ## Contributor checks
 
-Run the headless smoke test from the repository root. It builds the debug addon and exercises a missing-weights error without downloading a model. Set `GODOT_BIN` to the executable if it is outside your path.
+Run the headless smoke test from the repository root. It builds the debug addon, checks the missing-weights error and runs the small ONNX speech fixture in `integration-tests/fixtures/tts/fake` offline. Set `GODOT_BIN` to the executable if it is outside your path.
 
 ```bash
 tools/scripts/godot-smoke.sh

@@ -3,7 +3,7 @@
 #
 # Build the xybrid-godot GDExtension for the host and stage it in the addon at
 # `bindings/godot/addons/xybrid/bin/<platform>/<profile>/`, with llama.cpp's
-# third-party NOTICE beside it.
+# third-party NOTICE and the dynamic ONNX Runtime on Linux and Windows.
 #
 # This is the contributor build: cargo on purpose, like Flutter's dev path.
 # The binding has no Bazel target or release artifact yet.
@@ -193,7 +193,11 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 
 DEST="$ADDON_BIN/$PLATFORM/$PROFILE_DIR"
-mkdir -p "$DEST"
+# Share the pinned NuGet package across profiles in Cargo's actual target
+# directory. Only the host runtime and notices belong in the addon.
+TARGET_DIR="$(dirname "$(dirname "$LIBRARY")")"
+python3 tools/scripts/stage_unity_desktop_ort.py "$PLATFORM" "$DEST" \
+  --godot --cache-dir "$TARGET_DIR/xybrid-godot"
 cp "$LIBRARY" "$DEST/$LIB_NAME"
 stage_notice
 

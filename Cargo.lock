@@ -6625,6 +6625,7 @@ name = "xybrid-godot"
 version = "0.22.0"
 dependencies = [
  "godot",
+ "ort",
  "tokio",
  "xybrid-ffi-facade",
  "xybrid-sdk",

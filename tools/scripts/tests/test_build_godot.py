@@ -1,5 +1,6 @@
 """Exercise the Godot staging script without compiling a native library."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,9 +8,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "build-godot.sh"
+ADDON = Path("bindings/godot/addons/xybrid")
 LINUX_LIB = "libxybrid_godot.so"
 
 
@@ -21,6 +24,24 @@ class GodotBuildTests(unittest.TestCase):
         self.script = self.root / "tools/scripts/build-godot.sh"
         self.script.parent.mkdir(parents=True)
         shutil.copy(SCRIPT, self.script)
+        # Exercise the real stager with a tiny local NuGet package. Only the
+        # download location and its trusted digest differ from production.
+        self.package = self.root / "ort.nupkg"
+        with zipfile.ZipFile(self.package, "w") as package:
+            package.writestr("runtimes/linux-x64/native/libonnxruntime.so", b"linux")
+            package.writestr("runtimes/win-x64/native/onnxruntime.dll", b"windows")
+            package.writestr("LICENSE", b"license")
+            package.writestr("ThirdPartyNotices.txt", b"third-party")
+        digest = hashlib.sha256(self.package.read_bytes()).hexdigest()
+        self.script.with_name("stage_unity_desktop_ort.py").write_text(f"""
+from dataclasses import replace
+import sys
+sys.path.insert(0, {str(SCRIPT.parent)!r})
+import stage_unity_desktop_ort as stager
+for key, spec in stager.RUNTIMES.items():
+    stager.RUNTIMES[key] = replace(spec, url={self.package.as_uri()!r}, sha256={digest!r})
+raise SystemExit(stager.main())
+""")
         notice = self.root / "crates/llama-cpp-sys/NOTICE"
         notice.parent.mkdir(parents=True)
         notice.write_text("notice")
@@ -40,7 +61,7 @@ exit "$BUILD_STATUS"
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
 
-    def build(self, *filenames, status=0, **variables):
+    def build(self, *filenames, status=0, profile="debug", **variables):
         artifact = {
             "reason": "compiler-artifact",
             "target": {"name": "xybrid_godot"},
@@ -50,8 +71,54 @@ exit "$BUILD_STATUS"
         env.pop("CARGO_TARGET_DIR", None)
         env["PATH"] = f"{self.script.parent}{os.pathsep}{env['PATH']}"
         return subprocess.run(
-            ["bash", str(self.script), "debug"], env=env, capture_output=True, text=True
+            ["bash", str(self.script), profile], env=env, capture_output=True, text=True
         )
+
+    def test_desktop_runtime_is_beside_extension_and_exported_for_each_profile(self):
+        descriptor = (SCRIPT.parents[2] / ADDON / "xybrid.gdextension").read_text()
+        dependencies = descriptor.split("[dependencies]")[1]
+        for platform, host, library, runtime in [
+            ("linux", "Linux", LINUX_LIB, "libonnxruntime.so"),
+            ("windows", "MINGW64_NT", "xybrid_godot.dll", "onnxruntime.dll"),
+        ]:
+            self.stub("uname", f"echo {host}")
+            for profile in ("debug", "release"):
+                with self.subTest(platform=platform, profile=profile):
+                    source = self.root / "target" / profile / library
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_bytes(b"fixture")
+                    result = self.build(source, profile=profile)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    folder = Path("bin") / platform / profile
+                    staged = self.root / ADDON / folder
+                    self.assertEqual((staged / runtime).read_bytes(), platform.encode())
+                    self.assertFalse((staged / f"{runtime}.meta").exists())
+                    self.assertEqual(
+                        (staged / "onnxruntime-NOTICE.txt").read_bytes(), b"license\n\nthird-party"
+                    )
+                    key = f"{platform}.{profile}.x86_64"
+                    self.assertIn(f'{key} = "{folder}/{library}"', descriptor)
+                    block = dependencies.split(f"{key} = ", 1)[1].split("}", 1)[0]
+                    exports = json.loads(block + "}")
+                    self.assertEqual(exports[f"{folder}/{runtime}"], "")
+                    self.assertEqual(exports[f"{folder}/onnxruntime-NOTICE.txt"], "licenses/xybrid")
+                    for path in exports:
+                        self.assertTrue((self.root / ADDON / path).is_file(), path)
+                    # A second profile must work offline using the same package.
+                    self.package.unlink(missing_ok=True)
+
+    def test_rejects_corrupt_cached_runtime_before_staging_new_profile(self):
+        source = self.root / "target/debug" / LINUX_LIB
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"fixture")
+        result = self.build(source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cached, = (self.root / "target/xybrid-godot").glob("*.nupkg")
+        cached.write_bytes(b"corrupt")
+        result = self.build(source, profile="release")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SHA-256 mismatch", result.stderr)
+        self.assertFalse((self.root / ADDON / "bin/linux/release").exists())
 
     def test_stages_from_cargos_decoded_filename(self):
         target = self.root / 'quoted "target" with \\ and 空格' / "debug"

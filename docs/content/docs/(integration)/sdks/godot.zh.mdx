@@ -19,9 +19,11 @@ cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
 
 在自己的项目中，将同一个插件目录复制到 `res://addons/xybrid`。导出发布版之前，运行 `tools/scripts/build-godot.sh release` 并重新复制插件。扩展会启动工作线程，因此禁用了热重载。替换原生库后请重启编辑器。
 
-脚本默认针对当前机器的架构构建。在 macOS 上，脚本会为 `Xybrid Godot.framework` 添加临时签名。默认下载的 ONNX Runtime 没有适用于 Intel Mac 的预编译库。运行测试覆盖 Apple 芯片 Mac 上的 Godot 4.5.1 和 4.7.2。Linux 和 Windows x86-64 仅做编译检查。此预览版暂不支持移动端和 Web 导出。
+脚本默认针对当前机器的架构构建。在 macOS 上，脚本会为 `Xybrid Godot.framework` 添加临时签名。默认下载的 ONNX Runtime 没有适用于 Intel Mac 的预编译库。运行测试覆盖 Apple 芯片 Mac 上的 Godot 4.5.1 和 4.7.2，以及 Linux x86-64 上的 Godot 4.5.1。此预览版暂不支持移动端和 Web 导出。
 
-在 Linux 和 Windows 上，插件不包含 ONNX Runtime。Kokoro 等 ONNX 模型需要它；GGUF 模型通过 llama.cpp 运行，不需要它。请安装 ONNX Runtime 1.23.2，确保系统加载器能找到 `libonnxruntime.so` 或 `onnxruntime.dll`，或在启动 Godot 前将 `ORT_DYLIB_PATH` 设为该库的完整路径。导出的游戏也会在可执行文件所在目录中查找该库。缺少该库时，加载或运行 ONNX 模型会返回 `ok == false`。
+在 Linux 和 Windows x86-64 上，构建脚本会下载微软的 ONNX Runtime 1.23.2 NuGet 包，校验 SHA-256 后将其缓存在 Cargo 的目标目录中。请复制整个插件目录，确保 `libonnxruntime.so` 或 `onnxruntime.dll` 与扩展库位于同一目录。导出时，Godot 会将两个库放在游戏可执行文件旁，并将许可声明放在 `licenses/xybrid` 下。
+
+Windows 电脑还需要安装 [x64 Visual C++ 可再发行程序包](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。如需指定其他 ONNX Runtime 库，请在启动 Godot 或游戏前将 `ORT_DYLIB_PATH` 设为该库的完整路径。
 
 ## 加载和运行
 

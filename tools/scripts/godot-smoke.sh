@@ -3,9 +3,9 @@
 #
 # Build the Godot extension (debug) and run the starter's headless smoke
 # script against it: `init`, then `load_async` (and `run_async` if the load
-# succeeds) on a staged model directory that has metadata and no weights. The
-# chain must end with `ok == false` and every task must complete once. Needs
-# no network.
+# succeeds) with missing weights, then real ONNX inference with the tiny
+# checked-in TTS fixture. Every task must complete once. After the build,
+# the check runs offline.
 #
 # Fails when no Godot binary is found, when Godot exits non-zero, when the
 # output reports a script or parse error, or when the success line is missing.
@@ -71,6 +71,7 @@ fi
 
 status=0
 XYBRID_GODOT_SMOKE_MODEL_DIR="$MODEL_DIR" \
+XYBRID_GODOT_SMOKE_TTS_DIR="$ROOT/integration-tests/fixtures/tts/fake/with_duration" \
   "$GODOT_BIN" --headless --path "$PROJECT" --script res://scripts/smoke.gd \
   >"$STAGE/smoke.log" 2>&1 || status=$?
 cat "$STAGE/smoke.log"
