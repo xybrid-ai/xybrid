@@ -50,6 +50,14 @@ runs:
         path: integration-tests/fixtures/models/${{ inputs.model }}
         key: ${{ inputs.model }}-${{ runner.os }}-${{ inputs.sha256 || hashFiles('integration-tests/fixtures/models/models.json') }}
 
+    # download.sh labels its registry request `binding=fixtures; ci=1`. With a
+    # token too, the registry can tell this repository's CI from anyone
+    # else's. A job that fetches a `registry` model grants `id-token: write`
+    # (test_ci_actions.py checks it); elsewhere this step does nothing.
+    - name: Registry traffic token
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: ./.github/actions/registry-traffic-token
+
     # `download.sh --check` treats a model as present when its directory holds
     # model_metadata.json, which is exactly what a cache hit restores.
     - name: Download ${{ inputs.model }}

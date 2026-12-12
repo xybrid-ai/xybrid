@@ -1,7 +1,7 @@
 """The shared CI setup actions stay the one definition, and Dependabot sees them.
 
 .github/actions/ holds the composite actions ci.yml's jobs are built from
-(setup-rust, install-boltffi, free-disk-space, ...). These tests keep three
+(setup-rust, install-boltffi, free-disk-space, ...). These tests keep four
 things true that nothing else would catch:
 
   * Dependabot's github-actions entry lists every action directory: "/" scans
@@ -9,8 +9,12 @@ things true that nothing else would catch:
   * The workflows that use the shared actions do not grow inline copies again.
   * install-boltffi installs the boltffi CLI the generators pin and Cargo.lock
     resolves; a skew mis-generates the bindings.
+  * Every job that fetches a registry-hosted model may mint the registry
+    traffic token (`id-token: write`), so its requests are labelled as this
+    repository's CI rather than counted as an unknown caller.
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -103,6 +107,68 @@ class SharedActionTests(unittest.TestCase):
     def test_setup_rust_saves_the_cache_only_on_master(self):
         action = (ACTIONS / "setup-rust" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/master' }}", action)
+
+
+MODELS = REPO / "integration-tests" / "fixtures" / "models" / "models.json"
+
+
+def workflow_jobs(text: str) -> dict:
+    """Job id -> job text, for the jobs under a workflow's top-level `jobs:`."""
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):[ \t]*\n", body)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def registry_models_fetched(job: str, sources: dict) -> list:
+    """Registry-hosted models a job fetches through fetch-model or download.sh."""
+    models = []
+    for step in re.split(r"(?m)^      - ", job)[1:]:
+        if "uses: ./.github/actions/fetch-model" in step:
+            model = re.search(r"(?m)^          model: *['\"]?([^'\"\s]+)", step)
+            models.append(model[1] if model else "<no model input>")
+    models += re.findall(r"integration-tests/download\.sh +([A-Za-z0-9._-]+)", job)
+    unknown = [model for model in models if model not in sources]
+    if unknown:
+        raise AssertionError(f"not in models.json: {unknown}")
+    return [model for model in models if sources[model] == "registry"]
+
+
+class RegistryTrafficTokenTests(unittest.TestCase):
+    """CI's registry requests carry a GitHub OIDC token, so the registry can
+    tell this repository's CI from anyone else's. The token only labels them."""
+
+    def test_the_action_mints_a_registry_token_and_never_fails(self):
+        action = (ACTIONS / "registry-traffic-token" / "action.yml").read_text(encoding="utf-8")
+        self.assertIn("&audience=https://registry.xybrid.dev", action)
+        self.assertIn('echo "::add-mask::$tok"', action)
+        self.assertIn('echo "XYBRID_TRAFFIC_TOKEN=$tok" >> "$GITHUB_ENV"', action)
+        self.assertIn('|| tok=""', action, "a failed request must not fail the job")
+        self.assertNotIn("continue-on-error", action)
+
+    def test_fetch_model_mints_the_token_before_it_downloads(self):
+        action = (ACTIONS / "fetch-model" / "action.yml").read_text(encoding="utf-8")
+        mint = action.find("uses: ./.github/actions/registry-traffic-token")
+        self.assertGreater(mint, 0)
+        self.assertLess(mint, action.find("integration-tests/download.sh"))
+
+    def test_jobs_that_fetch_registry_models_may_mint_it(self):
+        # Without id-token the token step does nothing and the request goes
+        # out as anonymous CI. A job-level `permissions:` replaces the
+        # workflow's, so the job restates contents: read with it.
+        sources = {name: entry["source"] for name, entry in json.loads(MODELS.read_text(encoding="utf-8"))["models"].items()}
+        fetching = []
+        for workflow in sorted(WORKFLOWS.glob("*.yml")):
+            for job_id, job in workflow_jobs(workflow.read_text(encoding="utf-8")).items():
+                models = registry_models_fetched(job, sources)
+                if not models:
+                    continue
+                fetching.append(job_id)
+                with self.subTest(workflow=workflow.name, job=job_id, models=models):
+                    permissions = re.search(r"(?m)^    permissions:\n((?:      .*\n|\s*#.*\n)+)", job)
+                    self.assertIsNotNone(permissions, "grant id-token: write and contents: read")
+                    self.assertRegex(permissions[1], r"(?m)^      id-token: write$")
+                    self.assertRegex(permissions[1], r"(?m)^      contents: read$")
+        self.assertIn("test-whispercpp-integration", fetching, "the job scan found nothing: is it still parsing?")
 
 
 if __name__ == "__main__":
