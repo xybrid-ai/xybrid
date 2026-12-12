@@ -5,7 +5,7 @@ extends Control
 func _ready() -> void:
 	var runtime := XybridRuntime.new()
 	var cache_dir := OS.get_user_data_dir().path_join("xybrid-cache")
-	var init_result := runtime.init("", "", "", cache_dir)
+	var init_result := runtime.init("", "", cache_dir)
 	if not init_result.ok:
 		output.text = init_result.message
 		return

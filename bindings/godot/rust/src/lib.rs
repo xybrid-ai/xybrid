@@ -8,17 +8,48 @@ use std::sync::Arc;
 
 use godot::builtin::{Array, GString, PackedByteArray, PackedFloat32Array, VarDictionary, Variant};
 use godot::classes::{IRefCounted, RefCounted};
+use godot::init::InitStage;
 use godot::prelude::*;
 use xybrid_ffi_facade as facade;
 
 type Dictionary = VarDictionary;
+
+/// The name this binding reports in the `X-Xybrid-Client` registry header.
+const GODOT_BINDING: &str = "godot";
 
 struct XybridGodotExtension;
 
 // SAFETY: godot-rust owns the generated GDExtension entry point for this
 // marker type; the type carries no state and only registers Godot classes.
 #[gdextension]
-unsafe impl ExtensionLibrary for XybridGodotExtension {}
+unsafe impl ExtensionLibrary for XybridGodotExtension {
+    fn on_stage_init(stage: InitStage) {
+        // Registered when the extension loads, so a model loaded before
+        // `XybridRuntime.init()` still reports this binding.
+        if stage == InitStage::Scene {
+            facade::set_binding(GODOT_BINDING.to_string());
+        }
+    }
+}
+
+/// Why a call failed: an SDK error, or a request this binding refused before
+/// it reached the SDK.
+#[derive(Debug, Clone)]
+enum Failure {
+    Sdk(facade::Error),
+    /// Reported with code 0, which no SDK error uses.
+    Refused(String),
+}
+
+impl From<facade::Error> for Failure {
+    fn from(error: facade::Error) -> Self {
+        Self::Sdk(error)
+    }
+}
+
+fn refused(message: impl Into<String>) -> Failure {
+    Failure::Refused(message.into())
+}
 
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
@@ -35,37 +66,33 @@ impl IRefCounted for XybridRuntime {
 
 #[godot_api]
 impl XybridRuntime {
+    /// Configure the SDK. Blank arguments are ignored.
     #[func]
     pub fn init(
         &self,
         #[opt(default = "")] api_key: GString,
         #[opt(default = "")] gateway_url: GString,
-        #[opt(default = "")] ingest_url: GString,
         #[opt(default = "")] cache_dir: GString,
     ) -> Dictionary {
         let cache_dir = cache_dir.to_string();
         if !cache_dir.trim().is_empty() {
-            facade::init_sdk_cache_dir(cache_dir);
+            if let Err(failure) = configure_cache_dir(cache_dir) {
+                return failure_to_dictionary(failure);
+            }
         }
 
-        facade::set_binding("godot".to_string());
-        facade::configure_runtime(
-            optional_string(api_key),
-            optional_string(gateway_url),
-            optional_string(ingest_url),
-        );
+        facade::configure_runtime(optional_string(api_key), optional_string(gateway_url));
         ok_nil()
     }
 
+    /// Set the model cache directory. The first directory set stays for the
+    /// whole process, so setting a different one later fails.
     #[func]
     pub fn set_cache_dir(&self, path: GString) -> Dictionary {
-        let path = path.to_string();
-        if path.trim().is_empty() {
-            return err_message("cache_dir cannot be blank");
+        match configure_cache_dir(path.to_string()) {
+            Ok(()) => ok_nil(),
+            Err(failure) => failure_to_dictionary(failure),
         }
-
-        facade::init_sdk_cache_dir(path);
-        ok_nil()
     }
 
     #[func]
@@ -76,7 +103,7 @@ impl XybridRuntime {
     ) -> Dictionary {
         let id = id.to_string();
         if id.trim().is_empty() {
-            return err_message("model id cannot be blank");
+            return failure_to_dictionary(refused("model id cannot be blank"));
         }
 
         let platform = platform.to_string();
@@ -108,58 +135,66 @@ impl XybridRuntime {
     pub fn model_from_huggingface(&self, repo: GString) -> Dictionary {
         let repo = repo.to_string();
         if repo.trim().is_empty() {
-            return err_message("HuggingFace repo cannot be blank");
+            return failure_to_dictionary(refused("HuggingFace repo cannot be blank"));
         }
 
         ok_variant(loader_to_gd(facade::ModelLoader::from_huggingface(repo)).to_variant())
     }
 }
 
-#[derive(GodotClass)]
-#[class(base=RefCounted)]
-pub struct XybridModelLoader {
-    base: Base<RefCounted>,
-    inner: Option<Arc<facade::ModelLoader>>,
+/// Set the SDK cache directory, failing when the SDK keeps another one.
+///
+/// The SDK keeps the first directory it is given and ignores later calls, so
+/// the directory in effect is read back instead of assumed.
+fn configure_cache_dir(path: String) -> Result<(), Failure> {
+    if path.trim().is_empty() {
+        return Err(refused("cache_dir cannot be blank"));
+    }
+
+    facade::init_sdk_cache_dir(path.clone());
+    match facade::get_sdk_cache_dir() {
+        Some(active) if active == path => Ok(()),
+        Some(active) => Err(refused(format!(
+            "cache_dir is already set to `{active}` for this process"
+        ))),
+        None => Err(refused("cache_dir could not be set")),
+    }
 }
 
-#[godot_api]
-impl IRefCounted for XybridModelLoader {
-    fn init(base: Base<Self::Base>) -> Self {
-        Self { base, inner: None }
-    }
+/// Created by `XybridRuntime.model_from_*`.
+#[derive(GodotClass)]
+#[class(no_init, base=RefCounted)]
+pub struct XybridModelLoader {
+    base: Base<RefCounted>,
+    inner: Arc<facade::ModelLoader>,
 }
 
 #[godot_api]
 impl XybridModelLoader {
+    /// Load the model, blocking until it is ready.
     #[func]
     pub fn load(&self) -> Dictionary {
-        let Some(loader) = &self.inner else {
-            return err_message("XybridModelLoader was not created by XybridRuntime");
-        };
-
-        match loader.load() {
+        match self.inner.load() {
             Ok(model) => ok_variant(model_to_gd(model).to_variant()),
             Err(error) => err(error),
         }
     }
 }
 
+/// Created by `XybridModelLoader.load()`.
 #[derive(GodotClass)]
-#[class(base=RefCounted)]
+#[class(no_init, base=RefCounted)]
 pub struct XybridModel {
     base: Base<RefCounted>,
-    inner: Option<Arc<facade::XybridModel>>,
-}
-
-#[godot_api]
-impl IRefCounted for XybridModel {
-    fn init(base: Base<Self::Base>) -> Self {
-        Self { base, inner: None }
-    }
+    inner: Arc<facade::XybridModel>,
 }
 
 #[godot_api]
 impl XybridModel {
+    /// Run the model once, blocking until it answers.
+    ///
+    /// `run_options.context` takes an `XybridConversationContext`, whose
+    /// history the model sees before `envelope`.
     #[func]
     pub fn run(
         &self,
@@ -167,58 +202,14 @@ impl XybridModel {
         generation_config: Dictionary,
         run_options: Dictionary,
     ) -> Dictionary {
-        let Some(model) = &self.inner else {
-            return err_message("XybridModel was not created by XybridModelLoader");
-        };
-
-        let envelope = match dictionary_to_envelope(&envelope) {
-            Ok(envelope) => envelope,
-            Err(message) => return err_message(message),
-        };
-        let generation_config = dictionary_to_generation_config(&generation_config);
-        let mut options = dictionary_to_run_options(&run_options);
-        if let Some(config) = generation_config {
-            options.generation_config = Some(config);
-        }
-
-        match model.run_with_options(envelope, options, None) {
-            Ok(result) => ok_variant(result_to_dictionary(result).to_variant()),
-            Err(error) => err(error),
-        }
-    }
-
-    #[func]
-    pub fn run_with_context(
-        &self,
-        envelope: Dictionary,
-        context: Gd<XybridConversationContext>,
-        generation_config: Dictionary,
-    ) -> Dictionary {
-        let Some(model) = &self.inner else {
-            return err_message("XybridModel was not created by XybridModelLoader");
-        };
-        let Some(context) = context.bind().inner.clone() else {
-            return err_message("XybridConversationContext is not initialized");
-        };
-        let envelope = match dictionary_to_envelope(&envelope) {
-            Ok(envelope) => envelope,
-            Err(message) => return err_message(message),
-        };
-        let generation_config = dictionary_to_generation_config(&generation_config);
-
-        match model.run_with_context(envelope, context, generation_config) {
-            Ok(result) => ok_variant(result_to_dictionary(result).to_variant()),
-            Err(error) => err(error),
-        }
+        let outcome = RunRequest::from_dictionaries(&envelope, &generation_config, &run_options)
+            .and_then(|request| request.execute(&self.inner, None));
+        run_outcome_to_dictionary(outcome)
     }
 
     #[func]
     pub fn warmup(&self) -> Dictionary {
-        let Some(model) = &self.inner else {
-            return err_message("XybridModel was not created by XybridModelLoader");
-        };
-
-        match model.warmup() {
+        match self.inner.warmup() {
             Ok(()) => ok_nil(),
             Err(error) => err(error),
         }
@@ -226,14 +217,59 @@ impl XybridModel {
 
     #[func]
     pub fn unload(&self) -> Dictionary {
-        let Some(model) = &self.inner else {
-            return err_message("XybridModel was not created by XybridModelLoader");
-        };
-
-        match model.unload() {
+        match self.inner.unload() {
             Ok(()) => ok_nil(),
             Err(error) => err(error),
         }
+    }
+}
+
+/// One model run, converted from Godot values and ready to execute on any
+/// thread.
+struct RunRequest {
+    envelope: facade::Envelope,
+    options: facade::RunOptions,
+    context: Option<Arc<facade::ConversationContextHandle>>,
+}
+
+impl RunRequest {
+    fn from_dictionaries(
+        envelope: &Dictionary,
+        generation_config: &Dictionary,
+        run_options: &Dictionary,
+    ) -> Result<Self, Failure> {
+        let envelope = dictionary_to_envelope(envelope)?;
+        let mut options = dictionary_to_run_options(run_options)?;
+        options.generation_config = dictionary_to_generation_config(generation_config);
+        let context = run_options_context(run_options)?;
+        Ok(Self {
+            envelope,
+            options,
+            context,
+        })
+    }
+
+    /// Run on the calling thread. One SDK entry point per call shape: with a
+    /// conversation context or without.
+    fn execute(
+        self,
+        model: &facade::XybridModel,
+        cancel: Option<Arc<facade::CancellationToken>>,
+    ) -> Result<facade::InferenceResult, Failure> {
+        let result = match self.context {
+            Some(context) => {
+                model.run_with_context_options(self.envelope, context, self.options, cancel)
+            }
+            None => model.run_with_options(self.envelope, self.options, cancel),
+        };
+        result.map_err(Failure::from)
+    }
+}
+
+fn run_outcome_to_dictionary(outcome: Result<facade::InferenceResult, Failure>) -> Dictionary {
+    match outcome {
+        Ok(result) => ok_variant(result_to_dictionary(result).to_variant()),
+        Err(failure) => failure_to_dictionary(failure),
     }
 }
 
@@ -241,7 +277,7 @@ impl XybridModel {
 #[class(base=RefCounted)]
 pub struct XybridConversationContext {
     base: Base<RefCounted>,
-    inner: Option<Arc<facade::ConversationContextHandle>>,
+    inner: Arc<facade::ConversationContextHandle>,
 }
 
 #[godot_api]
@@ -249,7 +285,7 @@ impl IRefCounted for XybridConversationContext {
     fn init(base: Base<Self::Base>) -> Self {
         Self {
             base,
-            inner: Some(facade::ConversationContextHandle::new()),
+            inner: facade::ConversationContextHandle::new(),
         }
     }
 }
@@ -258,56 +294,40 @@ impl IRefCounted for XybridConversationContext {
 impl XybridConversationContext {
     #[func]
     pub fn push(&self, envelope: Dictionary) -> Dictionary {
-        let Some(context) = &self.inner else {
-            return err_message("XybridConversationContext is not initialized");
-        };
-        let envelope = match dictionary_to_envelope(&envelope) {
-            Ok(envelope) => envelope,
-            Err(message) => return err_message(message),
-        };
-
-        match context.push(envelope) {
-            Ok(()) => ok_nil(),
-            Err(error) => err(error),
-        }
+        let outcome = dictionary_to_envelope(&envelope)
+            .and_then(|envelope| self.inner.push(envelope).map_err(Failure::from));
+        unit_outcome_to_dictionary(outcome)
     }
 
     #[func]
     pub fn set_system(&self, envelope: Dictionary) -> Dictionary {
-        let Some(context) = &self.inner else {
-            return err_message("XybridConversationContext is not initialized");
-        };
-        let envelope = match dictionary_to_envelope(&envelope) {
-            Ok(envelope) => envelope,
-            Err(message) => return err_message(message),
-        };
-
-        match context.set_system(envelope) {
-            Ok(()) => ok_nil(),
-            Err(error) => err(error),
-        }
+        let outcome = dictionary_to_envelope(&envelope)
+            .and_then(|envelope| self.inner.set_system(envelope).map_err(Failure::from));
+        unit_outcome_to_dictionary(outcome)
     }
 
     #[func]
     pub fn clear(&self) {
-        if let Some(context) = &self.inner {
-            context.clear();
-        }
+        self.inner.clear();
+    }
+}
+
+fn unit_outcome_to_dictionary(outcome: Result<(), Failure>) -> Dictionary {
+    match outcome {
+        Ok(()) => ok_nil(),
+        Err(failure) => failure_to_dictionary(failure),
     }
 }
 
 fn loader_to_gd(loader: Arc<facade::ModelLoader>) -> Gd<XybridModelLoader> {
     Gd::from_init_fn(|base| XybridModelLoader {
         base,
-        inner: Some(loader),
+        inner: loader,
     })
 }
 
 fn model_to_gd(model: Arc<facade::XybridModel>) -> Gd<XybridModel> {
-    Gd::from_init_fn(|base| XybridModel {
-        base,
-        inner: Some(model),
-    })
+    Gd::from_init_fn(|base| XybridModel { base, inner: model })
 }
 
 fn optional_string(value: GString) -> Option<String> {
@@ -334,25 +354,24 @@ fn ok_variant(value: Variant) -> Dictionary {
 }
 
 fn err(error: facade::Error) -> Dictionary {
+    failure_to_dictionary(Failure::Sdk(error))
+}
+
+fn failure_to_dictionary(failure: Failure) -> Dictionary {
+    let (code, retryable, message) = match failure {
+        Failure::Sdk(error) => (error.code(), error.is_retryable(), error.to_string()),
+        Failure::Refused(message) => (0, false, message),
+    };
     let mut dict = Dictionary::new();
     dict.set("ok", false);
-    dict.set("code", i64::from(error.code()));
-    dict.set("retryable", error.is_retryable());
-    dict.set("message", error.to_string());
+    dict.set("code", i64::from(code));
+    dict.set("retryable", retryable);
+    dict.set("message", message);
     dict
 }
 
-fn err_message(message: impl Into<String>) -> Dictionary {
-    let mut dict = Dictionary::new();
-    dict.set("ok", false);
-    dict.set("code", 0_i64);
-    dict.set("retryable", false);
-    dict.set("message", message.into());
-    dict
-}
-
-fn dictionary_to_envelope(dict: &Dictionary) -> Result<facade::Envelope, String> {
-    let kind = get_string(dict, "kind").ok_or_else(|| "envelope.kind is required".to_string())?;
+fn dictionary_to_envelope(dict: &Dictionary) -> Result<facade::Envelope, Failure> {
+    let kind = get_string(dict, "kind").ok_or_else(|| refused("envelope.kind is required"))?;
     let mut envelope = match kind.as_str() {
         "text" => facade::Envelope::text(get_string(dict, "text").unwrap_or_default()),
         "audio" => facade::Envelope::audio(get_bytes(dict, "bytes")?),
@@ -368,20 +387,37 @@ fn dictionary_to_envelope(dict: &Dictionary) -> Result<facade::Envelope, String>
                 .collect::<Result<Vec<_>, _>>()?;
             facade::Envelope::multipart(parts)
         }
-        _ => return Err(format!("unsupported envelope.kind `{kind}`")),
+        "decision_request" => {
+            let json = get_string(dict, "json")
+                .ok_or_else(|| refused("envelope.json is required for a decision_request"))?;
+            facade::Envelope::decision_request_json(json)?
+        }
+        _ => return Err(refused(format!("unsupported envelope.kind `{kind}`"))),
     };
 
+    envelope.metadata.extend(get_metadata(dict)?);
+
     if let Some(role) = get_string(dict, "role") {
-        let role = match role.as_str() {
-            "system" => facade::MessageRole::System,
-            "user" => facade::MessageRole::User,
-            "assistant" => facade::MessageRole::Assistant,
-            _ => return Err(format!("unsupported envelope.role `{role}`")),
-        };
+        let role = facade::MessageRole::parse(&role)
+            .ok_or_else(|| refused(format!("unsupported envelope.role `{role}`")))?;
         envelope = envelope.with_role(role);
     }
 
     Ok(envelope)
+}
+
+/// Read `envelope.metadata`: string keys, values converted to strings.
+fn get_metadata(dict: &Dictionary) -> Result<Vec<(String, String)>, Failure> {
+    let Some(value) = get_variant(dict, "metadata") else {
+        return Ok(Vec::new());
+    };
+    let metadata = value
+        .try_to::<Dictionary>()
+        .map_err(|_| refused("envelope.metadata must be a Dictionary"))?;
+    Ok(metadata
+        .iter_shared()
+        .map(|(key, value)| (key.stringify().to_string(), value.stringify().to_string()))
+        .collect())
 }
 
 fn dictionary_to_generation_config(dict: &Dictionary) -> Option<facade::GenerationConfig> {
@@ -397,57 +433,85 @@ fn dictionary_to_generation_config(dict: &Dictionary) -> Option<facade::Generati
         top_k: get_i64(dict, "top_k").and_then(|v| u32::try_from(v).ok()),
         repetition_penalty: get_f64(dict, "repetition_penalty").map(|v| v as f32),
         stop_sequences: get_string_array(dict, "stop_sequences").unwrap_or_default(),
+        grammar: get_string(dict, "grammar").filter(|v| !v.trim().is_empty()),
+        ..Default::default()
     })
 }
 
-fn dictionary_to_run_options(dict: &Dictionary) -> facade::RunOptions {
+fn dictionary_to_run_options(dict: &Dictionary) -> Result<facade::RunOptions, Failure> {
     let abort_on = get_string_array(dict, "abort_on")
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|signal| match signal.as_str() {
-            "memory_pressure_warn" => Some(facade::AbortSignal::MemoryPressureWarn),
-            "memory_pressure_critical" => Some(facade::AbortSignal::MemoryPressureCritical),
-            "thermal_hot" => Some(facade::AbortSignal::ThermalHot),
-            "thermal_critical" => Some(facade::AbortSignal::ThermalCritical),
-            _ => None,
+        .map(|signal| match signal.as_str() {
+            "memory_pressure_warn" => Ok(facade::AbortSignal::MemoryPressureWarn),
+            "memory_pressure_critical" => Ok(facade::AbortSignal::MemoryPressureCritical),
+            "thermal_hot" => Ok(facade::AbortSignal::ThermalHot),
+            "thermal_critical" => Ok(facade::AbortSignal::ThermalCritical),
+            _ => Err(refused(format!(
+                "unsupported run_options.abort_on value `{signal}`"
+            ))),
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
+    let non_blank = |key: &str| get_string(dict, key).filter(|v| !v.trim().is_empty());
 
-    facade::RunOptions {
+    Ok(facade::RunOptions {
         fallback_to_cloud: get_bool(dict, "fallback_to_cloud").unwrap_or(false),
         max_grace_tokens: get_i64(dict, "max_grace_tokens")
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or(0),
-        correlation_id: get_string(dict, "correlation_id").filter(|v| !v.trim().is_empty()),
+        correlation_id: non_blank("correlation_id"),
         abort_on,
+        traceparent: non_blank("traceparent"),
+        tracestate: non_blank("tracestate"),
+        conversation_id: non_blank("conversation_id"),
+        suppress_trace: get_bool(dict, "suppress_trace").unwrap_or(false),
+        frame_session_id: non_blank("frame_session_id"),
         ..Default::default()
-    }
+    })
+}
+
+/// Read `run_options.context`, an `XybridConversationContext`.
+fn run_options_context(
+    dict: &Dictionary,
+) -> Result<Option<Arc<facade::ConversationContextHandle>>, Failure> {
+    let Some(value) = get_variant(dict, "context").filter(|value| !value.is_nil()) else {
+        return Ok(None);
+    };
+    let context = value
+        .try_to::<Gd<XybridConversationContext>>()
+        .map_err(|_| refused("run_options.context must be an XybridConversationContext"))?;
+    let inner = context.bind().inner.clone();
+    Ok(Some(inner))
 }
 
 fn result_to_dictionary(result: facade::InferenceResult) -> Dictionary {
-    let text = result.text().map(str::to_string);
-    let audio_bytes = result.audio_bytes().map(<[u8]>::to_vec);
-    let embedding = result.embedding().map(<[f32]>::to_vec);
-
     let mut dict = Dictionary::new();
     dict.set("output_type", output_type_name(result.output_type));
-    dict.set("model_id", result.model_id);
+    dict.set("model_id", result.model_id.as_str());
     dict.set("latency_ms", i64::from(result.latency_ms));
-    dict.set("metrics", &metrics_to_dictionary(result.metrics));
+    dict.set(
+        "execution_target",
+        execution_target_name(result.execution_target),
+    );
+    dict.set("metrics", &metrics_to_dictionary(&result.metrics));
+    dict.set("metadata", &metadata_to_dictionary(&result.envelope));
     dict.set("envelope", &envelope_to_dictionary(&result.envelope));
-    if let Some(text) = text {
+    if let Some(text) = result.text() {
         dict.set("text", text);
     }
-    if let Some(bytes) = audio_bytes {
-        dict.set("audio_bytes", &PackedByteArray::from(bytes.as_slice()));
+    if let Some(bytes) = result.audio_bytes() {
+        dict.set("audio_bytes", &PackedByteArray::from(bytes));
     }
-    if let Some(values) = embedding {
-        dict.set("embedding", &PackedFloat32Array::from(values.as_slice()));
+    if let Some(values) = result.embedding() {
+        dict.set("embedding", &PackedFloat32Array::from(values));
+    }
+    if let Some(decisions) = result.decisions() {
+        dict.set("decisions", &decisions_to_dictionary(decisions));
     }
     dict
 }
 
-fn metrics_to_dictionary(metrics: facade::InferenceMetrics) -> Dictionary {
+fn metrics_to_dictionary(metrics: &facade::InferenceMetrics) -> Dictionary {
     let mut dict = Dictionary::new();
     dict.set("total_ms", i64::from(metrics.total_ms));
     set_optional_u32(&mut dict, "ttft_ms", metrics.ttft_ms);
@@ -457,9 +521,9 @@ fn metrics_to_dictionary(metrics: facade::InferenceMetrics) -> Dictionary {
     set_optional_u32(&mut dict, "tokens_out", metrics.tokens_out);
 
     let mut stages = Array::<Dictionary>::new();
-    for stage in metrics.stage_latencies_ms {
+    for stage in &metrics.stage_latencies_ms {
         let mut stage_dict = Dictionary::new();
-        stage_dict.set("stage_id", stage.stage_id);
+        stage_dict.set("stage_id", stage.stage_id.as_str());
         stage_dict.set("latency_ms", i64::from(stage.latency_ms));
         stages.push(&stage_dict);
     }
@@ -469,6 +533,7 @@ fn metrics_to_dictionary(metrics: facade::InferenceMetrics) -> Dictionary {
 
 fn envelope_to_dictionary(envelope: &facade::Envelope) -> Dictionary {
     let mut dict = Dictionary::new();
+    // Every kind is named, so a new facade kind fails the build here.
     match &envelope.kind {
         facade::EnvelopeKind::Text { text } => {
             dict.set("kind", "text");
@@ -495,10 +560,93 @@ fn envelope_to_dictionary(envelope: &facade::Envelope) -> Dictionary {
             }
             dict.set("parts", &arr);
         }
+        // An input kind: a model never answers with one, and the facade has
+        // no encoder back to the JSON it was decoded from.
+        facade::EnvelopeKind::DecisionRequest { .. } => {
+            dict.set("kind", "decision_request");
+        }
+        facade::EnvelopeKind::Decisions { decisions } => {
+            dict.set("kind", "decisions");
+            dict.set("decisions", &decisions_to_dictionary(decisions));
+        }
     }
 
+    dict.set("metadata", &metadata_to_dictionary(envelope));
     if let Some(role) = envelope.role() {
         dict.set("role", role.as_str());
+    }
+    dict
+}
+
+fn metadata_to_dictionary(envelope: &facade::Envelope) -> Dictionary {
+    let mut dict = Dictionary::new();
+    for (key, value) in &envelope.metadata {
+        dict.set(key.as_str(), value.as_str());
+    }
+    dict
+}
+
+fn decisions_to_dictionary(decisions: &facade::Decisions) -> Dictionary {
+    let mut answers = Array::<Dictionary>::new();
+    for answer in &decisions.answers {
+        answers.push(&decision_answer_to_dictionary(answer));
+    }
+    let mut dict = Dictionary::new();
+    dict.set("answers", &answers);
+    dict.set("passes", i64::from(decisions.passes));
+    dict.set("input_tokens", saturating_i64(decisions.input_tokens));
+    dict
+}
+
+fn decision_answer_to_dictionary(answer: &facade::DecisionAnswer) -> Dictionary {
+    let mut distribution = Array::<Dictionary>::new();
+    for score in &answer.distribution {
+        let mut entry = Dictionary::new();
+        entry.set("key", score.key.as_str());
+        entry.set("raw_score", f64::from(score.raw_score));
+        entry.set("probability", score.probability);
+        entry.set(
+            "origin",
+            match score.origin {
+                facade::DecisionOrigin::Caller => "caller",
+                facade::DecisionOrigin::Fixed => "fixed",
+            },
+        );
+        distribution.push(&entry);
+    }
+
+    let mut value = Dictionary::new();
+    match &answer.value {
+        facade::DecisionValue::Choice { key } => {
+            value.set("kind", "choice");
+            value.set("key", key.as_str());
+        }
+        facade::DecisionValue::YesNo { p_yes } => {
+            value.set("kind", "yes_no");
+            value.set("p_yes", *p_yes);
+        }
+        facade::DecisionValue::Score {
+            value: score,
+            statistic,
+        } => {
+            value.set("kind", "score");
+            value.set("value", *score);
+            value.set(
+                "statistic",
+                match statistic {
+                    facade::ScoreStatistic::Median => "median",
+                    facade::ScoreStatistic::Expected => "expected",
+                },
+            );
+        }
+    }
+
+    let mut dict = Dictionary::new();
+    dict.set("question_id", answer.question_id.as_str());
+    dict.set("distribution", &distribution);
+    dict.set("value", &value);
+    if let Some(confidence) = answer.confidence {
+        dict.set("confidence", confidence);
     }
     dict
 }
@@ -509,7 +657,19 @@ fn output_type_name(output_type: facade::OutputType) -> &'static str {
         facade::OutputType::Audio => "audio",
         facade::OutputType::Embedding => "embedding",
         facade::OutputType::Unknown => "unknown",
+        facade::OutputType::Decisions => "decisions",
     }
+}
+
+fn execution_target_name(target: facade::ExecutionTarget) -> &'static str {
+    match target {
+        facade::ExecutionTarget::Local => "local",
+        facade::ExecutionTarget::Cloud => "cloud",
+    }
+}
+
+fn saturating_i64(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
 }
 
 fn set_optional_u32(dict: &mut Dictionary, key: &str, value: Option<u32>) {
@@ -544,7 +704,7 @@ fn get_f64(dict: &Dictionary, key: &str) -> Option<f64> {
     get_variant(dict, key).and_then(|v| v.try_to::<f64>().ok())
 }
 
-fn get_bytes(dict: &Dictionary, key: &str) -> Result<Vec<u8>, String> {
+fn get_bytes(dict: &Dictionary, key: &str) -> Result<Vec<u8>, Failure> {
     let Some(value) = get_variant(dict, key) else {
         return Ok(Vec::new());
     };
@@ -561,23 +721,27 @@ fn get_bytes(dict: &Dictionary, key: &str) -> Result<Vec<u8>, String> {
                     .map_err(|_| format!("{key} contains non-integer value"))?;
                 byte_from_i64(value, key)
             })
-            .collect();
+            .collect::<Result<_, String>>()
+            .map_err(Failure::Refused);
     }
     if let Ok(values) = value.try_to::<Array<i64>>() {
         return values
             .iter_shared()
             .map(|v| byte_from_i64(v, key))
-            .collect();
+            .collect::<Result<_, String>>()
+            .map_err(Failure::Refused);
     }
 
-    Err(format!("{key} must be a PackedByteArray or Array[int]"))
+    Err(refused(format!(
+        "{key} must be a PackedByteArray or Array[int]"
+    )))
 }
 
 fn byte_from_i64(value: i64, key: &str) -> Result<u8, String> {
     u8::try_from(value).map_err(|_| format!("{key} contains byte outside 0..=255"))
 }
 
-fn get_f32s(dict: &Dictionary, key: &str) -> Result<Vec<f32>, String> {
+fn get_f32s(dict: &Dictionary, key: &str) -> Result<Vec<f32>, Failure> {
     let Some(value) = get_variant(dict, key) else {
         return Ok(Vec::new());
     };
@@ -591,7 +755,7 @@ fn get_f32s(dict: &Dictionary, key: &str) -> Result<Vec<f32>, String> {
             .map(|v| {
                 v.try_to::<f64>()
                     .map(|value| value as f32)
-                    .map_err(|_| format!("{key} contains non-float value"))
+                    .map_err(|_| refused(format!("{key} contains non-float value")))
             })
             .collect();
     }
@@ -599,9 +763,9 @@ fn get_f32s(dict: &Dictionary, key: &str) -> Result<Vec<f32>, String> {
         return Ok(values.iter_shared().map(|v| v as f32).collect());
     }
 
-    Err(format!(
+    Err(refused(format!(
         "{key} must be a PackedFloat32Array or Array[float]"
-    ))
+    )))
 }
 
 fn get_string_array(dict: &Dictionary, key: &str) -> Option<Vec<String>> {
@@ -622,7 +786,7 @@ fn get_string_array(dict: &Dictionary, key: &str) -> Option<Vec<String>> {
     })
 }
 
-fn get_dictionary_array(dict: &Dictionary, key: &str) -> Result<Vec<Dictionary>, String> {
+fn get_dictionary_array(dict: &Dictionary, key: &str) -> Result<Vec<Dictionary>, Failure> {
     let Some(value) = get_variant(dict, key) else {
         return Ok(Vec::new());
     };
@@ -635,12 +799,12 @@ fn get_dictionary_array(dict: &Dictionary, key: &str) -> Result<Vec<Dictionary>,
             .iter_shared()
             .map(|v| {
                 v.try_to::<Dictionary>()
-                    .map_err(|_| format!("{key} elements must be Dictionaries"))
+                    .map_err(|_| refused(format!("{key} elements must be Dictionaries")))
             })
             .collect();
     }
 
-    Err(format!("{key} must be an Array of Dictionaries"))
+    Err(refused(format!("{key} must be an Array of Dictionaries")))
 }
 
 #[cfg(test)]

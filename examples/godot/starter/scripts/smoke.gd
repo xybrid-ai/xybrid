@@ -2,7 +2,7 @@ extends SceneTree
 
 func _init() -> void:
 	var runtime := XybridRuntime.new()
-	var result := runtime.init("", "", "", OS.get_user_data_dir().path_join("xybrid-cache"))
+	var result := runtime.init("", "", OS.get_user_data_dir().path_join("xybrid-cache"))
 	if result.ok:
 		print("xybrid godot smoke ok")
 		quit(0)

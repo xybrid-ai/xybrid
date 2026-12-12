@@ -5804,8 +5804,9 @@ stages:
     }
 
     /// Every name a shipped SDK registers.
-    const PLATFORM_BINDINGS: [&str; 6] = [
+    const PLATFORM_BINDINGS: [&str; 7] = [
         "flutter",
+        "godot",
         "kotlin",
         "python",
         "react-native",
