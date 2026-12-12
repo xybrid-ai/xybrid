@@ -213,8 +213,15 @@ class WiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/build-apple.yml").read_text()
         steps = text.split("\n      - name: ")
         step = next(block for block in steps if "//bazel/zzz/selftest:apple_selftest" in block)
-        self.assertIn("\n          bazelisk build --config=ios-sim //bazel/zzz/selftest:apple_selftest\n", step)
-        self.assertNotIn("secrets.", text)
+        # The lane's BuildBuddy cache config ($REMOTE, empty without a key) is
+        # the only option beside the simulator config.
+        self.assertIn('\n          bazelisk build ${REMOTE:+"$REMOTE"} --config=ios-sim '
+                      "//bazel/zzz/selftest:apple_selftest\n", step)
+        # A fake engine: no step sees a secret, and the lane binds no engine
+        # environment or credential.
+        self.assertNotIn("secrets.", step)
+        self.assertNotIn("secrets.ZZZ_", text)
+        self.assertNotIn("environment:", text)
         self.assertNotIn("        if:", step)
 
     def test_scripts_are_executable_in_git(self):

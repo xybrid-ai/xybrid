@@ -149,7 +149,7 @@ jobs:
       - name: Self-test the Mach-O speech engine isolation (fake engine)
         run: |
           set -euo pipefail
-          bazelisk build --config=ios-sim //bazel/zzz/selftest:apple_selftest
+          bazelisk build ${REMOTE:+"$REMOTE"} --config=ios-sim //bazel/zzz/selftest:apple_selftest
           cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt
 
       - name: Compile Swift binding wrapper (iOS Simulator)
