@@ -1262,7 +1262,7 @@ impl Pipeline {
                 availability_map,
                 warmup_input,
                 &RunOptions::default(),
-                &pipeline_metrics(&RunOptions::default()),
+                Orchestrator::new(),
                 span.context(),
                 crate::observability::PipelinePurpose::Warmup,
             )
@@ -1406,7 +1406,7 @@ fn execute_workflow_stages(
         availability_map,
         envelope,
         options,
-        &pipeline_metrics(options),
+        Orchestrator::new(),
         parent,
         crate::observability::PipelinePurpose::Run,
     )
@@ -1427,11 +1427,11 @@ fn execute_orchestrated(
     availability_map: HashMap<String, bool>,
     envelope: &Envelope,
     options: &RunOptions,
-    metrics: &DeviceMetrics,
+    mut orchestrator: Orchestrator,
     parent: Option<crate::ObservationContext>,
     purpose: crate::observability::PipelinePurpose,
 ) -> PipelineResult<(PipelineExecutionResult, StageReferences)> {
-    let mut orchestrator = Orchestrator::new();
+    let metrics = pipeline_metrics(options);
     // Subscribe after construction: bootstrap events emitted by
     // `Orchestrator::new()` are constructor-local, while execution events
     // below must be drained before this short-lived orchestrator returns.
@@ -1451,7 +1451,7 @@ fn execute_orchestrated(
     let execution_result = orchestrator.execute_pipeline_with_stage(
         &stage_descriptors,
         envelope,
-        metrics,
+        &metrics,
         &availability_fn,
         |orchestrator, stage, input, metrics, availability| {
             // The stage operation starts once the route is known, so a
@@ -2167,6 +2167,23 @@ mod tests {
 
         #[test]
         fn a_bundle_present_stage_routed_to_cloud_is_a_remote_client_inference() {
+            use xybrid_core::device::{ResourceSnapshot, ResourceSnapshotProvider};
+            use xybrid_core::orchestrator::LocalAuthority;
+
+            // The authority overlays the live battery reading on DeviceMetrics.
+            // Supply it here so the route is independent of the host's charge.
+            #[derive(Debug)]
+            struct LowBattery;
+
+            impl ResourceSnapshotProvider for LowBattery {
+                fn current_snapshot(&self, _max_age: std::time::Duration) -> ResourceSnapshot {
+                    ResourceSnapshot {
+                        battery_pct: Some(10),
+                        ..ResourceSnapshot::unknown()
+                    }
+                }
+            }
+
             let (server, url) = gateway();
             let (session, memory, _provider) = allowing(&server);
             let bundle = tempfile::tempdir().unwrap();
@@ -2193,10 +2210,8 @@ mod tests {
                 stage.is_locally_runnable(),
                 "the old pre-routing check would call this stage local"
             );
-            // A low battery makes the authority route the local-capable stage to cloud.
-            let mut metrics = DeviceMetrics::default();
-            metrics.capabilities.battery_level = 10;
-            let options = options_with(&session, None).with_device_metrics(metrics.clone());
+            let authority = LocalAuthority::new().with_resource_provider(Arc::new(LowBattery));
+            let options = options_with(&session, None);
             let workflow = crate::observability::WorkflowScope::start("routed", &options);
             let parent = workflow.context();
             let availability = HashMap::from([("draft".to_owned(), true)]);
@@ -2206,7 +2221,7 @@ mod tests {
                 availability,
                 &Envelope::new(EnvelopeKind::Text("input".into())),
                 &options,
-                &metrics,
+                Orchestrator::with_authority(Box::new(authority)),
                 parent.clone(),
                 crate::observability::PipelinePurpose::Run,
             );
