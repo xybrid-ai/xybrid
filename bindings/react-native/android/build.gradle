@@ -1,7 +1,8 @@
 // The Android half of @xybrid/react-native: a TurboModule (XybridModule.kt)
 // over the Kotlin SDK. The SDK — Kotlin classes plus libxybrid_bolt.so and the
 // ONNX Runtime — comes from the `ai.xybrid:xybrid-kotlin` AAR on Maven
-// Central, so nothing native is built or staged here.
+// Central. The C++ byte store (../cpp, shared with iOS) is compiled here by
+// CMake (CMakeLists.txt).
 
 buildscript {
   ext.xybridExt = { name, fallback ->
@@ -29,12 +30,40 @@ apply plugin: "com.facebook.react"
 android {
   namespace "ai.xybrid.reactnative"
   compileSdkVersion xybridExt("compileSdkVersion", 35)
+  ndkVersion xybridExt("ndkVersion", "27.1.12297006")
+
+  buildFeatures {
+    prefab true
+  }
+
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+    }
+  }
+
+  // The app already ships these; packaging our own copies would clash.
+  packagingOptions {
+    excludes += [
+      "**/libc++_shared.so",
+      "**/libfbjni.so",
+      "**/libjsi.so",
+      "**/libreactnative.so",
+    ]
+  }
 
   defaultConfig {
     // ai.xybrid:xybrid-kotlin requires Android 10 (API 29). Never declare less,
     // so an app below it fails the manifest merge naming this library.
     minSdkVersion Math.max(29, xybridExt("minSdkVersion", 29).toString().toInteger())
     targetSdkVersion xybridExt("targetSdkVersion", 35)
+
+    externalNativeBuild {
+      cmake {
+        // Same C++ runtime as React Native: jsi objects cross between our .so and theirs.
+        arguments "-DANDROID_STL=c++_shared"
+      }
+    }
   }
 
   compileOptions {

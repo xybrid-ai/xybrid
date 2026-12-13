@@ -14,11 +14,14 @@ import ai.xybrid.XybridStreamingSession
 import ai.xybrid.XybridThermalState
 import ai.xybrid.partials
 import android.content.Context
+import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.turbomodule.core.interfaces.BindingsInstallerHolder
+import com.facebook.react.turbomodule.core.interfaces.TurboModuleWithJSIBindings
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -42,9 +45,13 @@ import kotlinx.coroutines.launch
 // native object holds a lease on it (see XybridHandles), so disposing a
 // handle mid-call can never free memory the call is using.
 
-class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(reactContext) {
+class XybridModule(reactContext: ReactApplicationContext) :
+  NativeXybridSpec(reactContext), TurboModuleWithJSIBindings {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val handles = XybridHandles()
+
+  // The C++ byte store behind global.__xybridBytes (android/src/main/cpp).
+  private var byteStore: Long = nativeCreateByteStore()
 
   // Module teardown (reload, host shutdown): stop in-flight work, then free
   // every object as soon as the calls using it return.
@@ -52,8 +59,18 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     handles.forEachLive(XybridCancellationToken::class.java) { it.cancel() }
     handles.disposeAll()
     scope.cancel()
+    if (byteStore != 0L) {
+      nativeDestroyByteStore(byteStore)
+      byteStore = 0L
+    }
     super.invalidate()
   }
+
+  // React Native calls this once the module exists for a runtime and runs the
+  // returned installer on the JS thread: it installs global.__xybridBytes.
+  @DoNotStrip
+  override fun getBindingsInstaller(): BindingsInstallerHolder =
+    nativeBindingsInstaller(byteStore)
 
   // -- Settling promises ------------------------------------------------------
 
@@ -687,8 +704,17 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
   override fun sessionIsRunning(session: String, promise: Promise) =
     now(promise) { handles.use(session, SessionEntry::class.java) { it.session.isRunning() } }
 
+  // Implemented in android/src/main/cpp/XybridBytesAndroid.cpp.
+  private external fun nativeCreateByteStore(): Long
+  private external fun nativeDestroyByteStore(handle: Long)
+  private external fun nativeBindingsInstaller(handle: Long): BindingsInstallerHolder
+
   companion object {
     const val NAME = NativeXybridSpec.NAME
+
+    init {
+      System.loadLibrary("xybridreactnative")
+    }
   }
 }
 
