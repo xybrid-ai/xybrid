@@ -86,10 +86,12 @@ jobs:
           set -euo pipefail
           SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh --start-only)"
           echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
-          # Leaves the simulator booted when "Boot the test simulator again"
-          # has already created the keep file: the build finished first.
-          nohup bash -c 'xcrun simctl bootstatus "$1" && [ ! -e "$2" ] && xcrun simctl shutdown "$1"' \
-            _ "$SIM_ID" "$RUNNER_TEMP/keep-test-simulator" > "$RUNNER_TEMP/test-simulator-watcher.log" 2>&1 &
+          # The watcher and "Boot the test simulator again" race to create the
+          # claim directory, which mkdir does atomically: the watcher shuts the
+          # simulator down only if it claims first, then marks the shutdown
+          # done for that step to wait on.
+          nohup bash -c 'xcrun simctl bootstatus "$1" && mkdir "$2" && { xcrun simctl shutdown "$1"; touch "$2/done"; }' \
+            _ "$SIM_ID" "$RUNNER_TEMP/test-simulator-claim" > "$RUNNER_TEMP/test-simulator-watcher.log" 2>&1 &
 
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
@@ -102,26 +104,26 @@ jobs:
       # staged and verified and the wrapper compiles, three minutes or so, so
       # the unit tests start at once: that step took 50 to 124 s, against
       # 245 s when it booted the simulator itself (control runs, 2026-12-12).
-      # The keep file stops a watcher still waiting on the first boot (a fully
-      # cached build can finish first), which then leaves the simulator
-      # booted. If a shutdown slips past it anyway, the test step boots it.
+      # A build that ends near the first boot's end (a fully cached one) races
+      # the watcher for the claim directory. If this step claims it first, the
+      # watcher leaves the simulator booted. If the watcher did, this step
+      # waits for its shutdown, which took 15 to 81 s in those runs, and then
+      # boots; a simulator still shutting down after that is the test step's
+      # to boot.
       - name: Boot the test simulator again
         if: env.SIM_ID != ''
         continue-on-error: true
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: |
           set -euo pipefail
-          touch "$RUNNER_TEMP/keep-test-simulator"
-          state() {
-            xcrun simctl list devices --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"].values(); print(next((d["state"] for ds in devices for d in ds if d["udid"] == sys.argv[1]), ""))' "$SIM_ID"
-          }
-          # A shutdown the watcher began just before the keep file existed
-          # takes a few seconds; boot once it is over.
-          for _ in $(seq 30); do
-            current="$(state)"
-            [ "$current" = "Shutting Down" ] || break
-            sleep 1
-          done
+          claim="$RUNNER_TEMP/test-simulator-claim"
+          if ! mkdir "$claim" 2>/dev/null; then
+            for _ in $(seq 100); do
+              [ -e "$claim/done" ] && break
+              sleep 1
+            done
+          fi
+          current="$(xcrun simctl list devices --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"].values(); print(next((d["state"] for ds in devices for d in ds if d["udid"] == sys.argv[1]), ""))' "$SIM_ID")"
           echo "Test simulator $SIM_ID: $current"
           if [ "$current" = "Shutdown" ]; then
             xcrun simctl boot "$SIM_ID"

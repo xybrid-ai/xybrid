@@ -5,8 +5,9 @@ A fresh simulator's first boot migrates data for one to four minutes, so
 though, the simulator can hold memory the build's fat-LTO link needs, and that
 link then swaps. So a detached watcher shuts the simulator down once its first
 boot completes, and "Boot the test simulator again" boots it after the build.
-A keep file the second step creates stops a watcher still waiting on the first
-boot (a fully cached build can finish first) from shutting the simulator down.
+A fully cached build can end before that first boot does, so the two race to
+create a claim directory: the watcher shuts the simulator down only if it
+claims first, and the second step then waits for that shutdown to finish.
 
 These tests run both steps' shell, as the workflow holds it, against stubs of
 `xcrun`, `nohup` and the boot script, and pin the step order the timing relies
@@ -33,8 +34,10 @@ TESTS = "Run Swift unit tests (iOS Simulator)"
 
 # Records each call; `simctl bootstatus` waits for $RELEASE (or for the test's
 # directory to go, so a failed test leaves no process behind) and exits with
-# $BOOTSTATUS_STATUS; `simctl list devices --json` reports the next state in
-# $STATES (the last one sticks).
+# $BOOTSTATUS_STATUS; `simctl shutdown` waits while $SHUTDOWN_HOLD exists, then
+# reports Shutdown as the state, as the real command returns once it is done;
+# `simctl list devices --json` reports the next state in $STATES (the last one
+# sticks).
 XCRUN = textwrap.dedent("""\
     #!/usr/bin/env bash
     echo "$*" >> "$CALLS"
@@ -46,6 +49,13 @@ XCRUN = textwrap.dedent("""\
         done
         echo "bootstatus returned" >> "$CALLS"
         exit "${BOOTSTATUS_STATUS:-0}" ;;
+      "simctl shutdown")
+        while [ -e "$SHUTDOWN_HOLD" ]; do
+          [ -d "${RELEASE%/*}" ] || exit 1
+          sleep 0.05
+        done
+        echo Shutdown > "$STATES"
+        echo "shutdown returned" >> "$CALLS" ;;
       "simctl list")
         state="$(head -n 1 "$STATES")"
         if [ "$(wc -l < "$STATES")" -gt 1 ]; then sed -i.bak 1d "$STATES"; fi
@@ -116,8 +126,9 @@ class TestSimulatorStepTests(unittest.TestCase):
             "RUNNER_TEMP": str(self.runner_temp),
             "GITHUB_ENV": str(self.github_env),
             "WATCHER_DONE": str(self.watcher_done),
+            "SHUTDOWN_HOLD": str(self.tmp / "shutdown-hold"),
         }
-        self.keep = self.runner_temp / "keep-test-simulator"
+        self.claim = self.runner_temp / "test-simulator-claim"
         self.started = []
         self.addCleanup(self.finish_start)
 
@@ -181,40 +192,69 @@ class TestSimulatorStepTests(unittest.TestCase):
         self.assertIn(f"SIM_ID={SIM_ID}", self.github_env.read_text())
         self.assertEqual(self.finish_start(), 0)
         self.assertEqual(self.call_log(), [
-            f"simctl bootstatus {SIM_ID}", "bootstatus returned", f"simctl shutdown {SIM_ID}"])
+            f"simctl bootstatus {SIM_ID}", "bootstatus returned",
+            f"simctl shutdown {SIM_ID}", "shutdown returned"])
+        self.assertTrue((self.claim / "done").exists())
 
     def test_the_watcher_leaves_a_simulator_whose_boot_failed(self):
         self.start(BOOTSTATUS_STATUS="1")
         self.assertNotEqual(self.finish_start(), 0)
         self.assertNotIn(f"simctl shutdown {SIM_ID}", self.call_log())
+        self.assertFalse(self.claim.exists())
+
+    def test_the_simulator_the_watcher_shut_down_is_booted_again(self):
+        self.start()
+        self.assertEqual(self.finish_start(), 0)
+        result = self.run_step(BOOT_AGAIN)
+        log = self.call_log()
+        self.assertIn(f"simctl boot {SIM_ID}", log)
+        self.assertLess(log.index("shutdown returned"), log.index(f"simctl boot {SIM_ID}"))
+        self.assertIn("Shutdown", result.stdout)
 
     def test_a_build_that_finishes_first_keeps_the_simulator_booted(self):
         # The first boot is still running when the build ends: the second
-        # step leaves the simulator alone and the watcher must not shut it
-        # down once that boot completes.
+        # step claims first and leaves the simulator alone, and the watcher
+        # must not shut it down once that boot completes.
         self.start()
         self.states.write_text("Booting\n")
         result = self.run_step(BOOT_AGAIN)
-        self.assertTrue(self.keep.exists())
-        self.finish_start()
+        self.assertTrue(self.claim.exists())
+        self.assertNotEqual(self.finish_start(), 0)
         self.assertNotIn(f"simctl shutdown {SIM_ID}", self.call_log())
         self.assertNotIn(f"simctl boot {SIM_ID}", self.call_log())
         self.assertIn("Booting", result.stdout)
 
-    def test_a_shut_down_simulator_is_booted_again(self):
-        self.states.write_text("Shutdown\n")
-        self.run_step(BOOT_AGAIN)
-        self.assertTrue(self.keep.exists())
-        self.assertIn(f"simctl boot {SIM_ID}", self.call_log())
-
-    def test_a_shutdown_in_progress_is_waited_out_then_booted(self):
-        self.states.write_text("Shutting Down\nShutdown\n")
-        self.run_step(BOOT_AGAIN)
-        self.assertIn(f"simctl boot {SIM_ID}", self.call_log())
+    def test_a_shutdown_the_watcher_claimed_is_waited_out_then_booted(self):
+        # The build ends while the watcher's shutdown runs (15 to 81 s on the
+        # runners): the second step must wait for it rather than read the
+        # state the shutdown has not changed yet, then boot.
+        self.states.write_text("Booted\n")
+        hold = Path(self.env["SHUTDOWN_HOLD"])
+        hold.touch()
+        self.start()
+        self.release.touch()
+        self.wait_for(lambda: f"simctl shutdown {SIM_ID}" in self.call_log(),
+                      "the watcher never shut the simulator down")
+        step = subprocess.Popen(
+            ["bash", "-e", "-c", run_block(BOOT_AGAIN)], cwd=self.tmp / "work",
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(step.kill)
+        time.sleep(1.5)
+        self.assertIsNone(step.poll(), "the step did not wait for the watcher's shutdown")
+        self.assertFalse(any(line.startswith("simctl list") for line in self.call_log()))
+        hold.unlink()
+        stdout, stderr = step.communicate(timeout=30)
+        self.assertEqual(step.returncode, 0, stderr)
+        self.assertEqual(self.finish_start(), 0)
+        log = self.call_log()
+        self.assertIn(f"simctl boot {SIM_ID}", log)
+        self.assertLess(log.index("shutdown returned"), log.index(f"simctl boot {SIM_ID}"))
+        self.assertIn("Shutdown", stdout)
 
     def test_a_booted_simulator_is_left_alone(self):
         self.states.write_text("Booted\n")
         self.run_step(BOOT_AGAIN)
+        self.assertTrue(self.claim.exists())
         self.assertNotIn(f"simctl boot {SIM_ID}", self.call_log())
 
     def test_the_steps_run_in_the_order_the_timing_relies_on(self):
@@ -226,6 +266,13 @@ class TestSimulatorStepTests(unittest.TestCase):
         for name in (START, BOOT_AGAIN):
             self.assertRegex(bodies[name], re.compile(r"^        continue-on-error: true$", re.M))
         self.assertRegex(bodies[BOOT_AGAIN], re.compile(r"^        if: env\.SIM_ID != ''$", re.M))
+        # The wait for the watcher's shutdown fits in the step's timeout,
+        # with time left to read the state and boot.
+        timeout = re.search(r"^        timeout-minutes: (\d+)$", bodies[BOOT_AGAIN], re.M)
+        wait = re.search(r"for _ in \$\(seq (\d+)\); do", run_block(BOOT_AGAIN))
+        self.assertIsNotNone(timeout)
+        self.assertIsNotNone(wait)
+        self.assertGreaterEqual(int(timeout.group(1)) * 60, int(wait.group(1)) + 15)
 
     def test_the_stub_reports_states_as_simctl_does(self):
         # Guards the stub itself: the JSON shape matches `simctl list
