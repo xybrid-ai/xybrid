@@ -39,14 +39,24 @@ import ai.xybrid.example.state.InferenceState
 import ai.xybrid.example.components.ModelLoadingCard
 import ai.xybrid.example.components.InferenceCard
 import ai.xybrid.example.components.AboutCard
+import ai.xybrid.example.components.XybridKeyCard
+import ai.xybrid.example.settings.XybridSettings
 import ai.xybrid.run
 
 /**
  * Main Xybrid Example App composable.
  * Demonstrates registry-based model loading and inference.
+ *
+ * [settings] holds the optional API key the app started with; saving or
+ * clearing it goes through [onSaveSettings] / [onClearSettings], which restart
+ * the app.
  */
 @Composable
-fun XybridExampleApp() {
+fun XybridExampleApp(
+    settings: XybridSettings,
+    onSaveSettings: (XybridSettings) -> Unit,
+    onClearSettings: () -> Unit,
+) {
     var modelState by remember { mutableStateOf<ModelState>(ModelState.NotLoaded) }
     var inferenceState by remember { mutableStateOf<InferenceState>(InferenceState.Idle) }
     var selectedModel by remember { mutableStateOf<CatalogModel?>(null) }
@@ -215,6 +225,13 @@ fun XybridExampleApp() {
                 }
             },
             onRetry = { inferenceState = InferenceState.Idle }
+        )
+
+        // Optional: a Xybrid API key, entered at run time
+        XybridKeyCard(
+            current = settings,
+            onSave = onSaveSettings,
+            onClear = onClearSettings,
         )
 
         // Info section
