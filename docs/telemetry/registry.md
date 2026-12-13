@@ -236,8 +236,9 @@ The Rust SDK sends it as an `X-Xybrid-Traffic-Token` header:
 
 - It reads `XYBRID_TRAFFIC_TOKEN`, or else the first line of `~/.config/xybrid/traffic-token`, at run time: once per process, on the first registry call. Nothing reads it while the SDK or an app is built, so no token can ship inside a binary, and CI fails on any build-time read.
 - It sends the token only on the three metadata calls above, and only over HTTPS to Xybrid's registry hosts (`registry.xybrid.dev`, `r2.xybrid.dev` and `staging.registry.xybrid.dev`): never to a custom `XYBRID_REGISTRY_URL`, never on a model download, and never in `Authorization`.
+- A request that carries the token follows no redirect. If the registry answers it with one, the SDK sends the same request again without the token and follows the redirect as usual. The caller gets the same answer; only the label is lost, and the token never reaches the redirect's host.
 - It sends nothing when telemetry is opted out, or when the value is empty, longer than 4096 bytes, or contains a character outside `[A-Za-z0-9._-]`.
-- It never logs or prints the value.
+- It never logs or prints the value. ureq, the HTTP client the SDK uses, logs every request header at debug level (log target `ureq::unit`), so while that logging is on the SDK leaves the token off and logs one warning per process, without the value.
 
 In Xybrid's GitHub Actions jobs the token is the job's short-lived GitHub identity token, which the registry verifies against GitHub's published keys; on team machines and sandboxes it is a random token whose hash the registry holds.
 

@@ -534,6 +534,9 @@ pub struct RegistryClient {
     cache: CacheManager,
     /// HTTP agent with timeouts configured
     agent: ureq::Agent,
+    /// [`Self::agent`] without redirects, for metadata requests that carry
+    /// the traffic token (see [`traffic_token::call`]).
+    token_agent: ureq::Agent,
     /// Circuit breakers for each registry URL
     circuits: Vec<Arc<CircuitBreaker>>,
     /// Retry policy for API calls
@@ -566,11 +569,16 @@ impl RegistryClient {
             ));
         }
 
-        // Create HTTP agent with timeouts
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
-            .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
-            .build();
+        // Create HTTP agents with timeouts. A request carrying the traffic
+        // token follows no redirect: ureq would send the token on to the
+        // redirect's host.
+        let metadata_agent = || {
+            ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
+                .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        };
+        let agent = metadata_agent().build();
+        let token_agent = metadata_agent().redirects(0).build();
 
         let cache = CacheManager::new()?;
 
@@ -590,6 +598,7 @@ impl RegistryClient {
             api_urls,
             cache,
             agent,
+            token_agent,
             circuits,
             retry_policy: RetryPolicy::default(),
             // Longer delays than API calls: downloads hit a CDN, not the registry.
@@ -632,22 +641,27 @@ impl RegistryClient {
         self
     }
 
-    /// Apply the [`CLIENT_HEADER_NAME`] header to a registry metadata request
-    /// when telemetry is opted in, and the traffic token when the request goes
-    /// to a Xybrid registry host (see [`crate::traffic_token`]).
+    /// Send a registry metadata GET to `url`.
     ///
-    /// When [`is_telemetry_opted_out`] is true, returns the request unchanged so
-    /// neither header is set on the wire. Model downloads never come through
-    /// here.
-    fn apply_client_header(&self, req: ureq::Request) -> ureq::Request {
-        let req = xybrid_core::tracing::inject_trace_headers(req);
+    /// When telemetry is opted in, the request carries the
+    /// [`CLIENT_HEADER_NAME`] header, and the traffic token when it goes to a
+    /// Xybrid registry host (see [`crate::traffic_token`]). When
+    /// [`is_telemetry_opted_out`] is true, neither header is set on the wire.
+    /// A request with the token follows no redirect: on a redirect it is sent
+    /// again without the token, so the token never reaches another host.
+    /// Model downloads never come through here.
+    // The result is ureq's own, which `handle_response` takes as it is.
+    #[allow(clippy::result_large_err)]
+    fn get_metadata(&self, url: &str) -> Result<ureq::Response, ureq::Error> {
         let opted_out = is_telemetry_opted_out();
-        let req = self.apply_client_header_with(req, get_app_label(), opted_out, is_ci());
-        traffic_token::apply(req, opted_out)
+        traffic_token::call(&self.agent, &self.token_agent, opted_out, |agent| {
+            let req = xybrid_core::tracing::inject_trace_headers(agent.get(url));
+            self.apply_client_header_with(req, get_app_label(), opted_out, is_ci())
+        })
     }
 
-    /// Same as [`Self::apply_client_header`] without the traffic token, taking
-    /// the app label and the opt-out and CI flags explicitly.
+    /// Apply the [`CLIENT_HEADER_NAME`] header for [`Self::get_metadata`],
+    /// taking the app label and the opt-out and CI flags explicitly.
     ///
     /// Tests use this to exercise every branch without depending on the
     /// process-global `OnceLock` caches that [`get_app_label`],
@@ -713,8 +727,7 @@ impl RegistryClient {
     pub fn list_models(&self) -> Result<Vec<ModelSummary>, SdkError> {
         self.execute_with_fallback(|api_url| {
             let url = format!("{}/v1/models", api_url);
-            let req = self.apply_client_header(self.agent.get(&url));
-            let response = req.call();
+            let response = self.get_metadata(&url);
             self.handle_response(response, "list models")
         })
         .and_then(|response| {
@@ -732,8 +745,7 @@ impl RegistryClient {
     pub fn get_model(&self, mask: &str) -> Result<ModelDetail, SdkError> {
         self.execute_with_fallback(|api_url| {
             let url = format!("{}/v1/models/{}", api_url, mask);
-            let req = self.apply_client_header(self.agent.get(&url));
-            let response = req.call();
+            let response = self.get_metadata(&url);
             self.handle_response_with_404(response, "get model", |_| {
                 SdkError::ModelNotFound(format!("Model '{}' not found", mask))
             })
@@ -772,8 +784,7 @@ impl RegistryClient {
                 xybrid_core::features::enabled(),
                 os.as_deref(),
             );
-            let req = self.apply_client_header(self.agent.get(&url));
-            let response = req.call();
+            let response = self.get_metadata(&url);
             self.handle_response_with_404(response, "resolve model", |response| {
                 resolve_not_found(response, mask, &platform)
             })
@@ -5098,5 +5109,148 @@ mod tests {
             0,
             "X-Xybrid-Client header must NOT be sent when opted out"
         );
+    }
+
+    // ------------------------------------------------------------------------
+    // Traffic token on the wire.
+    //
+    // A `TestRegistry` makes the mock server count as a Xybrid registry host
+    // with a fake token, for this thread only, so these tests never read or
+    // send the process's own token.
+    // ------------------------------------------------------------------------
+
+    /// A well-formed fake token, made at run time.
+    fn fake_traffic_token() -> String {
+        format!("test.{}-{}", "Ab9_".repeat(8), std::process::id())
+    }
+
+    /// httpmock matcher: the request has no traffic token header.
+    fn no_traffic_token(req: &httpmock::prelude::HttpMockRequest) -> bool {
+        req.headers.as_ref().is_none_or(|headers| {
+            !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(traffic_token::TRAFFIC_TOKEN_HEADER))
+        })
+    }
+
+    #[test]
+    fn a_redirected_token_request_is_sent_again_without_the_token() {
+        // ureq sends custom headers on to wherever a redirect points, so a
+        // request carrying the token must not follow one. The redirect here
+        // goes to another host over plain HTTP: the token must never get
+        // there, and each call must still return that host's answer.
+        use httpmock::prelude::*;
+
+        let registry = MockServer::start();
+        let elsewhere = MockServer::start();
+        let token = fake_traffic_token();
+        let _test_registry =
+            traffic_token::test_registry::TestRegistry::new(&registry.base_url(), &token);
+
+        let model = r#"{"id":"moved-model","family":"test","task":"text-generation","parameters":1,"description":"from elsewhere","variants":["universal"]}"#;
+        let detail = r#"{"id":"moved-model","family":"test","task":"text-generation","parameters":1,"description":"from elsewhere","default_variant":null,"variants":{}}"#;
+        let resolved = r#"{"mask":"moved-model","platform":"x","resolved":{"hf_repo":"o/r","file":"moved.xyb","download_url":"https://x","format":"onnx","quantization":"fp32","size_bytes":1,"sha256":""}}"#;
+        let list_body = format!(r#"{{"models":[{model}]}}"#);
+        let routes = [
+            ("/v1/models", list_body.as_str()),
+            ("/v1/models/test-model", detail),
+            ("/v1/models/test-model/resolve", resolved),
+        ];
+
+        let mut mocks = Vec::new();
+        for (path, body) in routes {
+            let location = elsewhere.url(path);
+            let tagged = registry.mock(|when, then| {
+                when.method(GET)
+                    .path(path)
+                    .header(traffic_token::TRAFFIC_TOKEN_HEADER, token.as_str());
+                then.status(302).header("location", location.as_str());
+            });
+            let untagged = registry.mock(|when, then| {
+                when.method(GET)
+                    .path(path)
+                    .header_exists(CLIENT_HEADER_NAME)
+                    .matches(no_traffic_token);
+                then.status(302).header("location", location.as_str());
+            });
+            let landed = elsewhere.mock(|when, then| {
+                when.method(GET).path(path).matches(no_traffic_token);
+                then.status(200)
+                    .header("content-type", "application/json")
+                    .body(body);
+            });
+            let leaked = elsewhere.mock(|when, then| {
+                when.method(GET)
+                    .path(path)
+                    .header_exists(traffic_token::TRAFFIC_TOKEN_HEADER);
+                then.status(599).body("TOKEN FOLLOWED THE REDIRECT");
+            });
+            mocks.push((path, tagged, untagged, landed, leaked));
+        }
+
+        let client = RegistryClient::with_url(registry.base_url()).unwrap();
+        let models = client
+            .list_models()
+            .expect("list_models follows the redirect");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].description, "from elsewhere");
+        let detail = client
+            .get_model("test-model")
+            .expect("get_model follows the redirect");
+        assert_eq!(detail.description, "from elsewhere");
+        let resolved = client
+            .resolve("test-model", Some("apple-arm64-cpu"))
+            .expect("resolve follows the redirect");
+        assert_eq!(resolved.file, "moved.xyb");
+
+        for (path, tagged, untagged, landed, leaked) in mocks {
+            assert_eq!(
+                tagged.hits(),
+                1,
+                "{path}: the token went once, to the registry"
+            );
+            assert_eq!(untagged.hits(), 1, "{path}: sent again without the token");
+            assert_eq!(landed.hits(), 1, "{path}: the redirect was followed");
+            assert_eq!(leaked.hits(), 0, "{path}: the token followed the redirect");
+        }
+    }
+
+    #[test]
+    fn a_token_request_that_is_not_redirected_is_sent_once() {
+        use httpmock::prelude::*;
+
+        let registry = MockServer::start();
+        let token = fake_traffic_token();
+        let _test_registry =
+            traffic_token::test_registry::TestRegistry::new(&registry.base_url(), &token);
+
+        let tagged = registry.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/models")
+                .header_exists(CLIENT_HEADER_NAME)
+                .header(traffic_token::TRAFFIC_TOKEN_HEADER, token.as_str());
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(r#"{"models": []}"#);
+        });
+        let missing = registry.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/models/missing-model")
+                .header(traffic_token::TRAFFIC_TOKEN_HEADER, token.as_str());
+            then.status(404).body("not found");
+        });
+        let untagged = registry.mock(|when, then| {
+            when.method(GET).matches(no_traffic_token);
+            then.status(599).body("SENT AGAIN WITHOUT A REDIRECT");
+        });
+
+        let client = RegistryClient::with_url(registry.base_url()).unwrap();
+        assert!(client.list_models().expect("list_models").is_empty());
+        let err = client.get_model("missing-model").unwrap_err();
+        assert!(matches!(err, SdkError::ModelNotFound(_)), "{err:?}");
+
+        assert_eq!(tagged.hits(), 1);
+        assert_eq!(missing.hits(), 1, "a 404 is returned as it is");
+        assert_eq!(untagged.hits(), 0, "only a redirect sends a request again");
     }
 }

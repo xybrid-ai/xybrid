@@ -15,14 +15,26 @@
 //! download, and never when telemetry is opted out
 //! ([`crate::telemetry_optout`]). A value that is empty, longer than
 //! [`MAX_TOKEN_LEN`] bytes or holds a character outside `[A-Za-z0-9._-]` is not
-//! sent. The value is never logged, and [`TrafficToken`]'s `Debug` output
-//! redacts it.
+//! sent.
+//!
+//! Two guards keep the value where it belongs:
+//!
+//! - **No redirects.** On a redirect, ureq sends the request's custom headers
+//!   again to wherever it points, any host and plain HTTP included. So a
+//!   request that carries the token follows no redirect. When the registry
+//!   answers one with a redirect, [`call`] sends the same request again
+//!   without the token, through the agent that follows redirects. The caller
+//!   gets the same answer as before; only the label is lost.
+//! - **No logs.** The SDK never logs the value, and [`TrafficToken`]'s `Debug`
+//!   output redacts it. ureq's debug logging (target `ureq::unit`) prints
+//!   every request header except `Authorization` and `Cookie`, so while it is
+//!   on the SDK leaves the token off and logs one warning per process.
 
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 /// Request header carrying the traffic token.
 pub(crate) const TRAFFIC_TOKEN_HEADER: &str = "X-Xybrid-Traffic-Token";
@@ -36,6 +48,10 @@ const TOKEN_FILE: &str = ".config/xybrid/traffic-token";
 /// Longest token sent, in bytes. A GitHub OIDC token is about 1.2 KB, an
 /// opaque `xyt_` token 47 bytes.
 const MAX_TOKEN_LEN: usize = 4096;
+
+/// The log target under which ureq 2 prints each request's headers, at debug
+/// level.
+const UREQ_HEADER_LOG_TARGET: &str = "ureq::unit";
 
 /// Hosts that receive the token: the registry, its fallback and staging.
 const XYBRID_REGISTRY_HOSTS: &[&str] = &[
@@ -61,7 +77,7 @@ impl TrafficToken {
         valid.then(|| Self(value.to_string()))
     }
 
-    /// The header value. Only [`apply_with`] puts it on the wire.
+    /// The header value. Only [`call`] puts it on the wire.
     fn expose(&self) -> &str {
         &self.0
     }
@@ -158,25 +174,161 @@ fn is_xybrid_registry_url(url: &str) -> bool {
         )
 }
 
-/// Add the process's traffic token to a registry metadata request, when
-/// telemetry is not opted out and the request goes to a Xybrid registry host.
-/// The token is read only then.
-pub(crate) fn apply(req: ureq::Request, opted_out: bool) -> ureq::Request {
-    apply_with(req, opted_out, traffic_token)
+/// Send a registry metadata request, with the process's traffic token when it
+/// may go.
+///
+/// `build` makes the request, with every other header, on the agent it is
+/// given. Without a token to send, the request goes through `agent` as usual.
+/// With one, it goes through `no_redirects`, an agent built to follow no
+/// redirect, so the token never follows a redirect to another host. When that
+/// answer is a redirect, the request goes again through `agent` without the
+/// token, and the caller gets whatever that returns.
+// The result is ureq's own, returned as `Request::call` gives it.
+#[allow(clippy::result_large_err)]
+pub(crate) fn call(
+    agent: &ureq::Agent,
+    no_redirects: &ureq::Agent,
+    opted_out: bool,
+    build: impl Fn(&ureq::Agent) -> ureq::Request,
+) -> Result<ureq::Response, ureq::Error> {
+    let plain = build(agent);
+    let Some(token) = token_for(plain.url(), opted_out) else {
+        return plain.call();
+    };
+    match build(no_redirects)
+        .set(TRAFFIC_TOKEN_HEADER, token.expose())
+        .call()
+    {
+        Ok(response) if is_redirect(response.status()) => {
+            log::debug!(
+                target: "xybrid_sdk",
+                "registry answered {} to a request with the traffic token; sending it again without the token",
+                response.status()
+            );
+            plain.call()
+        }
+        result => result,
+    }
 }
 
-/// [`apply`] with the token source as a parameter, for tests.
-fn apply_with<'a>(
-    req: ureq::Request,
+fn is_redirect(status: u16) -> bool {
+    (300..400).contains(&status)
+}
+
+/// What to do with the token for one request.
+#[derive(Debug)]
+enum Decision<'a> {
+    /// Send this token.
+    Send(&'a TrafficToken),
+    /// Send none: telemetry is opted out, the request goes to another host,
+    /// or there is no token.
+    Skip,
+    /// Send none, because ureq's debug logging would print it.
+    LeftOffWhileUreqLogs,
+}
+
+/// The token to send with a metadata request to `url`, if any.
+fn token_for(url: &str, opted_out: bool) -> Option<&'static TrafficToken> {
+    let ureq_logs_headers = log::log_enabled!(target: UREQ_HEADER_LOG_TARGET, log::Level::Debug);
+    #[cfg(test)]
+    if let Some(token) = test_registry::token_for(url) {
+        return outcome(decide(true, opted_out, ureq_logs_headers, || Some(token)));
+    }
+    outcome(decide(
+        is_xybrid_registry_url(url),
+        opted_out,
+        ureq_logs_headers,
+        traffic_token,
+    ))
+}
+
+/// Pure decision behind [`token_for`]. Every input is a parameter, so tests
+/// need neither the process's token nor a logger. `token` runs only for a
+/// Xybrid registry host when telemetry is not opted out, so the token is read
+/// only then.
+fn decide<'a>(
+    registry_host: bool,
     opted_out: bool,
+    ureq_logs_headers: bool,
     token: impl FnOnce() -> Option<&'a TrafficToken>,
-) -> ureq::Request {
-    if opted_out || !is_xybrid_registry_url(req.url()) {
-        return req;
+) -> Decision<'a> {
+    if opted_out || !registry_host {
+        return Decision::Skip;
     }
     match token() {
-        Some(token) => req.set(TRAFFIC_TOKEN_HEADER, token.expose()),
-        None => req,
+        None => Decision::Skip,
+        Some(_) if ureq_logs_headers => Decision::LeftOffWhileUreqLogs,
+        Some(token) => Decision::Send(token),
+    }
+}
+
+/// The token a decision sends, warning once per process when ureq's logging
+/// keeps it off.
+fn outcome(decision: Decision<'_>) -> Option<&TrafficToken> {
+    match decision {
+        Decision::Send(token) => Some(token),
+        Decision::Skip => None,
+        Decision::LeftOffWhileUreqLogs => {
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| {
+                // Never the value itself.
+                log::warn!(
+                    target: "xybrid_sdk",
+                    "traffic token left off registry requests: ureq debug logging is on and would print it"
+                );
+            });
+            None
+        }
+    }
+}
+
+/// Test-only: makes a local mock server count as a Xybrid registry host, with
+/// a fake token, for requests made on the current thread.
+#[cfg(test)]
+pub(crate) mod test_registry {
+    use super::TrafficToken;
+    use std::cell::RefCell;
+
+    std::thread_local! {
+        static REGISTRY: RefCell<Option<(url::Origin, &'static TrafficToken)>> =
+            const { RefCell::new(None) };
+    }
+
+    /// While alive, requests from this thread to the server it was made for
+    /// count as going to a Xybrid registry host and carry its token.
+    pub(crate) struct TestRegistry(());
+
+    impl TestRegistry {
+        /// Treat `base_url` as a Xybrid registry host whose requests carry
+        /// `token`, a fake token the test made.
+        pub(crate) fn new(base_url: &str, token: &str) -> Self {
+            let origin = url::Url::parse(base_url)
+                .expect("a mock server URL")
+                .origin();
+            let token = TrafficToken::parse(token).expect("a well-formed test token");
+            let token: &'static TrafficToken = Box::leak(Box::new(token));
+            REGISTRY.with(|registry| *registry.borrow_mut() = Some((origin, token)));
+            Self(())
+        }
+    }
+
+    impl Drop for TestRegistry {
+        fn drop(&mut self) {
+            REGISTRY.with(|registry| *registry.borrow_mut() = None);
+        }
+    }
+
+    /// The test token for `url`, when a [`TestRegistry`] on this thread
+    /// covers its origin.
+    pub(super) fn token_for(url: &str) -> Option<&'static TrafficToken> {
+        let origin = url::Url::parse(url).ok()?.origin();
+        REGISTRY.with(|registry| {
+            registry
+                .borrow()
+                .as_ref()
+                .filter(|(registered, _)| *registered == origin)
+                .map(|(_, token)| *token)
+        })
     }
 }
 
@@ -354,35 +506,27 @@ mod tests {
         }
     }
 
-    fn header(req: &ureq::Request) -> Option<&str> {
-        req.header(TRAFFIC_TOKEN_HEADER)
+    fn sent(decision: Decision<'_>) -> Option<&str> {
+        match decision {
+            Decision::Send(token) => Some(token.expose()),
+            Decision::Skip | Decision::LeftOffWhileUreqLogs => None,
+        }
     }
 
     #[test]
     fn the_token_goes_to_xybrid_registry_hosts_only() {
         let token = TrafficToken::parse(OPAQUE).unwrap();
-        let agent = ureq::agent();
-
-        let req = apply_with(
-            agent.get("https://registry.xybrid.dev/v1/models"),
-            false,
-            || Some(&token),
+        assert_eq!(
+            sent(decide(true, false, false, || Some(&token))),
+            Some(OPAQUE)
         );
-        assert_eq!(header(&req), Some(OPAQUE));
-        assert_eq!(req.header("Authorization"), None, "never as a bearer");
 
         let read = Cell::new(false);
-        for url in [
-            "https://registry.example.com/v1/models",
-            "http://127.0.0.1:1/v1/models",
-            "https://huggingface.co/org/repo/resolve/main/model.gguf",
-        ] {
-            let req = apply_with(agent.get(url), false, || {
-                read.set(true);
-                Some(&token)
-            });
-            assert_eq!(header(&req), None, "{url}");
-        }
+        let decision = decide(false, false, false, || {
+            read.set(true);
+            Some(&token)
+        });
+        assert!(matches!(decision, Decision::Skip), "{decision:?}");
         assert!(!read.get(), "no token is read for other hosts");
     }
 
@@ -390,33 +534,79 @@ mod tests {
     fn opting_out_sends_and_reads_no_token() {
         let token = TrafficToken::parse(OPAQUE).unwrap();
         let read = Cell::new(false);
-        let req = apply_with(
-            ureq::agent().get("https://registry.xybrid.dev/v1/models"),
-            true,
-            || {
-                read.set(true);
-                Some(&token)
-            },
-        );
-        assert_eq!(header(&req), None);
+        let decision = decide(true, true, false, || {
+            read.set(true);
+            Some(&token)
+        });
+        assert!(matches!(decision, Decision::Skip), "{decision:?}");
         assert!(!read.get());
     }
 
     #[test]
-    fn no_token_sends_no_header() {
-        let req = apply_with(
-            ureq::agent().get("https://registry.xybrid.dev/v1/models"),
-            false,
-            || None,
+    fn no_token_sends_nothing() {
+        for ureq_logs_headers in [false, true] {
+            let decision = decide(true, false, ureq_logs_headers, || None);
+            assert!(matches!(decision, Decision::Skip), "{decision:?}");
+        }
+    }
+
+    #[test]
+    fn ureq_debug_logging_keeps_the_token_off() {
+        // ureq prints every request header but `Authorization` and `Cookie`
+        // at debug level, so the token stays off while that logging is on.
+        let token = TrafficToken::parse(OPAQUE).unwrap();
+        let decision = decide(true, false, true, || Some(&token));
+        assert!(
+            matches!(decision, Decision::LeftOffWhileUreqLogs),
+            "{decision:?}"
         );
-        assert_eq!(header(&req), None);
+        assert_eq!(outcome(decision).map(TrafficToken::expose), None);
+        // Opting out or another host still skips quietly: there is nothing
+        // to warn about.
+        assert!(matches!(
+            decide(true, true, true, || Some(&token)),
+            Decision::Skip
+        ));
+        assert!(matches!(
+            decide(false, false, true, || Some(&token)),
+            Decision::Skip
+        ));
     }
 
     #[test]
     fn other_hosts_never_get_the_process_token() {
         // Whatever this process's environment holds, a request to another
-        // host goes through `apply` untouched.
-        let req = apply(ureq::agent().get("http://127.0.0.1:1/v1/models"), false);
-        assert_eq!(header(&req), None);
+        // host gets no token.
+        for url in [
+            "http://127.0.0.1:1/v1/models",
+            "https://registry.example.com/v1/models",
+            "https://huggingface.co/org/repo/resolve/main/model.gguf",
+        ] {
+            assert!(token_for(url, false).is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_test_registry_covers_only_its_own_origin_and_thread() {
+        let token = format!("test.{}", "Ab9_".repeat(8));
+        let _registry = test_registry::TestRegistry::new("http://127.0.0.1:4100", &token);
+        assert_eq!(
+            token_for("http://127.0.0.1:4100/v1/models", false).map(TrafficToken::expose),
+            Some(token.as_str())
+        );
+        assert!(token_for("http://127.0.0.1:4100/v1/models", true).is_none());
+        assert!(token_for("http://127.0.0.1:41000/v1/models", false).is_none());
+        let elsewhere = std::thread::spawn(|| token_for("http://127.0.0.1:4100/v1/models", false));
+        assert!(elsewhere.join().unwrap().is_none());
+    }
+
+    #[test]
+    fn redirect_statuses_are_3xx() {
+        for status in [300, 301, 302, 303, 307, 308, 399] {
+            assert!(is_redirect(status), "{status}");
+        }
+        for status in [200, 204, 299, 400, 404, 500] {
+            assert!(!is_redirect(status), "{status}");
+        }
     }
 }

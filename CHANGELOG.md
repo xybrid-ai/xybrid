@@ -22,11 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `X-Xybrid-Traffic-Token` on registry metadata calls when
   `XYBRID_TRAFFIC_TOKEN` or `~/.config/xybrid/traffic-token` holds one, so
   the registry can label requests from Xybrid's CI, monitors, team machines
-  and coding-agent sandboxes. It is read at run time, sent only over HTTPS to
-  Xybrid's registry hosts (never to a custom registry URL or a model
-  download), never logged, and not sent when telemetry is opted out. Outside
-  developers have no token and need none. It grants nothing: responses and
-  rate limits are unchanged. See `docs/telemetry/registry.md`.
+  and coding-agent sandboxes. It is read at run time and sent only over HTTPS
+  to Xybrid's registry hosts: never to a custom registry URL, a model
+  download or a redirect's target (a redirected request is sent again
+  without it). The SDK never logs it, and leaves it off while ureq debug
+  logging is on, because that logging prints request headers. It is not sent
+  when telemetry is opted out. Outside developers have no token and need
+  none. It grants nothing: responses and rate limits are unchanged. See
+  `docs/telemetry/registry.md`.
 
 - **Inkling chat protocol on llama.cpp.** Thinking Machines' Inkling 2 models
   write each part of a turn as its own message block. xybrid now splits their
