@@ -127,7 +127,7 @@ await Xybrid.init(appLabel: 'offlinegpt');
 xybrid_sdk::init().app_label("offlinegpt").run();
 ```
 
-- The app passes a literal from its source code. A label read at build time (`String.fromEnvironment`, `--dart-define`, `env!`, `option_env!`, a Gradle `buildConfigField`) would ship inside every build of the app, so CI rejects build-time reads of labels.
+- The app passes a string literal from its source code. A label read at build time (`String.fromEnvironment`, `--dart-define`, `env!`, `option_env!`, a Gradle `buildConfigField`) would ship inside every build of the app, so CI rejects build-time reads of labels, and any app label that is not a string literal, since a variable can hide such a read.
 - A label matches `[a-z][a-z0-9_-]{0,31}`. The SDK drops any other value and logs a warning; init does not fail.
 - The first label set in a process wins.
 - The registry keeps the label only when it is on its allowlist of Xybrid's own apps (`offlinegpt` today) and records any other well-formed value as `other`, so no third-party app names are collected. A malformed value is dropped.

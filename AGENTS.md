@@ -414,7 +414,8 @@ registry analytics can leave those requests out. Xybrid's own apps add
 `XYBRID_TRAFFIC_TOKEN` (`crates/xybrid-sdk/src/traffic_token.rs`) to Xybrid's
 registry hosts only. All of them are read at run time: never read a label or
 the token with `env!`, `option_env!`, `String.fromEnvironment` or a Gradle
-`buildConfigField` (`tools/scripts/check_build_time_labels.py` fails CI). The
+`buildConfigField`, and pass an app label as a string literal
+(`tools/scripts/check_build_time_labels.py` fails CI). The
 labels only take requests out of the counts and grant nothing. Coding-agent sandboxes don't set
 `CI`: export `XYBRID_CI=1` before running tests or examples that can reach the
 registry, or point `XYBRID_REGISTRY_URL` at a local stub.

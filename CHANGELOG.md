@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are reported apart from third-party adoption. The registry keeps only its
   allowlisted first-party names and records any other value as `other`. A
   label must match `[a-z][a-z0-9_-]{0,31}`; any other value is dropped with a
-  warning, and init does not fail. Pass a string literal: CI now fails when a
-  label, `XYBRID_CI` or `XYBRID_TRAFFIC_TOKEN` is read at build time
+  warning, and init does not fail. Pass a string literal: CI now fails when
+  an app label is not one, or when a label, `XYBRID_CI` or
+  `XYBRID_TRAFFIC_TOKEN` is read at build time
   (`tools/scripts/check_build_time_labels.py`). Other bindings will follow.
 - **Traffic token for Xybrid's own traffic.** The Rust SDK sends
   `X-Xybrid-Traffic-Token` on registry metadata calls when
