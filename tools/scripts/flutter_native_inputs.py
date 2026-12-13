@@ -24,8 +24,9 @@ CRATE = "bindings/flutter/rust"
 # routine. That leaves the build settings release-prep.yml holds itself
 # outside the digest: NDK_VERSION and the LTO setting of the i686 slice, and
 # the Bazel --config flags each target is built with (what each config means
-# is in .bazelrc, which is tracked). Nothing catches a change to those made
-# after prep built the draft; a release that needs one is cut again by hand.
+# is in .bazelrc, which is tracked). A change to one reaches a release only
+# through a push to its release branch, which runs prep again; nothing checks
+# that the release PR merges after that run has recreated the draft.
 NATIVE_DIRS = (
     "crates/", "macros/", "vendor/", "bazel/", ".cargo/",
     f"{CRATE}/", "bindings/flutter/cargokit/build_tool/",

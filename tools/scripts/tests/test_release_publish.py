@@ -206,6 +206,9 @@ class ChecksumGateTests(unittest.TestCase):
                 self.assertIn("gh run rerun 42 --failed", result.stdout)
                 if not branch_exists:
                     self.assertIn("merge the Release v1.2.3 PR it opens instead", result.stdout)
+                    # Updating that PR with master runs release-prep again; a
+                    # merge before it recreates the draft publishes the old one.
+                    self.assertIn("merge only after that run has recreated the draft", result.stdout)
 
     def test_publish_release_checks_the_flutter_assets_before_publishing(self):
         job = steps(self.jobs["publish-release"])
