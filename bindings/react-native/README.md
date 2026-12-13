@@ -242,7 +242,7 @@ When streaming, the terminal token carries `toolCalls` and `rawText` (use
 
 ```ts
 const message = Envelope.userMessage('What is in this photo?', [
-  Envelope.image(photoBase64, 'jpeg'),
+  Envelope.image(photoBytes, 'jpeg'), // a Uint8Array
 ]);
 const result = await visionModel.run(message);
 ```
@@ -253,7 +253,7 @@ const result = await visionModel.run(message);
 const tts = await ModelLoader.fromRegistry('kokoro-82m').load();
 const voices = await tts.voices();
 const speech = await tts.run(Envelope.text('Hello!', { voiceId: voices[0].id, speed: 1.1 }));
-speech.audioBytesBase64; // WAV/PCM, base64
+speech.audioBytes; // WAV/PCM, a Uint8Array
 ```
 
 #### Phonon and Kitten TTS 2 (Android arm64-v8a)
@@ -267,7 +267,7 @@ does not serve `phonon-31m-en` and a Kitten bundle fails to run.
 ```ts
 const phonon = await ModelLoader.fromRegistry('phonon-31m-en').load();
 const hello = await phonon.run(Envelope.text('Hello from Phonon.', { voiceId: 'easton' }));
-hello.audioBytesBase64; // raw PCM16 little-endian, 24 kHz mono, base64
+hello.audioBytes; // raw PCM16 little-endian, 24 kHz mono
 
 const kitten = await ModelLoader.fromDirectory(kittenBundleDir).load();
 ```
@@ -284,7 +284,7 @@ Batch — transcribe a recording:
 
 ```ts
 const asr = await ModelLoader.fromRegistry('whisper-tiny-ggml').load();
-const { text } = await asr.run(Envelope.audio(wavBase64)); // 16 kHz mono by default
+const { text } = await asr.run(Envelope.audio(wavBytes)); // 16 kHz mono by default
 ```
 
 Live — feed microphone audio as it arrives (Float32, mono, 16 kHz):
@@ -305,9 +305,9 @@ await session.release();
 import { Pipeline } from '@xybrid/react-native';
 
 const pipeline = await Pipeline.fromFile(`${documentDirectory}voice-assistant.yaml`);
-const result = await pipeline.run(Envelope.audio(recordingBase64));
+const result = await pipeline.run(Envelope.audio(recordingBytes));
 const heard = result.stages.find((stage) => stage.stageId === 'asr')?.text;
-play(result.audioBytesBase64);
+play(result.audioBytes);
 ```
 
 ### Downloads, speculative cloud, cache and memory
@@ -348,7 +348,7 @@ try {
 ```
 
 `xybrid_handle` means the object was released; `xybrid_invalid_argument`
-means a malformed argument (bad envelope, options, base64).
+means a malformed argument (bad envelope, options).
 
 ## How it works
 
@@ -366,9 +366,15 @@ JS / TS (src/) ── TurboModule (src/NativeXybrid.ts, Codegen)
 - Envelopes cross as a payload plus string metadata, exactly like the Rust
   type; convenience fields (`voiceId`, `sampleRate`, `role`…) are folded in on
   the JS side (`src/wire.ts`), so both native shims stay generic.
-- Binary payloads (audio, images) cross as base64 strings: TurboModules have no
-  zero-copy buffer type. Fine for prompts, clips and TTS output; a JSI buffer
-  path is on the roadmap for high-rate audio.
+- Binary payloads (audio, images, live-ASR samples) are `Uint8Array`s. Codegen
+  has no buffer type, so they cross as one-use tickets into a small C++ byte
+  store (`cpp/`) that the module installs on the JS runtime through JSI.
+  Sending copies the bytes once on the JS thread, so you may reuse your buffer
+  as soon as the call returns; the native side takes them out at the start of
+  the call and hands them to the SDK. Results go the other way, and JS gets
+  them without a further copy: `audioBytes` is a view over the stored buffer,
+  owned by the JS garbage collector, so it stays valid after the model is
+  released. Streaming TTS chunks (`runTtsStreaming`) still carry `pcmBase64`.
 
 ## Developing in this repo
 

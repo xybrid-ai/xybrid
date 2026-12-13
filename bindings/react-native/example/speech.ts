@@ -9,13 +9,10 @@ import type { Model } from '@xybrid/react-native';
  * mono PCM at the model's rate (`fallbackRate`); codec models return a WAV.
  */
 export function decodeAudio(
-  base64: string,
+  bytes: Uint8Array,
   fallbackRate: number,
 ): { samples: Float32Array; sampleRate: number; wav: boolean } {
-  const binary = globalThis.atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  const view = new DataView(bytes.buffer);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (String.fromCharCode(...bytes.slice(0, 4)) !== 'RIFF') {
     const samples = new Float32Array(Math.floor(bytes.length / 2));
     for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
@@ -45,10 +42,10 @@ export function decodeAudio(
 }
 
 /**
- * Wrap Float32 samples as a 16-bit mono WAV (base64). Batch ASR only accepts
- * WAV input today, while ONNX TTS models return headerless PCM.
+ * Wrap Float32 samples as a 16-bit mono WAV. Batch ASR only accepts WAV input
+ * today, while ONNX TTS models return headerless PCM.
  */
-export function toWavBase64(samples: Float32Array, sampleRate: number): string {
+export function toWav(samples: Float32Array, sampleRate: number): Uint8Array {
   const bytes = new Uint8Array(44 + samples.length * 2);
   const view = new DataView(bytes.buffer);
   const ascii = (offset: number, text: string) => {
@@ -70,9 +67,7 @@ export function toWavBase64(samples: Float32Array, sampleRate: number): string {
   for (let i = 0; i < samples.length; i++) {
     view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
   }
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return globalThis.btoa(binary);
+  return bytes;
 }
 
 /** Linear resampling — plenty for a smoke test. */
