@@ -30,11 +30,15 @@ archives too, 2 on invalid arguments.
 --inspect SLICE (repeatable) downloads that unpinned archive into a private
 0700 directory under --cache-dir (default: a fresh private temporary
 directory), checks its size and SHA-256 against the release before opening
-it, walks it with zzz_pull.py's member rules, and prints only a whitelist of
-its receipt: integers, regex-checked names, and yes/no comparisons. When every
-check holds it prints a candidate natives-manifest.json row (public by
-design) for a maintainer to adopt after review; nothing here writes a pin.
-The download is deleted before the tool exits, whatever the outcome.
+it, walks it with zzz_pull.py's member rules (no sparse members; at most
+1 MiB of headers and the payload limit decompressed), and prints only a
+whitelist of its receipt: integers, regex-checked names, and yes/no
+comparisons. When every check holds, including an unfrozen release tag and
+the slice and target contract select_pin would require, it prints a
+candidate natives-manifest.json row (public by design) for a maintainer to
+adopt after review; nothing here writes a pin.
+The download is deleted before the tool exits, whatever the outcome; a
+delete that fails is reported (without its path) and exits 1.
 
 Credentials follow zzz_pull.py: ZZZ_RELEASE_REPOSITORY and ZZZ_GITHUB_TOKEN,
 or (locally, never under CI) --use-gh-auth for the configured gh login. The
@@ -58,8 +62,10 @@ if sys.version_info < (3, 11):
     raise SystemExit(1)
 
 import argparse
+import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -123,9 +129,22 @@ DEPLOYMENT_MINIMUM = rf"(?:glibc-)?{_VERSION}"
 SYSTEM_LIBRARY = r"[A-Za-z0-9_+.-]{1,32}"
 MAX_SYSTEM_LIBRARIES = 16
 # Engine (Zig) targets zzz_pull.py does not know yet, mapped to the Rust
-# target a pin would name. Extend only after review; ZIG_TARGETS covers the
-# adopted ones.
-EXTRA_RUST_TARGETS = {"x86_64-ios-simulator": "x86_64-apple-ios"}
+# target a pin would name and the slice its row must carry. Extend only after
+# review; ZIG_TARGETS covers the adopted ones, whose rows select_pin checks.
+EXTRA_TARGETS = {"x86_64-ios-simulator": ("x86_64-apple-ios", "ios-x86_64-simulator")}
+# What tarfile may read while it walks the member headers: the 512-byte
+# headers of at most 32 entries, their extended (pax or GNU long-name) records
+# and the end-of-archive blocks; real archives use a few KiB. tarfile reads an
+# extended header in full, and parses it into memory, before it yields the
+# member, so the budget is enforced on the decompressed stream itself.
+HEADER_BUDGET = 1024 * 1024
+# Everything tarfile may unpack: the payload limit plus the header budget.
+UNPACKED_LIMIT = PULL.MAX_PAYLOAD_BYTES + HEADER_BUDGET
+# Fixed, path-free reports for a private download that outlived the run.
+INSPECT_CLEANUP_FAILED = ("could not delete an inspected download; delete the .inspect-* "
+                          "directory under --cache-dir by hand")
+TEMPORARY_CLEANUP_FAILED = ("could not delete the download directory; delete the "
+                            "zzz-inventory-* directory under the system temporary directory by hand")
 
 
 @dataclass(frozen=True)
@@ -333,15 +352,63 @@ def matches(value, pattern: str, limit: int = 64) -> bool:
 
 
 def resolved_consistent(target: str, resolved: str, minimum: str) -> bool:
-    """The two resolved-target shapes zzz_pull's target_patterns accept."""
-    arch, system, abi = (re.escape(part) for part in target.split("-"))
-    plain = re.escape(minimum.removeprefix("glibc-"))
-    return any(re.fullmatch(pattern, resolved) for pattern in (
+    """The resolved-target shape zzz_pull's target_patterns accept for the platform."""
+    arch, system, abi = target.split("-")
+    if system in ("macos", "ios"):
         # Apple: <arch>-<os>.<minimum>[...<sdk>]-<abi>
-        rf"{arch}-{system}\.{re.escape(minimum)}(?:\.\.\.[0-9.]+)?-{abi}",
+        pattern = (rf"{re.escape(arch)}-{system}\.{re.escape(minimum)}"
+                   rf"(?:\.\.\.[0-9.]+)?-{re.escape(abi)}")
+    elif system == "linux":
         # Linux and Android: <arch>-linux[.<kernel range>]-<abi>.<minimum>
-        rf"{arch}-{system}(?:\.[0-9.]+)?-{abi}\.{plain}",
-    ))
+        plain = re.escape(minimum.removeprefix("glibc-"))
+        pattern = rf"{re.escape(arch)}-linux(?:\.[0-9.]+)?-{re.escape(abi)}\.{plain}"
+    else:
+        return False
+    return re.fullmatch(pattern, resolved) is not None
+
+
+class Bounded:
+    """A decompressed stream that refuses to reach past `limit` bytes.
+
+    While `header_budget` is set, reads (not seeks: tarfile seeks over each
+    payload while it walks the headers) also draw it down.
+    """
+
+    def __init__(self, raw, limit: int, header_budget: int | None = None):
+        self.raw, self.limit, self.header_budget = raw, limit, header_budget
+
+    def read(self, size: int = -1) -> bytes:
+        room = max(self.limit - self.raw.tell(), 0)
+        headers = self.header_budget is not None and self.header_budget < room
+        if headers:
+            room = self.header_budget
+        data = self.raw.read(room + 1 if size is None or size < 0 or size > room else size)
+        PULL.require(len(data) <= room, "archive headers exceed size limit" if headers
+                     else "unpacked archive exceeds size limit")
+        if self.header_budget is not None:
+            self.header_budget -= len(data)
+        return data
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        PULL.require(whence in (io.SEEK_SET, io.SEEK_CUR), "unsupported archive seek")
+        target = offset if whence == io.SEEK_SET else self.raw.tell() + offset
+        PULL.require(0 <= target <= self.limit, "unpacked archive exceeds size limit")
+        return self.raw.seek(target)
+
+    def tell(self) -> int:
+        return self.raw.tell()
+
+    def seekable(self) -> bool:
+        return True
+
+
+def remove_private(path: Path) -> bool:
+    """Delete a private download directory; False, never a path, when it stays."""
+    try:
+        shutil.rmtree(path)
+    except OSError:
+        return False
+    return not path.exists()
 
 
 def read_unpinned(path: Path, item: Unpinned, tag: str) -> tuple[dict, dict, bool]:
@@ -367,7 +434,22 @@ def read_unpinned(path: Path, item: Unpinned, tag: str) -> tuple[dict, dict, boo
             "unpinned archive checksum differs from the release digest",
         )
         compressed.seek(0)
-        with tarfile.open(fileobj=compressed, mode="r:gz") as archive:
+        try:
+            return walk_unpinned(compressed, item, pin)
+        except PULL.StageError:
+            raise
+        except Exception:
+            # Hostile headers raise more than TarError: RecursionError on chained
+            # extended headers, IndexError on a truncated sparse header, and
+            # MemoryError. A fixed message keeps their frames out of the report.
+            raise PULL.StageError("unable to read the unpinned archive") from None
+
+
+def walk_unpinned(compressed, item: Unpinned, pin) -> tuple[dict, dict, bool]:
+    """zzz_pull's member rules over the bounded stream; then the JSON and the notices."""
+    with gzip.GzipFile(fileobj=compressed, mode="rb") as unpacked:
+        stream = Bounded(unpacked, UNPACKED_LIMIT, header_budget=HEADER_BUDGET)
+        with tarfile.open(fileobj=stream, mode="r:") as archive:
             root = item.name.removesuffix(".tar.gz")
             files: dict[str, tarfile.TarInfo] = {}
             seen = set()
@@ -388,6 +470,10 @@ def read_unpinned(path: Path, item: Unpinned, tag: str) -> tuple[dict, dict, boo
                 else:
                     PULL.require(
                         member.isreg()
+                        # tarfile counts GNU sparse members as regular; their
+                        # map can make the stream rewind and inflate again.
+                        and member.type != tarfile.GNUTYPE_SPARSE
+                        and member.sparse is None
                         and relative in pin.files
                         and member.name == f"{root}/{relative}",
                         "unsafe or unexpected archive entry",
@@ -397,6 +483,8 @@ def read_unpinned(path: Path, item: Unpinned, tag: str) -> tuple[dict, dict, boo
                     files[relative] = member
                 PULL.require(total <= PULL.MAX_PAYLOAD_BYTES, "payload exceeds size limit")
             PULL.require(set(files) == pin.files, "missing archive payload")
+            # Every header is read; the payload reads below are bounded by size.
+            stream.header_budget = None
             documents = []
             for name in ("RECEIPT.json", "share/zzz_embed.json"):
                 PULL.require(files[name].size <= PULL.MAX_JSON_BYTES, "metadata exceeds size limit")
@@ -437,6 +525,8 @@ def assess(receipt: dict, metadata: dict, notices_match: bool, *, item: Unpinned
         value = small_int(receipt.get(field))
         line(field, value == required, WITHHELD if value is None else str(value))
     equal("release_tag", receipt.get("release_tag"), tag)
+    frozen = tag in PULL.FROZEN_RELEASE_TAGS
+    line("release", not frozen, "frozen: cannot take a schema-5 pin" if frozen else "not frozen")
     equal("engine_version", receipt.get("engine_version"), tag[1:])
     target = checked("target", receipt.get("target"), ENGINE_TARGET)
     resolved = checked("resolved_target", receipt.get("resolved_target"), RESOLVED_TARGET)
@@ -487,7 +577,8 @@ def assess(receipt: dict, metadata: dict, notices_match: bool, *, item: Unpinned
 
     rust = None
     if target is not None:
-        known = {zig: name for name, zig in PULL.ZIG_TARGETS.items()} | EXTRA_RUST_TARGETS
+        known = {zig: name for name, zig in PULL.ZIG_TARGETS.items()}
+        known |= {zig: name for zig, (name, _) in EXTRA_TARGETS.items()}
         rust = known.get(target)
     if rust is None:
         line("rust target", False, "unknown (map the engine target after review)")
@@ -495,6 +586,18 @@ def assess(receipt: dict, metadata: dict, notices_match: bool, *, item: Unpinned
         line("rust target", False, f"{rust} (already pinned)")
     else:
         line("rust target", True, rust)
+        canonical = PULL.SLICES.get(rust) or next(
+            slice_ for name, slice_ in EXTRA_TARGETS.values() if name == rust)
+        line("canonical slice", item.slice == canonical,
+             f"{canonical} (the archive name's slice: {yes(item.slice == canonical)})")
+        contract = PULL.NEW_TARGET_CONTRACTS.get(rust)
+        if contract is not None:
+            # select_pin requires these of the target's pin.
+            _, contract_cpu, contract_minimum, contract_libraries = contract
+            agrees = (cpu == contract_cpu and minimum == contract_minimum
+                      and libraries is not None and json_equal(libraries, contract_libraries))
+            line("target contract", agrees,
+                 f"cpu, deployment_minimum and system_libraries equal zzz_pull's: {yes(agrees)}")
 
     if failed:
         return lines, None, failed
@@ -519,8 +622,12 @@ def assess(receipt: dict, metadata: dict, notices_match: bool, *, item: Unpinned
 
 
 def inspect(item: Unpinned, *, tag: str, pins, repository: str,
-            environment: dict[str, str], cache: Path) -> bool:
-    """Download, verify, report; the download never outlives this call."""
+            environment: dict[str, str], cache: Path, cache_is_scratch: bool) -> bool:
+    """Download, verify, report; the download never outlives this call.
+
+    Under main's scratch directory a failed delete is left to main, which
+    deletes the whole directory again and reports what stays.
+    """
     print(f"inspect {item.slice}: {item.name}")
     workdir = Path(tempfile.mkdtemp(prefix=".inspect-", dir=cache))
     try:
@@ -531,8 +638,12 @@ def inspect(item: Unpinned, *, tag: str, pins, repository: str,
                 f"repos/{repository}/releases/assets/{item.asset_id}", environment, output
             )
         receipt, metadata, notices_match = read_unpinned(downloaded, item, tag)
-    finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+    except BaseException:
+        # The original error is the report; a stale download is reported too.
+        if not remove_private(workdir) and not cache_is_scratch:
+            report_error(INSPECT_CLEANUP_FAILED)
+        raise
+    PULL.require(remove_private(workdir) or cache_is_scratch, INSPECT_CLEANUP_FAILED)
     lines, row, failed = assess(
         receipt, metadata, notices_match, item=item, tag=tag,
         pinned_targets={pin.entry["target"] for pin in pins},
@@ -602,66 +713,75 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--use-gh-auth", action="store_true",
                         help="explicitly allow configured gh credentials locally (never CI)")
     args = parser.parse_args(argv)
-    requested = list(dict.fromkeys(args.inspect))
-    temporary = None
+    scratch: list[Path] = []
     try:
-        pins = load_pins(args.manifest or PULL.DEFAULT_MANIFEST)
-        if set(requested) & {pin.entry["slice"] for pin in pins}:
-            report_error("--inspect takes an unpinned slice; zzz_pull.py verifies pinned archives")
-            return 2
-        tag = pins[0].release_tag
-        repository, environment = PULL.github_environment(args.use_gh_auth)
-        release = PULL.github_api(f"repos/{repository}/releases/tags/{tag}", environment)
-        PULL.expect(release, "tag_name", tag, "release")
-        PULL.expect(release, "draft", False, "release")
-        release_id = release.get("id")
-        PULL.require(type(release_id) is int and release_id > 0, "invalid release id")
-        assets = release_assets(github_list(
-            f"repos/{repository}/releases/{release_id}/assets?per_page={MAX_LISTED_ASSETS}",
-            environment,
-        ))
-        inventory = classify(pins, assets)
-        for text in render(inventory, tag, len(assets)):
-            print(text)
-        failures = inventory.failures
-        print(f"result: {len(pins) - len(failures)} of {len(pins)} pinned archive(s) ok")
-        if inventory.unpinned:
-            print(f"notice: {len(inventory.unpinned)} unpinned speech archive(s) in {tag}; "
-                  "review one with --inspect SLICE before adopting a pin")
-        status = 0
-        if failures:
-            report_error(f"{len(failures)} pinned archive(s) failed: "
-                         f"{', '.join(sorted(set(failures)))}")
-            status = 1
-        if inventory.unpinned and args.strict:
-            report_error("--strict: the release carries unpinned speech archives")
-            status = 1
-        chosen = selected(inventory, requested)
-        if chosen:
-            if args.cache_dir is not None:
-                PULL.private_directory(args.cache_dir)
-                cache = args.cache_dir
-            else:
-                temporary = Path(tempfile.mkdtemp(prefix="zzz-inventory-"))
-                cache = temporary
-            withheld = 0
-            for item in chosen:
-                if not inspect(item, tag=tag, pins=pins, repository=repository,
-                               environment=environment, cache=cache):
-                    withheld += 1
-            if withheld:
-                report_error(f"--inspect: {withheld} candidate row(s) withheld; see the failed checks")
-                status = 1
-        return status
+        status = run(args, scratch)
     except PULL.StageError as error:
         report_error(str(error))
+        status = 1
     except (OSError, ValueError, tarfile.TarError, EOFError, zlib.error):
         # Exceptions can embed private paths, receipt values, or API response bodies.
         report_error("unable to read the pins or the engine release")
+        status = 1
     finally:
-        if temporary is not None:
-            shutil.rmtree(temporary, ignore_errors=True)
-    return 1
+        cleaned = all([remove_private(path) for path in scratch])
+        if not cleaned:
+            report_error(TEMPORARY_CLEANUP_FAILED)
+    return status if cleaned else 1
+
+
+def run(args: argparse.Namespace, scratch: list[Path]) -> int:
+    """The report and any --inspect downloads; main owns the scratch directory."""
+    requested = list(dict.fromkeys(args.inspect))
+    pins = load_pins(args.manifest or PULL.DEFAULT_MANIFEST)
+    if set(requested) & {pin.entry["slice"] for pin in pins}:
+        report_error("--inspect takes an unpinned slice; zzz_pull.py verifies pinned archives")
+        return 2
+    tag = pins[0].release_tag
+    repository, environment = PULL.github_environment(args.use_gh_auth)
+    release = PULL.github_api(f"repos/{repository}/releases/tags/{tag}", environment)
+    PULL.expect(release, "tag_name", tag, "release")
+    PULL.expect(release, "draft", False, "release")
+    release_id = release.get("id")
+    PULL.require(type(release_id) is int and release_id > 0, "invalid release id")
+    assets = release_assets(github_list(
+        f"repos/{repository}/releases/{release_id}/assets?per_page={MAX_LISTED_ASSETS}",
+        environment,
+    ))
+    inventory = classify(pins, assets)
+    for text in render(inventory, tag, len(assets)):
+        print(text)
+    failures = inventory.failures
+    print(f"result: {len(pins) - len(failures)} of {len(pins)} pinned archive(s) ok")
+    if inventory.unpinned:
+        print(f"notice: {len(inventory.unpinned)} unpinned speech archive(s) in {tag}; "
+              "review one with --inspect SLICE before adopting a pin")
+    status = 0
+    if failures:
+        report_error(f"{len(failures)} pinned archive(s) failed: "
+                     f"{', '.join(sorted(set(failures)))}")
+        status = 1
+    if inventory.unpinned and args.strict:
+        report_error("--strict: the release carries unpinned speech archives")
+        status = 1
+    chosen = selected(inventory, requested)
+    if chosen:
+        if args.cache_dir is not None:
+            PULL.private_directory(args.cache_dir)
+            cache = args.cache_dir
+        else:
+            scratch.append(Path(tempfile.mkdtemp(prefix="zzz-inventory-")))
+            cache = scratch[-1]
+        withheld = 0
+        for item in chosen:
+            if not inspect(item, tag=tag, pins=pins, repository=repository,
+                           environment=environment, cache=cache,
+                           cache_is_scratch=bool(scratch)):
+                withheld += 1
+        if withheld:
+            report_error(f"--inspect: {withheld} candidate row(s) withheld; see the failed checks")
+            status = 1
+    return status
 
 
 if __name__ == "__main__":

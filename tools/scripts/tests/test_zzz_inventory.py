@@ -11,12 +11,14 @@ standard library only.
 
 import contextlib
 import copy
+import gzip
 import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -594,13 +596,25 @@ runpy.run_path(script, run_name='__main__')
 
 class CommittedManifestTests(unittest.TestCase):
     # No fixture patches here: the real pins and the real notice contract.
-    def test_committed_manifest_loads_six_pins_on_one_tag(self):
+    # Counts and the tag come from the file, so an engine bump or an adopted
+    # target needs no edit here.
+    def test_committed_manifest_pins_every_known_target_on_one_tag(self):
+        data = json.loads(PULL.DEFAULT_MANIFEST.read_text())
+        tag = data["release_tag"]
         pins = INVENTORY.load_pins(PULL.DEFAULT_MANIFEST)
-        self.assertEqual(6, len(pins))
-        self.assertEqual({TAG}, {pin.release_tag for pin in pins})
-        self.assertNotIn(X86_SIM, {pin.entry["slice"] for pin in pins})
-        self.assertIsNone(INVENTORY.speech_archive(TAG).fullmatch(X86_SIM_ARCHIVE[:-7]))
-        self.assertEqual(X86_SIM, INVENTORY.speech_archive(TAG).fullmatch(X86_SIM_ARCHIVE)["slice"])
+        self.assertEqual(len(data["archives"]), len(pins))
+        self.assertEqual({tag}, {pin.release_tag for pin in pins})
+        self.assertEqual(set(PULL.ZIG_TARGETS), {pin.entry["target"] for pin in pins})
+        self.assertEqual({PULL.SLICES[pin.entry["target"]] for pin in pins},
+                         {pin.entry["slice"] for pin in pins})
+        # The x86_64 simulator is pinned exactly when zzz_pull knows its target,
+        # and the inventory maps only targets zzz_pull does not know.
+        self.assertEqual("x86_64-apple-ios" in PULL.ZIG_TARGETS,
+                         X86_SIM in {pin.entry["slice"] for pin in pins})
+        self.assertFalse({rust for rust, _ in INVENTORY.EXTRA_TARGETS.values()} & set(PULL.ZIG_TARGETS))
+        archive = f"zzz-{PULL.PROFILE}-{X86_SIM}-{tag}.tar.gz"
+        self.assertIsNone(INVENTORY.speech_archive(tag).fullmatch(archive[:-7]))
+        self.assertEqual(X86_SIM, INVENTORY.speech_archive(tag).fullmatch(archive)["slice"])
 
 
 class InspectTests(InventoryCase):
@@ -613,7 +627,8 @@ class InspectTests(InventoryCase):
             f"inspect {X86_SIM}: {X86_SIM_ARCHIVE}",
             "  archive: size and sha256 equal the release asset; members follow zzz_pull.py's rules",
             "  schema_version: 5", "  abi_version: 1",
-            f'  release_tag: equal to "{TAG}": yes', f'  engine_version: equal to "{TAG[1:]}": yes',
+            f'  release_tag: equal to "{TAG}": yes', "  release: not frozen",
+            f'  engine_version: equal to "{TAG[1:]}": yes',
             "  target: x86_64-ios-simulator",
             "  resolved_target: x86_64-ios.16.0...18.6-simulator",
             "  slice: equal to the archive name's slice: yes",
@@ -632,6 +647,7 @@ class InspectTests(InventoryCase):
             "  share/zzz_embed.json profile: equal to the speech-only profile: yes",
             "  resolved_target shape: agrees with target and deployment_minimum: yes",
             "  rust target: x86_64-apple-ios",
+            f"  canonical slice: {X86_SIM} (the archive name's slice: yes)",
             CANDIDATE,
         ):
             self.assertIn(expected + "\n", out)
@@ -665,9 +681,12 @@ class InspectTests(InventoryCase):
         data = json.loads(self.manifest.read_text())
         data["archives"].append(row)
         adopted_manifest.write_text(json.dumps(data, indent=2))
-        # Pasting the row alone is inert: the verifier refuses the target, and
-        # the inventory refuses the manifest before reading any credential.
-        with self.assertRaisesRegex(PULL.StageError, "unsupported zzz target"):
+        # Pasting the row alone is inert: the verifier refuses a target it does
+        # not know. Pinned to an unregistered table, so this holds after the
+        # real zzz_pull.py adopts the target too.
+        unregistered = {name: zig for name, zig in PULL.ZIG_TARGETS.items() if name != row["target"]}
+        with mock.patch.object(PULL, "ZIG_TARGETS", unregistered), \
+             self.assertRaisesRegex(PULL.StageError, "unsupported zzz target"):
             PULL.select_pin(row["target"], adopted_manifest)
         # The adoption edit, made to a copy of zzz_pull.py: the per-target tables.
         source = (ROOT / "crates/zzz-sys/zzz_pull.py").read_text()
@@ -675,7 +694,7 @@ class InspectTests(InventoryCase):
         for anchor, addition in (
             ("ZIG_TARGETS = {\n", f'    "{row["target"]}": "x86_64-ios-simulator",\n'),
             ("NEW_TARGET_CONTRACTS = {\n", f'    "{row["target"]}": {contract!r},\n'),
-            ("    slices = {\n", f'        "{row["target"]}": "{row["slice"]}",\n'),
+            ("SLICES = {\n", f'    "{row["target"]}": "{row["slice"]}",\n'),
             ("    target_patterns = {\n", f'        "{row["target"]}": '
              'rf"x86_64-ios\\.{minimum}(?:\\.\\.\\.[0-9.]+)?-simulator",\n'),
         ):
@@ -787,6 +806,9 @@ class InspectTests(InventoryCase):
             "shape": ({"receipt_update": {"resolved_target": "x86_64-ios.17.0...18.6-simulator"},
                        "metadata_update": {"target": "x86_64-ios.17.0...18.6-simulator"}},
                       "  resolved_target shape: agrees with target and deployment_minimum: no"),
+            "canonical slice": ({"slice_name": "ios-x86_64-sim"},
+                                "  canonical slice: ios-x86_64-simulator "
+                                "(the archive name's slice: no)"),
             "already pinned": ({"receipt_update": {"target": "aarch64-ios-simulator"}},
                                "  rust target: aarch64-apple-ios-sim (already pinned)"),
             "unknown target": ({"receipt_update": {"target": "riscv64-ios-simulator"}},
@@ -876,6 +898,257 @@ class InspectTests(InventoryCase):
                 self.assertEqual([], list(temporary.iterdir()))
         self.assertTrue(made)
         self.assertTrue(all(mode == 0o700 for _, mode in made))
+
+    def test_a_frozen_release_never_yields_a_schema5_row(self):
+        # zzz_pull refuses schema 5 on a frozen tag, so a manifest on one holds
+        # only schema-4 pins; an unpinned archive beside them is not adoptable.
+        archive = self.unpinned_archive()
+        with mock.patch.object(INVENTORY, "load_pins", return_value=self.pins), \
+             mock.patch.object(PULL, "FROZEN_RELEASE_TAGS", PULL.FROZEN_RELEASE_TAGS | {TAG}):
+            code, out, err, _ = self.inspect(archive)
+        self.assertEqual(1, code)
+        self.assertEqual(WITHHELD_ERROR, err)
+        self.assertIn("  release: frozen: cannot take a schema-5 pin\n", out)
+        self.assertIn("  candidate row: withheld; failed: release\n", out)
+        self.assertNotIn(CANDIDATE, out)
+
+    def drop_pin(self, target):
+        """Serve the release without one known target's pin, as a custom --manifest would."""
+        self.manifest_data["archives"] = [entry for entry in self.manifest_data["archives"]
+                                          if entry["target"] != target]
+        self.manifest.write_text(json.dumps(self.manifest_data))
+        self.pins = INVENTORY.load_pins(self.manifest)
+
+    def test_a_known_unpinned_target_needs_zzz_pulls_slice_and_contract(self):
+        self.drop_pin("aarch64-unknown-linux-gnu")
+        linux = {
+            "receipt_update": {"target": "aarch64-linux-gnu",
+                               "resolved_target": "aarch64-linux.4.19...6.1-gnu.2.28",
+                               "deployment_minimum": "glibc-2.28",
+                               "dependencies": {"system_libraries": ["c", "m", "pthread", "dl"],
+                                                "compiler_runtime": "bundled"}},
+            "metadata_update": {"target": "aarch64-linux.4.19...6.1-gnu.2.28"},
+        }
+        older = copy.deepcopy(linux)
+        older["receipt_update"].update(
+            resolved_target="aarch64-linux.4.19...6.1-gnu.2.17", deployment_minimum="glibc-2.17",
+            dependencies={"system_libraries": ["c"], "compiler_runtime": "bundled"})
+        older["metadata_update"]["target"] = "aarch64-linux.4.19...6.1-gnu.2.17"
+        for label, slice_name, changes, expected in (
+            ("slice", "linux-arm64-gnu", linux,
+             "  canonical slice: linux-arm64 (the archive name's slice: no)"),
+            ("contract", "linux-arm64", older,
+             "  target contract: cpu, deployment_minimum and system_libraries equal zzz_pull's: no"),
+        ):
+            with self.subTest(case=label):
+                code, out, err, _ = self.inspect(self.unpinned_archive(slice_name, **changes))
+                self.assertEqual(1, code)
+                self.assertEqual(WITHHELD_ERROR, err)
+                self.assertIn(expected + "\n", out)
+                self.assertNotIn(CANDIDATE, out)
+        # The archive zzz_pull would accept yields the row it accepts.
+        archive = self.unpinned_archive("linux-arm64", **linux)
+        code, out, err, _ = self.inspect(archive)
+        self.assertEqual(0, code, err)
+        self.assertIn("  target contract: cpu, deployment_minimum and system_libraries "
+                      "equal zzz_pull's: yes\n", out)
+        row = candidate(out)
+        self.manifest_data["archives"].append(row)
+        self.manifest.write_text(json.dumps(self.manifest_data))
+        self.assertEqual(row, PULL.select_pin(row["target"], self.manifest).entry)
+
+    def test_resolved_target_shape_follows_the_platform(self):
+        for target, resolved, minimum, expected in (
+            ("x86_64-ios-simulator", "x86_64-ios.16.0...18.6-simulator", "16.0", True),
+            ("aarch64-macos-none", "aarch64-macos.14.0-none", "14.0", True),
+            ("x86_64-linux-gnu", "x86_64-linux.4.19...6.1-gnu.2.28", "glibc-2.28", True),
+            ("aarch64-linux-android", "aarch64-linux.5.10-android.29", "29", True),
+            # Each platform's shape is refused on the other.
+            ("aarch64-macos-none", "aarch64-macos-none.14.0", "14.0", False),
+            ("x86_64-ios-simulator", "x86_64-ios.4.19-simulator.16.0", "16.0", False),
+            ("x86_64-linux-gnu", "x86_64-linux.glibc-2.28-gnu", "glibc-2.28", False),
+            ("aarch64-linux-android", "aarch64-linux.29-android", "29", False),
+            # A system zzz_pull has no pattern for.
+            ("x86_64-windows-gnu", "x86_64-windows.10-gnu", "10", False),
+            ("x86_64-windows-gnu", "x86_64-windows-gnu.10", "10", False),
+        ):
+            with self.subTest(target=target, resolved=resolved):
+                self.assertIs(expected, INVENTORY.resolved_consistent(target, resolved, minimum))
+
+    def test_decompression_is_bounded_before_tarfile_reads_a_header(self):
+        archive = self.unpinned_archive()
+        unpacked = gzip.decompress(archive.read_bytes())
+        # Rewrite the same members with a large pax header on the first one:
+        # tarfile reads an extended header in full before any member size check.
+        padded = self.root / "padded" / archive.name
+        padded.parent.mkdir()
+        with tarfile.open(archive, "r:gz") as source, \
+             tarfile.open(padded, "w:gz", format=tarfile.PAX_FORMAT) as output:
+            for index, member in enumerate(source.getmembers()):
+                if index == 0:
+                    member.pax_headers = {"comment": "x" * 256 * 1024}
+                output.addfile(member, source.extractfile(member) if member.isreg() else None)
+        limit = len(unpacked) + 64 * 1024
+        with mock.patch.object(INVENTORY, "UNPACKED_LIMIT", limit):
+            code, out, err, _ = self.inspect(archive)
+            self.assertEqual(0, code, err)
+            with self.tracked() as reached:
+                code, out, err, _ = self.inspect(padded)
+        self.assertEqual(1, code)
+        self.assertEqual("zzz-inventory: unpacked archive exceeds size limit\n", err)
+        self.assertNotIn("  target:", out)
+        # Refused before inflating past the limit, not after reading it all.
+        self.assertLessEqual(max(reached), limit + 1)
+        self.assertEqual(PULL.MAX_PAYLOAD_BYTES + INVENTORY.HEADER_BUDGET, INVENTORY.UNPACKED_LIMIT)
+
+    @contextlib.contextmanager
+    def tracked(self):
+        """The decompressed stream's position after every read the inventory makes."""
+        reached = []
+        read = INVENTORY.Bounded.read
+
+        def recording(bounded, size=-1):
+            try:
+                return read(bounded, size)
+            finally:
+                reached.append(bounded.raw.tell())
+
+        with mock.patch.object(INVENTORY.Bounded, "read", recording):
+            yield reached
+
+    def rewritten(self, archive, label, change):
+        """The archive's members written again in PAX format; change(index, member) edits one."""
+        path = self.root / label / archive.name
+        path.parent.mkdir()
+        with tarfile.open(archive, "r:gz") as source, \
+             tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT) as output:
+            for index, member in enumerate(source.getmembers()):
+                change(index, member)
+                output.addfile(member, source.extractfile(member) if member.isreg() else None)
+        return path
+
+    def test_headers_have_their_own_budget(self):
+        # Within the unpacked limit, but a header larger than all real headers
+        # together: tarfile would parse it into memory before yielding a member.
+        archive = self.unpinned_archive()
+
+        def pad(index, member):
+            if index == 0:
+                member.pax_headers = {"comment": "x" * (INVENTORY.HEADER_BUDGET + 4096)}
+
+        padded = self.rewritten(archive, "header-padded", pad)
+        with self.tracked() as reached:
+            code, out, err, _ = self.inspect(padded)
+        self.assertEqual(1, code)
+        self.assertEqual("zzz-inventory: archive headers exceed size limit\n", err)
+        self.assertNotIn("  target:", out)
+        self.assertLessEqual(max(reached), INVENTORY.HEADER_BUDGET + 1)
+        # The payload reads after the walk are not charged to the budget: a
+        # receipt larger than it still reads.
+        large = self.unpinned_archive(receipt_update={"padding": "x" * 64 * 1024})
+        with mock.patch.object(INVENTORY, "HEADER_BUDGET", 32 * 1024):
+            code, out, err, _ = self.inspect(large)
+        self.assertEqual(0, code, err)
+        self.assertIn(CANDIDATE, out)
+
+    def test_sparse_members_are_rejected(self):
+        archive = self.unpinned_archive()
+
+        def sparse(_, member):
+            if member.name.endswith("/RUNTIME_TERMS.md"):
+                # GNU sparse 0.1: tarfile reports the member as regular.
+                member.pax_headers = {"GNU.sparse.map": f"0,{member.size}"}
+
+        code, out, err, _ = self.inspect(self.rewritten(archive, "sparse", sparse))
+        self.assertEqual(1, code)
+        self.assertEqual("zzz-inventory: unsafe or unexpected archive entry\n", err)
+        self.assertNotIn("candidate", out)
+
+    def test_tarfile_errors_beyond_tar_error_get_a_fixed_message(self):
+        # About 600 chained pax headers: 600 KiB, inside the header budget, and
+        # deeper than tarfile's recursion through _proc_pax can go.
+        archive = self.unpinned_archive()
+        record = b"30 comment=" + b"x" * 18 + b"\n"
+        header = tarfile.TarInfo("PaxHeader")
+        header.type, header.size = tarfile.XHDTYPE, len(record)
+        block = header.tobuf(format=tarfile.USTAR_FORMAT) + record.ljust(512, b"\0")
+        chained = self.root / "chained" / archive.name
+        chained.parent.mkdir()
+        chained.write_bytes(gzip.compress(block * 600 + gzip.decompress(archive.read_bytes())))
+        cases = [("chained pax headers", chained, None)]
+        for error in (IndexError, MemoryError, RecursionError):
+            cases.append((error.__name__, archive, error("private /home/private-builder/work")))
+        for label, path, error in cases:
+            with self.subTest(case=label), \
+                 mock.patch.object(INVENTORY.tarfile, "open",
+                                   side_effect=error) if error else contextlib.nullcontext():
+                code, out, err, _ = self.inspect(path)
+                self.assertEqual(1, code)
+                self.assertEqual("zzz-inventory: unable to read the unpinned archive\n", err)
+                self.assertNotIn("candidate", out)
+
+    def test_a_download_that_cannot_be_deleted_fails_the_run(self):
+        archive = self.unpinned_archive()
+        temporary = self.root / "tmp"
+        temporary.mkdir(mode=0o700)
+        rmtree = shutil.rmtree
+
+        def refusing(path, *args, **kwargs):
+            raise PermissionError(13, "denied", str(path))
+
+        def refusing_scratch(path, *args, **kwargs):
+            if Path(path).name.startswith("zzz-inventory-"):
+                refusing(path)
+            return rmtree(path, *args, **kwargs)
+
+        calls = []
+
+        def refusing_once(path, *args, **kwargs):
+            calls.append(path)
+            if len(calls) == 1:
+                refusing(path)
+            return rmtree(path, *args, **kwargs)
+
+        # Default (scratch) directory: main deletes it again and reports once.
+        size_error = "unpinned archive size differs from the release asset"
+        for label, side_effect, body, expected, report in (
+            ("stays", refusing, None, [INVENTORY.TEMPORARY_CLEANUP_FAILED], True),
+            ("stays after an error", refusing, b"corrupt",
+             [size_error, INVENTORY.TEMPORARY_CLEANUP_FAILED], False),
+            ("only the scratch directory stays", refusing_scratch, None,
+             [INVENTORY.TEMPORARY_CLEANUP_FAILED], True),
+            ("deleted on the second try", refusing_once, None, [], True),
+        ):
+            calls.clear()
+            with self.subTest(case=label):
+                with mock.patch.object(tempfile, "tempdir", str(temporary)), \
+                     mock.patch.object(INVENTORY.shutil, "rmtree", side_effect=side_effect):
+                    code, out, err, _ = self.inspect(archive, cache=False, body=body)
+                self.assertEqual(1 if expected else 0, code, err)
+                self.assertEqual("".join(f"zzz-inventory: {line}\n" for line in expected), err)
+                self.assertEqual(report, CANDIDATE in out)
+                self.assertNotIn(str(temporary), err)
+                for leftover in temporary.iterdir():
+                    rmtree(leftover)
+        # A --cache-dir download that stays is the inspection's own failure.
+        cache = self.root / "user-cache"
+        cache.mkdir(mode=0o700)
+        with mock.patch.object(INVENTORY.shutil, "rmtree", side_effect=refusing):
+            code, out, err, _ = self.run_main(
+                ["--inspect", X86_SIM, "--cache-dir", str(cache)],
+                assets=self.pinned_assets() + [self.asset(archive.name, archive.stat().st_size,
+                                                          digest_of(archive))],
+                downloads={self.next_id - 1: archive.read_bytes()},
+            )
+        self.assertEqual(1, code)
+        self.assertEqual(f"zzz-inventory: {INVENTORY.INSPECT_CLEANUP_FAILED}\n", err)
+        self.assertNotIn(CANDIDATE, out)
+        self.assertEqual(1, len(list(cache.iterdir())))
+        # A clean run still deletes everything and exits 0.
+        with mock.patch.object(tempfile, "tempdir", str(temporary)):
+            code, _, err, _ = self.inspect(archive, cache=False)
+        self.assertEqual(0, code, err)
+        self.assertEqual([], list(temporary.iterdir()))
 
     def test_cache_dir_must_be_private(self):
         archive = self.unpinned_archive()
