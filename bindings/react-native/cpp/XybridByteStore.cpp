@@ -6,9 +6,11 @@
 namespace xybrid {
 
     std::string XybridByteStore::put(const uint8_t *data, size_t size){
-        // Copy the buffer
-        std::vector<uint8_t> buffer(data, data+size);
+        // Copy the buffer outside the lock
+        return put(std::vector<uint8_t>(data, data + size));
+    }
 
+    std::string XybridByteStore::put(std::vector<uint8_t> buffer){
         // Lock the mutex
         std::lock_guard<std::mutex> lock(mutex_);
         

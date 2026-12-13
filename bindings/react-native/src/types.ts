@@ -4,8 +4,9 @@
 // fails when bolt gains a field or export that is neither mapped here nor
 // listed as intentionally excluded in parity.json.
 //
-// Binary payloads (audio, images) cross as base64 strings: TurboModules have
-// no ArrayBuffer type. See README "Binary payloads".
+// Binary payloads (audio, images) are `Uint8Array`s. TurboModules have no
+// ArrayBuffer type, so they cross as tickets into a native byte store
+// (src/bytes.ts). See README "Binary payloads".
 
 /** Thermal band pushed to the routing engine. */
 export type ThermalState = 'normal' | 'warm' | 'hot' | 'critical';

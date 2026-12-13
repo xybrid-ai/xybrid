@@ -6,6 +6,8 @@ node_modules/
 # Gradle output for the Android library module (from the example build).
 android/build/
 android/.gradle/
+# CMake output for the byte store's native library (android/CMakeLists.txt).
+android/.cxx/
 .kotlin/
 
 # Native inputs resolved at `pod install` time by ios/xybrid_natives.rb — the

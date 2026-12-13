@@ -1,15 +1,25 @@
 // The TS half of the wire contract (src/wire.ts). The native halves are
-// covered by tests/swift and tests/kotlin against the same shapes.
+// covered by tests/swift and tests/kotlin against the same shapes. Binary
+// payloads ride as tickets into the fake byte store (tests/support).
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { loadLibrary, loadWire, loadBase64 } from './support/fake-native.mjs';
+import { byteStore, loadBytes, loadLibrary, loadWire } from './support/fake-native.mjs';
 
 const wire = loadWire();
 const { bytesToBase64, float32ToBase64 } = loadLibrary();
+const { Tickets, withTickets } = loadBytes();
 
-const { base64ToBytes } = loadBase64();
+/** Encode, then free the tickets: for tests about everything but the bytes. */
+function encode(envelope) {
+  const tickets = new Tickets();
+  try {
+    return wire.toWireEnvelope(envelope, tickets);
+  } finally {
+    tickets.discard();
+  }
+}
 
 test('text sugar folds into metadata and lifts back out', () => {
   const envelope = {
@@ -20,7 +30,7 @@ test('text sugar folds into metadata and lifts back out', () => {
     role: 'assistant',
     metadata: { custom: 'x', voice_id: 'overridden' },
   };
-  const encoded = wire.toWireEnvelope(envelope);
+  const encoded = encode(envelope);
   assert.deepEqual(encoded, {
     kind: 'text',
     text: 'hi',
@@ -32,22 +42,22 @@ test('text sugar folds into metadata and lifts back out', () => {
   assert.equal(decoded.role, 'assistant');
   assert.equal(decoded.metadata.custom, 'x');
   // Round trip is stable.
-  assert.deepEqual(wire.toWireEnvelope(decoded), encoded);
+  assert.deepEqual(encode(decoded), encoded);
 });
 
 test('audio input defaults to 16 kHz mono unless told otherwise', () => {
   const bytesArray = new Uint8Array(4);
 
-  assert.deepEqual(wire.toWireEnvelope({ kind: 'audio', bytes: bytesArray }).metadata, {
+  assert.deepEqual(encode({ kind: 'audio', bytes: bytesArray }).metadata, {
     sample_rate: '16000',
     channels: '1',
   });
   assert.deepEqual(
-    wire.toWireEnvelope({ kind: 'audio', bytes: bytesArray, sampleRate: 24000, channels: 2 }).metadata,
+    encode({ kind: 'audio', bytes: bytesArray, sampleRate: 24000, channels: 2 }).metadata,
     { sample_rate: '24000', channels: '2' },
   );
   assert.deepEqual(
-    wire.toWireEnvelope({ kind: 'audio', bytes: bytesArray, metadata: { sample_rate: '8000' } }).metadata,
+    encode({ kind: 'audio', bytes: bytesArray, metadata: { sample_rate: '8000' } }).metadata,
     { sample_rate: '8000', channels: '1' },
   );
 });
@@ -55,6 +65,7 @@ test('audio input defaults to 16 kHz mono unless told otherwise', () => {
 test('images normalize their format and multipart recurses', () => {
   const png = new Uint8Array([137, 80, 78, 71]);
 
+  const tickets = new Tickets();
   const encoded = wire.toWireEnvelope({
     kind: 'multipart',
     role: 'user',
@@ -62,24 +73,55 @@ test('images normalize their format and multipart recurses', () => {
       { kind: 'text', text: 'what is this?' },
       { kind: 'image', bytes: png, format: 'JPG' },
     ],
-  });
+  }, tickets);
+  const { bytesTicket } = encoded.parts[1];
+  assert.match(bytesTicket, /^bytes:\d+$/);
   assert.deepEqual(encoded, {
     kind: 'multipart',
     metadata: { 'xybrid.role': 'user' },
     parts: [
       { kind: 'text', text: 'what is this?', metadata: {} },
-      { kind: 'image', bytesBase64: bytesToBase64(png), format: 'jpeg', metadata: {} },
+      { kind: 'image', bytesTicket, format: 'jpeg', metadata: {} },
     ],
   });
+  assert.deepEqual(byteStore.take(bytesTicket), png);
+  tickets.discard();
   assert.throws(() => wire.normalizeImageFormat('gif'), /Unsupported image format/);
+  assert.throws(() => encode({ kind: 'image', bytes: png, format: 'gif' }), /Unsupported image format/);
+  assert.equal(byteStore.size, 0, 'a rejected format never reaches the store');
 });
 
 test('malformed envelopes fail in JS, before the bridge', () => {
-  assert.throws(() => wire.toWireEnvelope({ kind: 'video' }), /Unknown envelope kind/);
-  assert.throws(() => wire.toWireEnvelope({ kind: 'text' }), /text envelope/);
-  assert.throws(() => wire.toWireEnvelope({ kind: 'embedding', data: 'nope' }), /number array/);
-  assert.throws(() => wire.toWireEnvelope(null), /must be an object/);
-  assert.throws(() => wire.toWireEnvelope({ kind: 'audio', bytes: 'AAAA' }), /must be a Uint8Array/);
+  assert.throws(() => encode({ kind: 'video' }), /Unknown envelope kind/);
+  assert.throws(() => encode({ kind: 'text' }), /text envelope/);
+  assert.throws(() => encode({ kind: 'embedding', data: 'nope' }), /number array/);
+  assert.throws(() => encode(null), /must be an object/);
+  assert.throws(() => encode({ kind: 'audio', bytes: 'AAAA' }), /must be a Uint8Array/);
+  assert.throws(() => encode({ kind: 'audio', bytes: [1, 2] }), /must be a Uint8Array/);
+});
+
+test('a call frees its tickets when it fails, even half-way through encoding', async () => {
+  const bad = {
+    kind: 'multipart',
+    parts: [{ kind: 'audio', bytes: new Uint8Array([1, 2]) }, { kind: 'video' }],
+  };
+  // A synchronous throw stays synchronous, with the first part already freed.
+  assert.throws(
+    () => withTickets((tickets) => Promise.resolve(wire.toWireEnvelope(bad, tickets))),
+    /Unknown envelope kind/,
+  );
+  assert.equal(byteStore.size, 0);
+
+  // A native call that rejects before taking its tickets frees them too.
+  await assert.rejects(
+    withTickets(async (tickets) => {
+      wire.toWireEnvelope({ kind: 'audio', bytes: new Uint8Array(8) }, tickets);
+      assert.equal(byteStore.size, 1);
+      throw new Error('xybrid_handle: stale model');
+    }),
+    /stale model/,
+  );
+  assert.equal(byteStore.size, 0);
 });
 
 test('run options carry sampling, platform knobs and handles', () => {
@@ -176,7 +218,7 @@ test('results expose the lossless envelope plus payload shortcuts', () => {
   const payloadBytes = new Uint8Array([82, 73, 70]);
 
   const audio = wire.fromWireResult({
-    envelope: { kind: 'audio', bytesBase64: 'UklG', metadata: { sample_rate: '24000' } },
+    envelope: { kind: 'audio', bytesTicket: byteStore.put(payloadBytes), metadata: { sample_rate: '24000' } },
     outputType: 'audio',
     modelId: 'tts',
     latencyMs: 1,
@@ -189,6 +231,7 @@ test('results expose the lossless envelope plus payload shortcuts', () => {
   assert.equal(audio.envelope.sampleRate, 24000);
   assert.equal('reasoningContent' in audio, false);
   assert.equal('observation' in audio, false, 'an untraced run has no observation');
+  assert.equal(byteStore.size, 0, 'the result took its bytes');
 });
 
 test('an unknown download size reads as undefined on every platform', () => {
@@ -201,17 +244,18 @@ test('pipeline results carry each stage with payload shortcuts', () => {
   const metrics = { totalMs: 1, stageLatenciesMs: [] };
   const payloadBytes = new Uint8Array([0]);
   const result = wire.fromWirePipelineResult({
-    envelope: { kind: 'audio', bytesBase64: 'AA==', metadata: {} },
+    envelope: { kind: 'audio', bytesTicket: byteStore.put(payloadBytes), metadata: {} },
     outputType: 'audio',
     latencyMs: 30,
     stages: [
       { stageId: 'asr', envelope: { kind: 'text', text: 'hi', metadata: {} }, outputType: 'text', latencyMs: 10, executionTarget: 'local', metrics },
-      { stageId: 'tts', envelope: { kind: 'audio', bytesBase64: 'AA==', metadata: {} }, outputType: 'audio', latencyMs: 20, executionTarget: 'local', metrics },
+      { stageId: 'tts', envelope: { kind: 'audio', bytesTicket: byteStore.put(payloadBytes), metadata: {} }, outputType: 'audio', latencyMs: 20, executionTarget: 'local', metrics },
     ],
   });
   assert.equal(result.stages[0].text, 'hi');
   assert.deepEqual(result.audioBytes, payloadBytes);
   assert.deepEqual(result.stages[1].audioBytes, result.audioBytes);
+  assert.equal(byteStore.size, 0, 'every stage took its bytes');
 });
 
 test('base64 matches Node for every length and PCM stays little-endian', () => {
@@ -230,13 +274,13 @@ test('decision input keeps raw JSON and typed content byte-for-byte', () => {
   const { Envelope } = loadLibrary();
   const raw = '{"state":{"z":18446744073709551615,"a":9007199254740993,"n":-0.0},"questions":{}}';
   const envelope = Envelope.decisionRequestJson(raw);
-  assert.equal(wire.toWireEnvelope(envelope).requestJson, raw);
+  assert.equal(encode(envelope).requestJson, raw);
   const request = { state: { kind: 'json', jsonText: '{"z":1,"a":1.0}' }, questions: [
     { id: 'q', instructions: { kind: 'text', text: 'choose\u0000' }, kind: { kind: 'choice', options: [{ key: 'a' }] } },
   ] };
-  assert.deepEqual(wire.fromWireEnvelope(wire.toWireEnvelope(Envelope.decisionRequest(request))),
+  assert.deepEqual(wire.fromWireEnvelope(encode(Envelope.decisionRequest(request))),
     { kind: 'decisionRequest', request, metadata: {} });
-  assert.throws(() => wire.toWireEnvelope({ kind: 'decisionRequest', request, requestJson: raw }), /exactly one/);
+  assert.throws(() => encode({ kind: 'decisionRequest', request, requestJson: raw }), /exactly one/);
 });
 
 test('decision results preserve f64 median boundary and negative infinity', () => {
@@ -255,44 +299,47 @@ test('decision results preserve f64 median boundary and negative infinity', () =
   assert.equal(result.tokensOut, 0);
   assert.equal(result.decisions.answers[0].distribution[1].probability, 0.5000000018693014);
   assert.equal(JSON.parse(JSON.stringify(result)).decisions.answers[0].distribution[2].rawScore, '-Infinity');
-  assert.throws(() => wire.toWireEnvelope(result.envelope), /cannot be used as model input/);
+  assert.throws(() => encode(result.envelope), /cannot be used as model input/);
 });
 
-test('base64ToBytes reverses bytesToBase64', () => {
-  const bytes = [new Uint8Array([]), new Uint8Array([0, 255]), new Uint8Array([1, 2, 3])];
+test('bytes survive the round trip through the store byte for byte', () => {
+  const roundTrip = (bytes) => {
+    const tickets = new Tickets();
+    const decoded = wire.fromWireEnvelope(wire.toWireEnvelope({ kind: 'audio', bytes }, tickets));
+    tickets.discard();
+    return decoded.bytes;
+  };
 
-  const base64Strings = bytes.map((byte) => bytesToBase64(byte));
+  assert.deepEqual(roundTrip(new Uint8Array([1, 2, 3, 250])), new Uint8Array([1, 2, 3, 250]));
+  assert.deepEqual(roundTrip(new Uint8Array(0)), new Uint8Array(0));
+  const large = Uint8Array.from({ length: 8 << 20 }, (_, i) => i % 251);
+  assert.deepEqual(roundTrip(large), large);
 
-  for (let i = 0; i < bytes.length; i++) {
-    const base64String = base64Strings[i];
-    const byte = bytes[i];
-
-    assert.deepEqual(byte, base64ToBytes(base64String));
-  }
-});
-
-test('audio bytes survive encoding-decoding round trip byte-for-byte', () => {
-  const testBytes = new Uint8Array([1, 2, 3, 250]);
-
-  const encoded = wire.toWireEnvelope({
-    kind: 'audio',
-    bytes: testBytes,
-  });
-
-  const decoded = wire.fromWireEnvelope(encoded);
-
-  assert.deepEqual(decoded.bytes, testBytes);
-
-  // A view from a bigger buffer: only its 3 bytes may cross
+  // A view into a bigger buffer: only its own bytes cross.
   const big = new Uint8Array([9, 9, 9, 9, 1, 2, 3, 9, 9, 9]);
   const view = new Uint8Array(big.buffer, 4, 3);
+  const fromView = roundTrip(view);
+  assert.deepEqual(fromView, new Uint8Array([1, 2, 3]));
+  assert.equal(fromView.byteOffset, 0);
+  assert.equal(fromView.buffer.byteLength, 3);
+  assert.equal(byteStore.size, 0);
+});
 
-  const viewEncoded = wire.toWireEnvelope({
-    kind: 'audio',
-    bytes: view,
-  });
+test('put copies, so the caller may reuse its buffer at once', () => {
+  const tickets = new Tickets();
+  const bytes = new Uint8Array([1, 2, 3]);
+  const encoded = wire.toWireEnvelope({ kind: 'audio', bytes }, tickets);
+  bytes.fill(0);
+  assert.deepEqual(wire.fromWireEnvelope(encoded).bytes, new Uint8Array([1, 2, 3]));
+  tickets.discard();
+});
 
-  const viewDecoded = wire.fromWireEnvelope(viewEncoded);
-
-  assert.deepEqual(viewDecoded.bytes, new Uint8Array([1, 2, 3]));
+test('a native envelope can be decoded once: its ticket is one-use', () => {
+  const encoded = { kind: 'image', bytesTicket: byteStore.put(new Uint8Array([7])), format: 'png', metadata: {} };
+  assert.deepEqual(wire.fromWireEnvelope(encoded).bytes, new Uint8Array([7]));
+  assert.throws(() => wire.fromWireEnvelope(encoded), /unknown or already-taken ticket/);
+  assert.throws(
+    () => wire.fromWireEnvelope({ kind: 'audio', bytesTicket: 'bytes:0', metadata: {} }),
+    /unknown or already-taken ticket/,
+  );
 });

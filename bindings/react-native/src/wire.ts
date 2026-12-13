@@ -4,10 +4,11 @@
 // so the native codecs stay generic and lossless: an envelope is a payload
 // kind plus string metadata, exactly like bolt's `XybridEnvelope`.
 //
-// Pure functions only — no native calls — so tests/wire.test.mjs covers them
-// on Node.
+// No TurboModule calls, so tests/wire.test.mjs covers these on Node. Binary
+// payloads are the one exception to "plain objects": they cross as tickets
+// into the byte store (src/bytes.ts), which the tests fake.
 
-import { base64ToBytes, bytesToBase64 } from './base64';
+import { takeBytes, type Tickets } from './bytes';
 import type {
   Decisions,
   DecisionRequest,
@@ -41,9 +42,9 @@ const ROLES: readonly MessageRole[] = ['system', 'user', 'assistant'];
 
 export type WireEnvelope =
   | { kind: 'text'; text: string; metadata: EnvelopeMetadata }
-  | { kind: 'audio'; bytesBase64: string; metadata: EnvelopeMetadata }
+  | { kind: 'audio'; bytesTicket: string; metadata: EnvelopeMetadata }
   | { kind: 'embedding'; data: number[]; metadata: EnvelopeMetadata }
-  | { kind: 'image'; bytesBase64: string; format: string; metadata: EnvelopeMetadata }
+  | { kind: 'image'; bytesTicket: string; format: string; metadata: EnvelopeMetadata }
   | { kind: 'multipart'; parts: WireEnvelope[]; metadata: EnvelopeMetadata }
   | { kind: 'decisionRequest'; request?: DecisionRequest; requestJson?: string; metadata: EnvelopeMetadata }
   | { kind: 'decisions'; decisions: Decisions; metadata: EnvelopeMetadata };
@@ -137,9 +138,11 @@ function setIfDefined(target: EnvelopeMetadata, key: string, value: unknown): vo
 /**
  * Fold an envelope's convenience fields into metadata. Typed fields win over
  * raw `metadata` entries for the same key; audio input defaults to 16 kHz
- * mono, like the Swift and Kotlin `Envelope.audio` factories.
+ * mono, like the Swift and Kotlin `Envelope.audio` factories. Audio and image
+ * bytes go into the byte store under `tickets`; the caller discards them once
+ * the native call settles (see `withTickets`).
  */
-export function toWireEnvelope(envelope: Envelope): WireEnvelope {
+export function toWireEnvelope(envelope: Envelope, tickets: Tickets): WireEnvelope {
   if (envelope == null || typeof envelope !== 'object') {
     throw new TypeError('An envelope must be an object with a `kind` field');
   }
@@ -166,7 +169,7 @@ export function toWireEnvelope(envelope: Envelope): WireEnvelope {
       requireBytes(envelope.bytes, 'audio envelope: `bytes`');
       setIfDefined(metadata, KEY_SAMPLE_RATE, envelope.sampleRate ?? metadata[KEY_SAMPLE_RATE] ?? 16000);
       setIfDefined(metadata, KEY_CHANNELS, envelope.channels ?? metadata[KEY_CHANNELS] ?? 1);
-      return { kind: 'audio', bytesBase64: bytesToBase64(envelope.bytes), metadata };
+      return { kind: 'audio', bytesTicket: tickets.put(envelope.bytes), metadata };
     case 'embedding':
       if (!Array.isArray(envelope.data)) {
         throw new TypeError('embedding envelope: `data` must be a number array');
@@ -176,15 +179,19 @@ export function toWireEnvelope(envelope: Envelope): WireEnvelope {
       requireBytes(envelope.bytes, 'image envelope: `bytes`');
       return {
         kind: 'image',
-        bytesBase64: bytesToBase64(envelope.bytes),
         format: normalizeImageFormat(envelope.format),
+        bytesTicket: tickets.put(envelope.bytes),
         metadata,
       };
     case 'multipart':
       if (!Array.isArray(envelope.parts)) {
         throw new TypeError('multipart envelope: `parts` must be an array');
       }
-      return { kind: 'multipart', parts: envelope.parts.map(toWireEnvelope), metadata };
+      return {
+        kind: 'multipart',
+        parts: envelope.parts.map((part) => toWireEnvelope(part, tickets)),
+        metadata,
+      };
     default:
       throw new TypeError(
         `Unknown envelope kind: ${String((envelope as { kind?: unknown }).kind)}`,
@@ -192,7 +199,11 @@ export function toWireEnvelope(envelope: Envelope): WireEnvelope {
   }
 }
 
-/** Lift well-known metadata keys back into typed fields. Lossless. */
+/**
+ * Lift well-known metadata keys back into typed fields. Lossless. Audio and
+ * image bytes are taken out of the byte store, so decode a native envelope
+ * once.
+ */
 export function fromWireEnvelope(wire: WireEnvelope): Envelope {
   const metadata = { ...(wire.metadata ?? {}) };
   const role = metadata[KEY_ROLE] as MessageRole | undefined;
@@ -222,7 +233,7 @@ export function fromWireEnvelope(wire: WireEnvelope): Envelope {
       const channels = parseNumber(metadata[KEY_CHANNELS]);
       return {
         kind: 'audio',
-        bytes: base64ToBytes(wire.bytesBase64),
+        bytes: takeBytes(wire.bytesTicket),
         ...(sampleRate !== undefined ? { sampleRate } : {}),
         ...(channels !== undefined ? { channels } : {}),
         ...base,
@@ -233,7 +244,7 @@ export function fromWireEnvelope(wire: WireEnvelope): Envelope {
     case 'image':
       return {
         kind: 'image',
-        bytes: base64ToBytes(wire.bytesBase64),
+        bytes: takeBytes(wire.bytesTicket),
         format: normalizeImageFormat(wire.format),
         ...base,
       };

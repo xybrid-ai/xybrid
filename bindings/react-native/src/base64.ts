@@ -1,7 +1,9 @@
-// Minimal base64 for the one binary payload JS produces itself: live-ASR PCM.
-// Hermes has no Buffer, and `btoa` only takes binary strings, so encode the
-// bytes directly. Every platform React Native runs on is little-endian, which
-// is the byte order the native shims decode Float32 samples in.
+// Base64 helpers for apps. Envelope payloads no longer cross the bridge as
+// base64 (see src/bytes.ts), but file APIs such as expo-file-system and data
+// URIs still take it. Hermes has no Buffer, and `btoa` only takes binary strings,
+// so encode the bytes directly.
+
+import { float32Bytes } from './bytes';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -36,21 +38,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return chunks.join('');
 }
 
-/** Bytes decoded from standard base64. */
-export function base64ToBytes(base64String: string): Uint8Array {
-  const binaryString = atob(base64String);
-
-  const buffer = new Uint8Array(binaryString.length);
-
-  for (let i = 0; i < binaryString.length; i++) {
-    buffer[i] = binaryString.charCodeAt(i);
-  }
-
-  return buffer;
-}
-
 /** Base64 of Float32 PCM samples as little-endian bytes. */
 export function float32ToBase64(samples: Float32Array | ArrayLike<number>): string {
-  const floats = samples instanceof Float32Array ? samples : Float32Array.from(samples);
-  return bytesToBase64(new Uint8Array(floats.buffer, floats.byteOffset, floats.byteLength));
+  return bytesToBase64(float32Bytes(samples));
 }

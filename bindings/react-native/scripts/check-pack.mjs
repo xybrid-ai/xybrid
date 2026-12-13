@@ -35,6 +35,7 @@ const required = [
   'android/CMakeLists.txt',
   'android/src/main/cpp/XybridBytesAndroid.cpp',
   'android/src/main/AndroidManifest.xml',
+  'android/src/main/java/ai/xybrid/reactnative/XybridBytes.kt',
   'android/src/main/java/ai/xybrid/reactnative/XybridModule.kt',
   'android/src/main/java/ai/xybrid/reactnative/XybridPackage.kt',
   'cpp/XybridByteStore.h',

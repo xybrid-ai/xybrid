@@ -1,5 +1,6 @@
 import NativeXybrid from './NativeXybrid';
-import { bindCancel, type AbortSignalLike } from './cancel';
+import { Tickets } from './bytes';
+import { bindCancel, type AbortSignalLike, type CancelBinding } from './cancel';
 import type { ConversationContext } from './context';
 import { StreamingSession } from './session';
 import type {
@@ -217,10 +218,12 @@ export class Model {
     envelope: Envelope,
     options: RunOptions = {},
   ): AsyncGenerator<TtsAudioChunk, InferenceResult | undefined, void> {
-    const wireEnvelope = toWireEnvelope(envelope);
-    const cancel = await bindCancel(options.signal);
+    const tickets = new Tickets();
+    let cancel: CancelBinding | undefined;
     let stream: string | null = null;
     try {
+      const wireEnvelope = toWireEnvelope(envelope, tickets);
+      cancel = await bindCancel(options.signal);
       stream = await NativeXybrid.streamStart(
         this.handle, wireEnvelope,
         toWireRunOptions(options, { context: options.context?.handle, cancel: cancel.token }),
@@ -233,8 +236,9 @@ export class Model {
         else throw new Error('Speech stream returned a non-audio event');
       }
     } finally {
+      tickets.discard();
       if (stream !== null) await NativeXybrid.dispose(stream).catch(() => {});
-      await cancel.release();
+      await cancel?.release();
     }
   }
 
@@ -243,17 +247,22 @@ export class Model {
    * a conversation under `context`, and an `AbortSignal` under `signal`.
    */
   async run(envelope: Envelope, options: RunOptions = {}): Promise<InferenceResult> {
-    const wireEnvelope = toWireEnvelope(envelope);
-    const cancel = await bindCancel(options.signal);
+    const tickets = new Tickets();
     try {
-      const wire = await NativeXybrid.run(
-        this.handle,
-        wireEnvelope,
-        toWireRunOptions(options, { context: options.context?.handle, cancel: cancel.token }),
-      );
-      return fromWireResult(wire as Parameters<typeof fromWireResult>[0]);
+      const wireEnvelope = toWireEnvelope(envelope, tickets);
+      const cancel = await bindCancel(options.signal);
+      try {
+        const wire = await NativeXybrid.run(
+          this.handle,
+          wireEnvelope,
+          toWireRunOptions(options, { context: options.context?.handle, cancel: cancel.token }),
+        );
+        return fromWireResult(wire as Parameters<typeof fromWireResult>[0]);
+      } finally {
+        await cancel.release();
+      }
     } finally {
-      await cancel.release();
+      tickets.discard();
     }
   }
 
@@ -279,10 +288,12 @@ export class Model {
     envelope: Envelope,
     options: RunOptions = {},
   ): AsyncGenerator<StreamToken, InferenceResult | undefined, void> {
-    const wireEnvelope = toWireEnvelope(envelope);
-    const cancel = await bindCancel(options.signal);
+    const tickets = new Tickets();
+    let cancel: CancelBinding | undefined;
     let stream: string | null = null;
     try {
+      const wireEnvelope = toWireEnvelope(envelope, tickets);
+      cancel = await bindCancel(options.signal);
       stream = await NativeXybrid.streamStart(
         this.handle,
         wireEnvelope,
@@ -305,9 +316,11 @@ export class Model {
         }
       }
     } finally {
+      // streamStart has taken the input bytes; this frees them if it never ran.
+      tickets.discard();
       // Disposing aborts native generation; idempotent after completion.
       if (stream !== null) await NativeXybrid.dispose(stream).catch(() => {});
-      await cancel.release();
+      await cancel?.release();
     }
   }
 

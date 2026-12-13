@@ -1,4 +1,5 @@
 import NativeXybrid from './NativeXybrid';
+import { withTickets } from './bytes';
 import type { ConversationInfo, Envelope } from './types';
 import { fromWireEnvelope, toWireEnvelope, type WireEnvelope } from './wire';
 
@@ -32,14 +33,18 @@ export class ConversationContext {
 
   /** Append a turn. Give it a `role` (see `Envelope.user` / `Envelope.assistant`). */
   push(envelope: Envelope): Promise<void> {
-    return NativeXybrid.contextPush(this.handle, toWireEnvelope(envelope));
+    return withTickets((tickets) =>
+      NativeXybrid.contextPush(this.handle, toWireEnvelope(envelope, tickets)),
+    );
   }
 
   /** Set the persistent system prompt; it survives {@link clear}. */
   setSystem(system: Envelope | string): Promise<void> {
     const envelope: Envelope =
       typeof system === 'string' ? { kind: 'text', text: system, role: 'system' } : system;
-    return NativeXybrid.contextSetSystem(this.handle, toWireEnvelope(envelope));
+    return withTickets((tickets) =>
+      NativeXybrid.contextSetSystem(this.handle, toWireEnvelope(envelope, tickets)),
+    );
   }
 
   /** Drop the history; the system prompt is kept. */

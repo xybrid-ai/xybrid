@@ -5,7 +5,9 @@ import Foundation
 //
 // Pure functions only — no SDK calls, no module state — so
 // tests/swift (scripts/test-ios.sh) can exercise them against the real bolt
-// records on a Mac host. The wire shapes are defined once, in src/wire.ts;
+// records on a Mac host. Binary payloads are the one thing that does not
+// cross inline: they ride as tickets into the byte store, which the module
+// passes in (`XybridByteTickets`) and the tests fake. The wire shapes are defined once, in src/wire.ts;
 // every convenience field (voiceId, speed, sampleRate…) was already folded
 // into envelope metadata on the JS side, so envelopes here are just a payload
 // kind plus string metadata, exactly like `XybridEnvelope`.
@@ -24,6 +26,20 @@ enum BridgeError: Error {
   case handle(String)
   /// A configuration conflict. → `xybrid_config_error`
   case config(String)
+}
+
+/// Where binary payloads wait while they cross the bridge: the C++ byte
+/// store behind `global.__xybridBytes` (wrapped in XybridModule.mm), or a
+/// fake in tests. Codegen cannot carry binary data, so JS puts a payload's
+/// bytes in and passes the ticket; results go the other way. Tickets are
+/// one-use: `take` removes the bytes.
+@objc(XybridByteTickets)
+public protocol XybridByteTickets {
+  /// The bytes stored under `ticket`, removed from the store; `nil` if the
+  /// ticket is unknown or already taken.
+  func take(_ ticket: String) -> Data?
+  /// Stores a copy of `data` and returns its ticket.
+  func put(_ data: Data) -> String
 }
 
 enum XybridCodec {
@@ -105,17 +121,19 @@ enum XybridCodec {
     return strings
   }
 
-  static func base64(_ object: JSObject, _ key: String, _ what: String) throws -> Data {
-    guard let data = decodeBase64(try string(object, key, what)) else {
-      throw BridgeError.invalidArgument("\(what): '\(key)' is not valid base64")
-    }
-    return data
+  /// The payload JS put in the byte store under the ticket at `object[key]`.
+  static func bytes(_ object: JSObject, _ key: String, _ what: String,
+                    tickets: XybridByteTickets) throws -> Data {
+    try take(try string(object, key, what), "\(what): '\(key)'", tickets: tickets)
   }
 
-  /// Strict standard base64 (whitespace ignored), or `nil` — the same rule
-  /// the Android codec applies, so garbage fails the same way everywhere.
-  static func decodeBase64(_ encoded: String) -> Data? {
-    Data(base64Encoded: String(encoded.filter { !$0.isWhitespace }))
+  /// Takes a ticket's bytes out of the store. A ticket that was never put,
+  /// was already taken, or predates a reload is a stale handle.
+  static func take(_ ticket: String, _ what: String, tickets: XybridByteTickets) throws -> Data {
+    guard let data = tickets.take(ticket) else {
+      throw BridgeError.handle("\(what): unknown or already-taken byte ticket '\(ticket)'")
+    }
+    return data
   }
 
   /// Accept plain paths and `file://` URLs (what Expo's file APIs hand out).
@@ -124,11 +142,8 @@ enum XybridCodec {
     return url.path
   }
 
-  /// Little-endian Float32 PCM from base64.
-  static func float32Samples(_ encoded: String) throws -> [Float] {
-    guard let data = decodeBase64(encoded) else {
-      throw BridgeError.invalidArgument("samples are not valid base64")
-    }
+  /// Little-endian Float32 PCM.
+  static func float32Samples(_ data: Data) throws -> [Float] {
     guard data.count % MemoryLayout<Float>.size == 0 else {
       throw BridgeError.invalidArgument("samples must be whole Float32 values (\(data.count) bytes)")
     }
@@ -139,7 +154,7 @@ enum XybridCodec {
 
   // MARK: - Envelopes
 
-  static func decodeEnvelope(_ any: Any?) throws -> XybridEnvelope {
+  static func decodeEnvelope(_ any: Any?, tickets: XybridByteTickets) throws -> XybridEnvelope {
     let object = try self.object(any, "envelope")
     let kind = try string(object, "kind", "envelope")
     let what = "\(kind) envelope"
@@ -159,20 +174,20 @@ enum XybridCodec {
     case "text":
       payload = .text(text: try string(object, "text", what))
     case "audio":
-      payload = .audio(bytes: try base64(object, "bytesBase64", what))
+      payload = .audio(bytes: try bytes(object, "bytesTicket", what, tickets: tickets))
     case "embedding":
       guard let numbers = value(object, "data") as? [NSNumber] else {
         throw BridgeError.invalidArgument("\(what): 'data' must be an array of numbers")
       }
       payload = .embedding(values: numbers.map { $0.floatValue })
     case "image":
-      payload = .image(bytes: try base64(object, "bytesBase64", what),
+      payload = .image(bytes: try bytes(object, "bytesTicket", what, tickets: tickets),
                        format: try string(object, "format", what))
     case "multipart":
       guard let parts = value(object, "parts") as? [Any] else {
         throw BridgeError.invalidArgument("\(what): 'parts' must be an array")
       }
-      payload = .multiPart(parts: try parts.map(decodeEnvelope))
+      payload = .multiPart(parts: try parts.map { try decodeEnvelope($0, tickets: tickets) })
     default:
       throw BridgeError.invalidArgument("unknown envelope kind '\(kind)'")
     }
@@ -192,7 +207,7 @@ enum XybridCodec {
     }
   }
 
-  static func encodeEnvelope(_ envelope: XybridEnvelope) -> JSObject {
+  static func encodeEnvelope(_ envelope: XybridEnvelope, tickets: XybridByteTickets) -> JSObject {
     var out: JSObject = [
       "metadata": Dictionary(envelope.metadata.map { ($0.key, $0.value) },
                              uniquingKeysWith: { _, last in last }),
@@ -209,17 +224,17 @@ enum XybridCodec {
       out["text"] = text
     case .audio(let bytes):
       out["kind"] = "audio"
-      out["bytesBase64"] = bytes.base64EncodedString()
+      out["bytesTicket"] = tickets.put(bytes)
     case .embedding(let values):
       out["kind"] = "embedding"
       out["data"] = values.map { Double($0) }
     case .image(let bytes, let format):
       out["kind"] = "image"
-      out["bytesBase64"] = bytes.base64EncodedString()
+      out["bytesTicket"] = tickets.put(bytes)
       out["format"] = format
     case .multiPart(let parts):
       out["kind"] = "multipart"
-      out["parts"] = parts.map(encodeEnvelope)
+      out["parts"] = parts.map { encodeEnvelope($0, tickets: tickets) }
     }
     return out
   }
@@ -456,9 +471,9 @@ enum XybridCodec {
     ["id": call.id, "name": call.name, "argumentsJson": call.argumentsJson]
   }
 
-  static func encodeResult(_ result: XybridResult) -> JSObject {
+  static func encodeResult(_ result: XybridResult, tickets: XybridByteTickets) -> JSObject {
     var out: JSObject = [
-      "envelope": encodeEnvelope(result.envelope),
+      "envelope": encodeEnvelope(result.envelope, tickets: tickets),
       "outputType": encodeOutputType(result.outputType),
       "modelId": result.modelId,
       "latencyMs": result.latencyMs,
@@ -581,10 +596,10 @@ enum XybridCodec {
     ]
   }
 
-  static func encodeStageResult(_ stage: XybridStageResult) -> JSObject {
+  static func encodeStageResult(_ stage: XybridStageResult, tickets: XybridByteTickets) -> JSObject {
     [
       "stageId": stage.stageId,
-      "envelope": encodeEnvelope(stage.envelope),
+      "envelope": encodeEnvelope(stage.envelope, tickets: tickets),
       "outputType": encodeOutputType(stage.outputType),
       "latencyMs": stage.latencyMs,
       "executionTarget": encodeExecutionTarget(stage.executionTarget),
@@ -593,12 +608,12 @@ enum XybridCodec {
     ]
   }
 
-  static func encodePipelineResult(_ result: XybridPipelineResult) -> JSObject {
+  static func encodePipelineResult(_ result: XybridPipelineResult, tickets: XybridByteTickets) -> JSObject {
     [
-      "envelope": encodeEnvelope(result.envelope),
+      "envelope": encodeEnvelope(result.envelope, tickets: tickets),
       "outputType": encodeOutputType(result.outputType),
       "latencyMs": result.latencyMs,
-      "stages": result.stages.map(encodeStageResult),
+      "stages": result.stages.map { encodeStageResult($0, tickets: tickets) },
       "observation": result.observation.map { encodeObservationRef($0) as Any } ?? NSNull(),
     ]
   }

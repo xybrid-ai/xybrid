@@ -26,25 +26,58 @@ func expectInvalidArgument(_ message: String, line: Int = #line, _ body: () thro
   }
 }
 
+func expectHandle(_ message: String, line: Int = #line, _ body: () throws -> Void) {
+  do {
+    try body()
+    failures += 1
+    print("FAIL line \(line): \(message) — did not throw")
+  } catch BridgeError.handle {
+    // expected
+  } catch {
+    failures += 1
+    print("FAIL line \(line): \(message) — threw \(error)")
+  }
+}
+
 /// Round-trip through JSONSerialization, as React Native hands values over.
 func js(_ value: Any) -> Any {
   let data = try! JSONSerialization.data(withJSONObject: value)
   return try! JSONSerialization.jsonObject(with: data)
 }
 
+/// The C++ byte store's contract in memory: `put` copies, `take` is one-use.
+final class FakeTickets: NSObject, XybridByteTickets {
+  private(set) var stored: [String: Data] = [:]
+  private var next = 0
+
+  func put(_ data: Data) -> String {
+    next += 1
+    let ticket = "bytes:\(next)"
+    stored[ticket] = data
+    return ticket
+  }
+
+  func take(_ ticket: String) -> Data? {
+    stored.removeValue(forKey: ticket)
+  }
+}
+
+let tickets = FakeTickets()
+
 // MARK: - Envelopes
 
 do {
   let text = try XybridCodec.decodeEnvelope(js([
     "kind": "text", "text": "hi", "metadata": ["voice_id": "af", "speed": "1.5"],
-  ]))
+  ]), tickets: tickets)
   check(text.kind == .text(text: "hi"), "text payload")
   check(text.metadata.map(\.key) == ["speed", "voice_id"], "metadata sorted by key")
 
-  let audio = try XybridCodec.decodeEnvelope(js(["kind": "audio", "bytesBase64": "AQID", "metadata": [:]]))
-  check(audio.kind == .audio(bytes: Data([1, 2, 3])), "audio bytes decoded")
+  let audio = try XybridCodec.decodeEnvelope(
+    js(["kind": "audio", "bytesTicket": tickets.put(Data([1, 2, 3])), "metadata": [:]]), tickets: tickets)
+  check(audio.kind == .audio(bytes: Data([1, 2, 3])), "audio bytes taken from the store")
 
-  let embedding = try XybridCodec.decodeEnvelope(js(["kind": "embedding", "data": [0.5, 1, -2]]))
+  let embedding = try XybridCodec.decodeEnvelope(js(["kind": "embedding", "data": [0.5, 1, -2]]), tickets: tickets)
   check(embedding.kind == .embedding(values: [0.5, 1, -2]), "embedding values")
 
   let multi = try XybridCodec.decodeEnvelope(js([
@@ -52,38 +85,62 @@ do {
     "metadata": ["xybrid.role": "user"],
     "parts": [
       ["kind": "text", "text": "what?"],
-      ["kind": "image", "bytesBase64": "iVBO", "format": "png", "metadata": NSNull()],
+      ["kind": "image", "bytesTicket": tickets.put(Data([0x89, 0x50, 0x4E])), "format": "png",
+       "metadata": NSNull()],
     ],
-  ]))
+  ]), tickets: tickets)
   if case .multiPart(let parts) = multi.kind {
     check(parts.count == 2, "two parts")
-    check(parts[1].kind == .image(bytes: Data(base64Encoded: "iVBO")!, format: "png"), "image part")
+    check(parts[1].kind == .image(bytes: Data([0x89, 0x50, 0x4E]), format: "png"), "image part")
   } else {
     check(false, "multipart kind")
   }
+  check(tickets.stored.isEmpty, "decoding takes every ticket it reads")
 
-  // Encoding is the exact inverse.
-  for envelope in [text, audio, embedding, multi] {
-    let decoded = try XybridCodec.decodeEnvelope(js(XybridCodec.encodeEnvelope(envelope)))
+  // Encoding is the exact inverse, byte for byte, for empty and large
+  // payloads too.
+  let empty = XybridEnvelope(kind: .audio(bytes: Data()), metadata: [])
+  let large = XybridEnvelope(kind: .audio(bytes: Data((0..<(1 << 20)).map { UInt8($0 % 251) })), metadata: [])
+  for envelope in [text, audio, embedding, multi, empty, large] {
+    let decoded = try XybridCodec.decodeEnvelope(js(XybridCodec.encodeEnvelope(envelope, tickets: tickets)),
+                                                 tickets: tickets)
     check(decoded == envelope, "round trip \(envelope.kind)")
+  }
+  check(tickets.stored.isEmpty, "every ticket a round trip puts is taken")
+
+  let encodedAudio = XybridCodec.encodeEnvelope(audio, tickets: tickets)
+  check(encodedAudio["bytesBase64"] == nil, "no base64 on the wire")
+  if let ticket = encodedAudio["bytesTicket"] as? String {
+    check(tickets.take(ticket) == Data([1, 2, 3]), "an encoded payload waits in the store")
+  } else {
+    check(false, "encoded audio carries a ticket")
   }
 } catch {
   check(false, "envelope decoding threw \(error)")
 }
 
-expectInvalidArgument("unknown kind") { _ = try XybridCodec.decodeEnvelope(js(["kind": "video"])) }
-expectInvalidArgument("missing text") { _ = try XybridCodec.decodeEnvelope(js(["kind": "text"])) }
-expectInvalidArgument("bad base64") {
-  _ = try XybridCodec.decodeEnvelope(js(["kind": "audio", "bytesBase64": "%%%"]))
+expectInvalidArgument("unknown kind") { _ = try XybridCodec.decodeEnvelope(js(["kind": "video"]), tickets: tickets) }
+expectInvalidArgument("missing text") { _ = try XybridCodec.decodeEnvelope(js(["kind": "text"]), tickets: tickets) }
+expectInvalidArgument("missing ticket") {
+  _ = try XybridCodec.decodeEnvelope(js(["kind": "audio"]), tickets: tickets)
 }
-expectInvalidArgument("unpadded base64") {
-  _ = try XybridCodec.decodeEnvelope(js(["kind": "audio", "bytesBase64": "AQI"]))
+expectInvalidArgument("non-string ticket") {
+  _ = try XybridCodec.decodeEnvelope(js(["kind": "audio", "bytesTicket": 7]), tickets: tickets)
 }
-check(XybridCodec.decodeBase64("AQ\nID") == Data([1, 2, 3]), "whitespace is ignored")
+expectHandle("unknown ticket") {
+  _ = try XybridCodec.decodeEnvelope(js(["kind": "audio", "bytesTicket": "bytes:999"]), tickets: tickets)
+}
+do {
+  let ticket = tickets.put(Data([1]))
+  _ = try? XybridCodec.decodeEnvelope(js(["kind": "audio", "bytesTicket": ticket]), tickets: tickets)
+  expectHandle("a ticket is one-use") {
+    _ = try XybridCodec.decodeEnvelope(js(["kind": "audio", "bytesTicket": ticket]), tickets: tickets)
+  }
+}
 expectInvalidArgument("non-string metadata") {
-  _ = try XybridCodec.decodeEnvelope(js(["kind": "text", "text": "x", "metadata": ["n": 1]]))
+  _ = try XybridCodec.decodeEnvelope(js(["kind": "text", "text": "x", "metadata": ["n": 1]]), tickets: tickets)
 }
-expectInvalidArgument("not an object") { _ = try XybridCodec.decodeEnvelope("text") }
+expectInvalidArgument("not an object") { _ = try XybridCodec.decodeEnvelope("text", tickets: tickets) }
 
 // MARK: - Run options
 
@@ -170,17 +227,36 @@ let result = XybridResult(
   reasoningContent: "because",
   observation: XybridObservationRef(traceId: String(repeating: "a", count: 32), spanId: String(repeating: "b", count: 16))
 )
-let encodedResult = XybridCodec.encodeResult(result)
+let encodedResult = XybridCodec.encodeResult(result, tickets: tickets)
 check((encodedResult["observation"] as? [String: Any])?["span_id"] as? String == String(repeating: "b", count: 16),
       "observation")
 check(XybridCodec.encodeResult(XybridResult(envelope: result.envelope, outputType: .text, modelId: "qwen", latencyMs: 1,
-                                            executionTarget: .local, metrics: metrics, toolCalls: []))["observation"] == nil,
+                                            executionTarget: .local, metrics: metrics, toolCalls: []),
+                               tickets: tickets)["observation"] == nil,
       "untraced run has no observation")
 check(encodedResult["outputType"] as? String == "text", "output type")
 check(encodedResult["executionTarget"] as? String == "cloud", "execution target")
 check(encodedResult["reasoningContent"] as? String == "because", "reasoning")
 check((encodedResult["toolCalls"] as? [[String: Any]])?.first?["argumentsJson"] as? String == "{\"a\":1}", "tool calls")
 check(JSONSerialization.isValidJSONObject(encodedResult), "result is JSON-safe")
+
+// Audio results and every pipeline stage ride as tickets too.
+let speech = XybridEnvelope(kind: .audio(bytes: Data([9, 8, 7])), metadata: [])
+let pipelineResult = XybridPipelineResult(
+  envelope: speech, outputType: .audio, latencyMs: 3,
+  stages: [XybridStageResult(stageId: "tts", envelope: speech, outputType: .audio, latencyMs: 3,
+                             executionTarget: .local, metrics: metrics)]
+)
+let encodedPipeline = XybridCodec.encodePipelineResult(pipelineResult, tickets: tickets)
+let stageEnvelope = ((encodedPipeline["stages"] as? [JSObject])?.first?["envelope"]) as? JSObject
+for (label, envelope) in [("pipeline", encodedPipeline["envelope"] as? JSObject), ("stage", stageEnvelope)] {
+  if let ticket = envelope?["bytesTicket"] as? String {
+    check(tickets.take(ticket) == Data([9, 8, 7]), "\(label) audio waits in the store")
+  } else {
+    check(false, "\(label) audio carries a ticket")
+  }
+}
+check(tickets.stored.isEmpty, "nothing left behind")
 
 let token = XybridStreamToken(token: "lo", tokenId: 7, index: 1, cumulativeText: "Hello", finishReason: "tool_calls",
                               toolCalls: [], rawText: "<tool_call>")
@@ -255,12 +331,12 @@ do {
   for sample: Float in [0, 1, -0.5] {
     withUnsafeBytes(of: sample.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
   }
-  let samples = try XybridCodec.float32Samples(bytes.base64EncodedString())
+  let samples = try XybridCodec.float32Samples(bytes)
   check(samples == [0, 1, -0.5], "little-endian PCM")
 } catch {
   check(false, "streaming config threw \(error)")
 }
-expectInvalidArgument("partial float") { _ = try XybridCodec.float32Samples(Data([1, 2, 3]).base64EncodedString()) }
+expectInvalidArgument("partial float") { _ = try XybridCodec.float32Samples(Data([1, 2, 3])) }
 
 // MARK: - Decisions (no native model required)
 

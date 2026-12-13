@@ -117,6 +117,19 @@ static void test_large_buffers(){
     assert(result == big);
 }
 
+// Test for handing over an owned vector (the JNI path) instead of a pointer
+static void test_owned_vector_input(){
+    xybrid::XybridByteStore store;
+
+    std::vector<uint8_t> data = {7, 8, 9};
+    std::string ticket = store.put(std::vector<uint8_t>(data));
+    std::string empty_ticket = store.put(std::vector<uint8_t>());
+
+    assert(ticket != empty_ticket);
+    assert(store.take(ticket) == data);
+    assert(store.take(empty_ticket).empty());
+}
+
 int main(){ 
     test_bytes_returned();
     test_empty_buffers();
@@ -126,6 +139,7 @@ int main(){
     test_ticket_uniqueness();
     test_view_data_input();
     test_large_buffers();
+    test_owned_vector_input();
     
     return 0;
 }

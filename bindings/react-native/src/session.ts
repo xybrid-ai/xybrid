@@ -1,5 +1,5 @@
 import NativeXybrid from './NativeXybrid';
-import { float32ToBase64 } from './base64';
+import { float32Bytes, withTickets } from './bytes';
 import type { PartialResult, TranscriptionResult } from './types';
 
 /**
@@ -30,7 +30,9 @@ export class StreamingSession {
    * JS thread; this only waits when the native queue is full.
    */
   feed(samples: Float32Array | ArrayLike<number>): Promise<void> {
-    return NativeXybrid.sessionFeed(this.handle, float32ToBase64(samples));
+    return withTickets((tickets) =>
+      NativeXybrid.sessionFeed(this.handle, tickets.put(float32Bytes(samples))),
+    );
   }
 
   /**

@@ -16,7 +16,10 @@ class XybridByteStore {
     public:
     // Copies `size` bytes starting at `data` and returns a ticket for them.
     std::string put(const uint8_t *data, size_t size);
-    
+
+    // Keeps `bytes` (already the caller's own copy) and returns a ticket for them.
+    std::string put(std::vector<uint8_t> bytes);
+
     // Returns the bytes for `ticket` and forgets them. Throws if the ticket is unknown.
     std::vector<uint8_t> take(const std::string &ticket);
     

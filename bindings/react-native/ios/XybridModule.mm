@@ -1,5 +1,10 @@
 #import <RNXybridSpec/RNXybridSpec.h>
+#include <cstdint>
 #include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 #import <ReactCommon/RCTTurboModuleWithJSIBindings.h>
 #import "react_native_xybrid-Swift.h"
 #import "XybridBytesJSI.h"
@@ -19,6 +24,55 @@
 // There is deliberately no public header: the Codegen header is ObjC++, and
 // a public header importing it would land in the pod's umbrella header, which
 // Swift then fails to import ("This file must be compiled as Obj-C++").
+
+// The Swift codec's view of the C++ byte store behind global.__xybridBytes
+// (the `XybridByteTickets` protocol in XybridCodec.swift): Swift cannot call
+// C++, so this class does it. It holds its own reference to the store, like
+// the JS host functions do, so a late background call never touches freed
+// memory.
+@interface XybridByteStoreTickets : NSObject <XybridByteTickets>
+- (instancetype)initWithStore:(std::shared_ptr<xybrid::XybridByteStore>)store;
+@end
+
+@implementation XybridByteStoreTickets {
+  std::shared_ptr<xybrid::XybridByteStore> _store;
+}
+
+- (instancetype)initWithStore:(std::shared_ptr<xybrid::XybridByteStore>)store
+{
+  if ((self = [super init])) {
+    _store = std::move(store);
+  }
+  return self;
+}
+
+- (NSData *)take:(NSString *)ticket
+{
+  std::vector<uint8_t> bytes;
+  try {
+    bytes = _store->take(std::string(ticket.UTF8String));
+  } catch (const std::out_of_range &) {
+    return nil;
+  }
+  if (bytes.empty()) {
+    return [NSData data];
+  }
+  // Hand the vector's buffer to NSData without copying; NSData frees it.
+  auto *owned = new std::vector<uint8_t>(std::move(bytes));
+  return [[NSData alloc] initWithBytesNoCopy:owned->data()
+                                      length:owned->size()
+                                 deallocator:^(void *, NSUInteger) {
+                                   delete owned;
+                                 }];
+}
+
+- (NSString *)put:(NSData *)data
+{
+  const std::string ticket = _store->put(static_cast<const uint8_t *>(data.bytes), data.length);
+  return [NSString stringWithUTF8String:ticket.c_str()];
+}
+
+@end
 
 @interface XybridModule : NSObject <NativeXybridSpec, RCTTurboModuleWithJSIBindings>
 @end
@@ -40,8 +94,9 @@ RCT_EXPORT_MODULE(RNXybrid)
 - (instancetype)init
 {
   if ((self = [super init])) {
-    _impl = [XybridModuleImpl new];
     _bytes = std::make_shared<xybrid::XybridByteStore>();
+    _impl = [[XybridModuleImpl alloc]
+        initWithBytes:[[XybridByteStoreTickets alloc] initWithStore:_bytes]];
   }
   return self;
 }
@@ -510,11 +565,11 @@ RCT_EXPORT_MODULE(RNXybrid)
 }
 
 - (void)sessionFeed:(NSString *)session
-      samplesBase64:(NSString *)samplesBase64
+      samplesTicket:(NSString *)samplesTicket
             resolve:(RCTPromiseResolveBlock)resolve
              reject:(RCTPromiseRejectBlock)reject
 {
-  [_impl sessionFeed:session samplesBase64:samplesBase64 resolve:resolve reject:reject];
+  [_impl sessionFeed:session samplesTicket:samplesTicket resolve:resolve reject:reject];
 }
 
 - (void)sessionNextPartial:(NSString *)session
