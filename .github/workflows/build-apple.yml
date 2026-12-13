@@ -89,7 +89,7 @@ jobs:
           # The watcher and "Boot the test simulator again" race to create the
           # claim directory, which mkdir does atomically: the watcher shuts the
           # simulator down only if it claims first, then marks the shutdown
-          # done for that step to wait on.
+          # done, even a failed one, for that step to wait on.
           nohup bash -c 'xcrun simctl bootstatus "$1" && mkdir "$2" && { xcrun simctl shutdown "$1"; touch "$2/done"; }' \
             _ "$SIM_ID" "$RUNNER_TEMP/test-simulator-claim" > "$RUNNER_TEMP/test-simulator-watcher.log" 2>&1 &
 
