@@ -1,5 +1,8 @@
 #import <RNXybridSpec/RNXybridSpec.h>
+#include <memory>
+#import <ReactCommon/RCTTurboModuleWithJSIBindings.h>
 #import "react_native_xybrid-Swift.h"
+#import "XybridBytesJSI.h"
 
 // Thin ObjC++ forwarder: Codegen dispatches JS calls by the selectors of the
 // generated `NativeXybridSpec` protocol, and each one below hands its
@@ -17,11 +20,12 @@
 // a public header importing it would land in the pod's umbrella header, which
 // Swift then fails to import ("This file must be compiled as Obj-C++").
 
-@interface XybridModule : NSObject <NativeXybridSpec>
+@interface XybridModule : NSObject <NativeXybridSpec, RCTTurboModuleWithJSIBindings>
 @end
 
 @implementation XybridModule {
   XybridModuleImpl *_impl;
+  std::shared_ptr<xybrid::XybridByteStore> _bytes;
 }
 
 // React Native 0.77+ finds the module through `codegenConfig.ios.modulesProvider`
@@ -37,6 +41,7 @@ RCT_EXPORT_MODULE(RNXybrid)
 {
   if ((self = [super init])) {
     _impl = [XybridModuleImpl new];
+    _bytes = std::make_shared<xybrid::XybridByteStore>();
   }
   return self;
 }
@@ -45,6 +50,12 @@ RCT_EXPORT_MODULE(RNXybrid)
     (const facebook::react::ObjCTurboModule::InitParams &)params
 {
   return std::make_shared<facebook::react::NativeXybridSpecJSI>(params);
+}
+
+// Called once the JS runtime exists (and again after a reload): install global.__xybridBytes.
+- (void)installJSIBindingsWithRuntime:(facebook::jsi::Runtime &)runtime
+{
+  xybrid::installXybridBytes(runtime, _bytes);
 }
 
 // Reload / teardown: stop in-flight work and free every native object.

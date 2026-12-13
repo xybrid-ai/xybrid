@@ -18,10 +18,14 @@ Pod::Spec.new do |s|
   s.platforms    = { :ios => "16.0" }
   s.source       = { :git => "https://github.com/xybrid-ai/xybrid.git", :tag => "v#{s.version}" }
 
-  # The TurboModule (XybridModule.mm + the Swift implementation) and the
-  # Swift SDK it calls (ios/XybridSwift: Xybrid.swift + xybrid_bolt.swift, the
-  # same sources the standalone Apple SDK ships) compile into this one pod.
-  s.source_files = "ios/*.{mm,swift}", "ios/XybridSwift/*.swift"
+  # The TurboModule (XybridModule.mm + the Swift implementation), the Swift
+  # SDK it calls (ios/XybridSwift: Xybrid.swift + xybrid_bolt.swift, the same
+  # sources the standalone Apple SDK ships) and the C++ byte store (cpp/)
+  # compile into this one pod. The C++ headers stay private: they include
+  # jsi.h, which is C++, and Swift cannot import a public umbrella header
+  # that pulls it in.
+  s.source_files = "ios/*.{mm,swift}", "ios/XybridSwift/*.swift", "cpp/*.{h,cpp}"
+  s.private_header_files = "cpp/*.h"
   s.swift_version = "5.0"
 
   # The Rust core, resolved at `pod install` time — downloaded from the

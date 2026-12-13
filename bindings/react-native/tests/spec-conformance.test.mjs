@@ -34,7 +34,7 @@ test('Codegen selectors are derived as React Native generates them', () => {
 test('XybridModule.mm implements every spec selector and forwards it unchanged', () => {
   const source = read('ios/XybridModule.mm');
   const implemented = new Map();
-  for (const match of source.matchAll(/^- \(void\)([\s\S]*?)\n\{\n\s*\[_impl ([^\]]*)\];/gm)) {
+  for (const match of source.matchAll(/^- \(void\)([^{]*?)\n\{\n\s*\[_impl ([^\]]*)\];/gm)) {
     const declared = [...match[1].matchAll(/(\w+):\(/g)].map((part) => `${part[1]}:`).join('');
     const forwarded = [...match[2].matchAll(/(\w+):\w+/g)].map((part) => `${part[1]}:`).join('');
     // Argument-less lifecycle methods (-invalidate) are not spec methods.
