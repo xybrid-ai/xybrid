@@ -1,6 +1,6 @@
 # Registry Call Telemetry
 
-The Xybrid SDK attaches a single header — `X-Xybrid-Client` — to every metadata request it makes against the model registry. The header reports the binding that originated the call, the SDK and core versions, the build platform, the active backend feature set, whether the process runs under CI, and, for Xybrid's own apps, which app made the call. It is the only telemetry surface on registry traffic; outcome reporting (`/v1/anon` and friends) is intentionally not part of this path.
+The Xybrid SDK attaches a single header — `X-Xybrid-Client` — to every metadata request it makes against the model registry. The header reports the binding that originated the call, the SDK and core versions, the build platform, the active backend feature set, whether the process runs under CI, and, for Xybrid's own apps, which app made the call. It is the only telemetry surface on outside developers' registry traffic. Xybrid's own machines also send a traffic token (see [Xybrid's own traffic](#xybrids-own-traffic)). Outcome reporting (`/v1/anon` and friends) is intentionally not part of this path.
 
 This page documents exactly what is sent, why it exists, how to opt out, and how CI runs are labelled.
 Resolve requests also carry functional compatibility parameters, including
@@ -234,8 +234,8 @@ The registry uses the token to label Xybrid's requests in its analytics. It chec
 
 The Rust SDK sends it as an `X-Xybrid-Traffic-Token` header:
 
-- It reads `XYBRID_TRAFFIC_TOKEN`, or else the first line of `~/.config/xybrid/traffic-token`, at run time: once per process, on the first registry call. Nothing reads it while the SDK or an app is built, so no token can ship inside a binary, and CI fails on any build-time read.
-- It sends the token only on the three metadata calls above, and only over HTTPS to Xybrid's registry hosts (`registry.xybrid.dev`, `r2.xybrid.dev` and `staging.registry.xybrid.dev`): never to a custom `XYBRID_REGISTRY_URL`, never on a model download, and never in `Authorization`.
+- It reads `XYBRID_TRAFFIC_TOKEN`, or else the first line of `~/.config/xybrid/traffic-token`, at run time: once per process, on the first metadata call to one of the hosts below. Nothing reads it while the SDK or an app is built, so no token can ship inside a binary, and CI fails on any build-time read.
+- It sends the token only on the three metadata calls above, and only over HTTPS to Xybrid's registry hosts (`registry.xybrid.dev`, `r2.xybrid.dev` and `staging.registry.xybrid.dev`): never to any other host, even one set with `XYBRID_REGISTRY_URL`, never on a model download, and never in `Authorization`.
 - A request that carries the token follows no redirect. If the registry answers it with one, the SDK sends the same request again without the token and follows the redirect as usual. The caller gets the same answer; only the label is lost, and the token never reaches the redirect's host.
 - It sends nothing when telemetry is opted out, or when the value is empty, longer than 4096 bytes, or contains a character outside `[A-Za-z0-9._-]`.
 - It never logs or prints the value. ureq, the HTTP client the SDK uses, logs every request header at debug level (log target `ureq::unit`), so while that logging is on the SDK leaves the token off and logs one warning per process, without the value.
