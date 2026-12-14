@@ -20,8 +20,13 @@ CRATE = "bindings/flutter/rust"
 # whole workspace that merges every member's features (the library's tokio
 # gets "full" from integration-tests), so every Cargo.toml counts, wherever it
 # lives. cargokit's build tool cargo-builds the i686 slice, which also reads
-# .cargo/. Workflows are not tracked: release-prep's build flags change
-# rarely, and CI-only edits after the bump are routine.
+# .cargo/. Workflows are not tracked, because CI-only edits after the bump are
+# routine. That leaves the build settings release-prep.yml holds itself
+# outside the digest: NDK_VERSION and the LTO setting of the i686 slice, and
+# the Bazel --config flags each target is built with (what each config means
+# is in .bazelrc, which is tracked). A change to one reaches a release only
+# through a push to its release branch, which runs prep again; nothing checks
+# that the release PR merges after that run has recreated the draft.
 NATIVE_DIRS = (
     "crates/", "macros/", "vendor/", "bazel/", ".cargo/",
     f"{CRATE}/", "bindings/flutter/cargokit/build_tool/",
