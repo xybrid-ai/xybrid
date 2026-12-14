@@ -94,9 +94,13 @@ RULES_RS_PLATFORMS = {
 # @platforms aliases that config_settings may name.
 ALIASES = {_OS + "macos": _OS + "osx"}
 NO_SPEECH = "no speech"
-# The Android slice reaches zzz-sys only through its isolation, which wraps
-# @zzz_android//:zzz (bazel/zzz/isolate.bzl; test_zzz_isolation.py).
+# The Android and iOS slices reach zzz-sys only through their isolation, which
+# wraps @zzz_android//:zzz, @zzz_ios//:zzz and @zzz_ios_sim//:zzz
+# (bazel/zzz/isolate.bzl; test_zzz_isolation.py).
 ANDROID_ENGINE = "//bazel/zzz:android_engine"
+IOS_ENGINE = "//bazel/zzz:ios_engine"
+IOS_SIM_ENGINE = "//bazel/zzz:ios_sim_engine"
+ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE)
 # Expected flag-on outcome per platform: the engine slice that zzz-sys links,
 # NO_SPEECH (built without tts-zzz), or INCOMPATIBLE (tts-zzz plus a zzz-sys
 # that cannot build, so an explicit request fails loudly).
@@ -111,8 +115,8 @@ EXPECTED = {
     "aarch64-unknown-linux-musl": INCOMPATIBLE,
     "aarch64-apple-darwin": "@zzz_macos//:zzz",
     "x86_64-apple-darwin": INCOMPATIBLE,
-    "aarch64-apple-ios": "@zzz_ios//:zzz",
-    "aarch64-apple-ios-sim": "@zzz_ios_sim//:zzz",
+    "aarch64-apple-ios": IOS_ENGINE,
+    "aarch64-apple-ios-sim": IOS_SIM_ENGINE,
     "x86_64-apple-ios": INCOMPATIBLE,
     "x86_64-pc-windows-gnu": INCOMPATIBLE,
 }
@@ -409,7 +413,7 @@ class SpeechFeatureWiringTests(unittest.TestCase):
                     self.assertEqual(["bindings"], resolve(model, engine["crate_features"], constraints, flags))
                     compatible = resolve(model, engine["target_compatible_with"], constraints, flags)
                     slices = [dep for dep in resolve(model, engine["deps"], constraints, flags)
-                              if dep.startswith("@zzz_") or dep == ANDROID_ENGINE]
+                              if dep.startswith("@zzz_") or dep in ISOLATED_ENGINES]
                     if expected == INCOMPATIBLE:
                         self.assertEqual(([INCOMPATIBLE], []), (compatible, slices))
                     else:

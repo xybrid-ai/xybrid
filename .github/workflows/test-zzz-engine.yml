@@ -1,11 +1,13 @@
-# Purpose: Fetch and verify the pinned Phonon/Kitten-only engine slices and link them into Rust tests on each pinned target.
+# Purpose: Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests.
 name: "CI: zzz engine"
 
 # The speech-only pins (crates/zzz-sys/natives-manifest.json) define the
 # binary contract; this lane proves the delivery path end to end in CI:
 # authenticated fetch from the pinned release, staged verification by the
 # same trusted tool that stages locally (zzz_pull.py), and real linking of
-# libzzz_embed.a into a Rust test binary on every pinned target.
+# libzzz_embed.a into a Rust test binary on the macOS arm64, Linux x86_64
+# and Android arm64 targets. A second job compares the engine release with
+# every pin from GitHub's asset digests (tools/scripts/zzz_inventory.py).
 #
 # Design contract (crates/zzz-sys/README.md): default and fork builds never
 # require private assets. The secrets-gated steps below skip (with a loud
@@ -43,6 +45,7 @@ on:
       - 'crates/xybrid-sdk/tests/zzz_phonon.rs'
       - 'crates/xybrid-ffi-facade/**'
       - 'tools/scripts/zzz_pull.py'
+      - 'tools/scripts/zzz_inventory.py'
       - 'tools/scripts/tests/test_zzz_pull.py'
       - '.github/workflows/test-zzz-engine.yml'
       - 'Cargo.lock'
@@ -203,3 +206,54 @@ jobs:
         if: env.ZZZ_CI_ENABLED != 'true'
         run: |
           echo "::notice title=zzz engine lane skipped::ZZZ_GITHUB_TOKEN/ZZZ_RELEASE_REPOSITORY not available on this run (secrets unset); the zzz crate stays in its default no-op build, per the private-assets contract."
+
+  # Release inventory: every pin must name exactly one uploaded asset whose
+  # GitHub-computed digest is "sha256:" + the pinned checksum. A speech archive
+  # the release carries without a pin is reported (slice, size, digest) as a
+  # notice; adopting one is a reviewed manifest change, never this job's. It
+  # reads release metadata only: no download, toolchain, cache or artifact.
+  #
+  # Master in xybrid-ai/xybrid only, as test-zzz-android.yml and
+  # test-zzz-apple.yml: a branch dispatch skips instead of failing on the
+  # environment's branch rule, and a fork never creates its own unprotected
+  # zzz-engine environment for this job.
+  zzz-inventory:
+    name: Engine release inventory
+    if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'
+    environment: zzz-engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The same boolean presence flag as above, never the token.
+    env:
+      ZZZ_CI_ENABLED: ${{ secrets.ZZZ_GITHUB_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      # The only step that sees the engine credentials, straight after
+      # checkout, with the runner image's gh and python3; -I keeps
+      # tools/scripts/ off sys.path. The tool prints no repository name, URL,
+      # id or gh stderr, so its report is safe for the step summary.
+      - name: Compare the engine release with the pins
+        if: env.ZZZ_CI_ENABLED == 'true'
+        env:
+          ZZZ_GITHUB_TOKEN: ${{ secrets.ZZZ_GITHUB_TOKEN }}
+          ZZZ_RELEASE_REPOSITORY: ${{ secrets.ZZZ_RELEASE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '### zzz engine release inventory\n\n~~~text\n' >> "$GITHUB_STEP_SUMMARY"
+          trap 'echo "~~~" >> "$GITHUB_STEP_SUMMARY"; rm -rf "$RUNNER_TEMP/zzz-inventory"' EXIT
+          python3 -I tools/scripts/zzz_inventory.py --cache-dir "$RUNNER_TEMP/zzz-inventory" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          # A green run with unpinned speech archives still annotates the run.
+          # The text is fixed: no slice, size or digest reaches the annotation.
+          if grep -q '^notice: ' "$GITHUB_STEP_SUMMARY"; then
+            echo "::notice title=zzz engine inventory::The engine release carries unpinned speech archives; see the job summary. Adopting one is a reviewed pin change, never this job's."
+          fi
+
+      - name: Notice — secrets absent, inventory skipped
+        if: env.ZZZ_CI_ENABLED != 'true'
+        run: |
+          echo "::notice title=zzz engine inventory skipped::ZZZ_GITHUB_TOKEN/ZZZ_RELEASE_REPOSITORY not available on this run (secrets unset); the engine release was not compared with the pins."
