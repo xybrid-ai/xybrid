@@ -1,9 +1,18 @@
 """Offline tests for verify_zzz_apple.py, the Apple XCFramework speech gate.
 
-Slice archives are JSON symbol specs behind a magic prefix; a fake nm renders
-them the way Darwin's LLVM nm prints `nm -A -P -g` for a static archive. The
-notice contract is patched with three small fake notices. No Xcode, no
-subprocess beyond the fake nm. Python 3.11+ (zzz_pull.py), standard library only.
+Slice archives are real BSD ar archives, as Xcode's libtool writes them: a
+`__.SYMDEF` ranlib table, then object members, every name a `#1/<n>` long
+name padded so the contents start 8-byte aligned. A Mach-O member is the arm64 Mach-O magic followed
+by the rest of a 64-bit header (filetype MH_OBJECT unless a test says
+otherwise) and a JSON symbol spec; a bitcode member starts with LLVM's bitcode
+magic. A
+fake nm renders them the way Darwin's LLVM nm prints `nm -A -P -g` for a
+static archive, including how it treats bitcode: without --no-llvm-bc it reads
+the bitcode a Mach-O member embeds (and fails on bitcode newer than its own
+LLVM, as Xcode 16.4's does on Rust's compiler_builtins), with it it reads the
+Mach-O symbol table and skips a bitcode-only member without a word. The notice
+contract is patched with three small fake notices. No Xcode, no subprocess
+beyond the fake nm. Python 3.11+ (zzz_pull.py), standard library only.
 """
 
 import contextlib
@@ -11,6 +20,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import plistlib
 import re
 import shutil
@@ -37,59 +47,134 @@ NOTICES = {
 NOTICE_PINS = {name: hashlib.sha256(data).hexdigest() for name, data in NOTICES.items()}
 FRAMEWORK = "XybridFFI.xcframework"
 SECRET = "_zzz_private_engine_symbol"
-MAGIC = b"FAKE-MACHO-ARCHIVE\n"
+MACHO_ARM64 = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
+MACHO_X86_64 = b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"
+MH_OBJECT, MH_DYLIB, MH_BUNDLE = 1, 6, 8
+BITCODE = b"BC\xc0\xde"
+# What Rust's prebuilt std ships for Apple targets: a Mach-O object whose
+# __LLVM,__bitcode section holds bitcode from Rust's LLVM.
+BUILTINS = "compiler_builtins-5e8a0b3c.compiler_builtins.9f1d-cgu.042.rcgu.o"
+NEWER_BITCODE = "Unknown attribute kind (86) (Producer: 'LLVM21.1.3-rust-1.92.0-stable' Reader: 'LLVM 17.0.6')"
 
 FAKE_NM = r'''
 import json, sys
 args = sys.argv[1:]
-assert args[:3] == ["-A", "-P", "-g"] and len(args) == 4, args
-data = open(args[3], "rb").read()
-magic = b"FAKE-MACHO-ARCHIVE\n"
-assert data.startswith(magic), "not a fake archive"
-spec = json.loads(data[len(magic):].split(b"\n", 1)[0])
-if spec.get("nm_fails"):
-    sys.stderr.write("nm: error naming " + spec["nm_fails"] + "\n")
-    sys.exit(1)
-for member, symbols in spec["members"].items():
+flags, rest = args[:-4], args[-4:]
+assert rest[:3] == ["-A", "-P", "-g"] and set(flags) <= {"--no-llvm-bc"}, args
+object_view = "--no-llvm-bc" in flags
+path = rest[3]
+data = open(path, "rb").read()
+assert data.startswith(b"!<arch>\n"), "not a static archive"
+offset, failed = 8, False
+while offset < len(data):
+    header = data[offset:offset + 60]
+    size = int(header[48:58])
+    body = data[offset + 60:offset + 60 + size]
+    offset += 60 + size + (size & 1)
+    name = header[:16].rstrip(b" ")
+    if name.startswith(b"#1/"):
+        length = int(name[3:])
+        name, body = body[:length].rstrip(b"\0"), body[length:]
+    member = name.decode()
+    if member.startswith("__.SYMDEF"):
+        continue
+    if body.startswith(b"\xcf\xfa\xed\xfe"):
+        spec = json.loads(body[32:].split(b"\n", 1)[0])
+    elif body.startswith(b"BC\xc0\xde"):
+        if object_view:
+            continue  # --no-llvm-bc: a bitcode-only member is skipped silently
+        spec = {"symbols": [], "bitcode": json.loads(body[4:].split(b"\n", 1)[0])}
+    else:
+        sys.stderr.write("%s(%s): The file was not recognized as a valid object file\n" % (path, member))
+        failed = True
+        continue
+    if spec.get("stderr"):
+        sys.stderr.write(spec["stderr"].replace("{path}", path))
+        failed = True
+    symbols = spec["symbols"]
+    if spec.get("bitcode") and not object_view:
+        if spec["bitcode"].get("newer"):
+            sys.stderr.write("%s(%s): %s\n" % (path, member, spec["bitcode"]["newer"]))
+            failed = True
+            continue
+        symbols = spec["bitcode"]["symbols"]
     for name, kind in symbols:
-        if kind.isupper() or kind in ("U",):
-            print("%s[%s]: %s %s 0 0" % (args[3], member, name, kind))
-for line in spec.get("extra_lines", []):
-    print(line)
+        if kind.isupper():
+            print("%s[%s]: %s %s 0 0" % (path, member, name, kind))
+    for line in spec.get("extra_lines", []):
+        print(line.replace("{path}", path))
+sys.exit(1 if failed else 0)
 '''
 
 
-def library(members, marker=False, **extra):
-    """A fake static archive: members -> [(name, nm type)], plus the bytes the
-    marker check reads."""
-    body = json.dumps(dict(members=members, **extra)).encode() + b"\n"
-    return MAGIC + body + (GATE.MARKER + b": reason\n" if marker else b"")
+def ar_archive(members, symdef="__.SYMDEF"):
+    """A BSD ar archive as Xcode's libtool writes it: members -> {name: bytes}.
+    Every name is a "#1/<n>" long name, NUL-padded before the contents so they
+    start 8-byte aligned (the real slices' first member is "#1/20" __.SYMDEF)."""
+    entries = ([(symdef, b"\0" * 8)] if symdef else []) + list(members.items())
+    out = bytearray(b"!<arch>\n")
+    for name, body in entries:
+        raw = name.encode()
+        length = len(raw) + 1 + (-(len(out) + 60 + len(raw) + 1) % 8)
+        body = raw.ljust(length, b"\0") + body
+        out += (f"#1/{length}".encode().ljust(16) + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6)
+                + b"100644".ljust(8) + str(len(body)).encode().ljust(10) + b"`\n")
+        out += body + (b"\n" if len(body) & 1 else b"")
+    return bytes(out)
 
 
-def xybrid_member(engine=False):
+def macho(symbols, cpu=MACHO_ARM64, filetype=MH_OBJECT, **spec):
+    """A Mach-O member: a 32-byte header, then [(name, nm type)] plus fake-nm
+    controls (stderr, extra_lines, bitcode)."""
+    header = cpu + (0).to_bytes(4, "little") + filetype.to_bytes(4, "little") + bytes(16)
+    return header + json.dumps(dict(symbols=symbols, **spec)).encode() + b"\n"
+
+
+def bitcode(symbols):
+    """A bitcode-only member (-flto): nm --no-llvm-bc never reads it."""
+    return BITCODE + json.dumps(dict(symbols=symbols)).encode() + b"\n"
+
+
+def library(members, marker=False):
+    """A slice archive: members -> {name: member bytes}; the first one carries
+    the tts-zzz runtime's message when marker is set."""
+    members = dict(members)
+    if marker:
+        first = next(iter(members))
+        members[first] += GATE.MARKER + b": reason\n"
+    return ar_archive(members)
+
+
+def xybrid_member(engine=False, **spec):
     """xybrid's own code: calls libc and, with speech, the engine's API."""
     symbols = [(name, "U") for name in GATE.LIBC_CANARY]
     symbols += [("_xybrid_run", "T"), ("_rust_begin_unwind", "T")]
     if engine:
         symbols += [(name, "U") for name in GATE.API]
-    return symbols
+    return macho(symbols, **spec)
 
 
-def engine_member():
+def builtins_member():
+    """Rust's compiler_builtins: Mach-O with embedded bitcode an older nm
+    cannot parse, whose IR lists internal functions the object keeps local."""
+    ir = [("___udivti3", "T"), ("__ZN17compiler_builtins3int4udiv10__udivti317h0123456789abcdefE", "T")]
+    return macho([("___udivti3", "T")], bitcode=dict(symbols=ir, newer=NEWER_BITCODE))
+
+
+def engine_member(*extra):
     """The isolated engine: only the API external, imports undefined."""
-    return [(name, "T") for name in GATE.API] + [("_write", "U"), ("__tlv_bootstrap", "U")]
+    return macho([(name, "T") for name in GATE.API] + [("_write", "U"), ("__tlv_bootstrap", "U")] + list(extra))
 
 
-def speech_library(**overrides):
-    members = {"xybrid_bolt.o": xybrid_member(engine=True), "zzz_embed_isolated.o": engine_member()}
-    members.update(overrides.pop("members", {}))
-    return library(members, marker=overrides.pop("marker", True), **overrides)
+def speech_library(members=None, marker=True, **xybrid):
+    base = {"xybrid_bolt.o": xybrid_member(engine=True, **xybrid), BUILTINS: builtins_member(),
+            "zzz_embed_isolated.o": engine_member()}
+    return library(dict(base, **(members or {})), marker=marker)
 
 
-def plain_library(**overrides):
-    members = {"xybrid_bolt.o": xybrid_member()}
-    members.update(overrides.pop("members", {}))
-    return library(members, marker=overrides.pop("marker", False), **overrides)
+def plain_library(members=None, marker=False, **xybrid):
+    base = {"xybrid_bolt.o": xybrid_member(**xybrid), BUILTINS: builtins_member()}
+    return library(dict(base, **(members or {})), marker=marker)
 
 
 def info_plist():
@@ -139,12 +224,28 @@ class GateTests(unittest.TestCase):
             libraries = {slice_name: libraries for slice_name in GATE.SLICES}
         write_zip(self.zip, libraries, notices)
         stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = GATE.main(["xcframework", str(self.zip), "--nm", str(self.nm),
-                              "--speech" if speech else "--no-speech"])
+        # Descriptors 1 and 2 too: nm writing to an inherited stream would reach
+        # the job log without passing through the gate's messages.
+        with tempfile.TemporaryFile() as inherited:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            saved = os.dup(1), os.dup(2)
+            os.dup2(inherited.fileno(), 1)
+            os.dup2(inherited.fileno(), 2)
+            try:
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    code = GATE.main(["xcframework", str(self.zip), "--nm", str(self.nm),
+                                      "--speech" if speech else "--no-speech"])
+            finally:
+                for descriptor, original in zip((1, 2), saved):
+                    os.dup2(original, descriptor)
+                    os.close(original)
+            inherited.seek(0)
+            self.assertEqual(b"", inherited.read(), "a tool wrote to the gate's own stdout or stderr")
         output = stdout.getvalue() + stderr.getvalue()
         self.assertNotIn(SECRET, output)
         self.assertNotIn(str(self.tmp), output)
+        self.assertNotIn("zzz-apple-gate-", output)  # the private extraction directory
         return code, stdout.getvalue(), stderr.getvalue()
 
     def assertFails(self, result, message):
@@ -188,46 +289,169 @@ class GateTests(unittest.TestCase):
 
     def test_an_unisolated_engine_fails_on_its_runtime(self):
         # The raw archive: its memcpy and expf are external definitions.
-        members = {"zzz_embed_isolated.o": engine_member() + [("_memcpy", "T"), ("_expf", "T"), (SECRET, "T")]}
-        self.assertFails(self.gate(speech_library(members=members), speech=True, notices=NOTICES),
+        members = {"zzz_embed_isolated.o": engine_member(("_memcpy", "T"), ("_expf", "T"), (SECRET, "T"))}
+        self.assertFails(self.gate(speech_library(members), speech=True, notices=NOTICES),
                          "ios-arm64/XybridFFI.framework/XybridFFI: defines expf, memcpy externally, which "
                          "would serve the app instead of libSystem")
 
     def test_a_private_engine_name_left_external_is_counted_not_named(self):
-        members = {"zzz_embed_isolated.o": engine_member() + [("_zzz_embed_private_internal", "T")]}
-        self.assertFails(self.gate(speech_library(members=members), speech=True, notices=NOTICES),
+        members = {"zzz_embed_isolated.o": engine_member(("_zzz_embed_private_internal", "T"))}
+        self.assertFails(self.gate(speech_library(members), speech=True, notices=NOTICES),
                          "1 external zzz_embed_* definition(s) beyond the 8 API functions (the engine is not "
                          "isolated)")
 
     def test_an_api_defined_twice_fails(self):
-        members = {"second.o": [("_zzz_embed_close", "T")]}
-        self.assertFails(self.gate(speech_library(members=members), speech=True, notices=NOTICES),
+        members = {"second.o": macho([("_zzz_embed_close", "T")])}
+        self.assertFails(self.gate(speech_library(members), speech=True, notices=NOTICES),
                          "zzz_embed_close defined by more than one member")
 
     def test_speech_free_must_not_name_the_engine(self):
         self.assertFails(self.gate(speech_library(), speech=False),
                          "must ship without speech, but it names the engine's API")
         references = {"xybrid_bolt.o": xybrid_member(engine=True)}
-        self.assertFails(self.gate(plain_library(members=references), speech=False),
+        self.assertFails(self.gate(plain_library(references), speech=False),
                          "must ship without speech, but it names the engine's API")
         self.assertFails(self.gate(plain_library(marker=True), speech=False),
                          "must ship without speech, but it carries the tts-zzz runtime")
 
     def test_the_canary_control_and_runtime_names(self):
         # An archive that no longer references memcpy: the scan proves nothing.
-        members = {"xybrid_bolt.o": [(name, "U") for name in GATE.LIBC_CANARY if name != "_memcpy"]}
-        self.assertFails(self.gate(plain_library(members=members), speech=False),
+        members = {"xybrid_bolt.o": macho([(name, "U") for name in GATE.LIBC_CANARY if name != "_memcpy"])}
+        self.assertFails(self.gate(plain_library(members), speech=False),
                          "the archive no longer references memcpy; the libc canary would prove nothing")
         # Any member defining a runtime name externally fails, speech or not.
-        members = {"other.o": [("___stack_chk_fail", "T")]}
-        self.assertFails(self.gate(plain_library(members=members), speech=False),
+        members = {"other.o": macho([("___stack_chk_fail", "T")])}
+        self.assertFails(self.gate(plain_library(members), speech=False),
                          "defines __stack_chk_fail externally")
 
-    def test_nm_failures_and_unparsable_output_withhold_it(self):
-        self.assertFails(self.gate(plain_library(nm_fails=SECRET), speech=False),
+    # --- reading the archive the way the linker does ------------------------
+
+    def test_nm_reads_the_object_not_its_embedded_bitcode(self):
+        # The release-prep failure: Xcode 16.4's llvm-nm reads the bitcode Rust's
+        # compiler_builtins objects embed by default, and fails on it. Every
+        # passing fixture carries such a member; without --no-llvm-bc the same
+        # archives fail.
+        self.assertEqual("--no-llvm-bc", GATE.NM_ARGUMENTS[0])
+        with mock.patch.object(GATE, "NM_ARGUMENTS", ("-A", "-P", "-g")):
+            result = self.gate(plain_library(), speech=False)
+            self.assertFails(result, "ios-arm64/XybridFFI.framework/XybridFFI: nm failed on the slice archive "
+                                     "(exit 1):\n  | ios-arm64/XybridFFI.framework/XybridFFI"
+                                     f"({BUILTINS}): {NEWER_BITCODE}")
+            self.assertFails(self.gate(speech_library(), speech=True, notices=NOTICES),
+                             "nm failed on the slice archive; its output is withheld")
+
+    def test_a_bitcode_only_member_fails_though_nm_would_skip_it(self):
+        # nm --no-llvm-bc lists nothing for it and exits 0, so the memcpy it
+        # defines would pass unseen; the member check catches it first.
+        members = {"lto_runtime.o": bitcode([("_memcpy", "T"), ("_expf", "T")])}
+        self.assertFails(self.gate(plain_library(members), speech=False),
+                         "ios-arm64/XybridFFI.framework/XybridFFI: 1 member(s) are not arm64 Mach-O objects "
+                         "(LLVM bitcode from -flto?), which nm would skip unread; the first is lto_runtime.o")
+        members = {SECRET + ".o": bitcode([("_memcpy", "T")]), "other.o": bitcode([])}
+        code, _, stderr = self.gate(speech_library(members), speech=True, notices=NOTICES)
+        self.assertEqual(1, code, stderr)
+        self.assertTrue(stderr.rstrip().endswith("2 member(s) are not arm64 Mach-O objects (LLVM bitcode from "
+                                                 "-flto?), which nm would skip unread"), stderr)
+
+    def test_the_first_foreign_member_is_named_bounded(self):
+        members = {"a" * 300 + ".o": bitcode([]), "second.o": bitcode([])}
+        code, _, stderr = self.gate(plain_library(members), speech=False)
+        self.assertEqual(1, code, stderr)
+        self.assertIn("2 member(s) are not arm64 Mach-O objects", stderr)
+        self.assertTrue(stderr.rstrip().endswith("; the first is " + "a" * 200), stderr)
+
+    def test_members_of_another_architecture_or_format_fail(self):
+        foreign = (macho([("_x86_only", "T")], cpu=MACHO_X86_64), macho([("_dylib", "T")], filetype=MH_DYLIB),
+                   macho([("_bundle", "T")], filetype=MH_BUNDLE), macho([])[:31], MACHO_ARM64,
+                   b"\x7fELF\x02\x01\x01", b"", b"\xcf\xfa")
+        for body in foreign:
+            with self.subTest(body=body[:8]):
+                members = {"foreign.o": body}
+                self.assertFails(self.gate(plain_library(members), speech=False),
+                                 "1 member(s) are not arm64 Mach-O objects (LLVM bitcode from -flto?), which nm "
+                                 "would skip unread; the first is foreign.o")
+
+    def test_a_ranlib_table_counts_only_first(self):
+        # The ranlib tables Darwin's ar and libtool write (cctools' <ar.h> and <mach-o/ranlib.h>).
+        for table in ("__.SYMDEF", "__.SYMDEF SORTED", "__.SYMDEF_64", "__.SYMDEF_64 SORTED"):
+            with self.subTest(table=table):
+                archive = ar_archive({"xybrid_bolt.o": xybrid_member(), BUILTINS: builtins_member()}, symdef=table)
+                code, _, stderr = self.gate(archive, speech=False)
+                self.assertEqual(0, code, stderr)
+        # libtool writes one table, first; anywhere else it is a member like any other.
+        archive = ar_archive({"xybrid_bolt.o": xybrid_member(), "__.SYMDEF": b"\0" * 8})
+        self.assertFails(self.gate(archive, speech=False),
+                         "1 member(s) are not arm64 Mach-O objects (LLVM bitcode from -flto?), which nm "
+                         "would skip unread; the first is __.SYMDEF")
+        code, _, stderr = self.gate(ar_archive({"xybrid_bolt.o": xybrid_member()}, symdef=None), speech=False)
+        self.assertEqual(0, code, stderr)
+
+    def test_a_malformed_archive_fails(self):
+        good = plain_library()
+        size = good.index(b"`\n") - 10  # the first header's size field
+        cases = (
+            ("the slice is not a static archive", b"\xca\xfe\xba\xbe" + good[4:]),
+            ("the archive has no object members", ar_archive({})),
+            ("malformed static archive member header", good + b"short"),
+            ("malformed static archive member header", good[:size + 10] + b"`X" + good[size + 12:]),
+            ("malformed static archive member size", good[:size] + b"-1".ljust(10) + good[size + 10:]),
+            ("truncated static archive member", good[:-40]),
+            ("malformed static archive member name", good[:8] + b"#1/1x".ljust(16) + good[24:]),
+            ("malformed static archive member name", good[:8] + b"#1/99999999".ljust(16) + good[24:]),
+        )
+        for message, archive in cases:
+            with self.subTest(message=message, archive=archive[:16]):
+                self.assertFails(self.gate(archive, speech=False), message)
+
+    # --- what the gate prints when nm fails ----------------------------------
+
+    def test_speech_free_nm_failures_print_its_diagnostics_bounded(self):
+        # llvm-nm separates its errors with blank lines, which are dropped.
+        noise = "".join(f"{{path}}(member{i}.o): diagnostic {i}{'x' * (i * 50)}\n\n" for i in range(25))
+        code, _, stderr = self.gate(plain_library(stderr=noise), speech=False)
+        self.assertEqual(1, code, stderr)
+        self.assertIn("ios-arm64/XybridFFI.framework/XybridFFI: nm failed on the slice archive (exit 1):\n"
+                      "  | ios-arm64/XybridFFI.framework/XybridFFI(member0.o): diagnostic 0\n", stderr)
+        self.assertIn("(member19.o): diagnostic 19", stderr)
+        self.assertNotIn("diagnostic 20", stderr)
+        self.assertIn("  | (5 more line(s))", stderr)
+        self.assertTrue(all(len(line) <= GATE.MAX_DIAGNOSTIC_LINE + 4 for line in stderr.splitlines()), stderr)
+
+    def test_speech_free_unparsable_output_is_printed(self):
+        self.assertFails(self.gate(plain_library(extra_lines=["{path}: unparsable"]), speech=False),
+                         "ios-arm64/XybridFFI.framework/XybridFFI: nm printed a line this gate cannot parse:\n"
+                         "  | ios-arm64/XybridFFI.framework/XybridFFI: unparsable")
+
+    def test_speech_nm_failures_and_unparsable_output_withhold_it(self):
+        self.assertFails(self.gate(speech_library(stderr=f"nm: error naming {SECRET}\n"), speech=True,
+                                   notices=NOTICES),
                          "nm failed on the slice archive; its output is withheld")
-        self.assertFails(self.gate(plain_library(extra_lines=[SECRET]), speech=False),
+        self.assertFails(self.gate(speech_library(extra_lines=[SECRET]), speech=True, notices=NOTICES),
                          "nm printed a line this gate cannot parse; its output is withheld")
+
+    def test_a_speech_free_gate_on_an_engine_withholds_too(self):
+        # --no-speech on an archive that links the engine by mistake: its tool
+        # output and member names could name private engine symbols.
+        self.assertFails(self.gate(speech_library(stderr=f"nm: error naming {SECRET}\n"), speech=False),
+                         "nm failed on the slice archive; its output is withheld")
+        self.assertFails(self.gate(speech_library(extra_lines=[SECRET]), speech=False),
+                         "nm printed a line this gate cannot parse; its output is withheld")
+        code, _, stderr = self.gate(speech_library({SECRET + ".o": bitcode([])}), speech=False)
+        self.assertEqual(1, code, stderr)
+        self.assertTrue(stderr.rstrip().endswith("which nm would skip unread"), stderr)
+
+    def test_speech_withholds_even_without_the_engines_name(self):
+        # --speech on an archive whose bytes lack zzz_embed_ (an engine drop that
+        # renamed its API): still withheld, whatever names the archive holds.
+        self.assertFails(self.gate(plain_library(marker=True, stderr=f"nm: error naming {SECRET}\n"), speech=True,
+                                   notices=NOTICES),
+                         "nm failed on the slice archive; its output is withheld")
+        self.assertFails(self.gate(plain_library(marker=True, extra_lines=[SECRET]), speech=True, notices=NOTICES),
+                         "nm printed a line this gate cannot parse; its output is withheld")
+        code, _, stderr = self.gate(plain_library({SECRET + ".o": bitcode([])}, marker=True), speech=True,
+                                    notices=NOTICES)
+        self.assertEqual(1, code, stderr)
+        self.assertTrue(stderr.rstrip().endswith("which nm would skip unread"), stderr)
 
     def test_a_missing_nm_or_zip_fails_cleanly(self):
         stderr = io.StringIO()

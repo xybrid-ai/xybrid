@@ -20,6 +20,15 @@ XybridFFI.framework/XybridFFI, the static archive an app links:
                  XybridFFI.xcframework/Notices/zzz/ (pack_zzz_notices.py).
   --no-speech  No zzz_embed_* definition or reference, no message, no notices.
 
+Both modes read each archive the way the linker does. nm runs with
+--no-llvm-bc, so it lists each member's Mach-O symbol table and never the LLVM
+bitcode some objects embed: Rust's prebuilt std objects (compiler_builtins)
+carry bitcode from Rust's LLVM, which an older Xcode's llvm-nm cannot parse
+(Xcode 16.4's fails on LLVM 21's). With that flag llvm-nm skips a member that
+is bitcode only (C or C++ built with -flto) without a word, so the gate first
+requires every member but the archive's symbol table to be an arm64 Mach-O
+relocatable object (MH_OBJECT).
+
 Both modes also run the libc canary. The engine's bundled runtime defines
 memcpy, strlen, expf, __stack_chk_fail and more; an XCFramework is a static
 framework, so an external copy in the archive would serve the customer's whole
@@ -28,8 +37,12 @@ externally, and the archive must still reference the LIBC_CANARY names (the
 control: xybrid's own code calls them, so an empty or unread scan fails).
 
 Messages print only counts, slice names, the public API and the canary names:
-nm output can name private engine symbols. Standard library only; Python 3.11+
-(it loads crates/zzz-sys/zzz_pull.py through pack_zzz_notices.py).
+nm output can name private engine symbols. A --no-speech archive whose bytes
+name no zzz_embed_ symbol is the exception: it holds no engine, so when nm
+fails or prints a line the gate cannot parse, the gate prints nm's diagnostics
+or the line (bounded), and it names the first member that is not Mach-O.
+Standard library only; Python 3.11+ (it loads crates/zzz-sys/zzz_pull.py
+through pack_zzz_notices.py).
 """
 
 import argparse
@@ -83,6 +96,25 @@ RUNTIME_NAMES = frozenset(LIBC_CANARY + (
 # Every member of an archive, in Darwin nm's portable (-P) format with -A:
 # "<archive>[<member>]: <name> <type> [<value> [<size>]]".
 _NM_LINE = re.compile(r"^.*?: (\S+) ([A-Za-z?-])(?: \S+)*$")
+# --no-llvm-bc: read each member's Mach-O symbol table, which the linker
+# resolves, never the LLVM bitcode a member embeds. Rust's prebuilt std objects
+# embed bitcode from Rust's LLVM, and an older Xcode's llvm-nm exits non-zero
+# on bitcode newer than its own (Xcode 16.4 on LLVM 21's, as release-prep's
+# macos-15 runner found).
+NM_ARGUMENTS = ("--no-llvm-bc", "-A", "-P", "-g")
+# A static archive in the BSD (Darwin) ar format libtool writes.
+AR_MAGIC = b"!<arch>\n"
+AR_HEADER = 60
+# The ranlib table libtool puts first; every other member must be an object.
+SYMBOL_TABLES = frozenset((b"__.SYMDEF", b"__.SYMDEF SORTED", b"__.SYMDEF_64", b"__.SYMDEF_64 SORTED"))
+# MH_MAGIC_64 then CPU_TYPE_ARM64, little-endian: both slices are arm64. The
+# 64-bit header is 32 bytes; its filetype (offset 12) must be MH_OBJECT, as a
+# dylib or bundle shares the first eight bytes.
+MACHO_ARM64 = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
+MACH_HEADER_64 = 32
+MH_OBJECT = 1
+MAX_DIAGNOSTIC_LINES = 20
+MAX_DIAGNOSTIC_LINE = 400
 MAX_LIBRARY = 1024 * 1024 * 1024
 CHUNK = 1024 * 1024
 
@@ -106,15 +138,69 @@ def private_directory() -> Iterator[Path]:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def symbols(nm: str, library: Path) -> Tuple[Dict[str, int], Set[str]]:
+def archive_members(data: bytes) -> Iterator[Tuple[bytes, int, int]]:
+    """Each member of a BSD ar archive: (name, start, end) of its contents."""
+    require(data.startswith(AR_MAGIC), "the slice is not a static archive")
+    offset = len(AR_MAGIC)
+    while offset < len(data):
+        header = data[offset:offset + AR_HEADER]
+        require(len(header) == AR_HEADER and header.endswith(b"`\n"), "malformed static archive member header")
+        size = header[48:58].rstrip(b" ")
+        require(size.isdigit(), "malformed static archive member size")
+        start, end = offset + AR_HEADER, offset + AR_HEADER + int(size)
+        require(end <= len(data), "truncated static archive member")
+        name = header[:16].rstrip(b" ")
+        if name.startswith(b"#1/"):
+            # BSD long name: its length here, the name itself before the contents.
+            length = name[3:]
+            require(length.isdigit() and int(length) <= end - start, "malformed static archive member name")
+            name = data[start:start + int(length)].rstrip(b"\0")
+            start += int(length)
+        yield name, start, end
+        offset = end + (end & 1)
+
+
+def require_macho_members(data: bytes, label: str, public: bool) -> None:
+    """Every member nm reads; --no-llvm-bc skips a bitcode-only one silently."""
+    objects, foreign, first = 0, 0, None
+    for index, (name, start, end) in enumerate(archive_members(data)):
+        if index == 0 and name in SYMBOL_TABLES:
+            continue
+        objects += 1
+        if not (end - start >= MACH_HEADER_64 and data[start:start + len(MACHO_ARM64)] == MACHO_ARM64
+                and int.from_bytes(data[start + 12:start + 16], "little") == MH_OBJECT):
+            foreign += 1
+            first = first or name
+    require(objects, f"{label}: the archive has no object members")
+    if foreign:
+        named = f"; the first is {first.decode('utf-8', 'replace')[:200]}" if public else ""
+        raise GateError(f"{label}: {foreign} member(s) are not arm64 Mach-O objects (LLVM bitcode from "
+                        f"-flto?), which nm would skip unread{named}")
+
+
+def diagnostics(text: str, library: Path, label: str) -> str:
+    """Bounded, public tool output: a speech-free archive names no engine."""
+    lines = [line for line in text.replace(str(library), label).splitlines() if line.strip()]
+    shown = [line[:MAX_DIAGNOSTIC_LINE] for line in lines[:MAX_DIAGNOSTIC_LINES]]
+    if len(lines) > len(shown):
+        shown.append(f"({len(lines) - len(shown)} more line(s))")
+    return "".join(f"\n  | {line}" for line in shown)
+
+
+def symbols(nm: str, library: Path, label: str, public: bool) -> Tuple[Dict[str, int], Set[str]]:
     """External definitions (name -> how many members define it) and the
-    undefined names of a static archive."""
+    undefined names of a static archive. Only a public (speech-free) archive
+    has nm's diagnostics printed."""
     try:
-        result = subprocess.run([nm, "-A", "-P", "-g", str(library)], stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, check=False)
+        result = subprocess.run([nm, *NM_ARGUMENTS, str(library)], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE if public else subprocess.DEVNULL, check=False)
     except OSError:
         raise GateError("nm could not run") from None
-    require(result.returncode == 0, "nm failed on the slice archive; its output is withheld")
+    if result.returncode != 0:
+        if public:
+            raise GateError(f"{label}: nm failed on the slice archive (exit {result.returncode}):"
+                            + diagnostics(result.stderr.decode("utf-8", "replace"), library, label))
+        raise GateError("nm failed on the slice archive; its output is withheld")
     defined: Dict[str, int] = {}
     undefined: Set[str] = set()
     for raw in result.stdout.decode("utf-8", "replace").splitlines():
@@ -122,6 +208,9 @@ def symbols(nm: str, library: Path) -> Tuple[Dict[str, int], Set[str]]:
         if not line or line.endswith(":"):
             continue
         match = _NM_LINE.match(line)
+        if not match and public:
+            raise GateError(f"{label}: nm printed a line this gate cannot parse:"
+                            + diagnostics(line, library, label))
         require(match, "nm printed a line this gate cannot parse; its output is withheld")
         name, kind = match.groups()
         if kind in ("U", "u"):
@@ -132,9 +221,14 @@ def symbols(nm: str, library: Path) -> Tuple[Dict[str, int], Set[str]]:
 
 
 def check_library(nm: str, slice_name: str, data_path: Path, speech: bool) -> List[str]:
-    defined, undefined = symbols(nm, data_path)
     data = data_path.read_bytes()
     label = f"{slice_name}/{LIBRARY}"
+    # Tool output and member names are printed only for an archive that must
+    # ship without speech and names no part of the engine's API: a speech-free
+    # build that linked the engine by mistake stays as withheld as --speech.
+    public = not speech and ENGINE_PREFIX[1:].encode() not in data
+    require_macho_members(data, label, public)
+    defined, undefined = symbols(nm, data_path, label, public)
     require(defined or undefined, f"{label}: nm listed no symbols")
 
     missing = [name for name in LIBC_CANARY if name not in undefined]
