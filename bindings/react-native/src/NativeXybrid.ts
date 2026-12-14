@@ -10,6 +10,11 @@
 // the native codecs (ios/XybridCodec.swift, android/.../XybridCodec.kt)
 // translate them to and from the bolt types.
 //
+// Binary payloads (envelope `bytesTicket`, live-ASR samples) cannot cross
+// Codegen either: they are one-use tickets into the C++ byte store the module
+// installs as `global.__xybridBytes` (src/bytes.ts). The native side takes a
+// call's tickets when it starts and puts result bytes back under new ones.
+//
 // Native objects (models, conversation contexts, cancellation tokens, token
 // streams, downloads, pipelines, live-ASR sessions) are opaque string handles
 // held in one registry per platform. `dispose` frees any of them, and freeing
@@ -142,9 +147,9 @@ export interface Spec extends TurboModule {
   runPipeline(pipeline: string, envelope: Object, options: Object | null): Promise<Object>;
 
   // -- Live ASR sessions --
-  // `samplesBase64` is little-endian Float32 PCM, mono, 16 kHz.
+  // `samplesTicket` holds little-endian Float32 PCM, mono, 16 kHz.
   openStreamingSession(model: string, config: Object | null): Promise<string>;
-  sessionFeed(session: string, samplesBase64: string): Promise<void>;
+  sessionFeed(session: string, samplesTicket: string): Promise<void>;
   sessionNextPartial(session: string): Promise<Object | null>;
   sessionFlush(session: string): Promise<Object>;
   sessionReset(session: string): Promise<void>;

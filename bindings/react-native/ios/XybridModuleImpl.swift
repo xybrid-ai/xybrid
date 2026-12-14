@@ -192,6 +192,14 @@ private func nonBlank(_ value: String?) -> String? {
 @objc(XybridModuleImpl)
 public final class XybridModuleImpl: NSObject {
   private let handles = XybridHandles()
+  /// Binary payloads cross as tickets into the byte store behind
+  /// `global.__xybridBytes`; XybridModule.mm passes it in.
+  private let bytes: XybridByteTickets
+
+  @objc public init(bytes: XybridByteTickets) {
+    self.bytes = bytes
+    super.init()
+  }
 
   // MARK: - Settling promises
 
@@ -572,7 +580,8 @@ public final class XybridModuleImpl: NSObject {
                                   reject: @escaping RCTPromiseRejectBlock) {
     now(resolve, reject) {
       let decoded = try (results as? [Any] ?? []).map(XybridCodec.decodeToolResult)
-      return XybridCodec.encodeEnvelope(try ffiToolResultsEnvelope(userText, priorAssistantText, decoded))
+      return XybridCodec.encodeEnvelope(try ffiToolResultsEnvelope(userText, priorAssistantText, decoded),
+                                        tickets: bytes)
     }
   }
 
@@ -745,8 +754,8 @@ public final class XybridModuleImpl: NSObject {
                   options: NSDictionary?,
                   resolve: @escaping RCTPromiseResolveBlock,
                   reject: @escaping RCTPromiseRejectBlock) {
-    background(resolve, reject) { [handles] in
-      let input = try XybridCodec.decodeEnvelope(envelope)
+    background(resolve, reject) { [handles, bytes] in
+      let input = try XybridCodec.decodeEnvelope(envelope, tickets: bytes)
       let run = try self.prepareRun(model, options, registerToken: true)
       defer { if let own = run.ownToken { handles.dispose(own) } }
       do {
@@ -757,7 +766,7 @@ public final class XybridModuleImpl: NSObject {
         } else {
           result = try run.model.run(envelope: input, options: run.request.options, cancel: run.cancel)
         }
-        return XybridCodec.encodeResult(result)
+        return XybridCodec.encodeResult(result, tickets: bytes)
       } catch {
         throw Self.cancellationAware(error, run.cancel)
       }
@@ -770,8 +779,8 @@ public final class XybridModuleImpl: NSObject {
                           options: NSDictionary?,
                           resolve: @escaping RCTPromiseResolveBlock,
                           reject: @escaping RCTPromiseRejectBlock) {
-    background(resolve, reject) { [handles] in
-      let input = try XybridCodec.decodeEnvelope(envelope)
+    background(resolve, reject) { [handles, bytes] in
+      let input = try XybridCodec.decodeEnvelope(envelope, tickets: bytes)
       let run = try self.prepareRun(model, options, registerToken: false)
       let streamId: UInt64
       if let context = run.context {
@@ -789,7 +798,7 @@ public final class XybridModuleImpl: NSObject {
   public func streamNext(_ stream: String,
                          resolve: @escaping RCTPromiseResolveBlock,
                          reject: @escaping RCTPromiseRejectBlock) {
-    background(resolve, reject) { [handles] in
+    background(resolve, reject) { [handles, bytes] in
       // A disposed stream reads as exhausted, not as an error.
       guard let entry = handles.find(stream, as: XybridTokenStreamEntry.self) else { return nil }
       do {
@@ -804,7 +813,7 @@ public final class XybridModuleImpl: NSObject {
           // `streamResult` closes the bolt session; drop our entry with it.
           let result = try entry.model.streamResult(streamId: entry.streamId)
           handles.dispose(stream)
-          return ["kind": "complete", "result": XybridCodec.encodeResult(result)] as JSObject
+          return ["kind": "complete", "result": XybridCodec.encodeResult(result, tickets: bytes)] as JSObject
         case .audio:
           guard let packet = event.audio else {
             throw XybridError.inferenceError(message: "stream returned an audio event without audio")
@@ -855,9 +864,9 @@ public final class XybridModuleImpl: NSObject {
                           resolve: @escaping RCTPromiseResolveBlock,
                           reject: @escaping RCTPromiseRejectBlock) {
     // Image turns are decode-validated natively, so this can take a moment.
-    background(resolve, reject) { [handles] in
-      try handles.get(context, as: XybridConversationContext.self)
-        .push(envelope: try XybridCodec.decodeEnvelope(envelope))
+    background(resolve, reject) { [handles, bytes] in
+      let input = try XybridCodec.decodeEnvelope(envelope, tickets: bytes)
+      try handles.get(context, as: XybridConversationContext.self).push(envelope: input)
       return nil
     }
   }
@@ -867,9 +876,9 @@ public final class XybridModuleImpl: NSObject {
                                envelope: NSDictionary,
                                resolve: @escaping RCTPromiseResolveBlock,
                                reject: @escaping RCTPromiseRejectBlock) {
-    background(resolve, reject) { [handles] in
-      try handles.get(context, as: XybridConversationContext.self)
-        .setSystem(envelope: try XybridCodec.decodeEnvelope(envelope))
+    background(resolve, reject) { [handles, bytes] in
+      let input = try XybridCodec.decodeEnvelope(envelope, tickets: bytes)
+      try handles.get(context, as: XybridConversationContext.self).setSystem(envelope: input)
       return nil
     }
   }
@@ -899,7 +908,8 @@ public final class XybridModuleImpl: NSObject {
                              resolve: @escaping RCTPromiseResolveBlock,
                              reject: @escaping RCTPromiseRejectBlock) {
     now(resolve, reject) {
-      try handles.get(context, as: XybridConversationContext.self).history().map(XybridCodec.encodeEnvelope)
+      try handles.get(context, as: XybridConversationContext.self).history()
+        .map { XybridCodec.encodeEnvelope($0, tickets: bytes) }
     }
   }
 
@@ -996,11 +1006,11 @@ public final class XybridModuleImpl: NSObject {
                           options: NSDictionary?,
                           resolve: @escaping RCTPromiseResolveBlock,
                           reject: @escaping RCTPromiseRejectBlock) {
-    background(resolve, reject) { [handles] in
+    background(resolve, reject) { [handles, bytes] in
+      let input = try XybridCodec.decodeEnvelope(envelope, tickets: bytes)
       let p = try handles.get(pipeline, as: XybridPipeline.self)
-      let result = try p.run(envelope: try XybridCodec.decodeEnvelope(envelope),
-                             options: try XybridCodec.decodeRunRequest(options).options)
-      return XybridCodec.encodePipelineResult(result)
+      let result = try p.run(envelope: input, options: try XybridCodec.decodeRunRequest(options).options)
+      return XybridCodec.encodePipelineResult(result, tickets: bytes)
     }
   }
 
@@ -1020,15 +1030,17 @@ public final class XybridModuleImpl: NSObject {
     }
   }
 
-  @objc(sessionFeed:samplesBase64:resolve:reject:)
+  @objc(sessionFeed:samplesTicket:resolve:reject:)
   public func sessionFeed(_ session: String,
-                          samplesBase64: String,
+                          samplesTicket: String,
                           resolve: @escaping RCTPromiseResolveBlock,
                           reject: @escaping RCTPromiseRejectBlock) {
     // `feed` blocks only when the worker's queue is full (back-pressure).
-    background(resolve, reject) { [handles] in
+    background(resolve, reject) { [handles, bytes] in
+      let samples = try XybridCodec.float32Samples(
+        XybridCodec.take(samplesTicket, "samples", tickets: bytes))
       let entry = try handles.get(session, as: XybridSessionEntry.self)
-      try entry.session.feed(samples: try XybridCodec.float32Samples(samplesBase64))
+      try entry.session.feed(samples: samples)
       return nil
     }
   }

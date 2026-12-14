@@ -42,7 +42,6 @@ import ai.xybrid.XybridToolDefinition
 import ai.xybrid.XybridToolResult
 import ai.xybrid.XybridVadMode
 import ai.xybrid.XybridVoiceInfo
-import android.util.Base64
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -50,6 +49,9 @@ import java.nio.ByteOrder
 //
 // Pure functions only — no SDK calls, no React Native types — so
 // tests/kotlin runs them on a plain JVM against the real bolt records.
+// Binary payloads are the one thing that does not cross inline: they ride as
+// tickets into the byte store, which the module passes in (XybridByteTickets)
+// and the tests fake.
 // XybridModule converts at the edge: `ReadableMap.toHashMap()` in,
 // `Arguments.makeNativeMap()` out. The wire shapes are defined once, in
 // src/wire.ts; envelopes are a payload kind plus string metadata, exactly
@@ -72,6 +74,21 @@ internal sealed class BridgeException(message: String) : RuntimeException(messag
 
   /** A configuration conflict. → `xybrid_config_error` */
   class Config(message: String) : BridgeException(message)
+}
+
+/**
+ * Where binary payloads wait while they cross the bridge: the C++ byte store
+ * behind `global.__xybridBytes` (XybridBytes), or a fake in tests. Codegen
+ * cannot carry binary data, so JS puts a payload's bytes in and passes the
+ * ticket; results go the other way. Tickets are one-use: `take` removes the
+ * bytes.
+ */
+internal interface XybridByteTickets {
+  /** The bytes stored under [ticket], removed from the store; `null` if it is unknown or already taken. */
+  fun take(ticket: String): ByteArray?
+
+  /** Stores a copy of [bytes] and returns its ticket. */
+  fun put(bytes: ByteArray): String
 }
 
 internal object XybridCodec {
@@ -125,33 +142,24 @@ internal object XybridCodec {
     return list.map { it as? String ?: throw BridgeException.InvalidArgument("$what: '$key' must be an array of strings") }
   }
 
-  fun base64(o: JsObject, key: String, what: String): ByteArray =
-    decodeBase64(string(o, key, what)) ?: throw BridgeException.InvalidArgument("$what: '$key' is not valid base64")
-
-  private val base64Shape = Regex("^[A-Za-z0-9+/]*={0,2}$")
+  /** The payload JS put in the byte store under the ticket at `o[key]`. */
+  fun bytes(o: JsObject, key: String, what: String, tickets: XybridByteTickets): ByteArray =
+    take(string(o, key, what), "$what: '$key'", tickets)
 
   /**
-   * Strict standard base64 (whitespace ignored), or `null`. Android's own
-   * decoder silently skips characters outside the alphabet, which would turn
-   * garbage into an empty payload instead of an error — and disagree with iOS.
+   * Takes a ticket's bytes out of the store. A ticket that was never put, was
+   * already taken, or predates a reload is a stale handle.
    */
-  fun decodeBase64(encoded: String): ByteArray? {
-    val compact = encoded.filterNot(Char::isWhitespace)
-    if (compact.length % 4 != 0 || !base64Shape.matches(compact)) return null
-    return try {
-      Base64.decode(compact, Base64.NO_WRAP)
-    } catch (e: IllegalArgumentException) {
-      null
-    }
-  }
+  fun take(ticket: String, what: String, tickets: XybridByteTickets): ByteArray =
+    tickets.take(ticket)
+      ?: throw BridgeException.Handle("$what: unknown or already-taken byte ticket '$ticket'")
 
   /** Accept plain paths and `file://` URLs (what Expo's file APIs hand out). */
   fun filePath(raw: String): String =
     if (raw.startsWith("file://")) java.net.URI(raw).path ?: raw else raw
 
-  /** Little-endian Float32 PCM from base64. */
-  fun float32Samples(encoded: String): FloatArray {
-    val bytes = decodeBase64(encoded) ?: throw BridgeException.InvalidArgument("samples are not valid base64")
+  /** Little-endian Float32 PCM. */
+  fun float32Samples(bytes: ByteArray): FloatArray {
     if (bytes.size % 4 != 0) {
       throw BridgeException.InvalidArgument("samples must be whole Float32 values (${bytes.size} bytes)")
     }
@@ -162,7 +170,7 @@ internal object XybridCodec {
 
   // -- Envelopes ------------------------------------------------------------------
 
-  fun decodeEnvelope(any: Any?): XybridEnvelope {
+  fun decodeEnvelope(any: Any?, tickets: XybridByteTickets): XybridEnvelope {
     val o = obj(any, "envelope")
     val kind = string(o, "kind", "envelope")
     val what = "$kind envelope"
@@ -175,7 +183,7 @@ internal object XybridCodec {
       }
       "decisions" -> throw BridgeException.InvalidArgument("decision results cannot be used as model input")
       "text" -> XybridEnvelopeKind.Text(string(o, "text", what))
-      "audio" -> XybridEnvelopeKind.Audio(base64(o, "bytesBase64", what))
+      "audio" -> XybridEnvelopeKind.Audio(bytes(o, "bytesTicket", what, tickets))
       "embedding" -> {
         val numbers = o["data"] as? List<*>
           ?: throw BridgeException.InvalidArgument("$what: 'data' must be an array of numbers")
@@ -186,11 +194,11 @@ internal object XybridCodec {
           },
         )
       }
-      "image" -> XybridEnvelopeKind.Image(base64(o, "bytesBase64", what), string(o, "format", what))
+      "image" -> XybridEnvelopeKind.Image(bytes(o, "bytesTicket", what, tickets), string(o, "format", what))
       "multipart" -> {
         val parts = o["parts"] as? List<*>
           ?: throw BridgeException.InvalidArgument("$what: 'parts' must be an array")
-        XybridEnvelopeKind.MultiPart(parts.map(::decodeEnvelope))
+        XybridEnvelopeKind.MultiPart(parts.map { decodeEnvelope(it, tickets) })
       }
       else -> throw BridgeException.InvalidArgument("unknown envelope kind '$kind'")
     }
@@ -208,7 +216,7 @@ internal object XybridCodec {
     }
   }
 
-  fun encodeEnvelope(envelope: XybridEnvelope): Map<String, Any?> {
+  fun encodeEnvelope(envelope: XybridEnvelope, tickets: XybridByteTickets): Map<String, Any?> {
     val out = linkedMapOf<String, Any?>()
     when (val kind = envelope.kind) {
       is XybridEnvelopeKind.DecisionRequest -> {
@@ -225,7 +233,7 @@ internal object XybridCodec {
       }
       is XybridEnvelopeKind.Audio -> {
         out["kind"] = "audio"
-        out["bytesBase64"] = Base64.encodeToString(kind.bytes, Base64.NO_WRAP)
+        out["bytesTicket"] = tickets.put(kind.bytes)
       }
       is XybridEnvelopeKind.Embedding -> {
         out["kind"] = "embedding"
@@ -233,12 +241,12 @@ internal object XybridCodec {
       }
       is XybridEnvelopeKind.Image -> {
         out["kind"] = "image"
-        out["bytesBase64"] = Base64.encodeToString(kind.bytes, Base64.NO_WRAP)
+        out["bytesTicket"] = tickets.put(kind.bytes)
         out["format"] = kind.format
       }
       is XybridEnvelopeKind.MultiPart -> {
         out["kind"] = "multipart"
-        out["parts"] = kind.parts.map(::encodeEnvelope)
+        out["parts"] = kind.parts.map { encodeEnvelope(it, tickets) }
       }
     }
     out["metadata"] = envelope.metadata.associate { it.key to it.value }
@@ -453,9 +461,9 @@ internal object XybridCodec {
   fun encodeToolCall(call: XybridToolCall): Map<String, Any?> =
     mapOf("id" to call.id, "name" to call.name, "argumentsJson" to call.argumentsJson)
 
-  fun encodeResult(result: XybridResult): Map<String, Any?> {
+  fun encodeResult(result: XybridResult, tickets: XybridByteTickets): Map<String, Any?> {
     val out = linkedMapOf<String, Any?>(
-      "envelope" to encodeEnvelope(result.envelope),
+      "envelope" to encodeEnvelope(result.envelope, tickets),
       "outputType" to encodeOutputType(result.outputType),
       "modelId" to result.modelId,
       "latencyMs" to result.latencyMs.toDouble(),
@@ -563,9 +571,9 @@ internal object XybridCodec {
     "sizeBytes" to entry.sizeBytes.toDouble(),
   )
 
-  fun encodeStageResult(stage: XybridStageResult): Map<String, Any?> = mapOf(
+  fun encodeStageResult(stage: XybridStageResult, tickets: XybridByteTickets): Map<String, Any?> = mapOf(
     "stageId" to stage.stageId,
-    "envelope" to encodeEnvelope(stage.envelope),
+    "envelope" to encodeEnvelope(stage.envelope, tickets),
     "outputType" to encodeOutputType(stage.outputType),
     "latencyMs" to stage.latencyMs.toDouble(),
     "executionTarget" to encodeExecutionTarget(stage.executionTarget),
@@ -573,11 +581,11 @@ internal object XybridCodec {
     "observation" to stage.observation?.let(::encodeObservationRef),
   )
 
-  fun encodePipelineResult(result: XybridPipelineResult): Map<String, Any?> = mapOf(
-    "envelope" to encodeEnvelope(result.envelope),
+  fun encodePipelineResult(result: XybridPipelineResult, tickets: XybridByteTickets): Map<String, Any?> = mapOf(
+    "envelope" to encodeEnvelope(result.envelope, tickets),
     "outputType" to encodeOutputType(result.outputType),
     "latencyMs" to result.latencyMs.toDouble(),
-    "stages" to result.stages.map(::encodeStageResult),
+    "stages" to result.stages.map { encodeStageResult(it, tickets) },
     "observation" to result.observation?.let(::encodeObservationRef),
   )
 

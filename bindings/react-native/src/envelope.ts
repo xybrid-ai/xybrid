@@ -62,14 +62,14 @@ export const Envelope = {
     return { kind: 'text', text, role: 'system' };
   },
 
-  /** PCM/WAV audio, base64-encoded. Defaults to 16 kHz mono. */
+  /** PCM/WAV audio, raw bytes. Defaults to 16 kHz mono. */
   audio(
-    bytesBase64: string,
+    bytes: Uint8Array,
     options: { sampleRate?: number; channels?: number } = {},
   ): AudioEnvelope {
     return {
       kind: 'audio',
-      bytesBase64,
+      bytes,
       sampleRate: options.sampleRate ?? 16000,
       channels: options.channels ?? 1,
     };
@@ -84,8 +84,8 @@ export const Envelope = {
    * An encoded image for vision-language models. The bytes are validated
    * natively at run time (`xybrid_invalid_image` on bad input).
    */
-  image(bytesBase64: string, format: ImageFormat | 'jpg'): ImageEnvelope {
-    return { kind: 'image', bytesBase64, format: normalizeImageFormat(format) };
+  image(bytes: Uint8Array, format: ImageFormat | 'jpg'): ImageEnvelope {
+    return { kind: 'image', bytes, format: normalizeImageFormat(format) };
   },
 
   /** A user message with image attachments, for vision-language models. */

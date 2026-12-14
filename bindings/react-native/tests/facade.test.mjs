@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { installFakeNative, loadLibrary, loadReactNativeStub } from './support/fake-native.mjs';
+import { byteStore, installFakeNative, loadLibrary, loadReactNativeStub } from './support/fake-native.mjs';
 
 const lib = loadLibrary();
 const {
@@ -298,20 +298,27 @@ test('download progress polls until a terminal state and yields changes only', a
   assert.deepEqual(seen, [0, 0.5, 1]);
 });
 
-test('live ASR sessions feed base64 Float32 and pull partials until null', async () => {
+test('live ASR sessions feed Float32 samples as a ticket and pull partials until null', async () => {
   const partials = [
     { text: 'he', isStable: false, chunkSequence: 0, audioDurationMs: 100 },
     { text: 'hello', isStable: true, chunkSequence: 1, audioDurationMs: 200 },
     null,
   ];
+  const fed = [];
   const calls = installFakeNative({
     openStreamingSession: () => 'session:1',
+    sessionFeed: (_session, ticket) => {
+      fed.push(byteStore.take(ticket));
+    },
     sessionNextPartial: () => partials.shift(),
     sessionFlush: () => ({ text: 'hello', durationMs: 200, chunksProcessed: 2,
       observation: { trace_id: 'a'.repeat(32), span_id: 'b'.repeat(16) } }),
   });
   const session = await new Model('model:1').stream({ language: 'en' });
   await session.feed(new Float32Array([0.25]));
+  // A view into a bigger buffer, and a plain number array.
+  await session.feed(new Float32Array([9, -0.5, 9]).subarray(1, 2));
+  await session.feed([1]);
   const texts = [];
   for await (const partial of session.partials()) texts.push(partial.text);
   const terminal = await session.flush();
@@ -320,7 +327,10 @@ test('live ASR sessions feed base64 Float32 and pull partials until null', async
   await session.release();
   assert.deepEqual(texts, ['he', 'hello']);
   assert.deepEqual(calls[0], ['openStreamingSession', 'model:1', { language: 'en' }]);
-  assert.equal(Buffer.from(calls[1][2], 'base64').readFloatLE(0), 0.25);
+  assert.match(calls[1][2], /^bytes:\d+$/);
+  const samples = fed.map((bytes) => [...new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)]);
+  assert.deepEqual(samples, [[0.25], [-0.5], [1]]);
+  assert.equal(byteStore.size, 0);
   assert.deepEqual(calls.at(-1), ['dispose', 'session:1']);
 });
 
@@ -443,7 +453,7 @@ test('tool results round-trip through the native envelope builder', async () => 
 });
 
 test('userMessage builds a user multipart and rejects non-images', () => {
-  const image = Envelope.image('iVBO', 'jpg');
+  const image = Envelope.image(new Uint8Array([105, 86, 66, 79]), 'jpg');
   assert.equal(image.format, 'jpeg');
   const message = Envelope.userMessage('what is this?', [image]);
   assert.equal(message.kind, 'multipart');
@@ -688,4 +698,58 @@ test('observation handles live in the registry that module invalidation disposes
   }
   assert.match(swiftModule, /self\.handles\.insert\(entry, kind: "observation"\)/);
   assert.match(swiftModule, /@objc public func invalidate\(\) \{[\s\S]*?handles\.disposeAll\(\)[\s\S]*?\n  \}/);
+});
+
+test('binary inputs cross as tickets and are freed whether or not native takes them', async () => {
+  const audio = Envelope.audio(new Uint8Array([1, 2, 3]), { sampleRate: 16000 });
+  const taken = [];
+  installFakeNative({
+    run: (_model, envelope) => {
+      taken.push(byteStore.take(envelope.bytesTicket));
+      return wireResult('heard');
+    },
+  });
+  assert.equal((await new Model('model:1').run(audio)).text, 'heard');
+  assert.deepEqual(taken, [new Uint8Array([1, 2, 3])]);
+  assert.equal(byteStore.size, 0);
+
+  // Native rejects before it reaches the envelope (a stale handle): JS frees it.
+  const rejecting = () => {
+    throw Object.assign(new Error('unknown handle'), { code: 'xybrid_handle' });
+  };
+  installFakeNative({ run: rejecting, contextPush: rejecting, runPipeline: rejecting, streamStart: rejecting });
+  await assert.rejects(new Model('model:1').run(audio), /unknown handle/);
+  const context = new ConversationContext('context:1');
+  await assert.rejects(
+    context.push(Envelope.userMessage('what is this?', [Envelope.image(new Uint8Array([4]), 'png')])),
+    /unknown handle/,
+  );
+  await assert.rejects((await Pipeline.fromYaml('name: x')).run(audio), /unknown handle/);
+  await assert.rejects(new Model('model:1').runStreaming(audio).next(), /unknown handle/);
+  assert.equal(byteStore.size, 0);
+
+  // A malformed envelope still throws synchronously from a non-async API.
+  assert.throws(() => context.push({ kind: 'audio', bytes: 'AQID' }), /must be a Uint8Array/);
+  assert.equal(byteStore.size, 0);
+});
+
+test('binary results arrive as Uint8Array, taken out of the store once', async () => {
+  const speech = new Uint8Array([82, 73, 70, 70]);
+  installFakeNative({
+    run: () => ({
+      ...wireResult(),
+      envelope: { kind: 'audio', bytesTicket: byteStore.put(speech), metadata: { sample_rate: '24000' } },
+      outputType: 'audio',
+    }),
+    contextHistory: () => [
+      { kind: 'image', bytesTicket: byteStore.put(new Uint8Array([5])), format: 'png', metadata: {} },
+    ],
+  });
+  const result = await new Model('model:1').run(Envelope.text('hi'));
+  assert.ok(result.audioBytes instanceof Uint8Array);
+  assert.deepEqual(result.audioBytes, speech);
+  assert.equal(result.envelope.sampleRate, 24000);
+  const [turn] = await new ConversationContext('context:1').history();
+  assert.deepEqual(turn.bytes, new Uint8Array([5]));
+  assert.equal(byteStore.size, 0);
 });

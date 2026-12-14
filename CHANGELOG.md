@@ -64,6 +64,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deployment minimum and system libraries are as in `v0.1.0-rc.9`.
 - **llama.cpp:** update to [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1) (commit `1579b02545274244eb159d204218d8dfab37baf0`).
 - **llama.cpp:** update to [v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) (commit `171527522610996f5f0acf12334e185156ca8f44`).
+- **Breaking (React Native):** binary payloads are `Uint8Array`s instead of
+  base64 strings ([#446](https://github.com/xybrid-ai/xybrid/issues/446)).
+  `Envelope.audio` and `Envelope.image` take the bytes (image parts of
+  multipart turns too), and inference, stage and pipeline results expose
+  `audioBytes` in place of `audioBytesBase64`. Codegen has no buffer type, so
+  the bytes now cross as one-use tickets into a small C++ store the module
+  installs on the JS runtime through JSI, instead of being base64-encoded and
+  decoded on every call: input is copied once on the JS thread, and results
+  reach JS without a further copy and stay valid after the model is released.
+  Live-ASR `session.feed` uses the same path; its signature is unchanged.
+  Streaming TTS chunks still carry `pcmBase64`. Migrate:
+
+  ```ts
+  // before
+  await asr.run(Envelope.audio(wavBase64));
+  Envelope.image(photoBase64, 'jpeg');
+  play(result.audioBytesBase64);
+  // after
+  await asr.run(Envelope.audio(wavBytes)); // e.g. await new File(uri).bytes()
+  Envelope.image(photoBytes, 'jpeg');
+  play(result.audioBytes);
+  ```
+
+  A payload still held as base64 decodes with
+  `Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))`.
 - **Liquid d1 decisions answer every question of a request in one pass.** As
   in llama.cpp v1.1.0's server, the questions are packed after the state,
   each attending to the state but not to the others: a request takes one

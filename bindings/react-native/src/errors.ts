@@ -30,9 +30,12 @@ export const XybridErrorCodes = [
   'xybrid_cancelled',
   'xybrid_telemetry_delivery',
   // React Native layer:
-  /** The handle was never issued, was released, or names another kind of object. */
+  /**
+   * The handle was never issued, was released, or names another kind of
+   * object; also a byte ticket that is unknown or already taken.
+   */
   'xybrid_handle',
-  /** A JS argument could not be decoded (bad envelope, options, source, base64…). */
+  /** A JS argument could not be decoded (bad envelope, options, source…). */
   'xybrid_invalid_argument',
   /** Anything unexpected; the message carries the detail. */
   'xybrid_unknown',

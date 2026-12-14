@@ -14,11 +14,14 @@ import ai.xybrid.XybridStreamingSession
 import ai.xybrid.XybridThermalState
 import ai.xybrid.partials
 import android.content.Context
+import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.turbomodule.core.interfaces.BindingsInstallerHolder
+import com.facebook.react.turbomodule.core.interfaces.TurboModuleWithJSIBindings
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -42,9 +45,14 @@ import kotlinx.coroutines.launch
 // native object holds a lease on it (see XybridHandles), so disposing a
 // handle mid-call can never free memory the call is using.
 
-class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(reactContext) {
+class XybridModule(reactContext: ReactApplicationContext) :
+  NativeXybridSpec(reactContext), TurboModuleWithJSIBindings {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val handles = XybridHandles()
+
+  // Binary payloads cross as tickets into the C++ byte store behind
+  // global.__xybridBytes (see XybridBytes).
+  private val bytes = XybridBytes()
 
   // Module teardown (reload, host shutdown): stop in-flight work, then free
   // every object as soon as the calls using it return.
@@ -52,8 +60,14 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     handles.forEachLive(XybridCancellationToken::class.java) { it.cancel() }
     handles.disposeAll()
     scope.cancel()
+    bytes.close()
     super.invalidate()
   }
+
+  // React Native calls this once the module exists for a runtime and runs the
+  // returned installer on the JS thread: it installs global.__xybridBytes.
+  @DoNotStrip
+  override fun getBindingsInstaller(): BindingsInstallerHolder = bytes.bindingsInstaller()
 
   // -- Settling promises ------------------------------------------------------
 
@@ -297,7 +311,7 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     promise: Promise,
   ) = now(promise) {
     val decoded = results.toArrayList().map(XybridCodec::decodeToolResult)
-    XybridCodec.encodeEnvelope(ai.xybrid.toolResultsEnvelope(userText, priorAssistantText, decoded))
+    XybridCodec.encodeEnvelope(ai.xybrid.toolResultsEnvelope(userText, priorAssistantText, decoded), bytes)
   }
 
   // -- Handles ----------------------------------------------------------------
@@ -444,7 +458,7 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     val rawEnvelope = envelope.toHashMap()
     val rawOptions = options?.toHashMap()
     background(promise) {
-      val input = XybridCodec.decodeEnvelope(rawEnvelope)
+      val input = XybridCodec.decodeEnvelope(rawEnvelope, bytes)
       RunScope(model, rawOptions).use { run ->
         val context = run.context
         val result = try {
@@ -456,7 +470,7 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
         } catch (t: Throwable) {
           throw cancellationAware(t, run.cancel)
         }
-        XybridCodec.encodeResult(result)
+        XybridCodec.encodeResult(result, bytes)
       }
     }
   }
@@ -481,7 +495,7 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     val rawEnvelope = envelope.toHashMap()
     val rawOptions = options?.toHashMap()
     background(promise) {
-      val input = XybridCodec.decodeEnvelope(rawEnvelope)
+      val input = XybridCodec.decodeEnvelope(rawEnvelope, bytes)
       RunScope(model, rawOptions).use { run ->
         val context = run.context
         val streamId = if (context != null) {
@@ -512,7 +526,7 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
             // `streamResult` closes the bolt session; drop our entry with it.
             val result = s.model.streamResult(s.streamId)
             handles.dispose(stream)
-            mapOf("kind" to "complete", "result" to XybridCodec.encodeResult(result))
+            mapOf("kind" to "complete", "result" to XybridCodec.encodeResult(result, bytes))
           }
           XybridStreamEventKind.AUDIO -> {
             val packet = event.audio
@@ -547,14 +561,17 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     val raw = envelope.toHashMap()
     // Image turns are decode-validated natively, so this can take a moment.
     background(promise) {
-      handles.use(context, XybridConversationContext::class.java) { it.push(XybridCodec.decodeEnvelope(raw)) }
+      // Take the bytes first, so a stale context handle still consumes them.
+      val input = XybridCodec.decodeEnvelope(raw, bytes)
+      handles.use(context, XybridConversationContext::class.java) { it.push(input) }
     }
   }
 
   override fun contextSetSystem(context: String, envelope: ReadableMap, promise: Promise) {
     val raw = envelope.toHashMap()
     background(promise) {
-      handles.use(context, XybridConversationContext::class.java) { it.setSystem(XybridCodec.decodeEnvelope(raw)) }
+      val input = XybridCodec.decodeEnvelope(raw, bytes)
+      handles.use(context, XybridConversationContext::class.java) { it.setSystem(input) }
     }
   }
 
@@ -568,7 +585,9 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
   }
 
   override fun contextHistory(context: String, promise: Promise) = now(promise) {
-    handles.use(context, XybridConversationContext::class.java) { c -> c.history().map(XybridCodec::encodeEnvelope) }
+    handles.use(context, XybridConversationContext::class.java) { c ->
+      c.history().map { XybridCodec.encodeEnvelope(it, bytes) }
+    }
   }
 
   override fun contextSetMaxHistoryLength(context: String, length: Double, promise: Promise) = now(promise) {
@@ -623,10 +642,10 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     val rawEnvelope = envelope.toHashMap()
     val rawOptions = options?.toHashMap()
     background(promise) {
-      val input = XybridCodec.decodeEnvelope(rawEnvelope)
+      val input = XybridCodec.decodeEnvelope(rawEnvelope, bytes)
       val request = XybridCodec.decodeRunRequest(rawOptions)
       handles.use(pipeline, XybridPipeline::class.java) { p ->
-        XybridCodec.encodePipelineResult(p.run(input, request.options))
+        XybridCodec.encodePipelineResult(p.run(input, request.options), bytes)
       }
     }
   }
@@ -664,8 +683,8 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
     }
   }
 
-  override fun sessionFeed(session: String, samplesBase64: String, promise: Promise) = background(promise) {
-    val samples = XybridCodec.float32Samples(samplesBase64)
+  override fun sessionFeed(session: String, samplesTicket: String, promise: Promise) = background(promise) {
+    val samples = XybridCodec.float32Samples(XybridCodec.take(samplesTicket, "samples", bytes))
     // Blocks only when the worker's queue is full (back-pressure).
     handles.use(session, SessionEntry::class.java) { it.session.feed(samples) }
   }

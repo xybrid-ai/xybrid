@@ -4,8 +4,9 @@
 // fails when bolt gains a field or export that is neither mapped here nor
 // listed as intentionally excluded in parity.json.
 //
-// Binary payloads (audio, images) cross as base64 strings: TurboModules have
-// no ArrayBuffer type. See README "Binary payloads".
+// Binary payloads (audio, images) are `Uint8Array`s. TurboModules have no
+// ArrayBuffer type, so they cross as tickets into a native byte store
+// (src/bytes.ts). See README "Binary payloads".
 
 /** Thermal band pushed to the routing engine. */
 export type ThermalState = 'normal' | 'warm' | 'hot' | 'critical';
@@ -39,8 +40,8 @@ export interface TextEnvelope extends EnvelopeBase {
 /** Audio input or output: PCM/WAV bytes. */
 export interface AudioEnvelope extends EnvelopeBase {
   kind: 'audio';
-  /** PCM/WAV bytes, base64-encoded. */
-  bytesBase64: string;
+  /** Raw PCM/WAV bytes. */
+  bytes: Uint8Array;
   /** Sample rate in Hz (`sample_rate` metadata). Defaults to 16000 on input. */
   sampleRate?: number;
   /** Channel count (`channels` metadata). Defaults to 1 on input. */
@@ -56,8 +57,8 @@ export interface EmbeddingEnvelope extends EnvelopeBase {
 /** An encoded image for vision-language models. */
 export interface ImageEnvelope extends EnvelopeBase {
   kind: 'image';
-  /** PNG, JPEG or WebP bytes, base64-encoded. */
-  bytesBase64: string;
+  /** Raw PNG, JPEG or WebP bytes. */
+  bytes: Uint8Array;
   format: ImageFormat;
 }
 
@@ -263,8 +264,8 @@ export interface InferenceResult {
   tokensOut?: number;
   /** Text output, when the model produced text. */
   text?: string;
-  /** Audio output (base64), when the model produced audio. */
-  audioBytesBase64?: string;
+  /** Audio output (raw bytes), when the model produced audio. */
+  audioBytes?: Uint8Array;
   /** Embedding output, when the model produced one. */
   embedding?: number[];
   /**
@@ -395,7 +396,7 @@ export interface StageResult {
   envelope: Envelope;
   outputType: OutputType;
   text?: string;
-  audioBytesBase64?: string;
+  audioBytes?: Uint8Array;
   latencyMs: number;
   /** Stages of one pipeline can run in different places. */
   executionTarget: ExecutionTarget;
@@ -409,7 +410,7 @@ export interface PipelineResult {
   envelope: Envelope;
   outputType: OutputType;
   text?: string;
-  audioBytesBase64?: string;
+  audioBytes?: Uint8Array;
   /** Wall-clock time of the whole run. */
   latencyMs: number;
   /** Every executed stage, in order. */

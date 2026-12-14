@@ -17,13 +17,12 @@ import {
   GenerationConfigs,
   ModelLoader,
   Xybrid,
-  bytesToBase64,
   isXybridError,
   jsonSchemaToGbnf,
   type Model,
 } from '@xybrid/react-native';
 
-import { decodeAudio, resample, toWavBase64, transcribeLive } from './speech';
+import { decodeAudio, resample, toWav, transcribeLive } from './speech';
 import { runStagingIfRequested } from './staging';
 
 // Smoke test for @xybrid/react-native: runs once on launch (and again on the
@@ -300,12 +299,12 @@ export default function App() {
 async function speechRoundTrip(source: string, asrSource: string, push: (step: Step) => void) {
   const asr = await timed(`load ${asrSource}`, () => loaderFor(asrSource).load(), push);
   try {
-    const wavBase64 = source.endsWith('.wav')
-      ? await timed(`read ${source}`, async () => bytesToBase64(await new File(source.startsWith('/') ? `file://${source}` : source).bytes()), push)
+    const wav = source.endsWith('.wav')
+      ? await timed(`read ${source}`, () => new File(source.startsWith('/') ? `file://${source}` : source).bytes(), push)
       : await synthesize(source, push);
-    const audio = decodeAudio(wavBase64, 16000);
+    const audio = decodeAudio(wav, 16000);
 
-    const batch = await timed('asr.run()', () => asr.run(Envelope.audio(wavBase64)), push);
+    const batch = await timed('asr.run()', () => asr.run(Envelope.audio(wav)), push);
     push({ label: '→ batch transcript', durationMs: 0, ok: /hello/i.test(batch.text ?? ''), detail: batch.text });
 
     const live = await timed(
@@ -324,8 +323,8 @@ async function speechRoundTrip(source: string, asrSource: string, push: (step: S
   }
 }
 
-/** Speak a sentence and return it as a WAV (base64). */
-async function synthesize(ttsSource: string, push: (step: Step) => void): Promise<string> {
+/** Speak a sentence and return it as a WAV. */
+async function synthesize(ttsSource: string, push: (step: Step) => void): Promise<Uint8Array> {
   const tts = await timed(`load ${ttsSource}`, () => loaderFor(ttsSource).load(), push);
   try {
     const voice = await timed('tts.defaultVoice()', () => tts.defaultVoice(), push);
@@ -336,13 +335,13 @@ async function synthesize(ttsSource: string, push: (step: Step) => void): Promis
     );
     // ONNX TTS returns headerless 16-bit PCM without a sample-rate tag; Kitten
     // and Kokoro produce 24 kHz.
-    const audio = decodeAudio(speech.audioBytesBase64 ?? '', 24000);
+    const audio = decodeAudio(speech.audioBytes ?? new Uint8Array(), 24000);
     push({
       label: `→ ${(audio.samples.length / audio.sampleRate).toFixed(2)} s of ${audio.wav ? 'WAV' : 'PCM16'} at ${audio.sampleRate} Hz`,
       durationMs: 0,
       ok: audio.samples.length > audio.sampleRate / 10,
     });
-    return toWavBase64(audio.samples, audio.sampleRate);
+    return toWav(audio.samples, audio.sampleRate);
   } finally {
     await tts.release();
   }

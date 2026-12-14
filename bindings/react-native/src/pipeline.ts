@@ -1,4 +1,5 @@
 import NativeXybrid from './NativeXybrid';
+import { withTickets } from './bytes';
 import type { Envelope, PipelineInfo, PipelineResult } from './types';
 import {
   fromWirePipelineResult,
@@ -28,7 +29,7 @@ export interface PipelineRunOptions {
  *
  * ```ts
  * const pipeline = await Pipeline.fromFile(path);
- * const result = await pipeline.run(Envelope.audio(pcmBase64));
+ * const result = await pipeline.run(Envelope.audio(wavBytes));
  * const heard = result.stages.find((s) => s.stageId === 'asr')?.text;
  * ```
  */
@@ -64,10 +65,12 @@ export class Pipeline {
    */
   async run(envelope: Envelope, options: PipelineRunOptions = {}): Promise<PipelineResult> {
     const trace = toWireTraceOptions(options);
-    const wire = await NativeXybrid.runPipeline(
-      this.handle,
-      toWireEnvelope(envelope),
-      Object.keys(trace).length > 0 ? trace : null,
+    const wire = await withTickets((tickets) =>
+      NativeXybrid.runPipeline(
+        this.handle,
+        toWireEnvelope(envelope, tickets),
+        Object.keys(trace).length > 0 ? trace : null,
+      ),
     );
     return fromWirePipelineResult(wire as WirePipelineResult);
   }

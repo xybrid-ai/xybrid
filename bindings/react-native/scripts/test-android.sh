@@ -47,6 +47,5 @@ fetch_coroutines
 kotlinc -nowarn -cp "$COROUTINES" -include-runtime -d "$WORK/codec-tests.jar" \
   "$KOTLIN_SDK/XybridBolt.kt" \
   "$HERE/android/src/main/java/ai/xybrid/reactnative/XybridCodec.kt" \
-  "$HERE/tests/kotlin/android/util/Base64.kt" \
   "$HERE/tests/kotlin/CodecTest.kt"
 java -cp "$WORK/codec-tests.jar:$COROUTINES" CodecTestKt

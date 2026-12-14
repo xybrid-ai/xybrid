@@ -22,14 +22,17 @@ import ai.xybrid.XybridObservabilityStats
 import ai.xybrid.XybridObservationRef
 import ai.xybrid.XybridOutputType
 import ai.xybrid.XybridPartialResult
+import ai.xybrid.XybridPipelineResult
 import ai.xybrid.XybridResult
 import ai.xybrid.XybridSignalStats
 import ai.xybrid.XybridStageLatency
+import ai.xybrid.XybridStageResult
 import ai.xybrid.XybridStreamToken
 import ai.xybrid.XybridToolCall
 import ai.xybrid.XybridTranscriptionResult
 import ai.xybrid.XybridVadMode
 import ai.xybrid.reactnative.BridgeException
+import ai.xybrid.reactnative.XybridByteTickets
 import ai.xybrid.reactnative.XybridCodec
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -57,6 +60,35 @@ private fun expectInvalidArgument(message: String, body: () -> Unit) {
   }
 }
 
+private fun expectHandle(message: String, body: () -> Unit) {
+  try {
+    body()
+    failures++
+    println("FAIL: $message — did not throw")
+  } catch (e: BridgeException.Handle) {
+    // expected
+  } catch (t: Throwable) {
+    failures++
+    println("FAIL: $message — threw $t")
+  }
+}
+
+/** The C++ byte store's contract in memory: `put` copies, `take` is one-use. */
+private class FakeTickets : XybridByteTickets {
+  val stored = HashMap<String, ByteArray>()
+  private var next = 0
+
+  override fun put(bytes: ByteArray): String {
+    val ticket = "bytes:${++next}"
+    stored[ticket] = bytes.copyOf()
+    return ticket
+  }
+
+  override fun take(ticket: String): ByteArray? = stored.remove(ticket)
+}
+
+private val tickets = FakeTickets()
+
 /** What `ReadableMap.toHashMap()` produces: numbers are Doubles. */
 private fun js(vararg pairs: Pair<String, Any?>): Map<String, Any?> = hashMapOf(*pairs)
 
@@ -79,39 +111,63 @@ private fun sameEnvelope(a: XybridEnvelope, b: XybridEnvelope): Boolean {
 
 fun main() {
   // -- Envelopes
-  val text = XybridCodec.decodeEnvelope(js("kind" to "text", "text" to "hi", "metadata" to js("voice_id" to "af", "speed" to "1.5")))
+  val text = XybridCodec.decodeEnvelope(
+    js("kind" to "text", "text" to "hi", "metadata" to js("voice_id" to "af", "speed" to "1.5")),
+    tickets,
+  )
   check((text.kind as? XybridEnvelopeKind.Text)?.text == "hi", "text payload")
   check(text.metadata.map { it.key } == listOf("speed", "voice_id"), "metadata sorted by key")
 
-  val audio = XybridCodec.decodeEnvelope(js("kind" to "audio", "bytesBase64" to "AQID", "metadata" to null))
+  val audio = XybridCodec.decodeEnvelope(
+    js("kind" to "audio", "bytesTicket" to tickets.put(byteArrayOf(1, 2, 3)), "metadata" to null),
+    tickets,
+  )
   check((audio.kind as? XybridEnvelopeKind.Audio)?.bytes?.contentEquals(byteArrayOf(1, 2, 3)) == true, "audio bytes")
 
-  val embedding = XybridCodec.decodeEnvelope(js("kind" to "embedding", "data" to listOf(0.5, 1.0, -2.0)))
+  val embedding = XybridCodec.decodeEnvelope(js("kind" to "embedding", "data" to listOf(0.5, 1.0, -2.0)), tickets)
   check((embedding.kind as? XybridEnvelopeKind.Embedding)?.values?.contentEquals(floatArrayOf(0.5f, 1f, -2f)) == true, "embedding")
 
   val multi = XybridCodec.decodeEnvelope(
     js(
       "kind" to "multipart",
       "metadata" to js("xybrid.role" to "user"),
-      "parts" to listOf(js("kind" to "text", "text" to "what?"), js("kind" to "image", "bytesBase64" to "iVBO", "format" to "png")),
+      "parts" to listOf(
+        js("kind" to "text", "text" to "what?"),
+        js("kind" to "image", "bytesTicket" to tickets.put(byteArrayOf(0x89.toByte(), 0x50, 0x4E)), "format" to "png"),
+      ),
     ),
+    tickets,
   )
   check((multi.kind as? XybridEnvelopeKind.MultiPart)?.parts?.size == 2, "multipart parts")
+  check(tickets.stored.isEmpty(), "decoding takes every ticket it reads")
 
-  for (envelope in listOf(text, audio, embedding, multi)) {
-    val roundTrip = XybridCodec.decodeEnvelope(XybridCodec.encodeEnvelope(envelope))
+  // Encoding is the exact inverse, byte for byte, for empty and large payloads too.
+  val empty = XybridEnvelope(XybridEnvelopeKind.Audio(ByteArray(0)), emptyList())
+  val large = XybridEnvelope(XybridEnvelopeKind.Audio(ByteArray(1 shl 20) { (it % 251).toByte() }), emptyList())
+  for (envelope in listOf(text, audio, embedding, multi, empty, large)) {
+    val roundTrip = XybridCodec.decodeEnvelope(XybridCodec.encodeEnvelope(envelope, tickets), tickets)
     check(sameEnvelope(roundTrip, envelope), "round trip ${envelope.kind::class.simpleName}")
   }
+  check(tickets.stored.isEmpty(), "every ticket a round trip puts is taken")
 
-  expectInvalidArgument("unknown kind") { XybridCodec.decodeEnvelope(js("kind" to "video")) }
-  expectInvalidArgument("missing text") { XybridCodec.decodeEnvelope(js("kind" to "text")) }
-  expectInvalidArgument("bad base64") { XybridCodec.decodeEnvelope(js("kind" to "audio", "bytesBase64" to "%%%")) }
-  expectInvalidArgument("unpadded base64") { XybridCodec.decodeEnvelope(js("kind" to "audio", "bytesBase64" to "AQI")) }
-  check(XybridCodec.decodeBase64("AQ\nID")?.contentEquals(byteArrayOf(1, 2, 3)) == true, "whitespace is ignored")
+  val encodedAudio = XybridCodec.encodeEnvelope(audio, tickets)
+  check("bytesBase64" !in encodedAudio, "no base64 on the wire")
+  val audioTicket = encodedAudio["bytesTicket"] as? String
+  check(audioTicket != null && tickets.take(audioTicket)?.contentEquals(byteArrayOf(1, 2, 3)) == true,
+    "an encoded payload waits in the store")
+
+  expectInvalidArgument("unknown kind") { XybridCodec.decodeEnvelope(js("kind" to "video"), tickets) }
+  expectInvalidArgument("missing text") { XybridCodec.decodeEnvelope(js("kind" to "text"), tickets) }
+  expectInvalidArgument("missing ticket") { XybridCodec.decodeEnvelope(js("kind" to "audio"), tickets) }
+  expectInvalidArgument("non-string ticket") { XybridCodec.decodeEnvelope(js("kind" to "audio", "bytesTicket" to 7.0), tickets) }
+  expectHandle("unknown ticket") { XybridCodec.decodeEnvelope(js("kind" to "audio", "bytesTicket" to "bytes:999"), tickets) }
+  val oneUse = tickets.put(byteArrayOf(1))
+  XybridCodec.decodeEnvelope(js("kind" to "audio", "bytesTicket" to oneUse), tickets)
+  expectHandle("a ticket is one-use") { XybridCodec.decodeEnvelope(js("kind" to "audio", "bytesTicket" to oneUse), tickets) }
   expectInvalidArgument("non-string metadata") {
-    XybridCodec.decodeEnvelope(js("kind" to "text", "text" to "x", "metadata" to js("n" to 1.0)))
+    XybridCodec.decodeEnvelope(js("kind" to "text", "text" to "x", "metadata" to js("n" to 1.0)), tickets)
   }
-  expectInvalidArgument("not an object") { XybridCodec.decodeEnvelope("text") }
+  expectInvalidArgument("not an object") { XybridCodec.decodeEnvelope("text", tickets) }
 
   // -- Run options
   val request = XybridCodec.decodeRunRequest(
@@ -201,13 +257,32 @@ fun main() {
     reasoningContent = "because",
     observation = XybridObservationRef("a".repeat(32), "b".repeat(16)),
   )
-  val encodedResult = XybridCodec.encodeResult(result)
+  val encodedResult = XybridCodec.encodeResult(result, tickets)
   check(encodedResult["observation"] == mapOf("trace_id" to "a".repeat(32), "span_id" to "b".repeat(16)), "observation")
-  check("observation" !in XybridCodec.encodeResult(result.copy(observation = null)), "untraced run has no observation")
+  check("observation" !in XybridCodec.encodeResult(result.copy(observation = null), tickets), "untraced run has no observation")
   check(encodedResult["outputType"] == "text" && encodedResult["executionTarget"] == "cloud", "tags")
   check(encodedResult["latencyMs"] == 120.0, "latency as Double")
   check(encodedResult["reasoningContent"] == "because", "reasoning")
   check(encodedResult.values.none { it is UInt || it is ULong }, "no unsigned values reach Arguments")
+
+  // Audio results and every pipeline stage ride as tickets too.
+  val speech = XybridEnvelope(XybridEnvelopeKind.Audio(byteArrayOf(9, 8, 7)), emptyList())
+  val encodedPipeline = XybridCodec.encodePipelineResult(
+    XybridPipelineResult(
+      speech, XybridOutputType.AUDIO, 3u,
+      listOf(XybridStageResult("tts", speech, XybridOutputType.AUDIO, 3u, XybridExecutionTarget.LOCAL, metrics)),
+    ),
+    tickets,
+  )
+  @Suppress("UNCHECKED_CAST")
+  val stageEnvelope = (encodedPipeline["stages"] as List<Map<String, Any?>>).first()["envelope"] as Map<String, Any?>
+  @Suppress("UNCHECKED_CAST")
+  val pipelineEnvelope = encodedPipeline["envelope"] as Map<String, Any?>
+  for ((label, envelope) in listOf("pipeline" to pipelineEnvelope, "stage" to stageEnvelope)) {
+    val ticket = envelope["bytesTicket"] as? String
+    check(ticket != null && tickets.take(ticket)?.contentEquals(byteArrayOf(9, 8, 7)) == true, "$label audio waits in the store")
+  }
+  check(tickets.stored.isEmpty(), "nothing left behind")
 
   val token = XybridCodec.encodeStreamToken(
     XybridStreamToken("lo", 7L, 1uL, "Hello", "tool_calls", emptyList(), "<tool_call>"),
@@ -269,11 +344,9 @@ fun main() {
   check(vad.vad == XybridVadMode.Enabled("/tmp/silero"), "vad dir from a file URL")
 
   val pcm = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putFloat(0f).putFloat(1f).putFloat(-0.5f).array()
-  val samples = XybridCodec.float32Samples(java.util.Base64.getEncoder().encodeToString(pcm))
+  val samples = XybridCodec.float32Samples(pcm)
   check(samples.contentEquals(floatArrayOf(0f, 1f, -0.5f)), "little-endian PCM")
-  expectInvalidArgument("partial float") {
-    XybridCodec.float32Samples(java.util.Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3)))
-  }
+  expectInvalidArgument("partial float") { XybridCodec.float32Samples(byteArrayOf(1, 2, 3)) }
 
   // -- Decisions: raw content and double probabilities survive the JS codec.
   val rawDecisionJson = """{"z":18446744073709551615,"a":9007199254740993,"zero":-0.0}"""

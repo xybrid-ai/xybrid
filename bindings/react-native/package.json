@@ -9,8 +9,10 @@
   "source": "src/index.ts",
   "files": [
     "src",
+    "cpp",
     "lib",
     "android/build.gradle",
+    "android/CMakeLists.txt",
     "android/src",
     "ios/*.h",
     "ios/*.mm",

@@ -32,9 +32,16 @@ const required = [
   'ios/XybridSwift/Xybrid.swift',
   'ios/XybridSwift/xybrid_bolt.swift',
   'android/build.gradle',
+  'android/CMakeLists.txt',
+  'android/src/main/cpp/XybridBytesAndroid.cpp',
   'android/src/main/AndroidManifest.xml',
+  'android/src/main/java/ai/xybrid/reactnative/XybridBytes.kt',
   'android/src/main/java/ai/xybrid/reactnative/XybridModule.kt',
   'android/src/main/java/ai/xybrid/reactnative/XybridPackage.kt',
+  'cpp/XybridByteStore.h',
+  'cpp/XybridByteStore.cpp',
+  'cpp/XybridBytesJSI.h',
+  'cpp/XybridBytesJSI.cpp',
 ];
 const forbidden = [/^ios\/Frameworks\//, /^example\//, /^tests\//, /node_modules\//, /\.xybrid-natives$/, /^android\/build\//];
 
