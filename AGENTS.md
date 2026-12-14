@@ -646,16 +646,32 @@ signs their manifest with the existing CargoKit key. The staged libraries and
 manifest must pass verification and a packaged Linux consumer build before
 the draft is created. Before tagging, release publication checks the signed
 manifest against the merge commit's Flutter crate hash and native inputs
-digest. If master gained a native change, re-cut from current master so prep
-can rebuild the draft. Use `tools/scripts/flutter_native_inputs.py --diff A B`
-to list changed inputs between the staged commit and merge commit. If prep
-then pushes a checksum commit, merge the `Release v<version>` PR it opens. If
-it pushes none (the rebuilt XCFramework has the checksum master already pins),
-the branch holds nothing master lacks, so GitHub can open no PR and prep's
+digest. Those checks and the XCFramework checksum are the only ones: the
+draft's Android zip and web and observability archives are not compared with
+the merge commit. So after any push to a release branch, including the update
+master's up-to-date rule forces, merge the release PR only once that push's
+release-prep run has recreated the draft. When the Flutter check, or the
+draft's XCFramework checksum, fails and the merge deleted
+`release/v<version>`, cut the release again at the merge commit, not at
+master: the publish job checks the new draft against that commit, and master
+may have moved on since
+(`git fetch origin && git push origin <merge-sha>:refs/heads/release/v<version>`).
+Use `tools/scripts/flutter_native_inputs.py --diff A B` to list changed inputs
+between the staged commit and merge commit. If prep pushes no checksum commit
+(the rebuilt XCFramework has the checksum the merge commit pins), the branch
+holds nothing master lacks, so GitHub can open no PR and prep's
 `Open release PR` job fails once the draft is recreated: re-run the failed
-publish job (`gh run rerun <run-id> --failed`), which checks the new draft
-against the original merge commit. The pub.dev job waits for anonymous
-verification of the twelve public assets.
+publish job (`gh run rerun <run-id> --failed`). If it pushes one, merge the
+`Release v<version>` PR it opens instead, with the same wait if master has
+moved and the PR needs an update. The failed publish job prints these steps
+with the merge commit filled in. The digest leaves out the build settings
+`release-prep.yml` holds itself (`NDK_VERSION` and LTO for the i686 slice, the
+Bazel `--config` flags per target). A change to one reaches a release only
+through a push to its release branch, so the same wait covers it; nothing
+enforces that wait. A setting changed on master after the release PR merged is
+not part of that release, and a re-cut at the merge commit rightly builds
+without it. The pub.dev job waits for anonymous verification of the twelve
+public assets.
 
 **llama.cpp stable updates (POC).** `llamacpp-update.yml` checks official
 `vX.Y.Z` releases daily and opens one version-specific update PR at a time.
