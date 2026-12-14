@@ -25,7 +25,7 @@ jobs:
     # test step below needs a bootable device, and macos-14 is on its way out.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Bazel's //:llama_src globs the vendored llama.cpp submodule
           # (vendor/llama-cpp); without this the cmake source dir is empty and the

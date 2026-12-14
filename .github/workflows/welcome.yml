@@ -25,10 +25,10 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
+      - uses: actions/first-interaction@3c71ce730280171fd1cfb57c00c774f8998586f7 # v1
         with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          issue_message: |
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          issue-message: |
             👋 Thanks for opening your first issue on `xybrid-ai/xybrid`!
 
             A maintainer will triage and label this shortly. While you wait, a few pointers:
@@ -37,7 +37,7 @@ jobs:
             - If you're looking for somewhere to start contributing, see the [`good first issue`](https://github.com/xybrid-ai/xybrid/labels/good%20first%20issue) label and `CONTRIBUTING.md`.
 
             Welcome aboard.
-          pr_message: |
+          pr-message: |
             🎉 Thanks for opening your first PR on `xybrid-ai/xybrid` — welcome!
 
             Before review, please confirm the local checks pass:

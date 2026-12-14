@@ -35,7 +35,7 @@ jobs:
     if: github.repository == 'xybrid-ai/xybrid' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && github.run_attempt == 1
     steps:
       - name: Fresh trusted tooling at runtime master
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: trusted-tooling
@@ -44,7 +44,7 @@ jobs:
           submodules: false
 
       - name: Separate master object store for candidate data
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: source-objects

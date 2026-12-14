@@ -143,7 +143,7 @@ jobs:
             runner: windows-latest
             needs-ndk: false
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
@@ -318,7 +318,7 @@ jobs:
       contents: write        # push the manifest branch
       pull-requests: write   # gh pr create
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # continue-on-error: v4 fails outright when the pattern matches nothing,
       # which is the normal outcome if every publish row failed. The next step
