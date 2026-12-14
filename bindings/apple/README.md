@@ -365,6 +365,56 @@ or installed application notice retention. No schema-5 pins are activated by
 this preparation; a real Bazel build and final SDK qualification remain gates
 before publication. The standard release workflow still uses `:XybridFFI`.
 
+### Speech runtime tests (Phonon, Kitten TTS 2)
+
+`Tests/XybridTests/SpeechRuntimeTests.swift` synthesizes speech through this
+package's public API: Phonon (`phonon-31m-en` from the registry) in batch,
+streamed and cancelled, and Kitten TTS 2 in batch from a local bundle. Every
+test skips unless `XYBRID_SPEECH=1`, so `xcodebuild test` on the standard,
+speech-free XCFramework (as in `build-apple.yml`) skips them.
+
+Pull requests cannot link the private engine. The proof lane is
+`.github/workflows/test-zzz-apple.yml` ("CI: zzz Apple XCFramework"). It runs on
+`master` with the `zzz-engine` environment: it stages both iOS slices, builds
+`:XybridFFI` and `:XybridFFI_zzz`, gates both with
+`tools/scripts/verify_zzz_apple.py`, and deletes the staged engine. It then runs
+`SpeechRuntimeTests` on an arm64 iOS Simulator and fails if any Phonon test was
+skipped. Kitten is skipped there, because its weights are private model-store
+assets.
+
+To run the tests locally, stage `aarch64-apple-ios` and `aarch64-apple-ios-sim`
+under one private root (`<root>/<target>/`, see `crates/zzz-sys/README.md`), then
+from the repo root:
+
+```bash
+bazel build --config=ios --//:tts_zzz=true \
+  --repo_env=XYBRID_ZZZ_PREBUILT_DIR=/private/engine-slices \
+  --repo_env=XYBRID_ZZZ_PYTHON="$(command -v python3.11)" \
+  //bindings/apple:XybridFFI_zzz
+rm -rf bindings/apple/XCFrameworks/XybridFFI.xcframework
+unzip -o bazel-bin/bindings/apple/XybridFFI_zzz.xcframework.zip -d bindings/apple/XCFrameworks
+./bindings/apple/scripts/set-natives-mode.sh --set-local
+SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh "Xybrid speech")"
+TEST_RUNNER_XYBRID_SPEECH=1 xcodebuild test -scheme Xybrid \
+  -destination "platform=iOS Simulator,id=$SIM_ID" \
+  -only-testing:XybridTests/SpeechRuntimeTests \
+  -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO
+```
+
+`xcodebuild` passes a variable to the tests only with the `TEST_RUNNER_` prefix.
+Add `TEST_RUNNER_XYBRID_KITTEN_DIR=<dir>` to run Kitten from a bundle directory
+(`model_metadata.json` with `"type": "ZzzEmbed"` and its four files). Add
+`TEST_RUNNER_XYBRID_SPEECH_RESULTS=<dir>` to keep a WAV of each run. Phonon
+needs network to download the model. Switch back with `--set-remote` before
+committing.
+
+A package's test target cannot run on a physical iPhone, because XCTest needs a
+host app there. To test on a device, dispatch `test-zzz-apple.yml` on `master`
+and download the `xybrid-apple-zzz-xcframework` artifact, which is kept for one
+day. Unzip `speech.zip` into `bindings/apple/XCFrameworks`, switch to local
+natives, and build an app that depends on this package (such as
+`examples/ios`) for the device.
+
 ### Environment Variables
 
 | Variable | Description | Default |

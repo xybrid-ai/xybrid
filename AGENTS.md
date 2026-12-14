@@ -196,8 +196,24 @@ API (`ZZZ_EMBED_API`, kept equal to `crates/zzz-sys/src/api.rs` by
 `test_zzz_isolation.py`) is left global. A new engine function goes into both
 lists. The AAR gate's libc canary and the proof lane's compare-imports
 check the shipped library, and `bazel/zzz/selftest` proves the mechanism on a
-fake engine in bazel.yml. The other static slices and Cargo builds still link
-the archive as is (a follow-up; see `crates/zzz-sys/README.md`).
+fake engine in bazel.yml.
+
+The iOS slices are isolated too, and there it matters more: the XCFramework is
+a static framework, so an engine copy of memcpy would serve the customer's
+whole app instead of libSystem's. LLVM's tools cannot do this for Mach-O
+(llvm-objcopy cannot localize Mach-O symbols, ld64.lld has no `-r`), so
+`//bazel/zzz:ios_engine` and `:ios_sim_engine` (`object_format = "macho"`) run
+`bazel/zzz/isolate_engine_macho.sh` with Xcode's own `ld -r
+-exported_symbols_list`, nm and libtool through `apple_support.run`. It fails
+unless exactly the API stays external, no definition is lost and no common
+symbol is left. `tools/scripts/verify_zzz_apple.py` gates the XCFramework zip
+(`--speech`: the API defined once per slice, the 14 notices byte-exact;
+`--no-speech`: no engine name anywhere; both: no external memcpy, strlen,
+expf, ... and the libc canary still referenced). build-apple.yml runs the
+`--no-speech` gate and a Mach-O selftest on a fake engine
+(`//bazel/zzz/selftest:apple_selftest`) on every PR. The macOS, Linux and
+Linux ARM64 slices and every Cargo build still link the archive as is (a
+follow-up; see `crates/zzz-sys/README.md`).
 
 
 ### Prebuilt llama.cpp natives (the cargo fast path)
