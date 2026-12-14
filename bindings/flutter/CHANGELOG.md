@@ -4,7 +4,10 @@
 
 * Flutter builds download native libraries from the versioned Xybrid GitHub
   release. CargoKit verifies the signed manifest and each gzip asset on
-  download and cache reuse.
+  download and cache reuse. A stalled download (no response 90 seconds after
+  the request, or no data for 60 seconds) is retried instead of hanging the
+  build; a host that does not accept the connection within 30 seconds fails
+  the download without retries.
 * Added: `Xybrid.init(appLabel: '…')` names one of Xybrid's own apps in
   registry analytics (`app=<label>` in the `X-Xybrid-Client` header), so its
   traffic is reported apart from third-party adoption. Most apps never set
