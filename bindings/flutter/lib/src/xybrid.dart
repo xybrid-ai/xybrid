@@ -78,6 +78,13 @@ class Xybrid {
   /// Legacy `ingestUrl` plus `apiKey` explicitly enables OTLP trace export;
   /// base URLs gain `/v1/traces`. Prefer `observability` for new integrations.
   ///
+  /// `appLabel` is for Xybrid's own apps only: it names the app in registry
+  /// analytics so its traffic is reported apart from third-party adoption.
+  /// Pass a string literal, never a build-time value such as
+  /// `String.fromEnvironment`, which would ship inside every build. A label
+  /// must match `[a-z][a-z0-9_-]{0,31}`; any other value is dropped with a
+  /// warning, and the first label set in a process wins. It grants nothing.
+  ///
   /// ```dart
   /// await Xybrid.init(observability: ObservabilityConfig.xybrid(
   ///   apiKey: const String.fromEnvironment('XYBRID_API_KEY'),
@@ -92,6 +99,7 @@ class Xybrid {
     String? ingestUrl,
     String? resourceTelemetry,
     ObservabilityConfig? observability,
+    String? appLabel,
   }) async {
     await (_runtimeInitialization ??= _initializeRuntime());
     _applyRuntimeConfig(
@@ -100,6 +108,7 @@ class Xybrid {
       ingestUrl: ingestUrl,
       resourceTelemetry: resourceTelemetry,
       observability: observability,
+      appLabel: appLabel,
     );
   }
 
@@ -310,11 +319,19 @@ class Xybrid {
     String? ingestUrl,
     String? resourceTelemetry,
     ObservabilityConfig? observability,
+    String? appLabel,
   }) {
     final key = _nonEmpty(apiKey);
     final gateway = _nonEmpty(gatewayUrl);
     final ingest = _nonEmpty(ingestUrl);
     final resourceMode = _nonEmpty(resourceTelemetry);
+    // Not trimmed: the native SDK validates the label exactly as given.
+    final label = appLabel == null || appLabel.isEmpty ? null : appLabel;
+
+    // Before anything that can reach the registry, so every call carries it.
+    if (label != null) {
+      XybridSdkClient.setAppLabel(label: label);
+    }
 
     // Validate all resource settings before starting/replacing an exporter.
     if (resourceMode != null) {

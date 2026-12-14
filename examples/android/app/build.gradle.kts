@@ -5,24 +5,29 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Resolve Xybrid config without committing it to the repo. Precedence:
-//   1. -P<name>=... on the Gradle command line (CI / one-liner)
-//   2. <name> environment variable
-//   3. <localPropKey> in local.properties (gitignored — best for Android Studio)
-// Unset resolves to "", which the app treats as anonymous / default endpoint.
+// No Xybrid API key or trace endpoint is built into the app: a value compiled
+// into BuildConfig ships inside the APK, to everyone who installs it. The app
+// reads both at run time from its own private storage (see README, "Set your
+// API key"). Builds that still pass the old build-time settings get a warning
+// instead of a key in the APK. Nothing below reads the environment.
 val localProperties = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-
-fun resolveConfig(name: String, localPropKey: String): String =
-    project.findProperty(name)?.toString()
-        ?: System.getenv(name)
-        ?: localProperties.getProperty(localPropKey)
-        ?: ""
-
-val xybridApiKey = resolveConfig("XYBRID_API_KEY", "xybrid.apiKey")
-val xybridTracesEndpoint = resolveConfig("XYBRID_TRACES_ENDPOINT", "xybrid.tracesEndpoint")
+val ignoredBuildTimeSettings = buildList {
+    for (key in listOf("xybrid.apiKey", "xybrid.tracesEndpoint")) {
+        if (localProperties.containsKey(key)) add("$key in local.properties")
+    }
+    for (name in listOf("XYBRID_API_KEY", "XYBRID_TRACES_ENDPOINT")) {
+        if (project.hasProperty(name)) add("-P$name")
+    }
+}
+if (ignoredBuildTimeSettings.isNotEmpty()) {
+    logger.warn(
+        "Ignoring ${ignoredBuildTimeSettings.joinToString()}: the example no longer builds " +
+            "a Xybrid API key into the APK. Set it in the app instead (examples/android/README.md)."
+    )
+}
 
 android {
     namespace = "ai.xybrid.example"
@@ -36,10 +41,6 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // Surfaced to the app as BuildConfig.XYBRID_API_KEY / XYBRID_TRACES_ENDPOINT.
-        buildConfigField("String", "XYBRID_API_KEY", "\"$xybridApiKey\"")
-        buildConfigField("String", "XYBRID_TRACES_ENDPOINT", "\"$xybridTracesEndpoint\"")
 
         vectorDrawables {
             useSupportLibrary = true
@@ -67,6 +68,7 @@ android {
 
     buildFeatures {
         compose = true
+        // For BuildConfig.VERSION_NAME only. Never add a key or label here.
         buildConfig = true
     }
 

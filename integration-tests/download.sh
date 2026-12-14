@@ -129,12 +129,17 @@ sha256_file() {
     fi
 }
 
-# Trim surrounding whitespace and lowercase, like the SDK's env parsing.
-trim_lower() {
+# Trim surrounding whitespace.
+trim() {
     local value="$1"
     value="${value#"${value%%[![:space:]]*}"}"
     value="${value%"${value##*[![:space:]]}"}"
-    printf '%s' "$value" | tr '[:upper:]' '[:lower:]'
+    printf '%s' "$value"
+}
+
+# Trim surrounding whitespace and lowercase, like the SDK's env parsing.
+trim_lower() {
+    trim "$1" | tr '[:upper:]' '[:lower:]'
 }
 
 # Same rule as the SDK (crates/xybrid-sdk/src/telemetry_optout.rs).
@@ -170,13 +175,33 @@ valid_traffic_token() {
     [ "${#token}" -le 4096 ]
 }
 
+# Print the traffic token, by the SDK's rule
+# (crates/xybrid-sdk/src/traffic_token.rs): XYBRID_TRAFFIC_TOKEN when it is set
+# and not blank, else the first line of ~/.config/xybrid/traffic-token, with
+# surrounding whitespace trimmed. A variable that is set wins even when it is
+# malformed. Prints nothing unless the token is well formed. Only builtins see
+# the value, so it never reaches a process list.
+traffic_token() {
+    local token
+    local file="${HOME-}/.config/xybrid/traffic-token"
+    token="$(trim "${XYBRID_TRAFFIC_TOKEN-}")"
+    if [ -z "$token" ] && [ -n "${HOME-}" ] && [ -f "$file" ] && [ -r "$file" ]; then
+        IFS= read -r token < "$file" || true
+        token="$(trim "$token")"
+    fi
+    if valid_traffic_token "$token"; then
+        printf '%s' "$token"
+    fi
+}
+
 # Header lines for the registry's resolve request, one per line, for
 # `curl -H @-`. The registry counts resolves in its usage analytics:
 # `binding=fixtures` (plus `ci=1` under CI) marks this as a test-model download
-# so the analytics leave it out. XYBRID_TRAFFIC_TOKEN is for Xybrid's own
-# machines and CI; it only labels the request and changes nothing else. These
-# go to the registry only, never to the hosts the files download from.
-# XYBRID_TELEMETRY_OPTOUT=1 sends neither.
+# so the analytics leave it out. The traffic token (XYBRID_TRAFFIC_TOKEN, or
+# else ~/.config/xybrid/traffic-token) is for Xybrid's own machines and CI; it
+# only labels the request and changes nothing else. These go to the registry
+# only, never to the hosts the files download from. XYBRID_TELEMETRY_OPTOUT=1
+# sends neither and reads no token.
 registry_request_headers() {
     telemetry_opted_out && return 0
     local client="binding=fixtures"
@@ -184,8 +209,10 @@ registry_request_headers() {
         client="$client; ci=1"
     fi
     printf 'X-Xybrid-Client: %s\n' "$client"
-    if valid_traffic_token "${XYBRID_TRAFFIC_TOKEN-}"; then
-        printf 'X-Xybrid-Traffic-Token: %s\n' "$XYBRID_TRAFFIC_TOKEN"
+    local token
+    token="$(traffic_token)"
+    if [ -n "$token" ]; then
+        printf 'X-Xybrid-Traffic-Token: %s\n' "$token"
     fi
 }
 
