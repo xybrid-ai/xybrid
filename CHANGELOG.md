@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning, and init does not fail. Pass a string literal: CI now fails when
   an app label is not one, or when a label, `XYBRID_CI` or
   `XYBRID_TRAFFIC_TOKEN` is read at build time
-  (`tools/scripts/check_build_time_labels.py`). Other bindings will follow.
+  (`tools/scripts/check_build_time_labels.py`). Other bindings will follow
+  (#902).
 - **Traffic token for Xybrid's own traffic.** The Rust SDK sends
   `X-Xybrid-Traffic-Token` on registry metadata calls when
   `XYBRID_TRAFFIC_TOKEN` or `~/.config/xybrid/traffic-token` holds one, so
@@ -32,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logging is on, because that logging prints request headers. It is not sent
   when telemetry is opted out. Outside developers have no token and need
   none. It grants nothing: responses and rate limits are unchanged. See
-  `docs/telemetry/registry.md`.
+  `docs/telemetry/registry.md` (#902).
 - **Inkling chat protocol on llama.cpp.** Thinking Machines' Inkling 2 models
   write each part of a turn as its own message block. xybrid now splits their
   turns by block on every chat, streaming and tool-continuation path: `text`
@@ -47,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a number) sets it for a reasoning model. The template engine now accepts
   `tojson(sort_keys=…, separators=…)` and `raise_exception`, which Inkling's
   template uses. Loading an Inkling GGUF also needs the `inkling2` /
-  `inkling2_loop` architectures, which llama.cpp v1.1.0 adds (below).
+  `inkling2_loop` architectures, which llama.cpp added in v1.1.0 and the
+  v1.1.1 pin below includes (#858).
 
 ### Changed
 
@@ -57,21 +59,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   external, so the libc and libm copies the engine bundles cannot serve the
   rest of an app. Release preparation still ships the speech-free
   XCFramework, and now checks it with `tools/scripts/verify_zzz_apple.py
-  --no-speech` before it attests and pins the checksum.
+  --no-speech` before it attests and pins the checksum (#896, #910).
 - **The registry bindings `monitor` and `fixtures` are reserved** for
   Xybrid's synthetic checks and test-fixture downloads, which registry
   analytics leave out. `set_binding`, `set_fallback_binding`,
   `init().binding()` and `RegistryClient::with_binding` now ignore them with
-  a warning, and `build_client_header` reports them as `rust`.
+  a warning, and `build_client_header` reports them as `rust` (#902).
 - **zzz speech engine:** update the pinned engine to `v0.1.0-rc.10`
   (`crates/zzz-sys/natives-manifest.json`), the Phonon and Kitten TTS 2
   engine that the Android AAR's arm64-v8a slice links (Kotlin, React Native)
   and custom `tts-zzz` builds stage. Only the six archives and their SHA-256
   pins change: the `phonon-kitten-tts2` profile, the `zzz_embed` ABI 1,
   receipt schema 5 and its fourteen notices, and every slice's CPU target,
-  deployment minimum and system libraries are as in `v0.1.0-rc.9`.
-- **llama.cpp:** update to [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1) (commit `1579b02545274244eb159d204218d8dfab37baf0`).
-- **llama.cpp:** update to [v1.1.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0) (commit `171527522610996f5f0acf12334e185156ca8f44`).
+  deployment minimum and system libraries are as in `v0.1.0-rc.9` (#903).
+- **llama.cpp:** update to [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1) (commit `1579b02545274244eb159d204218d8dfab37baf0`) (#860, #884).
 - **Liquid d1 decisions answer every question of a request in one pass.** As
   in llama.cpp v1.1.0's server, the questions are packed after the state,
   each attending to the state but not to the others: a request takes one
@@ -79,13 +80,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packed prompt. Answers to requests with several questions differ from
   0.22.0's, at times markedly, and match `llama-server`'s; single-question
   answers are unchanged. The 4,096-token budget covers the whole packed
-  prompt, so questions that fit one at a time can be refused together. For
-  direct users of the crates: `xybrid_llama::DecisionContext::evaluate` now
-  takes a `&DecisionPass` instead of separate token and label slices, and
-  refuses a pass that reads more than 16 positions;
+  prompt, so questions that fit one at a time can be refused together
+  (#860).
+- **Breaking (Rust):** `xybrid_llama::DecisionContext::evaluate` takes a
+  `&DecisionPass` instead of separate token and label slices, and refuses a
+  pass that reads more than 16 positions;
   `xybrid_core::execution::decision::prepare::prepare` returns
   `PreparedPass`es, `PreparedQuestion::tokens` is replaced by
-  `output_index`, and `prepare_one` is now `prepare_set`.
+  `output_index`, and `prepare_one` is now `prepare_set` (#860).
+- **Breaking (Rust):** in `xybrid_core::runtime_adapter`, `GenerationOutput`
+  has a new public `tool_calls` field, so a custom `LlmBackend` (the trait,
+  not `xybrid_sdk::LlmBackend`) that builds one with a struct literal must
+  set it: `None` keeps xybrid parsing tool calls from `text`, as before, and
+  is right unless the backend reads calls from its own output framing.
+  `LlmConfig` has a new public `reasoning_effort` field: a struct literal
+  sets it or ends with `..Default::default()` (#858).
 - **Flutter native libraries ship on the versioned GitHub release.** Each
   release includes ten gzip libraries and their signed manifest. Release
   preparation verifies the staged libraries, and publication checks that
@@ -95,7 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host that does not accept the connection within 30 seconds fails the
   download without retries. `XYBRID_PRECOMPILED_URL_PREFIX` points the
   downloads at a mirror with the same `v<version>/<asset>` layout and the
-  original signed files.
+  original signed files (#874, #897).
 
 ### Fixed
 
@@ -105,7 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through JNI; `JNI_OnLoad` returned `JNI_ERR` and every call failed with
   `NoSuchMethodError` in `ai.xybrid.Native.<clinit>`. The AAR now ships
   `bindings/kotlin/consumer-rules.pro` as its `proguard.txt`. On 0.22.0 and
-  earlier, add that file's two `-keep` rules to the app's `proguard-rules.pro`.
+  earlier, add that file's two `-keep` rules to the app's `proguard-rules.pro`
+  (#870).
 - **`jsonSchemaToGbnf` grammars no longer force small models into junk JSON.**
   The converter allowed no whitespace anywhere (#310), but models write
   `"key": "value"` with a space, and Gemma's tokenizer puts that space in the
@@ -119,15 +129,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escaped. Properties keep the order the schema lists them in: every SDK's
   `jsonSchemaToGbnf` and Rust's `json_schema_str_to_gbnf` used to sort them
   alphabetically. Rust's `json_schema_to_gbnf(&Value)` follows the `Value`'s
-  own key order.
+  own key order (#873).
 - **Changing a model's `reasoning` (or new `reasoning_effort`) metadata
   reloads its cached LLM adapter.** The executor reused an adapter loaded for
   the same GGUF under other thinking settings, so prompts kept rendering with
-  the first ones.
+  the first ones (#858).
 - **Gateway cost estimates for GPT-4o use OpenAI's current rates.**
   `ModelInfo::for_model("gpt-4o")` priced it at $5 input and $15 output per
   million tokens, so `estimate_cost` overstated input by 2x and output by
-  1.5x. It now uses $2.50 and $10.
+  1.5x. It now uses $2.50 and $10 (#889).
+- **The Android example no longer builds its API key into the APK.** It
+  copied `XYBRID_API_KEY` and `XYBRID_TRACES_ENDPOINT` from the build
+  machine's environment, a Gradle property or `local.properties` into
+  `BuildConfig`, so an APK built with the key set carried it to everyone who
+  installed it. The app now reads both at run time from a private file that
+  device backups leave out, and sets them from an in-app card. If you built
+  or shared the example with a key set, rotate that key. The Flutter
+  example's README now warns that `--dart-define` values are compiled into
+  the app (#901).
 
 ## [0.22.0] - 2026-12-02
 
