@@ -137,13 +137,19 @@ class BazelRemoteFallbackTests(unittest.TestCase):
         self.assertIn("usage:", result.stderr)
 
     def test_every_cache_only_build_runs_through_the_fallback(self):
-        # The XCFramework builds read BuildBuddy through --config=remote-cache;
-        # release-prep.yml builds the shipped one without BuildBuddy. Linux
-        # lanes' --config=remote executes remotely, so it is not covered here.
+        # The XCFramework builds and the Apple lane's other Bazel builds read
+        # BuildBuddy through --config=remote-cache; release-prep.yml builds
+        # the shipped XCFramework without BuildBuddy. A step that sets $REMOTE
+        # to --config=remote executes remotely, on Linux workers, so a local
+        # rerun is no fallback for it: those are listed below.
         lanes = [path for path in sorted(WORKFLOWS.glob("*.yml")) if "remote-cache" in path.read_text()]
         self.assertEqual([path.name for path in lanes], ["build-apple.yml", "build-react-native.yml"])
+        bazel_build = re.compile(r"\bbazel(isk)?\s+build\b")
+        passes_remote = re.compile(r"\$\{?REMOTE\b")
+        remote_execution = re.compile(r"""\bREMOTE=["']?--config=remote["'\s;]""")
         fallback = re.compile(r"tools/scripts/bazel-remote-fallback\.sh build\b")
         passed_on = re.compile(r"""\bREMOTE=("\$\{?REMOTE\}?"|\$\{?REMOTE\}?) \S*tools/scripts/bazel-remote-fallback\.sh\b""")
+        remote_executed = []
         for path in lanes:
             with self.subTest(workflow=path.name):
                 # One shell command per line: join backslash continuations,
@@ -151,18 +157,37 @@ class BazelRemoteFallbackTests(unittest.TestCase):
                 text = re.sub(r"\\\n\s*", " ", path.read_text())
                 lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
                 lines = [line for line in lines if not line.startswith("#")]
-                builds = [line for line in lines
-                          if re.search(r"\bbuild\b", line) and "//bindings/apple:XybridFFI" in line]
-                self.assertTrue(builds, f"{path.name} no longer builds the XCFramework")
+                xcframework = [line for line in lines
+                               if re.search(r"\bbuild\b", line) and "//bindings/apple:XybridFFI" in line]
+                self.assertTrue(xcframework, f"{path.name} no longer builds the XCFramework")
+                for line in xcframework:
+                    self.assertRegex(line, fallback, f"{path.name} builds the XCFramework without the fallback")
                 # $REMOTE reaches the script from GITHUB_ENV, which
                 # `write-buildbuddy-rc.sh remote-cache` writes, or from the
                 # step's own variable, which must be passed on.
                 exported = any(re.search(r"write-buildbuddy-rc\.sh remote-cache\b", line) for line in lines)
-                for line in builds:
-                    self.assertRegex(line, fallback, f"{path.name} builds the XCFramework without the fallback")
-                    self.assertTrue(exported or passed_on.search(line),
-                                    f"{path.name} runs the fallback without passing it $REMOTE")
-
+                steps, step = [], []
+                for line in lines:
+                    if line.startswith("- name:") and step:
+                        steps.append(step)
+                        step = []
+                    step.append(line)
+                steps.append(step)
+                for step in steps:
+                    execution = any(remote_execution.search(line) for line in step)
+                    for line in step:
+                        if bazel_build.search(line) and passes_remote.search(line):
+                            if execution:
+                                remote_executed.append(f"{path.name}: {line}")
+                            else:
+                                self.fail(f"{path.name} builds with BuildBuddy's cache without the "
+                                          f"fallback: {line}")
+                        if fallback.search(line):
+                            self.assertTrue(exported or passed_on.search(line),
+                                            f"{path.name} runs the fallback without passing it $REMOTE: {line}")
+        self.assertEqual(remote_executed, [
+            "build-react-native.yml: bazelisk build $REMOTE -c opt //bindings/kotlin:xybrid_kotlin_aar",
+        ])
 
 if __name__ == "__main__":
     unittest.main()

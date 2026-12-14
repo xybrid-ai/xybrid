@@ -205,28 +205,15 @@ jobs:
       # from it imports memcpy, strlen and expf from libSystem, and
       # -dead_strip still drops a dead member (bazel/zzz/selftest).
       #
-      # Retried as the XCFramework build is: BuildBuddy's capabilities query
-      # can fail for a whole invocation, so only exits 34 (REMOTE_ERROR) and
-      # 39 (REMOTE_CACHE_EVICTED) start a new one, at most three, 30 s apart.
-      # Every other exit, a failed selftest included, ends the step.
+      # Built as the XCFramework is, through tools/scripts/bazel-remote-fallback.sh:
+      # BuildBuddy's exits 34 and 39 start a new invocation, three attempts
+      # 30 s apart, and if BuildBuddy fails all three, the selftest builds
+      # once more without it. Every other exit, a failed selftest included,
+      # ends the step.
       - name: Self-test the Mach-O speech engine isolation (fake engine)
         run: |
           set -euo pipefail
-          for attempt in 1 2 3; do
-            status=0
-            bazelisk build ${REMOTE:+"$REMOTE"} --config=ios-sim //bazel/zzz/selftest:apple_selftest || status=$?
-            case "$status" in
-              0) break ;;
-              34|39) ;;
-              *) exit "$status" ;;
-            esac
-            if [ "$attempt" = 3 ]; then
-              echo "::error::Bazel exited $status, a BuildBuddy cache error, on all 3 attempts"
-              exit "$status"
-            fi
-            echo "::warning::Bazel exited $status, a BuildBuddy cache error; retrying in 30 s, attempt $((attempt + 1)) of 3"
-            sleep 30
-          done
+          tools/scripts/bazel-remote-fallback.sh build --config=ios-sim //bazel/zzz/selftest:apple_selftest
           cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt
 
       - name: Compile Swift binding wrapper (iOS Simulator)
