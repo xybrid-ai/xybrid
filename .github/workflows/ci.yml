@@ -245,6 +245,11 @@ jobs:
       - name: Version sync
         if: ${{ !cancelled() }}
         run: bash tools/scripts/version-sync.sh --check
+      # Registry labels and the traffic token are read at run time only; its
+      # self-test is test_check_build_time_labels.py under Tooling tests.
+      - name: No build-time registry labels
+        if: ${{ !cancelled() }}
+        run: python3 tools/scripts/check_build_time_labels.py
       # Includes test_install_pins.py, test_agent_skills.py and test_clean.py.
       - name: Tooling tests
         if: ${{ !cancelled() }}
