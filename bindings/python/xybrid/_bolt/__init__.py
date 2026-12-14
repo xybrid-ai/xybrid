@@ -4985,7 +4985,7 @@ def observability_record_evaluation(target: XybridObservationRef, name: str, sco
 
 MODULE_NAME = "xybrid_bolt"
 PACKAGE_NAME = "xybrid_bolt"
-PACKAGE_VERSION = "0.22.0"
+PACKAGE_VERSION = "0.23.0"
 
 __all__ = [
     "MODULE_NAME",

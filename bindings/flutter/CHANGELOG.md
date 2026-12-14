@@ -2,18 +2,40 @@
 
 ## Unreleased
 
+## 0.23.0
+
 * Flutter builds download native libraries from the versioned Xybrid GitHub
   release. CargoKit verifies the signed manifest and each gzip asset on
   download and cache reuse. A stalled download (no response 90 seconds after
   the request, or no data for 60 seconds) is retried instead of hanging the
   build; a host that does not accept the connection within 30 seconds fails
-  the download without retries.
+  the download without retries. `XYBRID_PRECOMPILED_URL_PREFIX` points the
+  downloads at a mirror with the same `v<version>/<asset>` layout and the
+  original signed files.
 * Added: `Xybrid.init(appLabel: '…')` names one of Xybrid's own apps in
   registry analytics (`app=<label>` in the `X-Xybrid-Client` header), so its
   traffic is reported apart from third-party adoption. Most apps never set
   it. Pass a string literal, never `String.fromEnvironment`; a label outside
   `[a-z][a-z0-9_-]{0,31}` is dropped with a warning, and the first label set
   in a process wins.
+* Updated the native llama.cpp runtime to v1.1.1.
+* Added: Inkling 2 chat models. Each part of a turn is its own message block:
+  `text` holds the answer, `reasoningContent` the thinking blocks, and tool
+  calls come only from Inkling's call blocks. The runtime above adds their
+  `inkling2` architectures.
+* Changed: Liquid d1 decisions answer every question of a request in one
+  model evaluation, as llama.cpp's server does. Answers to requests with
+  several questions differ from 0.22.0's and match `llama-server`'s;
+  single-question answers are unchanged. The 4,096-token budget now covers
+  all of a request's questions together, so a request whose questions each
+  fit on their own can be refused.
+* Fixed: `jsonSchemaToGbnf` grammars allow the bounded whitespace models
+  write between tokens, so small models such as FunctionGemma 270M no longer
+  fill values with junk. Properties keep the order the schema lists them in
+  instead of being sorted alphabetically.
+* Fixed: changing a model's `reasoning` metadata, or the new
+  `reasoning_effort` (a level such as `"low"`, or a number), reloads its
+  cached adapter. Prompts kept rendering with the first settings.
 
 ## 0.22.0
 

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-14
+
 ### Added
 
 - **App label for Xybrid's own apps.** `xybrid_sdk::init().app_label("…")`
@@ -31,7 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when telemetry is opted out. Outside developers have no token and need
   none. It grants nothing: responses and rate limits are unchanged. See
   `docs/telemetry/registry.md`.
-
 - **Inkling chat protocol on llama.cpp.** Thinking Machines' Inkling 2 models
   write each part of a turn as its own message block. xybrid now splits their
   turns by block on every chat, streaming and tool-continuation path: `text`
@@ -50,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **iOS speech groundwork (no speech ships yet).** The zzz speech engine
+  (Phonon, Kitten TTS 2) can now be linked into the iOS XCFramework in
+  isolation: a Mach-O prelink keeps only its eight `zzz_embed_*` functions
+  external, so the libc and libm copies the engine bundles cannot serve the
+  rest of an app. Release preparation still ships the speech-free
+  XCFramework, and now checks it with `tools/scripts/verify_zzz_apple.py
+  --no-speech` before it attests and pins the checksum.
 - **The registry bindings `monitor` and `fixtures` are reserved** for
   Xybrid's synthetic checks and test-fixture downloads, which registry
   analytics leave out. `set_binding`, `set_fallback_binding`,
@@ -71,7 +79,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packed prompt. Answers to requests with several questions differ from
   0.22.0's, at times markedly, and match `llama-server`'s; single-question
   answers are unchanged. The 4,096-token budget covers the whole packed
-  prompt, so questions that fit one at a time can be refused together.
+  prompt, so questions that fit one at a time can be refused together. For
+  direct users of the crates: `xybrid_llama::DecisionContext::evaluate` now
+  takes a `&DecisionPass` instead of separate token and label slices, and
+  refuses a pass that reads more than 16 positions;
+  `xybrid_core::execution::decision::prepare::prepare` returns
+  `PreparedPass`es, `PreparedQuestion::tokens` is replaced by
+  `output_index`, and `prepare_one` is now `prepare_set`.
 - **Flutter native libraries ship on the versioned GitHub release.** Each
   release includes ten gzip libraries and their signed manifest. Release
   preparation verifies the staged libraries, and publication checks that
@@ -79,7 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stalled library download (no response 90 seconds after the request, or no
   data for 60 seconds) is retried instead of hanging the build; a release
   host that does not accept the connection within 30 seconds fails the
-  download without retries.
+  download without retries. `XYBRID_PRECOMPILED_URL_PREFIX` points the
+  downloads at a mirror with the same `v<version>/<asset>` layout and the
+  original signed files.
 
 ### Fixed
 
@@ -108,6 +124,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reloads its cached LLM adapter.** The executor reused an adapter loaded for
   the same GGUF under other thinking settings, so prompts kept rendering with
   the first ones.
+- **Gateway cost estimates for GPT-4o use OpenAI's current rates.**
+  `ModelInfo::for_model("gpt-4o")` priced it at $5 input and $15 output per
+  million tokens, so `estimate_cost` overstated input by 2x and output by
+  1.5x. It now uses $2.50 and $10.
 
 ## [0.22.0] - 2026-12-02
 
