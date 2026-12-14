@@ -509,40 +509,33 @@ Native ML runtimes are resolved automatically at build time:
 - **iOS**: ONNX Runtime is part of the precompiled library, so nothing extra is downloaded or installed. (Monorepo source builds fetch an ONNX Runtime xcframework from HuggingFace into `~/.xybrid/cache/ort-ios/`; simulator source builds also need `xz`.)
 - **macOS/Linux/Windows**: ONNX Runtime downloaded by the `ort` Rust crate at compile time
 
-The Rust library itself ships as a precompiled, signature-verified binary for
-every supported platform via [cargokit](https://github.com/nicklocking/cargokit),
-downloaded at build time. No Rust toolchain is required, and having one
-installed does not change anything — the published package is precompiled-only
-and cannot be built from source, because its Rust crate lives in the xybrid
-monorepo workspace.
+CargoKit downloads the Rust library from the GitHub release matching your
+Flutter package version. It verifies the Ed25519 signature on the manifest
+with the key pinned in the package, checks the package version and crate hash,
+then verifies the compressed library's size and SHA-256 before unpacking it.
+The published package uses these libraries even when Rust is installed.
+Packages through 0.22.0 continue to use their own `precompiled_<hash>` releases.
 
-The first build of an app downloads that binary, gzip-compressed: roughly
-10 MB per Android ABI and 30–50 MB for iOS and macOS, where it is a static
-library of over 100 MB once unpacked. A slow first build is this download, not
-a Rust compile.
+The first build downloads roughly 10 MB per Android ABI and 30–50 MB for iOS
+or macOS. The shared cache at `~/.xybrid/cache/precompiled/` stores the signed
+manifest and gzip assets by crate hash. CargoKit verifies them on every reuse,
+so a populated cache works offline after `flutter clean` or in another app.
+Entries unused for 90 days are removed. Set `XYBRID_PRECOMPILED_CACHE_DIR` to
+move the cache or set it to an empty value to disable it.
+`XYBRID_PRECOMPILED_URL_PREFIX` can point to a mirror with the same
+`v<version>/<asset>` layout and original signed files.
 
-The download is kept in a shared cache at `~/.xybrid/cache/precompiled/`, so
-`flutter clean` and other projects on the same machine reuse it instead of
-downloading again. Every reuse re-verifies the binary's signature against the
-key pinned in this package, and entries unused for 90 days are removed. Set
-`XYBRID_PRECOMPILED_CACHE_DIR` to move the cache — for example into a directory
-your CI persists between runs — or to an empty value to turn it off.
-
-Flutter hides native build-step output unless you pass `-v`; with it (or in
-the Xcode / Android Studio build log) cargokit reports what it is doing:
+Pass `-v` to Flutter, or open the native build log in Xcode or Android Studio,
+to see download progress and the source of the library:
 
 ```
-INFO: Downloading precompiled aarch64-apple-ios_libxybrid_flutter_ffi.a.gz (33.6 MB) from https://github.com/…
-INFO: aarch64-apple-ios_libxybrid_flutter_ffi.a.gz: 14.2 MB of 33.6 MB (42%)
-INFO: Downloaded aarch64-apple-ios_libxybrid_flutter_ffi.a.gz: 33.6 MB in 21s (1.6 MB/s)
-INFO: Unpacked aarch64-apple-ios_libxybrid_flutter_ffi.a.gz to 119.2 MB
+INFO: Downloading precompiled xybrid-flutter-v<version>-aarch64-apple-ios.a.gz (33.6 MB) from https://github.com/…
 INFO: Using precompiled xybrid_flutter for aarch64-apple-ios (downloaded)
 ```
 
-Later builds print `(cached)`; after `flutter clean`, or in another project,
-`(shared cache)`. A line starting
-`Building xybrid_flutter for` means a source build, which only happens inside
-the monorepo.
+Later builds can show `(cached)` for an app cache hit or `(shared cache)` after
+`flutter clean`. A line starting with `Building xybrid_flutter for` identifies
+a source build inside the monorepo.
 
 Building from source is for monorepo development, where the workspace root and
 the `xybrid-*` crates are present. There it is the default whenever a Rust

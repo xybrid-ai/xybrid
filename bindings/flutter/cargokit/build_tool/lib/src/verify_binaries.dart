@@ -1,172 +1,69 @@
-/// This is copied from Cargokit (which is the official way to use it currently)
-/// Details: https://fzyzcjy.github.io/flutter_rust_bridge/manual/integrate/builtin
-
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:collection/collection.dart';
-import 'package:ed25519_edwards/ed25519_edwards.dart';
-import 'package:http/http.dart';
+import 'package:logging/logging.dart';
+import 'package:path/path.dart' as path;
 
-import 'artifact_compression.dart';
-import 'artifacts_provider.dart';
 import 'cargo.dart';
 import 'crate_hash.dart';
+import 'natives_manifest.dart';
 import 'options.dart';
-import 'precompile_binaries.dart';
-import 'shared_artifact_cache.dart';
+import 'release_downloads.dart';
 import 'target.dart';
 
-/// Result of checking the optional compressed form of a published artifact.
-enum CompressedArtifactVerification {
-  notPublished,
-  valid,
-  missingBinary,
-  missingSignature,
-  invalidSignature,
-  invalidGzip,
-  mismatch,
-}
-
-/// Verifies that a compressed release asset is complete and matches its twin.
-CompressedArtifactVerification verifyCompressedArtifact({
-  required PublicKey publicKey,
-  required int compressedStatusCode,
-  required Uint8List compressedBytes,
-  required int signatureStatusCode,
-  required Uint8List signatureBytes,
-  required Uint8List uncompressedBytes,
-}) {
-  if (compressedStatusCode == 404 && signatureStatusCode == 404) {
-    return CompressedArtifactVerification.notPublished;
-  }
-  if (compressedStatusCode != 200) {
-    return CompressedArtifactVerification.missingBinary;
-  }
-  if (signatureStatusCode != 200) {
-    return CompressedArtifactVerification.missingSignature;
-  }
-  if (!signatureVerifies(publicKey, compressedBytes, signatureBytes)) {
-    return CompressedArtifactVerification.invalidSignature;
-  }
-
-  final Uint8List unpacked;
-  try {
-    unpacked = decompressArtifact(compressedBytes);
-  } on FormatException {
-    return CompressedArtifactVerification.invalidGzip;
-  }
-  return const ListEquality<int>().equals(unpacked, uncompressedBytes)
-      ? CompressedArtifactVerification.valid
-      : CompressedArtifactVerification.mismatch;
-}
+final _log = Logger('verify_binaries');
 
 class VerifyBinaries {
   VerifyBinaries({
     required this.manifestDir,
+    this.localDir,
+    this.expectedNativeInputsDigest,
+    this.targets = const [],
   });
 
   final String manifestDir;
+  final String? localDir;
+  final String? expectedNativeInputsDigest;
+  final List<Target> targets;
 
   Future<void> run() async {
-    final crateInfo = CrateInfo.load(manifestDir);
-
+    final crate = CrateInfo.load(manifestDir);
     final config = CargokitCrateOptions.load(manifestDir: manifestDir);
-    final precompiledBinaries = config.precompiledBinaries;
-    if (precompiledBinaries == null) {
-      stdout.writeln('Crate does not support precompiled binaries.');
-    } else {
-      final crateHash = CrateHash.compute(manifestDir);
-      stdout.writeln('Crate hash: $crateHash');
+    final precompiled = config.precompiledBinaries;
+    if (precompiled == null) {
+      throw ArgumentError('Crate does not support precompiled binaries.');
+    }
+    final downloads =
+        NativeReleaseDownloads(precompiled.uriPrefix, crate.version);
+    final local = localDir;
 
-      for (final target in Target.all) {
-        final message = 'Checking ${target.rust}...';
-        stdout.write(message.padRight(40));
-        stdout.flush();
+    Future<Uint8List> read(String name) => local == null
+        ? downloads.read(name)
+        : File(path.join(local, name)).readAsBytes();
 
-        final artifacts = getArtifactNames(
-          target: target,
-          libraryName: crateInfo.libName,
-          remote: true,
-        );
+    final name = manifestName(crate.version);
+    final bytes = await read(name);
+    final signature = await read('$name.sig');
+    final manifest = NativesManifest.verifyAndParse(
+        bytes, signature, precompiled.publicKey,
+        crate: crate, crateHash: CrateHash.compute(manifestDir));
+    if (expectedNativeInputsDigest != null &&
+        manifest.nativeInputsDigest != expectedNativeInputsDigest) {
+      throw FormatException(
+          'Flutter native inputs differ from the staged build '
+          'at ${manifest.commit}. Expected $expectedNativeInputsDigest, '
+          'found ${manifest.nativeInputsDigest}.');
+    }
 
-        final prefix = precompiledBinaries.uriPrefix;
-
-        bool ok = true;
-
-        for (final artifact in artifacts) {
-          final fileName = PrecompileBinaries.fileName(target, artifact);
-          final signatureFileName =
-              PrecompileBinaries.signatureFileName(target, artifact);
-
-          final url = Uri.parse('$prefix$crateHash/$fileName');
-          final signatureUrl =
-              Uri.parse('$prefix$crateHash/$signatureFileName');
-
-          final signature = await get(signatureUrl);
-          if (signature.statusCode != 200) {
-            stdout.writeln('MISSING');
-            ok = false;
-            break;
-          }
-          final asset = await get(url);
-          if (asset.statusCode != 200) {
-            stdout.writeln('MISSING');
-            ok = false;
-            break;
-          }
-
-          if (!verify(precompiledBinaries.publicKey, asset.bodyBytes,
-              signature.bodyBytes)) {
-            stdout.writeln('INVALID SIGNATURE');
-            ok = false;
-          }
-
-          // xybrid addition: the gzip form consumers prefer. Absent on
-          // releases from before compressed assets, which is not an error.
-          final compressedName =
-              PrecompileBinaries.compressedFileName(target, artifact);
-          final compressedSignatureName =
-              PrecompileBinaries.compressedSignatureFileName(target, artifact);
-          final responses = await Future.wait([
-            get(Uri.parse('$prefix$crateHash/$compressedName')),
-            get(Uri.parse('$prefix$crateHash/$compressedSignatureName')),
-          ]);
-          final compressed = responses[0];
-          final compressedSignature = responses[1];
-          final compressedVerification = verifyCompressedArtifact(
-            publicKey: precompiledBinaries.publicKey,
-            compressedStatusCode: compressed.statusCode,
-            compressedBytes: compressed.bodyBytes,
-            signatureStatusCode: compressedSignature.statusCode,
-            signatureBytes: compressedSignature.bodyBytes,
-            uncompressedBytes: asset.bodyBytes,
-          );
-          switch (compressedVerification) {
-            case CompressedArtifactVerification.notPublished:
-            case CompressedArtifactVerification.valid:
-              break;
-            case CompressedArtifactVerification.missingBinary:
-              stdout.writeln('MISSING $compressedName');
-              ok = false;
-            case CompressedArtifactVerification.missingSignature:
-              stdout.writeln('MISSING $compressedSignatureName');
-              ok = false;
-            case CompressedArtifactVerification.invalidSignature:
-              stdout.writeln('INVALID SIGNATURE $compressedName');
-              ok = false;
-            case CompressedArtifactVerification.invalidGzip:
-              stdout.writeln('INVALID GZIP $compressedName');
-              ok = false;
-            case CompressedArtifactVerification.mismatch:
-              stdout.writeln('MISMATCH $compressedName');
-              ok = false;
-          }
+    for (final target in targets.isEmpty ? Target.released : targets) {
+      for (final asset in manifest.forTarget(target)) {
+        final compressed = await read(asset.asset);
+        if (!asset.matches(compressed)) {
+          throw FormatException('Verification failed for ${asset.asset}: '
+              'size or SHA-256 mismatch.');
         }
-
-        if (ok) {
-          stdout.writeln('OK');
-        }
+        asset.unpack(compressed);
+        _log.info('Verified ${asset.asset}');
       }
     }
   }

@@ -7,13 +7,10 @@
 /// `flutter clean` — or simply starting a second project — fetches the same
 /// signed binary again. For xybrid that is a static library well over 100 MB.
 ///
-/// Trust model: a cache entry is never used on faith. Its detached ed25519
-/// signature is stored beside it and re-verified against the public key pinned
-/// in the package's `cargokit.yaml` every time an entry is copied into an app.
-/// A file that was corrupted or swapped in the shared location therefore fails
-/// closed: it is deleted and the binary is downloaded again.
+/// Each use verifies the cached manifest's signature and checks the gzip
+/// assets against its sizes and hashes. Invalid entries are cache misses.
 ///
-/// The cache is an optimisation and must never fail a build. Every file-system
+////// The cache is an optimisation and must never fail a build. Every file-system
 /// error here degrades to "cache miss" or "not stored".
 library;
 
@@ -24,6 +21,9 @@ import 'dart:typed_data';
 import 'package:ed25519_edwards/ed25519_edwards.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as path;
+
+import 'cargo.dart';
+import 'natives_manifest.dart';
 
 final _log = Logger('shared_artifact_cache');
 
@@ -41,20 +41,6 @@ void writeFileAtomically(String finalPath, List<int> bytes) {
       temp.deleteSync();
     }
     rethrow;
-  }
-}
-
-/// Whether [signature] is a valid ed25519 signature of [bytes] under [key].
-///
-/// Never throws. `ed25519_edwards` answers `false` for a signature of the
-/// wrong length today, but "a bad signature means try the next source" is a
-/// property callers rely on to keep a build going, so it must not hinge on how
-/// one library version treats malformed input.
-bool signatureVerifies(PublicKey key, Uint8List bytes, Uint8List signature) {
-  try {
-    return verify(key, bytes, signature);
-  } catch (_) {
-    return false;
   }
 }
 
@@ -110,73 +96,62 @@ class SharedArtifactCache {
         context.join(home, '.xybrid', 'cache', 'precompiled'));
   }
 
-  /// Copies the cached [fileName] to [destinationPath] if it is present and its
-  /// stored signature verifies against [publicKey].
-  ///
-  /// Returns `false` on a miss. An entry that fails verification is deleted so
-  /// the caller's fallback download replaces it.
-  ///
-  /// [decode] turns the verified bytes into what belongs at [destinationPath]
-  /// — decompression, for an entry stored in its compressed form. It only ever
-  /// runs on bytes whose signature has been checked.
-  bool restore({
+  VerifiedManifest? readManifest({
+    required CrateInfo crate,
     required String crateHash,
-    required String fileName,
-    required String signatureFileName,
     required PublicKey publicKey,
-    required String destinationPath,
-    List<int> Function(Uint8List verifiedBytes)? decode,
   }) {
-    final entry = File(path.join(rootDir, crateHash, fileName));
-    final signature = File(path.join(rootDir, crateHash, signatureFileName));
+    final name = manifestName(crate.version);
     try {
-      if (!entry.existsSync() || !signature.existsSync()) {
-        return false;
-      }
-      final bytes = entry.readAsBytesSync();
-      if (!signatureVerifies(publicKey, bytes, signature.readAsBytesSync())) {
-        _log.warning('Shared cache entry ${entry.path} failed signature '
-            'verification; deleting it and downloading a fresh copy.');
-        _deleteQuietly(entry);
-        _deleteQuietly(signature);
-        return false;
-      }
-      writeFileAtomically(
-          destinationPath, decode == null ? bytes : decode(bytes));
+      final bytes = File(path.join(rootDir, crateHash, name)).readAsBytesSync();
+      final signature =
+          File(path.join(rootDir, crateHash, '$name.sig')).readAsBytesSync();
+      final verified = VerifiedManifest.verify(bytes, signature, publicKey,
+          crate: crate, crateHash: crateHash);
       _markUsed(crateHash);
-      return true;
+      return verified;
     } on FormatException catch (e) {
-      _log.warning('Shared cache entry ${entry.path} could not be decoded '
-          '($e); deleting it and downloading a fresh copy.');
-      _deleteQuietly(entry);
-      _deleteQuietly(signature);
-      return false;
-    } on FileSystemException catch (e) {
-      _log.fine('Shared cache unavailable at $rootDir: $e');
-      return false;
+      _log.warning('Ignoring cached $name: ${e.message}');
+      return null;
+    } on FileSystemException {
+      return null;
     }
   }
 
-  /// Stores an already-verified download for later builds and other projects.
-  void store({
-    required String crateHash,
-    required String fileName,
-    required List<int> bytes,
-    required String signatureFileName,
-    required List<int> signatureBytes,
-  }) {
+  void storeManifest(VerifiedManifest signed) {
+    final name = manifestName(signed.manifest.version);
+    _store(signed.manifest.crateHash, '$name.sig', signed.signature);
+    _store(signed.manifest.crateHash, name, signed.bytes);
+  }
+
+  Uint8List? readAsset(String crateHash, NativeAsset asset) {
+    try {
+      final bytes =
+          File(path.join(rootDir, crateHash, asset.asset)).readAsBytesSync();
+      if (!asset.matches(bytes)) {
+        _log.warning(
+            'Ignoring cached ${asset.asset}: size or SHA-256 mismatch.');
+        return null;
+      }
+      _markUsed(crateHash);
+      return bytes;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  void storeAsset(String crateHash, NativeAsset asset, Uint8List bytes) {
+    _store(crateHash, asset.asset, bytes);
+  }
+
+  void _store(String crateHash, String name, Uint8List bytes) {
     try {
       final dir = Directory(path.join(rootDir, crateHash))
         ..createSync(recursive: true);
-      // Signature first: `restore` looks for the binary first, so a reader
-      // that finds the binary always finds its signature too.
-      writeFileAtomically(
-          path.join(dir.path, signatureFileName), signatureBytes);
-      writeFileAtomically(path.join(dir.path, fileName), bytes);
+      writeFileAtomically(path.join(dir.path, name), bytes);
       _markUsed(crateHash);
     } on FileSystemException catch (e) {
-      _log.info('Could not store $fileName in the shared cache $rootDir '
-          '(the build is unaffected): $e');
+      _log.info('Could not store $name in cache $rootDir: $e');
     }
   }
 
@@ -221,16 +196,6 @@ class SharedArtifactCache {
       marker.setLastModifiedSync(DateTime.now());
     } on FileSystemException catch (e) {
       _log.fine('Could not update ${marker.path}: $e');
-    }
-  }
-
-  static void _deleteQuietly(File file) {
-    try {
-      if (file.existsSync()) {
-        file.deleteSync();
-      }
-    } on FileSystemException catch (e) {
-      _log.fine('Could not delete ${file.path}: $e');
     }
   }
 }

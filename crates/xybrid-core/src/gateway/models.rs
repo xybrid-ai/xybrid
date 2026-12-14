@@ -120,8 +120,8 @@ impl ModelInfo {
                 provider: ModelProvider::OpenAI,
                 context_window: 128000,
                 max_output_tokens: 4096,
-                input_cost_per_million: 5.0,
-                output_cost_per_million: 15.0,
+                input_cost_per_million: 2.5,
+                output_cost_per_million: 10.0,
                 supports_tools: true,
                 supports_vision: true,
                 supports_json_mode: true,
@@ -293,5 +293,14 @@ mod tests {
         // = 0.00015 + 0.00006
         // = 0.00021
         assert!((cost - 0.00021).abs() < 0.00001);
+    }
+
+    #[test]
+    fn test_gpt_4o_uses_current_price() {
+        let info = ModelInfo::for_model("gpt-4o").unwrap();
+        assert_eq!(info.input_cost_per_million, 2.5);
+        assert_eq!(info.output_cost_per_million, 10.0);
+        // 1M input + 1M output tokens
+        assert!((info.estimate_cost(1_000_000, 1_000_000) - 12.5).abs() < 1e-9);
     }
 }

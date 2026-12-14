@@ -1,11 +1,7 @@
 /// This is copied from Cargokit (which is the official way to use it currently)
 /// Details: https://fzyzcjy.github.io/flutter_rust_bridge/manual/integrate/builtin
 
-import 'dart:io';
-
 import 'package:collection/collection.dart';
-
-import 'util.dart';
 
 class Target {
   Target({
@@ -17,7 +13,8 @@ class Target {
     this.darwinArch,
   });
 
-  static final all = [
+  /// Targets whose libraries ship on each versioned GitHub release.
+  static final released = List<Target>.unmodifiable([
     Target(
       rust: 'armv7-linux-androideabi',
       flutter: 'android-arm',
@@ -51,10 +48,6 @@ class Target {
       flutter: 'linux-x64',
     ),
     Target(
-      rust: 'aarch64-unknown-linux-gnu',
-      flutter: 'linux-arm64',
-    ),
-    Target(
       rust: 'aarch64-apple-darwin',
       darwinPlatform: 'macosx',
       darwinArch: 'arm64',
@@ -68,6 +61,14 @@ class Target {
       rust: 'aarch64-apple-ios-sim',
       darwinPlatform: 'iphonesimulator',
       darwinArch: 'arm64',
+    ),
+  ]);
+
+  static final all = [
+    ...released,
+    Target(
+      rust: 'aarch64-unknown-linux-gnu',
+      flutter: 'linux-arm64',
     ),
   ];
 
@@ -88,34 +89,6 @@ class Target {
     return all.firstWhereOrNull((element) => element.rust == triple);
   }
 
-  static List<Target> androidTargets() {
-    return all
-        .where((element) => element.android != null)
-        .toList(growable: false);
-  }
-
-  /// Returns buildable targets on current host platform ignoring Android targets.
-  static List<Target> buildableTargets() {
-    if (Platform.isLinux) {
-      // Right now we don't support cross-compiling on Linux. So we just return
-      // the host target.
-      final arch = runCommand('arch', []).stdout as String;
-      if (arch.trim() == 'aarch64') {
-        return [Target.forRustTriple('aarch64-unknown-linux-gnu')!];
-      } else {
-        return [Target.forRustTriple('x86_64-unknown-linux-gnu')!];
-      }
-    }
-    return all.where((target) {
-      if (Platform.isWindows) {
-        return target.rust.contains('-windows-');
-      } else if (Platform.isMacOS) {
-        return target.darwinPlatform != null;
-      }
-      return false;
-    }).toList(growable: false);
-  }
-
   @override
   String toString() {
     return rust;
@@ -127,4 +100,51 @@ class Target {
   final int? androidMinSdkVersion;
   final String? darwinPlatform;
   final String? darwinArch;
+}
+
+enum AritifactType {
+  staticlib,
+  dylib,
+}
+
+AritifactType artifactTypeForTarget(Target target) {
+  if (target.darwinPlatform != null) {
+    return AritifactType.staticlib;
+  } else {
+    return AritifactType.dylib;
+  }
+}
+
+List<String> getArtifactNames({
+  required Target target,
+  required String libraryName,
+  required bool remote,
+  AritifactType? aritifactType,
+}) {
+  aritifactType ??= artifactTypeForTarget(target);
+  if (target.darwinArch != null) {
+    if (aritifactType == AritifactType.staticlib) {
+      return ['lib$libraryName.a'];
+    } else {
+      return ['lib$libraryName.dylib'];
+    }
+  } else if (target.rust.contains('-windows-')) {
+    if (aritifactType == AritifactType.staticlib) {
+      return ['$libraryName.lib'];
+    } else {
+      return [
+        '$libraryName.dll',
+        '$libraryName.dll.lib',
+        if (!remote) '$libraryName.pdb'
+      ];
+    }
+  } else if (target.rust.contains('-linux-')) {
+    if (aritifactType == AritifactType.staticlib) {
+      return ['lib$libraryName.a'];
+    } else {
+      return ['lib$libraryName.so'];
+    }
+  } else {
+    throw Exception("Unsupported target: ${target.rust}");
+  }
 }

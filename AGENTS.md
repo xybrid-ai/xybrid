@@ -408,7 +408,15 @@ to the facade's `resolve_binding`; a test fails until you do. The table is in
 
 Under CI the same header ends with `ci=1` (`crates/xybrid-sdk/src/ci.rs`:
 `XYBRID_CI` decides when it is `1`/`true` or `0`/`false`, else `CI`), and
-registry analytics can leave those requests out. Coding-agent sandboxes don't set
+registry analytics can leave those requests out. Xybrid's own apps add
+`app=<label>` (`init().app_label`, Flutter `appLabel`); `monitor` and
+`fixtures` are reserved bindings no SDK may send; and the Rust SDK sends
+`XYBRID_TRAFFIC_TOKEN` (`crates/xybrid-sdk/src/traffic_token.rs`) to Xybrid's
+registry hosts only. All of them are read at run time: never read a label or
+the token with `env!`, `option_env!`, `String.fromEnvironment` or a Gradle
+`buildConfigField`, and pass an app label as a string literal
+(`tools/scripts/check_build_time_labels.py` fails CI). The
+labels only take requests out of the counts and grant nothing. Coding-agent sandboxes don't set
 `CI`: export `XYBRID_CI=1` before running tests or examples that can reach the
 registry, or point `XYBRID_REGISTRY_URL` at a local stub.
 
@@ -632,16 +640,38 @@ internal path-dep `version = "..."` pins (e.g. `xybrid-sdk`/`xybrid-core` in
 sibling `Cargo.toml`s). If those drift, lockfile regen fails under `^0.1.x` —
 update them to match and re-run `cargo update -w` when bumping.
 
-**Native changes after the bump need a Flutter crate edit.** cargokit names
-the Flutter precompiled release after a hash of `bindings/flutter/rust` alone,
-and release-prep reuses whatever that release already holds. If anything the
-library is built from (any `Cargo.toml`, workspace crates, `vendor/` gitlinks,
-Bazel config) changes on a release branch after the bump, a master merge
-included, or you rebase or re-cut the branch after release-prep ran, change a
-line of `bindings/flutter/rust/Cargo.toml` too. The Verify release branch job
-runs `tools/scripts/check_flutter_precompiled_inputs.py`, which fails on the
-first case from history and on most of the second from the release's
-publication date.
+**Flutter natives ship on the versioned release.** Release preparation builds
+nine Flutter targets from the release branch, stages ten gzip libraries, and
+signs their manifest with the existing CargoKit key. The staged libraries and
+manifest must pass verification and a packaged Linux consumer build before
+the draft is created. Before tagging, release publication checks the signed
+manifest against the merge commit's Flutter crate hash and native inputs
+digest. Those checks and the XCFramework checksum are the only ones: the
+draft's Android zip and web and observability archives are not compared with
+the merge commit. So after any push to a release branch, including the update
+master's up-to-date rule forces, merge the release PR only once that push's
+release-prep run has recreated the draft. When the Flutter check, or the
+draft's XCFramework checksum, fails and the merge deleted
+`release/v<version>`, cut the release again at the merge commit, not at
+master: the publish job checks the new draft against that commit, and master
+may have moved on since
+(`git fetch origin && git push origin <merge-sha>:refs/heads/release/v<version>`).
+Use `tools/scripts/flutter_native_inputs.py --diff A B` to list changed inputs
+between the staged commit and merge commit. If prep pushes no checksum commit
+(the rebuilt XCFramework has the checksum the merge commit pins), the branch
+holds nothing master lacks, so GitHub can open no PR and prep's
+`Open release PR` job fails once the draft is recreated: re-run the failed
+publish job (`gh run rerun <run-id> --failed`). If it pushes one, merge the
+`Release v<version>` PR it opens instead, with the same wait if master has
+moved and the PR needs an update. The failed publish job prints these steps
+with the merge commit filled in. The digest leaves out the build settings
+`release-prep.yml` holds itself (`NDK_VERSION` and LTO for the i686 slice, the
+Bazel `--config` flags per target). A change to one reaches a release only
+through a push to its release branch, so the same wait covers it; nothing
+enforces that wait. A setting changed on master after the release PR merged is
+not part of that release, and a re-cut at the merge commit rightly builds
+without it. The pub.dev job waits for anonymous verification of the twelve
+public assets.
 
 **llama.cpp stable updates (POC).** `llamacpp-update.yml` checks official
 `vX.Y.Z` releases daily and opens one version-specific update PR at a time.
@@ -686,6 +716,13 @@ is generated from the workflow files, and these rules keep it true:
   configurations (CodeQL `codeql.yml:analyze`, Scorecard `scorecard.yml:analysis`)
   to the path, and `release-publish.yml` and the docs call
   `gh workflow run <file>`. Change `name:` instead.
+- **A `ci.yml` job runs only when its inputs change.** `PATH_FILTERS` and
+  `LANE_PATHS` in `tools/scripts/ci_gate.py` list them. The cargo jobs (`fmt`,
+  both clippy jobs, the `check-*` jobs, `test-llm`) run on `rust`, the Cargo
+  workspace; `test` runs on `rust_tests`, which adds the binding sources a
+  facade test scans. A Rust test or build script that starts reading a file
+  outside the workspace (a fixture under `bindings/`, a script, a doc) adds
+  that path to the flag, or the job skips the change that breaks it.
 - **Add CI by extending `ci.yml`, never with a new workflow file.**
   `gen_workflow_index.py --check` fails on a file missing from its
   `WORKFLOW_FILES`, and on a `pull_request` / `pull_request_target` trigger

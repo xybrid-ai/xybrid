@@ -15,11 +15,8 @@ CARGO_WORKSPACE="$REPO_ROOT/Cargo.toml"
 FLUTTER_PUBSPEC="$REPO_ROOT/bindings/flutter/pubspec.yaml"
 UNITY_PACKAGE="$REPO_ROOT/bindings/unity/package.json"
 KOTLIN_GRADLE="$REPO_ROOT/bindings/kotlin/build.gradle.kts"
-# bindings/flutter/rust hardcodes `version = "..."` instead of inheriting
-# `version.workspace = true` because cargokit hashes this file's bytes to
-# decide whether the precompiled Flutter binaries need rebuilding. Without
-# a hardcoded version, every workspace bump would leave the precompiled
-# cache pointing at an out-of-date hash.
+# Cargokit reads this literal package version to locate the GitHub release.
+# The version also participates in the Flutter crate hash in the signed manifest.
 FLUTTER_RUST_CARGO="$REPO_ROOT/bindings/flutter/rust/Cargo.toml"
 # Root SPM manifest. `let sdkVersion = "..."` drives the GitHub release-asset
 # URL for SPM consumers in remote mode and MUST match the cargo workspace

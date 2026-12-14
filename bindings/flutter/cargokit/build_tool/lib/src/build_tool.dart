@@ -5,7 +5,6 @@ import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:ed25519_edwards/ed25519_edwards.dart';
-import 'package:github/github.dart';
 import 'package:hex/hex.dart';
 import 'package:logging/logging.dart';
 
@@ -16,8 +15,7 @@ import 'build_gradle.dart';
 import 'build_pod.dart';
 import 'logging.dart';
 import 'options.dart';
-import 'precompile_binaries.dart';
-import 'target.dart';
+import 'release_binaries.dart';
 import 'util.dart';
 import 'verify_binaries.dart';
 
@@ -98,167 +96,134 @@ class GenKeyCommand extends Command {
   }
 }
 
-class PrecompileBinariesCommand extends Command {
-  PrecompileBinariesCommand() {
+class StageBinariesCommand extends Command {
+  StageBinariesCommand() {
     argParser
-      ..addOption(
-        'repository',
-        mandatory: true,
-        help: 'Github repository slug in format owner/name',
-      )
-      ..addOption(
-        'manifest-dir',
-        mandatory: true,
-        help: 'Directory containing Cargo.toml',
-      )
-      ..addMultiOption('target',
-          help: 'Rust target triple of artifact to build.\n'
-              'Can be specified multiple times or omitted in which case\n'
-              'all targets for current platform will be built.')
-      ..addOption(
-        'android-sdk-location',
-        help: 'Location of Android SDK (if available)',
-      )
-      ..addOption(
-        'android-ndk-version',
-        help: 'Android NDK version (if available)',
-      )
-      ..addOption(
-        'android-min-sdk-version',
-        help: 'Android minimum rquired version (if available)',
-      )
-      ..addOption(
-        'temp-dir',
-        help: 'Directory to store temporary build artifacts',
-      )
-      ..addMultiOption(
-        'prebuilt-artifact',
-        help: 'Local addition (not upstream Cargokit): <rust-triple>=<dir>.\n'
-            'Use an already-built artifact directory (e.g. a Bazel output)\n'
-            'for the given target instead of building it with cargo.\n'
-            'Signing and uploading are unchanged. Can be repeated.',
-      )
-      ..addFlag(
-        "verbose",
-        abbr: "v",
-        defaultsTo: false,
-        help: "Enable verbose logging",
-      );
+      ..addOption('manifest-dir', mandatory: true, help: 'Crate directory')
+      ..addOption('output-dir', mandatory: true, help: 'Stage gzip assets here')
+      ..addMultiOption('target', help: 'Rust target triple. Can be repeated.')
+      ..addMultiOption('prebuilt-artifact',
+          help:
+              'Use a built library from <rust-triple>=<dir>. Can be repeated.')
+      ..addOption('android-sdk-location')
+      ..addOption('android-ndk-version')
+      ..addOption('android-min-sdk-version')
+      ..addOption('temp-dir', help: 'Cargo target directory')
+      ..addFlag('verbose', abbr: 'v', negatable: false);
   }
 
   @override
-  final name = 'precompile-binaries';
+  final name = 'stage-binaries';
 
   @override
-  final description = 'Prebuild and upload binaries\n'
-      'Private key must be passed through PRIVATE_KEY environment variable. '
-      'Use gen_key through generate priave key.\n'
-      'Github token must be passed as GITHUB_TOKEN environment variable.\n';
+  final description = 'Stage gzip libraries for a versioned GitHub release';
 
   @override
   Future<void> run() async {
-    final verbose = argResults!['verbose'] as bool;
-    if (verbose) {
+    final args = argResults!;
+    if (args['verbose'] as bool) {
       enableVerboseLogging();
     }
-
-    final privateKeyString = Platform.environment['PRIVATE_KEY'];
-    if (privateKeyString == null) {
-      throw ArgumentError('Missing PRIVATE_KEY environment variable');
+    final targets = parseReleaseTargets(args['target'] as List<String>);
+    if (targets.isEmpty) {
+      throw ArgumentError('Pass at least one --target.');
     }
-    final githubToken = Platform.environment['GITHUB_TOKEN'];
-    if (githubToken == null) {
-      throw ArgumentError('Missing GITHUB_TOKEN environment variable');
-    }
-    final privateKey = HEX.decode(privateKeyString);
-    if (privateKey.length != 64) {
-      throw ArgumentError('Private key must be 64 bytes long');
-    }
-    final manifestDir = argResults!['manifest-dir'] as String;
-    if (!Directory(manifestDir).existsSync()) {
-      throw ArgumentError('Manifest directory does not exist: $manifestDir');
-    }
-    String? androidMinSdkVersionString =
-        argResults!['android-min-sdk-version'] as String?;
-    int? androidMinSdkVersion;
-    if (androidMinSdkVersionString != null) {
-      androidMinSdkVersion = int.tryParse(androidMinSdkVersionString);
-      if (androidMinSdkVersion == null) {
-        throw ArgumentError(
-            'Invalid android-min-sdk-version: $androidMinSdkVersionString');
-      }
-    }
-    final targetStrigns = argResults!['target'] as List<String>;
-    final targets = targetStrigns.map((target) {
-      final res = Target.forRustTriple(target);
-      if (res == null) {
-        throw ArgumentError('Invalid target: $target');
-      }
-      return res;
-    }).toList(growable: false);
-    final prebuiltArtifacts = <String, String>{};
-    for (final entry in argResults!['prebuilt-artifact'] as List<String>) {
+    final prebuilt = <String, String>{};
+    for (final entry in args['prebuilt-artifact'] as List<String>) {
       final separator = entry.indexOf('=');
-      if (separator == -1) {
+      if (separator < 1 || separator == entry.length - 1) {
         throw ArgumentError(
-            'Invalid prebuilt-artifact (expected <triple>=<dir>): $entry');
+            'Expected --prebuilt-artifact <triple>=<dir>: $entry');
       }
       final triple = entry.substring(0, separator);
-      final dir = entry.substring(separator + 1);
-      if (dir.isEmpty) {
-        // Directory('').existsSync() resolves to the working directory,
-        // which would silently pass the check below.
-        throw ArgumentError('Prebuilt artifact directory cannot be empty: $entry');
+      final directory = entry.substring(separator + 1);
+      if (!targets.any((target) => target.rust == triple) ||
+          !Directory(directory).existsSync() ||
+          prebuilt.containsKey(triple)) {
+        throw ArgumentError('Invalid or duplicate --prebuilt-artifact: $entry');
       }
-      if (Target.forRustTriple(triple) == null) {
-        throw ArgumentError('Invalid prebuilt-artifact target: $triple');
-      }
-      if (!Directory(dir).existsSync()) {
-        throw ArgumentError('Prebuilt artifact directory does not exist: $dir');
-      }
-      prebuiltArtifacts[triple] = dir;
+      prebuilt[triple] = directory;
     }
-    final precompileBinaries = PrecompileBinaries(
-      privateKey: PrivateKey(privateKey),
-      githubToken: githubToken,
-      manifestDir: manifestDir,
-      repositorySlug: RepositorySlug.full(argResults!['repository'] as String),
-      targets: targets,
-      androidSdkLocation: argResults!['android-sdk-location'] as String?,
-      androidNdkVersion: argResults!['android-ndk-version'] as String?,
-      androidMinSdkVersion: androidMinSdkVersion,
-      tempDir: argResults!['temp-dir'] as String?,
-      prebuiltArtifacts: prebuiltArtifacts,
-    );
 
-    await precompileBinaries.run();
+    final minSdk = args['android-min-sdk-version'] as String?;
+    await StageBinaries(
+      manifestDir: args['manifest-dir'] as String,
+      outputDir: args['output-dir'] as String,
+      targets: targets,
+      prebuiltArtifacts: prebuilt,
+      androidSdkLocation: args['android-sdk-location'] as String?,
+      androidNdkVersion: args['android-ndk-version'] as String?,
+      androidMinSdkVersion: minSdk == null ? null : int.parse(minSdk),
+      tempDir: args['temp-dir'] as String?,
+    ).run();
+  }
+}
+
+class SignManifestCommand extends Command {
+  SignManifestCommand() {
+    argParser
+      ..addOption('manifest-dir', mandatory: true, help: 'Crate directory')
+      ..addOption('staged-dir',
+          mandatory: true, help: 'Directory with all gzip assets')
+      ..addOption('output-dir', help: 'Defaults to --staged-dir')
+      ..addOption('commit', mandatory: true)
+      ..addOption('native-inputs-digest', mandatory: true);
+  }
+
+  @override
+  final name = 'sign-manifest';
+
+  @override
+  final description = 'Sign the Flutter natives manifest with PRIVATE_KEY';
+
+  @override
+  void run() {
+    final args = argResults!;
+    final privateKey = Platform.environment['PRIVATE_KEY'];
+    if (privateKey == null ||
+        !RegExp(r'^[0-9A-Fa-f]{128}$').hasMatch(privateKey)) {
+      throw ArgumentError(
+          'PRIVATE_KEY must be a 64-byte hex Ed25519 private key.');
+    }
+    final stagedDir = args['staged-dir'] as String;
+    signManifest(
+      manifestDir: args['manifest-dir'] as String,
+      stagedDir: stagedDir,
+      outputDir: args['output-dir'] as String? ?? stagedDir,
+      commit: args['commit'] as String,
+      nativeInputsDigest: args['native-inputs-digest'] as String,
+      privateKey: PrivateKey(HEX.decode(privateKey)),
+    );
   }
 }
 
 class VerifyBinariesCommand extends Command {
   VerifyBinariesCommand() {
-    argParser.addOption(
-      'manifest-dir',
-      mandatory: true,
-      help: 'Directory containing Cargo.toml',
-    );
+    argParser
+      ..addOption('manifest-dir', mandatory: true, help: 'Crate directory')
+      ..addOption('dir', help: 'Read staged files instead of downloading')
+      ..addOption('expect-native-inputs-digest',
+          help: 'Expected Git tree digest')
+      ..addMultiOption('target',
+          help: 'Limit verification to these Rust triples');
   }
 
   @override
-  final name = "verify-binaries";
+  final name = 'verify-binaries';
 
   @override
-  final description = 'Verifies published binaries\n'
-      'Checks whether there is a binary published for each targets\n'
-      'and checks the signature.';
+  final description = 'Verify the signed manifest and Flutter native assets';
 
   @override
   Future<void> run() async {
-    final manifestDir = argResults!['manifest-dir'] as String;
-    final verifyBinaries = VerifyBinaries(
-      manifestDir: manifestDir,
-    );
-    await verifyBinaries.run();
+    final args = argResults!;
+    await VerifyBinaries(
+      manifestDir: args['manifest-dir'] as String,
+      localDir: args['dir'] as String?,
+      expectedNativeInputsDigest:
+          args['expect-native-inputs-digest'] as String?,
+      targets: parseReleaseTargets(args['target'] as List<String>),
+    ).run();
   }
 }
 
@@ -276,7 +241,8 @@ Future<void> runMain(List<String> args) async {
       ..addCommand(BuildGradleCommand())
       ..addCommand(BuildCMakeCommand())
       ..addCommand(GenKeyCommand())
-      ..addCommand(PrecompileBinariesCommand())
+      ..addCommand(StageBinariesCommand())
+      ..addCommand(SignManifestCommand())
       ..addCommand(VerifyBinariesCommand());
 
     await runner.run(args);
@@ -290,7 +256,8 @@ Future<void> runMain(List<String> args) async {
     log.severe(e);
     // These carry a complete, actionable message; a stack trace would only
     // pollute the log.
-    if (e is! RustupNotFoundException && e is! SourceBuildUnavailableException) {
+    if (e is! RustupNotFoundException &&
+        e is! SourceBuildUnavailableException) {
       log.severe(kSeparator);
       log.severe(s);
       log.severe(kSeparator);

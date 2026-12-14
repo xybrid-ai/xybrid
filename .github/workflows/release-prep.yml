@@ -18,7 +18,7 @@ name: "Release: Prepare"
 #      build.gradle.kts, Package.swift sdkVersion).
 #   2. Builds every release artifact on the release branch (xcframework,
 #      android .so with Phonon/Kitten TTS 2 speech in arm64-v8a, Flutter
-#      precompiled binaries, CLI binaries, web npm package).
+#      native libraries with a signed manifest, CLI binaries, web npm package).
 #   3. Pulls the xcframework zip, computes its SHA-256, patches
 #      Package.swift's xybridFFIChecksum and the React Native package's
 #      pinned checksum on the release branch, commits and pushes that patch
@@ -60,8 +60,8 @@ on:
   # release artifact names, and run the windows .exe smoke — WITHOUT any
   # publish. In dry_run mode ONLY the CLI jobs + a summary run; every job with
   # a publish side-effect (attestations, the draft release, the SBOM upload,
-  # the release PR, the checksum push, cargokit's release-asset uploads) is
-  # skipped wholesale. Dispatch from any branch; pass the version to rehearse.
+  # the release PR and the checksum push) is skipped. Dispatch from any
+  # branch and pass the version to rehearse.
   workflow_dispatch:
     inputs:
       version:
@@ -87,9 +87,7 @@ env:
   FRB_VERSION: "2.11.1"
 
 # Read-only by default. Write scopes are granted per-job only where needed:
-#   - contents: write   -> patch-spm-checksum, create-draft-release, and the
-#     precompile-flutter-{darwin,linux,windows} jobs (cargokit
-#     precompile-binaries creates/uploads release assets)
+#   - contents: write   -> patch-spm-checksum and create-draft-release
 #   - contents + pull-requests: write -> open-release-pr
 #   - id-token + attestations: write  -> build-xcframework, build-cli-macos,
 #     build-android, build-cli-windows, build-cli-linux (the jobs that call `attest-build-provenance`)
@@ -113,8 +111,6 @@ jobs:
       dry_run: ${{ steps.meta.outputs.dry_run }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          fetch-depth: 0   # the Flutter precompile check reads the full history
 
       - name: Parse branch / version
         id: meta
@@ -189,21 +185,6 @@ jobs:
             FAILED=0
           fi
           [ "$FAILED" -eq 0 ] || exit 1
-
-      # cargokit names the Flutter precompiled release after a hash of
-      # bindings/flutter/rust alone, and the precompile jobs skip every target
-      # that release already holds. A native change that lands after the bump
-      # (v0.16.0: llama.cpp v0.8.0, via a master merge) leaves the hash alone,
-      # so those jobs would ship libraries built without it. Fail before any
-      # build starts; the log names the files and the one-line fix. The
-      # release lookup (read-only) catches a rebased or re-cut branch, whose
-      # history no longer shows what the release was built from. Skipped in a
-      # rehearsal, which builds no Flutter libraries.
-      - name: Check Flutter precompiled libraries are current
-        if: steps.meta.outputs.dry_run != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 tools/scripts/check_flutter_precompiled_inputs.py --github-repo "$GITHUB_REPOSITORY"
 
   # =========================================================================
   # Build the web package at the release version, including both Rust runtimes.
@@ -432,10 +413,8 @@ jobs:
   # ----- Apple job 2/3: Flutter darwin precompile (parallel; not on SPM path)
   precompile-flutter-darwin:
     name: Precompile Flutter (darwin)
-    # cargokit uploads release assets — skip in a dry-run rehearsal.
+    # The CLI rehearsal does not build Flutter artifacts.
     if: needs.check-release-branch.outputs.dry_run != 'true'
-    permissions:
-      contents: write   # cargokit precompile-binaries uploads release assets
     needs: [check-release-branch]
     runs-on: macos-15
     steps:
@@ -444,8 +423,8 @@ jobs:
           submodules: true
 
       # Flutter G2: the darwin/iOS/iOS-sim libraries are Bazel-built (the same
-      # //bindings/flutter/rust targets the advisory CI gates); cargokit keeps
-      # only its sign-and-upload role via --prebuilt-artifact. No Rust
+      # //bindings/flutter/rust targets the advisory CI gates); cargokit stages
+      # the libraries via --prebuilt-artifact. No Rust
       # toolchain on this runner — Bazel brings its own.
       - name: Ensure rfcc host tools
         run: |
@@ -535,25 +514,29 @@ jobs:
         working-directory: bindings/flutter/cargokit/build_tool
         run: dart pub get
 
-      # Explicit --target list = the exact set cargokit's empty-target
-      # fallback produces on a macOS host today (all darwin targets).
-      - name: Sign and upload Flutter darwin binaries (cargokit)
+      - name: Stage Flutter darwin binaries (cargokit)
         working-directory: bindings/flutter/cargokit/build_tool
         shell: bash
-        env:
-          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dart run bin/build_tool.dart precompile-binaries \
-            --repository ${{ github.repository }} \
-            --manifest-dir ${{ github.workspace }}/bindings/flutter/rust \
+          dart run bin/build_tool.dart stage-binaries \
+            --manifest-dir "$GITHUB_WORKSPACE/bindings/flutter/rust" \
+            --output-dir "$RUNNER_TEMP/flutter-natives" \
             --verbose \
             --target aarch64-apple-darwin \
             --target aarch64-apple-ios \
             --target aarch64-apple-ios-sim \
-            --prebuilt-artifact aarch64-apple-darwin=${{ github.workspace }}/prebuilt/aarch64-apple-darwin \
-            --prebuilt-artifact aarch64-apple-ios=${{ github.workspace }}/prebuilt/aarch64-apple-ios \
-            --prebuilt-artifact aarch64-apple-ios-sim=${{ github.workspace }}/prebuilt/aarch64-apple-ios-sim
+            --prebuilt-artifact "aarch64-apple-darwin=$GITHUB_WORKSPACE/prebuilt/aarch64-apple-darwin" \
+            --prebuilt-artifact "aarch64-apple-ios=$GITHUB_WORKSPACE/prebuilt/aarch64-apple-ios" \
+            --prebuilt-artifact "aarch64-apple-ios-sim=$GITHUB_WORKSPACE/prebuilt/aarch64-apple-ios-sim"
+
+      - name: Upload staged Flutter darwin assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flutter-natives-darwin
+          path: ${{ runner.temp }}/flutter-natives/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
   # ----- Apple job 3/3: CLI macos-arm64 (parallel)
   build-cli-macos:
@@ -874,10 +857,8 @@ jobs:
   # =========================================================================
   precompile-flutter-linux:
     name: Precompile Flutter (linux)
-    # cargokit uploads release assets — skip in a dry-run rehearsal.
+    # The CLI rehearsal does not build Flutter artifacts.
     if: needs.check-release-branch.outputs.dry_run != 'true'
-    permissions:
-      contents: write   # cargokit precompile-binaries uploads release assets
     needs: [check-release-branch, build-android]
     runs-on: ubuntu-latest
     steps:
@@ -887,7 +868,7 @@ jobs:
 
       # Flutter G2: linux + 3 of the 4 Android ABIs are Bazel-built on RBE
       # (the same //bindings/flutter/rust cdylib the advisory CI gates);
-      # cargokit keeps sign-and-upload via --prebuilt-artifact. The cargo
+      # cargokit stages them via --prebuilt-artifact. The cargo
       # toolchain below remains ONLY for i686-linux-android — the one ABI
       # with no Bazel triple in the workspace yet.
       - name: Install Rust toolchain
@@ -1014,24 +995,21 @@ jobs:
         working-directory: bindings/flutter/cargokit/build_tool
         run: dart pub get
 
-      # Explicit --target list = the exact set cargokit's fallback produces on
-      # a linux host today (host linux + all 4 android). i686 has no
+      # Stage Linux and all four Android ABIs. i686 has no
       # --prebuilt-artifact mapping, so cargokit cargo-builds it (the android
       # flags below are what that one build needs).
-      - name: Sign and upload Flutter linux/android binaries (cargokit)
+      - name: Stage Flutter linux/android binaries (cargokit)
         working-directory: bindings/flutter/cargokit/build_tool
         shell: bash
         env:
-          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Only i686 reaches Cargo; the other targets use the Bazel prebuilts.
           CARGO_PROFILE_RELEASE_LTO: fat
         run: |
-          dart run bin/build_tool.dart precompile-binaries \
-            --repository ${{ github.repository }} \
-            --manifest-dir ${{ github.workspace }}/bindings/flutter/rust \
+          dart run bin/build_tool.dart stage-binaries \
+            --manifest-dir "$GITHUB_WORKSPACE/bindings/flutter/rust" \
+            --output-dir "$RUNNER_TEMP/flutter-natives" \
             --verbose \
-            --android-sdk-location $ANDROID_HOME \
+            --android-sdk-location "$ANDROID_HOME" \
             --android-ndk-version ${{ env.NDK_VERSION }} \
             --android-min-sdk-version 28 \
             --target x86_64-unknown-linux-gnu \
@@ -1039,26 +1017,31 @@ jobs:
             --target armv7-linux-androideabi \
             --target x86_64-linux-android \
             --target i686-linux-android \
-            --prebuilt-artifact x86_64-unknown-linux-gnu=${{ github.workspace }}/prebuilt/x86_64-unknown-linux-gnu \
-            --prebuilt-artifact aarch64-linux-android=${{ github.workspace }}/prebuilt/aarch64-linux-android \
-            --prebuilt-artifact armv7-linux-androideabi=${{ github.workspace }}/prebuilt/armv7-linux-androideabi \
-            --prebuilt-artifact x86_64-linux-android=${{ github.workspace }}/prebuilt/x86_64-linux-android
+            --prebuilt-artifact "x86_64-unknown-linux-gnu=$GITHUB_WORKSPACE/prebuilt/x86_64-unknown-linux-gnu" \
+            --prebuilt-artifact "aarch64-linux-android=$GITHUB_WORKSPACE/prebuilt/aarch64-linux-android" \
+            --prebuilt-artifact "armv7-linux-androideabi=$GITHUB_WORKSPACE/prebuilt/armv7-linux-androideabi" \
+            --prebuilt-artifact "x86_64-linux-android=$GITHUB_WORKSPACE/prebuilt/x86_64-linux-android"
+
+      - name: Upload staged Flutter linux assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flutter-natives-linux
+          path: ${{ runner.temp }}/flutter-natives/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
   # =========================================================================
   # Flutter precompiled binaries — Windows.
   # =========================================================================
   precompile-flutter-windows:
     name: Precompile Flutter (windows)
-    # cargokit uploads release assets — skip in a dry-run rehearsal.
+    # The CLI rehearsal does not build Flutter artifacts.
     if: needs.check-release-branch.outputs.dry_run != 'true'
-    permissions:
-      contents: write   # cargokit precompile-binaries uploads release assets
     needs: [check-release-branch]
     # No Windows runner: the DLL is cross-compiled on Linux RBE workers by
     # //bazel/toolchains/windows_msvc (hermetic clang + lld-link over
-    # Microsoft's CRT and SDK). cargokit only signs and uploads, so this box
-    # needs Dart and nothing else — no Rust toolchain, no LLVM/NASM install,
-    # no `-MD` CRT coaxing.
+    # Microsoft's CRT and SDK). Cargokit stages the Bazel output with Dart.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1160,22 +1143,101 @@ jobs:
         working-directory: bindings/flutter/cargokit/build_tool
         run: dart pub get
 
-      # --prebuilt-artifact makes cargokit skip rustup/cargo entirely and only
-      # sign + upload. --target is explicit because cargokit would otherwise
-      # infer the host's (linux) target set.
-      - name: Sign and upload Flutter windows binaries (cargokit)
+      - name: Stage Flutter windows binaries (cargokit)
         working-directory: bindings/flutter/cargokit/build_tool
         shell: bash
-        env:
-          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dart run bin/build_tool.dart precompile-binaries \
-            --repository ${{ github.repository }} \
-            --manifest-dir ${{ github.workspace }}/bindings/flutter/rust \
+          dart run bin/build_tool.dart stage-binaries \
+            --manifest-dir "$GITHUB_WORKSPACE/bindings/flutter/rust" \
+            --output-dir "$RUNNER_TEMP/flutter-natives" \
             --verbose \
             --target x86_64-pc-windows-msvc \
-            --prebuilt-artifact x86_64-pc-windows-msvc=${{ github.workspace }}/prebuilt/x86_64-pc-windows-msvc
+            --prebuilt-artifact "x86_64-pc-windows-msvc=$GITHUB_WORKSPACE/prebuilt/x86_64-pc-windows-msvc"
+
+      - name: Upload staged Flutter windows assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flutter-natives-windows
+          path: ${{ runner.temp }}/flutter-natives/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  sign-flutter-manifest:
+    name: Sign Flutter natives manifest
+    needs: [precompile-flutter-darwin, precompile-flutter-linux, precompile-flutter-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+
+      - name: Download the staged Flutter libraries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: flutter-natives-{darwin,linux,windows}
+          path: ${{ runner.temp }}/flutter-natives
+          merge-multiple: true
+
+      - name: Install build tool dependencies
+        working-directory: bindings/flutter/cargokit/build_tool
+        run: dart pub get
+
+      - name: Sign the manifest
+        working-directory: bindings/flutter/cargokit/build_tool
+        env:
+          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          DIGEST=$(python3 "$GITHUB_WORKSPACE/tools/scripts/flutter_native_inputs.py" HEAD)
+          dart run bin/build_tool.dart sign-manifest \
+            --manifest-dir ../../rust \
+            --staged-dir "$RUNNER_TEMP/flutter-natives" \
+            --output-dir "$RUNNER_TEMP/flutter-manifest" \
+            --commit "$(git rev-parse HEAD)" --native-inputs-digest "$DIGEST"
+
+      - name: Upload the signed manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flutter-natives-manifest
+          path: ${{ runner.temp }}/flutter-manifest/*
+          if-no-files-found: error
+          overwrite: true
+
+  verify-flutter-natives:
+    name: Verify staged Flutter natives and build a consumer
+    needs: [sign-flutter-manifest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Download the Flutter manifest and libraries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: flutter-natives-*
+          path: ${{ runner.temp }}/flutter-natives
+          merge-multiple: true
+
+      - name: Verify the staged files against this commit
+        working-directory: bindings/flutter/cargokit/build_tool
+        run: |
+          set -euo pipefail
+          dart pub get
+          DIGEST=$(python3 "$GITHUB_WORKSPACE/tools/scripts/flutter_native_inputs.py" HEAD)
+          dart run bin/build_tool.dart verify-binaries --manifest-dir ../../rust \
+            --dir "$RUNNER_TEMP/flutter-natives" --expect-native-inputs-digest "$DIGEST"
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+
+      - name: Build a packaged consumer against the signed release assets
+        run: tools/scripts/flutter-consumer-check.sh --assets "$RUNNER_TEMP/flutter-natives"
 
   # =========================================================================
   # CLI builds (Linux + Windows; macOS is built in build-apple-all).
@@ -1467,6 +1529,8 @@ jobs:
       - build-web
       - precompile-flutter-linux
       - precompile-flutter-windows
+      - sign-flutter-manifest
+      - verify-flutter-natives
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1505,7 +1569,7 @@ jobs:
             echo "- \`xybrid-android-${TAG}.zip\` — Native .so files for arm64-v8a (with Phonon/Kitten TTS 2 speech), armeabi-v7a and x86_64 (without speech), plus the third-party notices under \`assets/xybrid/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Copy only the ABI directories into \`jniLibs\`, ship all of \`assets/xybrid/\` with your app's assets, and set minSdk 29 (Android 10)"
             echo
             echo "**Flutter**"
-            echo "- Precompiled native libraries auto-downloaded by cargokit"
+            echo "- Ten gzip libraries and a signed manifest (\`xybrid-flutter-${TAG}.manifest.json\` with its detached signature). The Flutter build downloads and verifies its target libraries automatically."
             echo
             echo "**Unity**"
             echo "- Install via OpenUPM (\`openupm add ai.xybrid.sdk\`); native libraries are published as \`xybrid-unity-native-<platform>-${TAG}.zip\` bundles + manifest (uploaded post-release by Build Unity) and fetched at import by the SDK"
@@ -1539,6 +1603,16 @@ jobs:
           # without the zip that publish-kotlin needs once the tag is public.
           if [ ! -f "artifacts/xybrid-android-${TAG}.zip" ]; then
             echo "::error::artifacts/xybrid-android-${TAG}.zip is missing (the android-libs artifact expires after three days). Re-run all jobs of this workflow."
+            exit 1
+          fi
+
+          shopt -s nullglob
+          flutter_assets=(artifacts/xybrid-flutter-"${TAG}"*)
+          flutter_libraries=(artifacts/xybrid-flutter-"${TAG}"-*.gz)
+          if [[ "${#flutter_assets[@]}" -ne 12 || "${#flutter_libraries[@]}" -ne 10 ||
+                ! -f "artifacts/xybrid-flutter-${TAG}.manifest.json" ||
+                ! -f "artifacts/xybrid-flutter-${TAG}.manifest.json.sig" ]]; then
+            echo "::error::Expected 12 Flutter assets for ${TAG}. Re-run all jobs of this workflow."
             exit 1
           fi
 

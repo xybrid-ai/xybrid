@@ -30,6 +30,20 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
 
+# What a cargo invocation over the workspace compiles or reads: every member
+# (the crates, macros, xtask, integration-tests with its fixtures, the Flutter
+# and web runtime crates), the vendored sources the sys crates build, the
+# manifests, lockfile and cargo config, the web metadata fixtures
+# xybrid-core's inline tests compare against, and rustfmt's and clippy's
+# configs. Both tools take theirs from the nearest directory above a member,
+# so outside the member prefixes that means the root, bindings/,
+# bindings/flutter/ and bindings/web/, each with or without a leading dot.
+_RUST_WORKSPACE = (
+    r"crates/|macros/|xtask/|integration-tests/|bindings/flutter/rust/|bindings/web/runtime/"
+    r"|bindings/web/test/fixtures/rust-metadata-|vendor/|Cargo\.(toml|lock)$|\.cargo/"
+    r"|(bindings/((flutter|web)/)?)?\.?(rustfmt|clippy)\.toml$"
+)
+
 PATH_FILTERS = {
     # The ONNX Runtime staging legs download and load the archives the script
     # pins; nothing else in the tree changes what they do.
@@ -56,6 +70,23 @@ PATH_FILTERS = {
     # submodules, and the //bindings/kotlin package, which holds a toolchain
     # MODULE.bazel registers. A unit test reads the MNIST metadata fixture.
     "web": r"^(bindings/web/|bindings/observability-js/|crates/(xybrid-llama|llama-cpp-sys)/|vendor/(llama|whisper|transcribe)-cpp$|MODULE\.bazel$|BUILD\.bazel$|bindings/kotlin/(.*/)?BUILD(\.bazel)?$|\.bazel(rc|version|ignore)$|bazel/|[^/]+\.patch$|tools/scripts/(llama_browser_version\.py|BUILD\.bazel)$|(.*/)?Cargo\.toml$|Cargo\.lock$|NOTICE$|\.github/llamacpp-version\.json$|integration-tests/fixtures/models/mnist/model_metadata\.json$)",
+    # The observability contract job tests the portable crate and its JS twin
+    # against the contract fixtures they share (crates/xybrid-observability/
+    # contract), packs the JS package with the root notice, and runs one SDK
+    # lib test with `test-util`, which compiles xybrid-sdk over xybrid-core
+    # and the macros (`cargo tree -p xybrid-sdk --features test-util`).
+    "observability": r"^(crates/xybrid-(observability|sdk|core)/|macros/|bindings/observability-js/|(.*/)?Cargo\.toml$|Cargo\.lock$|\.cargo/|NOTICE$)",
+    # The cargo jobs: Format, both Clippy jobs, the platform and feature checks
+    # (macOS, desktop, Windows vision, Vulkan) and test-llm. A change to a
+    # binding's own sources or a lane file gives them nothing to compile. The
+    # Vulkan check installs the SDK it builds against with the one script here
+    # (through the setup-vulkan-sdk action).
+    "rust": rf"^({_RUST_WORKSPACE}|tools/scripts/install-vulkan-sdk-linux\.sh$)",
+    # Test runs the whole workspace's tests, and one of them
+    # (xybrid-ffi-facade's every_name_a_binding_registers_is_accepted) scans
+    # every binding's sources for the name it registers. A workspace test that
+    # starts reading a file outside these paths adds it here.
+    "rust_tests": rf"^({_RUST_WORKSPACE}|bindings/.*\.(cs|java|kt|py|rs|swift|ts)$)",
 }
 
 # Lane -> paths, in GitHub's `on.<event>.paths` syntax: `*` stays within a
@@ -216,6 +247,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "xtask/**",
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
+        "tools/scripts/flutter-consumer-check.sh",
+        "tools/scripts/flutter_native_inputs.py",
         ".github/workflows/build-flutter.yml",
         "!**.md",
     ],
@@ -408,10 +441,20 @@ PIPELINE_PATHS = [
 # that flag is false. Every other job it needs runs on any change that is not
 # docs-only (`full_ci`), except ALWAYS_JOBS, which run on every change.
 OPTIONAL_JOBS = {
+    "fmt": "rust",
+    "clippy": "rust",
+    "check-platform-macos": "rust",
+    "check-platform-desktop": "rust",
+    "check-vision-platforms": "rust",
+    "check-llamacpp-vulkan": "rust",
+    "clippy-llm": "rust",
+    "test-llm": "rust",
+    "test": "rust_tests",
     "tooling-tests": "ort_staging",
     "bindings-drift": "bindings_drift",
     "python-sdk": "python_sdk",
     "web": "web",
+    "observability": "observability",
     "test-candle": "candle",
     "test-whispercpp-integration": "whispercpp",
     "test-transcribecpp-batch": "transcribecpp",

@@ -1,4 +1,4 @@
-# Purpose: Analyze and test the Dart wrapper, build the native libraries, run the observability runtime scenario on the Linux library, and build a consumer app against the packaged layout.
+# Purpose: Analyze and test the Dart wrapper, build the native libraries, run the observability runtime scenario, and test signed native downloads from a packaged Linux consumer.
 name: "SDK: Flutter"
 
 # A lane: ci.yml's `Flutter` job calls this file when one of the paths in
@@ -324,24 +324,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Builds a scratch app against the package as consumers receive it, rather
-  # than against the monorepo. The job above goes through `cargo xtask`, and
-  # the release jobs go through cargokit's `precompile-binaries`, so neither
-  # exercises `ArtifactProvider` — the code path that decides between a
-  # downloaded binary and a source build. That gap let xybrid-ai/xybrid#338
-  # ship: every consumer with a Rust toolchain installed was routed into a
-  # source build the published package cannot perform, and CI was green
-  # throughout.
-  #
-  # A Rust toolchain is installed here on purpose. It is the condition that
-  # triggered the bug.
+  # Exercise CargoKit from the packaged layout even with Rust installed
+  # (#338). The Linux library comes from the native build above.
   packaged-consumer:
     name: Build a consumer app against the packaged layout
+    needs: [build-flutter]
     runs-on: ubuntu-latest
-    env:
-      # Surfaces cargokit's decision (crate hash, precompiled on/off) in the
-      # build log, which the assertions below read.
-      CARGOKIT_VERBOSE: '1'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -362,86 +350,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
 
-      # `git archive` gives us the committed tree only — no workspace root, no
-      # `crates/`, no build output — which is what pub.dev serves. The extra
-      # deletions mirror .pubignore entries that are gitignored anyway.
-      - name: Materialize the packaged layout outside the workspace
+      - name: Download the Linux Flutter library
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: flutter-native-linux
+          path: ${{ runner.temp }}/flutter-native
+
+      - name: Check signed download, offline cache and corruption handling
         run: |
           set -euo pipefail
-          PKG="$RUNNER_TEMP/pkg"
-          mkdir -p "$PKG"
-          git archive HEAD bindings/flutter | tar -x -C "$PKG"
-          mv "$PKG/bindings/flutter" "$PKG/xybrid_flutter"
-          rmdir "$PKG/bindings"
-          rm -rf "$PKG/xybrid_flutter/android/src/main/jniLibs" \
-                 "$PKG/xybrid_flutter/ios/Frameworks" \
-                 "$PKG/xybrid_flutter/rust/target"
-          if [ -e "$PKG/Cargo.toml" ] || [ -d "$PKG/crates" ]; then
-            echo "::error::packaged layout is not isolated from the workspace"
-            exit 1
-          fi
-          echo "PKG=$PKG" >> "$GITHUB_ENV"
-
-      - name: Create a consumer app depending on it
-        run: |
-          set -euo pipefail
-          APP="$RUNNER_TEMP/consumer"
-          flutter config --enable-linux-desktop
-          flutter create --platforms=linux --project-name xybrid_consumer "$APP"
-          python3 - "$APP/pubspec.yaml" "$PKG/xybrid_flutter" <<'PY'
-          import sys
-          pubspec, package = sys.argv[1], sys.argv[2]
-          anchor = "dependencies:\n  flutter:\n    sdk: flutter\n"
-          text = open(pubspec).read()
-          assert anchor in text, "flutter create emitted an unexpected pubspec"
-          open(pubspec, "w").write(
-              text.replace(anchor, f"{anchor}  xybrid_flutter:\n    path: {package}\n", 1)
-          )
-          PY
-          cd "$APP"
-          flutter pub get
-          echo "APP=$APP" >> "$GITHUB_ENV"
-
-      # A failure here is not necessarily a problem — see the assertions below —
-      # so record the status instead of letting the step abort on it.
-      - name: Build it
-        run: |
-          cd "$APP"
-          set +e
-          flutter build linux --debug 2>&1 | tee "$RUNNER_TEMP/build.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          echo "BUILD_STATUS=$status" >> "$GITHUB_ENV"
-
-      - name: Assert the packaged layout never falls back to a source build
-        run: |
-          set -euo pipefail
-          LOG="$RUNNER_TEMP/build.log"
-
-          # The published package cannot compile its Rust — no workspace root
-          # to inherit `edition` from, and its xybrid-* path dependencies are
-          # not shipped. Reaching cargo at all is the #338 regression.
-          if grep -q 'Building xybrid_flutter for' "$LOG"; then
-            echo "::error::cargokit ran a source build from the packaged layout"
-            exit 1
-          fi
-
-          if [ "$BUILD_STATUS" -eq 0 ]; then
-            if ! find "$APP/build" -type d -name precompiled | grep -q .; then
-              echo "::error::build succeeded without downloading a precompiled binary"
-              exit 1
-            fi
-            echo "::notice::consumer app linked the downloaded precompiled binary"
-            exit 0
-          fi
-
-          # Expected when this commit changes bindings/flutter/rust: the crate
-          # hash is new, so no precompiled_<hash> release exists yet. The
-          # packaged layout still has to refuse the source fallback and say why.
-          if grep -q 'No native library available for' "$LOG"; then
-            echo "::notice::no precompiled release for this crate hash yet; the packaged layout correctly refused to fall back to a source build"
-            exit 0
-          fi
-
-          echo "::error::consumer app failed to build for an unexpected reason"
-          exit 1
+          LIB="$(find "$RUNNER_TEMP/flutter-native" -type f -name libxybrid_flutter_ffi.so -print -quit)"
+          test -n "$LIB"
+          tools/scripts/flutter-consumer-check.sh --linux-library "$LIB"
