@@ -72,6 +72,7 @@ class Xybrid {
     String? gatewayUrl,
     String? ingestUrl,
     String? resourceTelemetry,
+    String? appLabel,     // first-party apps only; see "App label" below
   });
 
   // Runtime configuration
@@ -181,6 +182,7 @@ the cache while any model load is in flight.
 | Method | Dart | Kotlin | Swift | C# |
 |--------|------|--------|-------|----|
 | `init()` | ✅ | ✅ | ✅ | ✅ |
+| `init(appLabel:)` | ✅ | — | — | — |
 | `setApiKey()` | ✅ | — | — | — |
 | `setGatewayUrl()` | ✅ | — | — | — |
 | `model()` | ✅ | ✅ | ✅ | ✅ |
@@ -208,6 +210,38 @@ no top-level functions, so Unity exposes it as `XybridClient.JsonSchemaToGbnf`.
 Unity's `Initialize()` declares `gatewayUrl` **last**, after `ingestUrl`, so its
 pre-existing positional call sites keep compiling; the other bindings order it
 before `ingestUrl`.
+
+### App label
+
+`appLabel` names a first-party app in registry analytics, so traffic from
+Xybrid's own apps is reported apart from third-party adoption. Most apps leave
+it unset.
+
+```dart
+await Xybrid.init(appLabel: 'offlinegpt');
+```
+
+```rust
+xybrid_sdk::init().app_label("offlinegpt").run();
+```
+
+- Pass a string literal from the app's source code. Never pass a value read at
+  build time (`String.fromEnvironment`, `--dart-define`, `env!`,
+  `option_env!`, a Gradle `buildConfigField`): it would ship inside every
+  build. CI rejects build-time reads of labels.
+- A label matches `[a-z][a-z0-9_-]{0,31}`. The SDK drops one that doesn't and
+  logs a warning; init does not fail.
+- The SDK sends it as `app=<label>` in the `X-Xybrid-Client` registry header.
+  `XYBRID_TELEMETRY_OPTOUT` drops it with the rest of the header.
+- The registry keeps the label only when it is on its allowlist of Xybrid's own
+  apps, and records any other well-formed label as `other`. No other app names
+  are collected.
+- The first label set in a process wins; a later `init` keeps it.
+- It grants nothing: responses, rate limits and routing are the same with or
+  without it.
+
+Rust and Dart implement it; Kotlin, Swift and C# are planned. The wire format
+is in [`docs/telemetry/registry.md`](../telemetry/registry.md).
 
 ---
 
@@ -2164,6 +2198,11 @@ xybrid_sdk::init().binding("my-tool").run();
 // or
 xybrid_sdk::set_binding("my-tool");
 ```
+
+The bindings `monitor` and `fixtures` are reserved for Xybrid's synthetic
+checks and test-fixture downloads. `set_binding`, `set_fallback_binding`,
+`init().binding()` and `RegistryClient::with_binding` ignore them and log a
+warning, and `build_client_header` reports them as `rust`.
 
 Every binding's identifier, and where each SDK registers it, is listed in
 [`docs/telemetry/registry.md`](../telemetry/registry.md) with the full wire
