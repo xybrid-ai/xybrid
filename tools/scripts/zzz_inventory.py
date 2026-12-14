@@ -182,7 +182,11 @@ class Inventory:
 
 
 def load_pins(manifest: Path) -> list:
-    """Every row through select_pin; no credential is read here."""
+    """Every row through select_pin, from one read of the file; no credential is read here.
+
+    One read: a manifest replaced between rows could otherwise let two
+    identical rows each find the single row of the replacement.
+    """
     data = PULL.json_object(manifest.read_bytes(), "engine manifest")
     entries = data.get("archives")
     PULL.require(
@@ -192,7 +196,7 @@ def load_pins(manifest: Path) -> list:
     )
     pins = []
     for entry in entries:
-        pin = PULL.select_pin(entry["target"], manifest)
+        pin = PULL.select_pin_from(entry["target"], data)
         # select_pin picks the row for this target and the speech profile; a
         # row it would never select (another profile) is refused here.
         PULL.require(pin.entry == entry, "unexpected engine manifest row")

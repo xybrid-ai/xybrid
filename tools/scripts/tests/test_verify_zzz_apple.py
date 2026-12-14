@@ -265,9 +265,24 @@ WORKFLOWS = ROOT / ".github/workflows"
 SPEECH_TESTS = ROOT / "bindings/apple/Tests/XybridTests/SpeechRuntimeTests.swift"
 IOS_TARGETS = ("aarch64-apple-ios", "aarch64-apple-ios-sim")
 PHONON_MARKERS = ("phonon-batch", "phonon-stream", "phonon-cancel")
-# The pins every other workflow uses.
-CHECKOUT = "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5"
-UPLOAD = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+
+
+def repository_pin(action):
+    """The one SHA pin build-apple.yml uses for `action`.
+
+    Read, not written down: Dependabot moves every workflow's pin together,
+    and this lane must keep the one the others use. One pin per action there,
+    or the reference itself is ambiguous.
+    """
+    pins = set(re.findall(rf"uses: ({re.escape(action)}@[0-9a-f]{{40}})(?:\s|$)",
+                          (WORKFLOWS / "build-apple.yml").read_text()))
+    if len(pins) != 1:
+        raise AssertionError(f"build-apple.yml pins {action} {len(pins)} ways")
+    return pins.pop()
+
+
+CHECKOUT = repository_pin("actions/checkout")
+UPLOAD = repository_pin("actions/upload-artifact")
 DELETE = 'rm -rf "$RUNNER_TEMP"/zzz-*'
 # What compiles or runs the package's code, Apple's simulator tooling or a
 # third-party action: none of it may run while the staged inputs exist.

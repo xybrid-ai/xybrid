@@ -231,8 +231,16 @@ class WiringTests(unittest.TestCase):
         step = next(block for block in steps if "//bazel/zzz/selftest:apple_selftest" in block)
         # The lane's BuildBuddy cache config ($REMOTE, empty without a key) is
         # the only option beside the simulator config.
-        self.assertIn('\n          bazelisk build ${REMOTE:+"$REMOTE"} --config=ios-sim '
-                      "//bazel/zzz/selftest:apple_selftest\n", step)
+        builds = re.findall(r"\n +(bazelisk build .*)", step)
+        self.assertEqual(['bazelisk build ${REMOTE:+"$REMOTE"} --config=ios-sim '
+                          "//bazel/zzz/selftest:apple_selftest || status=$?"], builds)
+        # Retried only on BuildBuddy's cache exits, as the XCFramework build
+        # is; a failed selftest (any other exit) ends the step at once.
+        for line in ("set -euo pipefail", "for attempt in 1 2 3; do", "0) break ;;", "34|39) ;;",
+                     '*) exit "$status" ;;', "sleep 30",
+                     "cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt"):
+            self.assertIn(line, step)
+        self.assertLess(step.index("done\n"), step.index("cat bazel-bin/"))
         # A fake engine: no step sees a secret, and the lane binds no engine
         # environment or credential.
         self.assertNotIn("secrets.", step)

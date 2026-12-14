@@ -816,11 +816,6 @@ class InspectTests(InventoryCase):
             "no libraries": ({"receipt_update": {"dependencies": {"system_libraries": [],
                                                                    "compiler_runtime": "bundled"}}},
                              "  dependencies.system_libraries: <withheld>"),
-            "android page size": ({"receipt_update": {
-                "target": "x86_64-linux-android", "resolved_target": "x86_64-linux.5.10-android.29",
-                "deployment_minimum": "29", "android_api": 29},
-                "metadata_update": {"target": "x86_64-linux.5.10-android.29"}},
-                "  elf_max_page_size: equal to 16384: no"),
         }
         for label, (changes, expected) in cases.items():
             with self.subTest(case=label):
@@ -956,6 +951,59 @@ class InspectTests(InventoryCase):
         self.manifest_data["archives"].append(row)
         self.manifest.write_text(json.dumps(self.manifest_data))
         self.assertEqual(row, PULL.select_pin(row["target"], self.manifest).entry)
+
+    def test_android_page_size_alone_withholds_the_row(self):
+        # A valid android-arm64 archive, its pin dropped so the target is
+        # adoptable: the page size is the only check that can withhold it.
+        self.drop_pin("aarch64-linux-android")
+        android = {
+            "receipt_update": {"target": "aarch64-linux-android",
+                               "resolved_target": "aarch64-linux.5.10-android.29",
+                               "deployment_minimum": "29", "android_api": 29,
+                               "elf_max_page_size": 16384,
+                               "dependencies": {"system_libraries": ["c", "m", "dl"],
+                                                "compiler_runtime": "bundled"}},
+            "metadata_update": {"target": "aarch64-linux.5.10-android.29"},
+        }
+        code, out, err, _ = self.inspect(self.unpinned_archive("android-arm64", **android))
+        self.assertEqual(0, code, err)
+        for expected in ("  android_api: equal to deployment_minimum: yes",
+                         "  elf_max_page_size: equal to 16384: yes",
+                         "  rust target: aarch64-linux-android",
+                         "  canonical slice: android-arm64 (the archive name's slice: yes)"):
+            self.assertIn(expected + "\n", out)
+        row = candidate(out)
+        for page_size in (4096, 65536, None):
+            with self.subTest(page_size=page_size):
+                changed = copy.deepcopy(android)
+                changed["receipt_update"]["elf_max_page_size"] = page_size
+                code, out, err, _ = self.inspect(self.unpinned_archive("android-arm64", **changed))
+                self.assertEqual(1, code)
+                self.assertEqual(WITHHELD_ERROR, err)
+                self.assertIn("  elf_max_page_size: equal to 16384: no\n", out)
+                self.assertIn("  candidate row: withheld; failed: elf_max_page_size\n", out)
+        self.manifest_data["archives"].append(row)
+        self.manifest.write_text(json.dumps(self.manifest_data))
+        self.assertEqual(row, PULL.select_pin(row["target"], self.manifest).entry)
+
+    def test_pins_come_from_one_read_of_the_manifest(self):
+        # Two identical rows, replaced by one row after the first read: every
+        # row must still be checked against the bytes that were read.
+        single = json.loads(self.manifest.read_text())
+        doubled = copy.deepcopy(single)
+        doubled["archives"].append(copy.deepcopy(doubled["archives"][0]))
+        reads = [json.dumps(doubled).encode()]
+        read_bytes = Path.read_bytes
+
+        def replaced(path):
+            if path == self.manifest:
+                return reads.pop(0) if reads else json.dumps(single).encode()
+            return read_bytes(path)
+
+        with mock.patch.object(Path, "read_bytes", replaced):
+            with self.assertRaisesRegex(PULL.StageError, "missing or duplicate target/profile pin"):
+                INVENTORY.load_pins(self.manifest)
+        self.assertEqual([], reads)
 
     def test_resolved_target_shape_follows_the_platform(self):
         for target, resolved, minimum, expected in (
@@ -1175,7 +1223,18 @@ class InspectTests(InventoryCase):
 
 
 WORKFLOW = ROOT / ".github/workflows/test-zzz-engine.yml"
-CHECKOUT = "uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4"
+
+
+def repository_checkout():
+    """build-apple.yml's one checkout pin; Dependabot moves every workflow's together."""
+    pins = set(re.findall(r"uses: (actions/checkout@[0-9a-f]{40})(?:\s|$)",
+                          (ROOT / ".github/workflows/build-apple.yml").read_text()))
+    if len(pins) != 1:
+        raise AssertionError(f"build-apple.yml pins actions/checkout {len(pins)} ways")
+    return "uses: " + pins.pop()
+
+
+CHECKOUT = repository_checkout()
 
 
 def job(text, job_id):
@@ -1230,7 +1289,7 @@ class WorkflowHygieneTests(unittest.TestCase):
                           "setup-python", "set -x", "--inspect", "zzz-release", "cargo ", "bazel"):
             self.assertNotIn(forbidden, code)
         self.assertEqual([CHECKOUT.removeprefix("uses: ")],
-                         re.findall(r"uses: (.+)", code))
+                         re.findall(r"uses: (\S+)", code))
 
     def test_exactly_one_step_sees_the_secrets_right_after_checkout(self):
         with_secrets = [i for i, block in enumerate(self.blocks) if "secrets.ZZZ_" in block]

@@ -148,8 +148,14 @@ class Pin:
 
 
 def select_pin(target: str, manifest: Path = DEFAULT_MANIFEST) -> Pin:
+    """The target's pin from the manifest file."""
     require(target in ZIG_TARGETS, "unsupported zzz target")
-    data = json_object(manifest.read_bytes(), "engine manifest")
+    return select_pin_from(target, json_object(manifest.read_bytes(), "engine manifest"))
+
+
+def select_pin_from(target: str, data: dict) -> Pin:
+    """The target's pin from a parsed manifest, so one read can validate every row."""
+    require(target in ZIG_TARGETS, "unsupported zzz target")
     # The manifest is public: it pins archives by checksum and names nothing
     # about where the engine is built. The archive checksum already fixes the
     # receipt bytes, so a source pin here would add no safety.
