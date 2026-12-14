@@ -42,7 +42,11 @@ policy routing, llama.cpp) and the lanes it calls: the SDKs
 (`test-choice-conformance.yml`, `test-decision-conformance.yml`).
 `tools/scripts/ci_gate.py` decides which jobs a change needs, and `CI Success`
 fails unless each job it requires, every lane included, passed or was skipped
-for that reason. `.github/workflows/README.md` maps every workflow.
+for that reason. `ci.yml` also runs nightly on master with every job and lane
+but the conformance lanes, which keep their own nightlies; a failed nightly
+holds the llama.cpp release (its checks land on HEAD) until a re-run passes
+or the next push.
+`.github/workflows/README.md` maps every workflow.
 
 Crate-wide lint opt-outs go in `lib.rs` at the crate root (see e.g.
 `crates/xybrid-core/src/lib.rs`). Don't sprinkle `#[allow(...)]` at call sites —
