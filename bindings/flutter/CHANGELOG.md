@@ -8,6 +8,12 @@
   the request, or no data for 60 seconds) is retried instead of hanging the
   build; a host that does not accept the connection within 30 seconds fails
   the download without retries.
+* Added: `Xybrid.init(appLabel: '…')` names one of Xybrid's own apps in
+  registry analytics (`app=<label>` in the `X-Xybrid-Client` header), so its
+  traffic is reported apart from third-party adoption. Most apps never set
+  it. Pass a string literal, never `String.fromEnvironment`; a label outside
+  `[a-z][a-z0-9_-]{0,31}` is dropped with a warning, and the first label set
+  in a process wins.
 
 ## 0.22.0
 
