@@ -328,6 +328,10 @@ jobs:
       # saved on master: modules-2 only, what Gradle downloads rather than
       # what it derives. Each job keeps its own key, saved from master only
       # like the shared actions' caches, so each restores a complete set.
+      # A branch whose cache master has not saved, or that the repository's
+      # cache evicted, still resolves: every consumer Gradle call passes
+      # consumer-smoke/maven-central-mirror.init.gradle.kts, which takes
+      # Central's modules from Google's mirror first.
       - name: Restore the consumer's Gradle dependencies
         id: consumer-gradle
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -350,7 +354,9 @@ jobs:
       # missing rule fails in minutes.
       - name: Shrink the consumer with R8 and check the JNI names survive
         run: |
-          bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke :app:assembleRelease --no-daemon --console=plain
+          bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke \
+            --init-script "$GITHUB_WORKSPACE/bindings/kotlin/consumer-smoke/maven-central-mirror.init.gradle.kts" \
+            :app:assembleRelease --no-daemon --console=plain
           build_tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
           python3 tools/scripts/verify_android_r8.py --dexdump "${build_tools}dexdump" \
             --glue bindings/kotlin/bazel/jni/jni_glue.c \
@@ -404,7 +410,7 @@ jobs:
           disable-animations: true
           script: |
             bash tools/scripts/android-dlopen-gate.sh dlopen-gate
-            bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke :app:connectedDebugAndroidTest --no-daemon --console=plain
+            bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke --init-script "$GITHUB_WORKSPACE/bindings/kotlin/consumer-smoke/maven-central-mirror.init.gradle.kts" :app:connectedDebugAndroidTest --no-daemon --console=plain
 
       # After the connected tests, which resolve the androidTest libraries and
       # the test platform the release build does not.
@@ -469,6 +475,7 @@ jobs:
           mkdir -p bindings/kotlin/consumer-smoke/app/libs
           cp dlopen-gate/xybrid-kotlin.aar bindings/kotlin/consumer-smoke/app/libs/
           bindings/kotlin/gradlew -p bindings/kotlin/consumer-smoke \
+            --init-script "$GITHUB_WORKSPACE/bindings/kotlin/consumer-smoke/maven-central-mirror.init.gradle.kts" \
             :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --console=plain
 
       # The emulator step below runs no Gradle, so the cache is complete here.
