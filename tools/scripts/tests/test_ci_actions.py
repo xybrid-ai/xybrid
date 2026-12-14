@@ -12,6 +12,10 @@ things true that nothing else would catch:
   * Every job that fetches a registry-hosted model may mint the registry
     traffic token (`id-token: write`), so its requests are labelled as this
     repository's CI rather than counted as an unknown caller.
+
+It also pins the Android consumer jobs' Gradle dependency cache and the init
+script that resolves their Maven Central modules from Google's mirror, which
+keep Central's rate limit away from their builds.
 """
 
 import json
@@ -22,6 +26,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 ACTIONS = REPO / ".github" / "actions"
 WORKFLOWS = REPO / ".github" / "workflows"
+MIRROR_FLAG = '--init-script "$GITHUB_WORKSPACE/bindings/kotlin/consumer-smoke/maven-central-mirror.init.gradle.kts"'
 
 # Workflows whose Rust toolchain, cargo cache, boltffi install and disk cleanup
 # come from the shared actions. Release and zzz workflows keep their own copies,
@@ -107,6 +112,65 @@ class SharedActionTests(unittest.TestCase):
     def test_setup_rust_saves_the_cache_only_on_master(self):
         action = (ACTIONS / "setup-rust" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/master' }}", action)
+
+    def test_android_consumer_jobs_resolve_from_their_master_cache(self):
+        # Maven Central's 429s failed these jobs' Gradle resolution. Each
+        # restores its own dependency cache before its first Gradle call and
+        # saves it, from master only, after its last.
+        body = (WORKFLOWS / "build-android.yml").read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+        parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
+        jobs = dict(zip(parts[1::2], parts[2::2]))
+        gradle_jobs = [job for job, text in jobs.items() if "consumer-smoke" in text and "gradlew" in text]
+        self.assertEqual(sorted(gradle_jobs), ["dlopen-gate", "observability-scenario"])
+        for job in gradle_jobs:
+            with self.subTest(job=job):
+                steps = re.split(r"^      - ", jobs[job].split("\n    steps:\n", 1)[1], flags=re.MULTILINE)[1:]
+                steps = ["".join(line for line in step.splitlines(True) if not line.lstrip().startswith("#"))
+                         for step in steps]
+                gradle = [i for i, step in enumerate(steps) if "gradlew" in step]
+                restore = [i for i, step in enumerate(steps) if "actions/cache/restore@" in step]
+                save = [i for i, step in enumerate(steps) if "actions/cache/save@" in step]
+                self.assertEqual(len(restore), 1, "one restore step")
+                self.assertEqual(len(save), 1, "one save step")
+                self.assertLess(restore[0], gradle[0], "restore before the first Gradle call")
+                self.assertGreater(save[0], gradle[-1], "save after the last Gradle call")
+                restore, save = steps[restore[0]], steps[save[0]]
+                self.assertIn("id: consumer-gradle\n", restore)
+                self.assertIn("path: ~/.gradle/caches/modules-2\n", restore)
+                # Its own key: the two jobs resolve different sets, and the
+                # first save under a shared key would win.
+                self.assertIn(f"key: consumer-gradle-${{{{ runner.os }}}}-{job}-${{{{ hashFiles(", restore)
+                self.assertIn(f"restore-keys: consumer-gradle-${{{{ runner.os }}}}-{job}-\n", restore)
+                self.assertIn("'bindings/kotlin/consumer-smoke/**/*.gradle.kts'", restore)
+                self.assertIn("'bindings/kotlin/gradle/wrapper/gradle-wrapper.properties'", restore)
+                self.assertIn("if: github.ref == 'refs/heads/master' && "
+                              "steps.consumer-gradle.outputs.cache-hit != 'true'\n", save)
+                self.assertIn("path: ~/.gradle/caches/modules-2\n", save)
+                self.assertIn("key: ${{ steps.consumer-gradle.outputs.cache-primary-key }}\n", save)
+                # A cold or evicted cache resolves from Google's mirror of
+                # Maven Central. The path is absolute: Gradle resolves a
+                # relative one against -p's directory.
+                for i in gradle:
+                    self.assertEqual(steps[i].count("gradlew"), steps[i].count(MIRROR_FLAG),
+                                     f"every Gradle call in {job} passes the mirror init script")
+
+    def test_mirror_init_script_puts_the_mirror_in_centrals_place(self):
+        script = (REPO / "bindings/kotlin/consumer-smoke/maven-central-mirror.init.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('"https://maven-central.storage-download.googleapis.com/maven2/"', script)
+        self.assertIn('"https://repo.maven.apache.org/maven2/"', script)
+        self.assertIn("settingsEvaluated {", script)
+        self.assertIn("pluginManagement.repositories, dependencyResolutionManagement.repositories", script)
+        self.assertIn("check(index >= 0)", script)
+        self.assertIn("repositories.add(index, repository)", script)
+        # Only the CI consumer uses it: the committed settings stay a plain
+        # Maven consumer's, and the SDK's own build gets no mirror (#855).
+        for settings in ("bindings/kotlin/consumer-smoke/settings.gradle.kts", "bindings/kotlin/settings.gradle.kts"):
+            self.assertNotIn("googleapis", (REPO / settings).read_text(encoding="utf-8"), settings)
+        # And only build-android.yml's emulator jobs, which hold no secrets:
+        # bazel.yml's consumer smoke and test-zzz-android.yml stay on Central.
+        users = sorted(path.name for path in WORKFLOWS.glob("*.yml")
+                       if "maven-central-mirror.init.gradle.kts" in path.read_text(encoding="utf-8"))
+        self.assertEqual(users, ["build-android.yml"])
 
 
 MODELS = REPO / "integration-tests" / "fixtures" / "models" / "models.json"

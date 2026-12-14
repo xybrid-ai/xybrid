@@ -84,6 +84,7 @@ WORKFLOW_FILES = frozenset(
         "test-ci.yml",
         "test-decision-conformance.yml",
         "test-zzz-android.yml",
+        "test-zzz-apple.yml",
         "test-zzz-engine.yml",
         "trusted-zzz-sdk.yml",
         "unity-activation.yml",

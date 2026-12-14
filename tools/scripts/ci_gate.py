@@ -188,6 +188,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/verify_android_jni.py",
         "tools/scripts/verify_android_r8.py",
         "tools/scripts/verify_android_api_level.py",
+        # Writes the BuildBuddy config the AAR build reads.
+        "tools/scripts/write-buildbuddy-rc.sh",
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
         "xtask/**",
@@ -228,10 +230,18 @@ LANE_PATHS: Dict[str, List[str]] = {
         "vendor/ort-ios/**",
         "Cargo.lock",
         "Cargo.toml",
+        # The speech engine's Bazel wiring (its iOS arms select the isolated
+        # engine) and the XCFramework gate, which reads zzz_pull.py's notice
+        # contract.
+        "crates/zzz-sys/**",
+        "tools/scripts/verify_zzz_apple.py",
         # The shared observability scenario the runtime job runs and checks.
         "tools/scripts/observability_capture/**",
-        # Writes the BuildBuddy cache config the XCFramework build reads.
+        # Writes the BuildBuddy cache config the XCFramework build reads, and
+        # retries that build, then runs it without the cache, when BuildBuddy
+        # fails.
         "tools/scripts/write-buildbuddy-rc.sh",
+        "tools/scripts/bazel-remote-fallback.sh",
         ".github/workflows/build-apple.yml",
         "!**.md",
     ],
@@ -258,6 +268,10 @@ LANE_PATHS: Dict[str, List[str]] = {
         "bindings/kotlin/**",
         "crates/xybrid-bolt/**",
         "crates/xybrid-ffi-facade/**",
+        # The BuildBuddy config both native builds read, and the fallback the
+        # XCFramework build runs through.
+        "tools/scripts/write-buildbuddy-rc.sh",
+        "tools/scripts/bazel-remote-fallback.sh",
         ".github/workflows/build-react-native.yml",
         # The published-package app; verify-react-native-published.yml runs
         # it, and no job here builds it.

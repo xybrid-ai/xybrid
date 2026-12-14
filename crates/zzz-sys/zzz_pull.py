@@ -69,6 +69,15 @@ ZIG_TARGETS = {
     "aarch64-unknown-linux-gnu": "aarch64-linux-gnu",
     "x86_64-unknown-linux-gnu": "x86_64-linux-gnu",
 }
+# The engine release's slice name for each Rust target; a pin's slice and archive name use it.
+SLICES = {
+    "aarch64-apple-darwin": "macos-arm64",
+    "aarch64-apple-ios": "ios-arm64",
+    "aarch64-apple-ios-sim": "ios-arm64-simulator",
+    "aarch64-linux-android": "android-arm64",
+    "aarch64-unknown-linux-gnu": "linux-arm64",
+    "x86_64-unknown-linux-gnu": "linux-x86_64",
+}
 # Targets added with schema 5 (pinned from rc.9). Frozen rc.8 has no such archives.
 # Mirrors the engine release slice contract; these are requirements, not pins.
 NEW_TARGET_CONTRACTS = {
@@ -139,8 +148,14 @@ class Pin:
 
 
 def select_pin(target: str, manifest: Path = DEFAULT_MANIFEST) -> Pin:
+    """The target's pin from the manifest file."""
     require(target in ZIG_TARGETS, "unsupported zzz target")
-    data = json_object(manifest.read_bytes(), "engine manifest")
+    return select_pin_from(target, json_object(manifest.read_bytes(), "engine manifest"))
+
+
+def select_pin_from(target: str, data: dict) -> Pin:
+    """The target's pin from a parsed manifest, so one read can validate every row."""
+    require(target in ZIG_TARGETS, "unsupported zzz target")
     # The manifest is public: it pins archives by checksum and names nothing
     # about where the engine is built. The archive checksum already fixes the
     # receipt bytes, so a source pin here would add no safety.
@@ -184,16 +199,8 @@ def select_pin(target: str, manifest: Path = DEFAULT_MANIFEST) -> Pin:
     else:
         require(tag not in FROZEN_RELEASE_TAGS, "frozen releases cannot use schema 5")
         expect(entry, "notice_files", SCHEMA5_NOTICE_FILES, "pin")
-    slices = {
-        "aarch64-apple-darwin": "macos-arm64",
-        "aarch64-apple-ios": "ios-arm64",
-        "aarch64-apple-ios-sim": "ios-arm64-simulator",
-        "aarch64-linux-android": "android-arm64",
-        "aarch64-unknown-linux-gnu": "linux-arm64",
-        "x86_64-unknown-linux-gnu": "linux-x86_64",
-    }
-    expect(entry, "slice", slices[target], "pin")
-    expect(entry, "archive", f"zzz-{PROFILE}-{slices[target]}-{tag}.tar.gz", "pin")
+    expect(entry, "slice", SLICES[target], "pin")
+    expect(entry, "archive", f"zzz-{PROFILE}-{SLICES[target]}-{tag}.tar.gz", "pin")
     require(
         isinstance(entry.get("sha256"), str)
         and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]),

@@ -191,9 +191,12 @@ class ZzzPlatformTests(unittest.TestCase):
         module = (ROOT / "MODULE.bazel").read_text()
         build_rs = (ROOT / "crates/zzz-sys/build.rs").read_text()
         crate_build = (ROOT / "crates/zzz-sys/BUILD.bazel").read_text()
+        engines_build = (ROOT / "bazel/zzz/BUILD.bazel").read_text()
         for target, repository in NEW_TARGETS.items():
             self.assertIn(f'zzz_prebuilt_repository(name = "{repository}", target = "{target}")', module)
             self.assertIn(f'"{target}"', build_rs.split("fn main()", 1)[0])
-            self.assertIn(f'"@{repository}//:zzz"', crate_build)
+            # The iOS slices reach zzz-sys through their Mach-O isolation
+            # (bazel/zzz/BUILD.bazel; test_zzz_isolation.py).
+            self.assertIn(f'"@{repository}//:zzz"', crate_build + engines_build)
         triples = re.search(r"platform_triples = \[(.*?)\]", module, re.S).group(1)
         self.assertIn('"aarch64-unknown-linux-gnu"', triples)

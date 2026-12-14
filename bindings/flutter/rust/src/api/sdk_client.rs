@@ -255,6 +255,14 @@ impl XybridSdkClient {
         facade::is_auto_release_enabled()
     }
 
+    /// Name a first-party Xybrid app in registry analytics (`app=<label>` in
+    /// the `X-Xybrid-Client` header). A label outside `[a-z][a-z0-9_-]{0,31}`
+    /// is dropped with a warning, and the first label set in a process wins.
+    #[frb(sync)]
+    pub fn set_app_label(label: String) {
+        xybrid_sdk::init().app_label(label).run();
+    }
+
     #[frb(sync)]
     pub fn set_gateway_url(gateway_url: String) {
         // `set_gateway_url` is gateway-routing-specific and not part of the
@@ -412,6 +420,26 @@ mod tests {
         let client = xybrid_sdk::RegistryClient::default_client()
             .expect("default_client should succeed in tests");
         assert_eq!(client.binding(), FLUTTER_BINDING);
+    }
+
+    #[test]
+    fn set_app_label_reaches_the_registry_header() {
+        // Single combined test: the label is process-global and the first
+        // valid one wins, so a malformed label set first must not block it.
+        XybridSdkClient::set_app_label("Not A Label".into());
+        XybridSdkClient::set_app_label("offlinegpt".into());
+        XybridSdkClient::set_app_label("other-app".into());
+
+        if xybrid_sdk::telemetry_optout::is_telemetry_opted_out() {
+            return; // no header at all when the test host opted out
+        }
+        let header = xybrid_sdk::registry_client::build_client_header(FLUTTER_BINDING)
+            .expect("header is built when telemetry is not opted out");
+        assert!(
+            header.contains("; app=offlinegpt"),
+            "the first valid label wins: {header}"
+        );
+        assert!(!header.contains("other-app"), "{header}");
     }
 
     #[test]

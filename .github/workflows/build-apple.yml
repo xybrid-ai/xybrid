@@ -25,7 +25,7 @@ jobs:
     # test step below needs a bootable device, and macos-14 is on its way out.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Bazel's //:llama_src globs the vendored llama.cpp submodule
           # (vendor/llama-cpp); without this the cmake source dir is empty and the
@@ -66,10 +66,19 @@ jobs:
         timeout-minutes: 5
         run: bazelisk info release
 
-      # A fresh simulator spends about two minutes in data migration, which
-      # the Swift unit tests used to wait out after the build. Starting it here
-      # overlaps that with Bazel. Best effort: when this fails or runs out of
-      # time, SIM_ID stays unset and the test step creates and boots one itself.
+      # A fresh simulator's first boot spends one to four minutes in data
+      # migration, which the Swift unit tests used to wait out after the
+      # build. Starting it here overlaps that with Bazel. Left booted, it can
+      # hold memory through the build's fat-LTO link of xybrid_bolt_staticlib,
+      # which then swaps. In runs on 2026-12-12 that link took 922 and 1197 s
+      # with the simulator up, and 278 to 658 s with it shut down after its
+      # first boot or started after the build; a runner whose CoreSimulator
+      # hung before any simulator existed took 1280 s too, so it is not the
+      # only cause. So a detached watcher shuts the simulator down once the
+      # first boot completes, and "Boot the test simulator again" boots it
+      # after the build, without the migration. Best effort: when this fails
+      # or runs out of time, SIM_ID stays unset and the test step creates and
+      # boots one itself.
       - name: Start the test simulator
         continue-on-error: true
         timeout-minutes: 1
@@ -77,12 +86,61 @@ jobs:
           set -euo pipefail
           SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh --start-only)"
           echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+          # The watcher and "Boot the test simulator again" race to create the
+          # claim directory, which mkdir does atomically: the watcher shuts the
+          # simulator down only if it claims first, then marks the shutdown
+          # done, even a failed one, for that step to wait on.
+          nohup bash -c 'xcrun simctl bootstatus "$1" && mkdir "$2" && { xcrun simctl shutdown "$1"; touch "$2/done"; }' \
+            _ "$SIM_ID" "$RUNNER_TEMP/test-simulator-claim" > "$RUNNER_TEMP/test-simulator-watcher.log" 2>&1 &
 
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
       # must exercise the LTO'd build that ships, not a differently-linked one.
+      #
+      # Bazel queries BuildBuddy's capabilities in the background when the
+      # command starts, and that call sometimes fails (a closed channel or a
+      # TLS handshake timeout). The failure is stored, and the first action
+      # that uses the cache, after about five minutes of analysis, reports it:
+      # "Failed to query remote execution capabilities", exit 34. Three of the
+      # first seventeen runs with the cache failed this way; the two that were
+      # re-run passed. tools/scripts/bazel-remote-fallback.sh starts a new
+      # invocation on exits 34 (REMOTE_ERROR) and 39 (REMOTE_CACHE_EVICTED),
+      # three attempts 30 s apart, and if BuildBuddy fails all three, builds
+      # once more without it. Exit 38, a failed build-event upload, ends the
+      # step like any other exit: Bazel reports it in place of a build error
+      # when the upload fails too.
       - name: Build XCFramework (Bazel)
-        run: bazelisk build ${REMOTE:+"$REMOTE"} --config=ios --config=rust-lto //bindings/apple:XybridFFI
+        run: tools/scripts/bazel-remote-fallback.sh build --config=ios --config=rust-lto //bindings/apple:XybridFFI
+
+      # The watcher has usually shut the migrated simulator down by now. Its
+      # second boot takes about a minute and settles while the XCFramework is
+      # staged and verified and the wrapper compiles, three minutes or so, so
+      # the unit tests start at once: that step took 50 to 145 s, against
+      # 245 s when it booted the simulator itself (runs of 2026-12-12 and 13).
+      # A build that ends near the first boot's end (a fully cached one) races
+      # the watcher for the claim directory. If this step claims it first, the
+      # watcher leaves the simulator booted. If the watcher did, this step
+      # waits for its shutdown, which took 15 to 81 s in those runs, and then
+      # boots; a simulator still shutting down after that is the test step's
+      # to boot.
+      - name: Boot the test simulator again
+        if: env.SIM_ID != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          claim="$RUNNER_TEMP/test-simulator-claim"
+          if ! mkdir "$claim" 2>/dev/null; then
+            for _ in $(seq 100); do
+              [ -e "$claim/done" ] && break
+              sleep 1
+            done
+          fi
+          current="$(xcrun simctl list devices --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"].values(); print(next((d["state"] for ds in devices for d in ds if d["udid"] == sys.argv[1]), ""))' "$SIM_ID")"
+          echo "Test simulator $SIM_ID: $current"
+          if [ "$current" = "Shutdown" ]; then
+            xcrun simctl boot "$SIM_ID"
+          fi
 
       - name: Stage XCFramework
         # Unzip the Bazel output to the path Package.swift's local-natives mode +
@@ -128,6 +186,36 @@ jobs:
           done
           echo "XCFramework verify: device + simulator slices OK"
 
+      # The default XCFramework ships without speech. This is the same gate
+      # release-prep runs with --speech on the speech-enabled one: no
+      # zzz_embed_* name, no tts-zzz runtime, no engine notices, and no
+      # external memcpy/strlen/expf/... definition that would serve the app
+      # instead of libSystem (with the libc canary as the scan's control).
+      - name: Gate the XCFramework (speech-free, libc canary)
+        run: |
+          python3 tools/scripts/verify_zzz_apple.py xcframework \
+            bazel-bin/bindings/apple/XybridFFI.xcframework.zip --nm nm --no-speech
+
+      # The speech engine reaches the XCFramework only through
+      # //bazel/zzz:ios_engine and :ios_sim_engine, which prelink it with
+      # Xcode's ld (bazel/zzz/isolate_engine_macho.sh) so its bundled libc
+      # copies cannot serve the customer's app. PRs have no engine, so this
+      # proves the mechanism on a fake one with the same rule and toolchain:
+      # the build fails unless only the API stays external, a dylib linked
+      # from it imports memcpy, strlen and expf from libSystem, and
+      # -dead_strip still drops a dead member (bazel/zzz/selftest).
+      #
+      # Built as the XCFramework is, through tools/scripts/bazel-remote-fallback.sh:
+      # BuildBuddy's exits 34 and 39 start a new invocation, three attempts
+      # 30 s apart, and if BuildBuddy fails all three, the selftest builds
+      # once more without it. Every other exit, a failed selftest included,
+      # ends the step.
+      - name: Self-test the Mach-O speech engine isolation (fake engine)
+        run: |
+          set -euo pipefail
+          tools/scripts/bazel-remote-fallback.sh build --config=ios-sim //bazel/zzz/selftest:apple_selftest
+          cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt
+
       - name: Compile Swift binding wrapper (iOS Simulator)
         # Compiles the hand-written Xybrid.swift + the bolt-generated
         # xybrid_bolt.swift into the SPM `Xybrid` library, so a wrapper break
@@ -167,7 +255,8 @@ jobs:
 
       - name: Run Swift unit tests (iOS Simulator)
         # The generic build above can't execute tests (no bootable device).
-        # This waits for the simulator "Start the test simulator" began booting.
+        # This waits for the pre-started simulator "Boot the test simulator
+        # again" left booting.
         # Without one, or when it does not finish booting in time,
         # boot-ci-simulator.sh creates an iPhone on the newest available iOS
         # runtime and boots it, rather than naming a pre-created device (see
@@ -176,10 +265,13 @@ jobs:
         timeout-minutes: 12
         run: |
           set -euo pipefail
-          # The pre-started simulator has been booting for the whole build, at
-          # least eight minutes, and a fresh boot takes about two and a half.
-          # One still booting after three more has stalled: replace it while
-          # this step still has time for a fresh boot and the tests.
+          # The pre-started simulator began its second boot, about a minute
+          # long, before staging, verification and the wrapper compile, three
+          # minutes or so; still on its first boot after a fully cached build,
+          # it has been booting longer. A fresh boot takes two and a half to
+          # four minutes. One still booting after three more has stalled:
+          # replace it while this step still has time for a fresh boot and the
+          # tests.
           PRESTARTED_BOOT_WAIT=180
           # Succeeds when simulator $1 finishes booting within $2 seconds.
           booted_within() {
@@ -218,7 +310,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Upload XCFramework artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: XybridFFI-xcframework
           path: bindings/apple/XCFrameworks/XybridFFI.xcframework
@@ -265,7 +357,7 @@ jobs:
 
       - name: Upload scenario report
         if: ${{ !cancelled() && steps.scenario.outcome != 'skipped' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: observability-runtime-swift
           path: ${{ runner.temp }}/observability-swift
