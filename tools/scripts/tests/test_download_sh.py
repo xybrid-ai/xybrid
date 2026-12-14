@@ -2,10 +2,11 @@
 
 The registry counts every resolve in its usage analytics. download.sh fetches
 test models, so its resolve request says so (`binding=fixtures`, plus `ci=1`
-under CI, by the SDK's rule) and, when XYBRID_TRAFFIC_TOKEN holds a
-well-formed value, carries it as `X-Xybrid-Traffic-Token`. These tests source
-the script (which then defines its functions without running) and drive the
-request through a stub curl, so they need no network.
+under CI, by the SDK's rule) and, when XYBRID_TRAFFIC_TOKEN or else
+~/.config/xybrid/traffic-token holds a well-formed value, carries it as
+`X-Xybrid-Traffic-Token`. These tests source the script (which then defines its
+functions without running) and drive the request through a stub curl and a
+temporary HOME, so they need no network and never read a real token.
 """
 
 import os
@@ -19,6 +20,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "integration-tests" / "download.sh"
 TOKEN = "fixture.token-" + "Ab9_" * 8  # well-formed, not a real token
+FILE_TOKEN = "file.token-" + "Zz8-" * 8  # another fake one, for the token file
 CLEAN_ENV = ("CI", "XYBRID_CI", "XYBRID_TELEMETRY_OPTOUT", "XYBRID_TRAFFIC_TOKEN")
 
 
@@ -39,9 +41,20 @@ class DownloadScriptTests(unittest.TestCase):
             encoding="utf-8",
         )
         stub.chmod(0o755)
+        # Never the real home: its token file would leak into the tests.
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def write_token_file(self, content):
+        path = self.home / ".config" / "xybrid" / "traffic-token"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
+        return path
 
     def run_bash(self, command, xtrace=False, **env):
         environment = {key: value for key, value in os.environ.items() if key not in CLEAN_ENV}
+        environment["HOME"] = str(self.home)
+        environment.pop("XDG_CONFIG_HOME", None)
         environment.update(env)
         environment["PATH"] = f"{self.bin}{os.pathsep}{environment['PATH']}"
         environment["CURL_ARGS"] = str(self.root / "args")
@@ -116,6 +129,64 @@ class DownloadScriptTests(unittest.TestCase):
         self.assertNotIn(TOKEN, args, "the token must not be a curl argument (process list)")
         self.assertIn(f"X-Xybrid-Traffic-Token: {TOKEN}", (self.root / "stdin").read_text(encoding="utf-8"))
         self.assertNotIn(TOKEN, result.stderr, "xtrace must not print the token")
+
+    def test_the_token_file_is_used_when_the_variable_is_unset_or_blank(self):
+        self.write_token_file(f"  {FILE_TOKEN}  \r\nsecond line\n")
+        expected = ["X-Xybrid-Client: binding=fixtures", f"X-Xybrid-Traffic-Token: {FILE_TOKEN}"]
+        self.assertEqual(self.headers(), expected)
+        for blank in ["", " ", "\t "]:
+            with self.subTest(variable=blank):
+                self.assertEqual(self.headers(XYBRID_TRAFFIC_TOKEN=blank), expected)
+        self.write_token_file(FILE_TOKEN)
+        self.assertEqual(self.headers(), expected, "a file without a newline")
+
+    def test_the_variable_wins_over_the_file(self):
+        self.write_token_file(FILE_TOKEN + "\n")
+        self.assertEqual(
+            self.headers(XYBRID_TRAFFIC_TOKEN=TOKEN),
+            ["X-Xybrid-Client: binding=fixtures", f"X-Xybrid-Traffic-Token: {TOKEN}"],
+        )
+        # Like the SDK, a variable set on purpose is never swapped for the
+        # file's token, even when it is malformed.
+        self.assertEqual(self.headers(XYBRID_TRAFFIC_TOKEN="not a token"), ["X-Xybrid-Client: binding=fixtures"])
+
+    def test_a_malformed_token_file_is_ignored(self):
+        for content in ["", "\n", "two words\n", "tok;x\n", "a" * 4097, "tök\n", b"\xff\xfe\n"]:
+            with self.subTest(content=content):
+                self.write_token_file(content)
+                self.assertEqual(self.headers(), ["X-Xybrid-Client: binding=fixtures"])
+        # A directory where the file should be is no token either.
+        path = self.home / ".config" / "xybrid" / "traffic-token"
+        path.unlink()
+        path.mkdir()
+        self.assertEqual(self.headers(), ["X-Xybrid-Client: binding=fixtures"])
+
+    def test_only_home_dot_config_is_read(self):
+        # The SDK reads $HOME/.config, not XDG_CONFIG_HOME; so does the script.
+        elsewhere = self.root / "xdg" / "xybrid" / "traffic-token"
+        elsewhere.parent.mkdir(parents=True)
+        elsewhere.write_text(FILE_TOKEN + "\n", encoding="utf-8")
+        self.assertEqual(
+            self.headers(XDG_CONFIG_HOME=str(self.root / "xdg")), ["X-Xybrid-Client: binding=fixtures"]
+        )
+
+    def test_opting_out_ignores_the_token_file(self):
+        self.write_token_file(FILE_TOKEN + "\n")
+        for value in ["1", "true", "YES"]:
+            with self.subTest(value=value):
+                self.assertEqual(self.headers(CI="true", XYBRID_TELEMETRY_OPTOUT=value), [])
+
+    def test_the_file_token_reaches_curl_on_stdin_and_never_a_log(self):
+        self.write_token_file(FILE_TOKEN + "\n")
+        result = self.run_bash(
+            f'registry_get https://registry.example/resolve "{self.root / "out"}"',
+            xtrace=True,
+        )
+        self.assertEqual(result.stdout, "200")
+        args = (self.root / "args").read_text(encoding="utf-8")
+        self.assertNotIn(FILE_TOKEN, args, "the token must not be a curl argument (process list)")
+        self.assertIn(f"X-Xybrid-Traffic-Token: {FILE_TOKEN}", (self.root / "stdin").read_text(encoding="utf-8"))
+        self.assertNotIn(FILE_TOKEN, result.stderr, "xtrace must not print the token")
 
     def test_only_the_resolve_request_carries_headers(self):
         # Model files download from other hosts (Hugging Face, a CDN): no

@@ -42,7 +42,10 @@ use crate::model::{ModelLoader, SdkError};
 use crate::platform::current_platform;
 use crate::source::detect_platform;
 use crate::telemetry_optout::is_telemetry_opted_out;
-use crate::{get_binding, DEFAULT_BINDING, SDK_VERSION};
+use crate::{
+    get_app_label, get_binding, is_reserved_binding, is_valid_app_label, traffic_token,
+    DEFAULT_BINDING, SDK_VERSION,
+};
 use chrono::{DateTime, Utc};
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
@@ -84,27 +87,35 @@ pub const CLIENT_HEADER_NAME: &str = "X-Xybrid-Client";
 ///
 /// The `binding` argument is sanitized: if it contains any character outside
 /// `[a-z0-9_-]`, or is empty, it is replaced with [`DEFAULT_BINDING`] to
-/// prevent user-supplied junk from being smuggled into the header value.
+/// prevent user-supplied junk from being smuggled into the header value. The
+/// reserved bindings `monitor` and `fixtures` are replaced the same way.
 ///
 /// # Format
 ///
 /// `binding={b}; sdk_version={v}; core_version={cv}; platform={p}; backends={list}`
 ///
 /// `backends` is the comma-separated, alphabetical output of
-/// [`xybrid_core::features::enabled`]. When the process runs under CI
-/// (`XYBRID_CI=1`, or `CI` set and `XYBRID_CI` not `0`/`false`; see
-/// `docs/telemetry/registry.md`) the value ends with `; ci=1`. Nothing is
-/// appended otherwise: `ci=0` is never sent.
+/// [`xybrid_core::features::enabled`]. When a first-party app set a label
+/// with [`crate::XybridInit::app_label`], `; app={label}` follows. When the
+/// process runs under CI (`XYBRID_CI=1`, or `CI` set and `XYBRID_CI` not
+/// `0`/`false`; see `docs/telemetry/registry.md`) the value ends with
+/// `; ci=1`. Nothing is appended otherwise: `ci=0` is never sent.
 pub fn build_client_header(binding: &str) -> Option<String> {
-    build_client_header_with(binding, is_telemetry_opted_out(), is_ci())
+    build_client_header_with(binding, get_app_label(), is_telemetry_opted_out(), is_ci())
 }
 
 /// Pure helper underlying [`build_client_header`].
 ///
-/// Takes the opt-out and CI decisions as parameters so unit tests can
-/// exercise every branch without depending on the process-global `OnceLock`
-/// caches that [`is_telemetry_opted_out`] and [`is_ci`] keep.
-fn build_client_header_with(binding: &str, opted_out: bool, ci: bool) -> Option<String> {
+/// Takes the app label and the opt-out and CI decisions as parameters so unit
+/// tests can exercise every branch without depending on the process-global
+/// `OnceLock` caches that [`get_app_label`], [`is_telemetry_opted_out`] and
+/// [`is_ci`] read.
+fn build_client_header_with(
+    binding: &str,
+    app_label: Option<&str>,
+    opted_out: bool,
+    ci: bool,
+) -> Option<String> {
     if opted_out {
         return None;
     }
@@ -118,6 +129,12 @@ fn build_client_header_with(binding: &str, opted_out: bool, ci: bool) -> Option<
         current_platform(),
         backends,
     );
+    // The setter validates the label; checking again keeps any other value
+    // from adding fields to the header.
+    if let Some(label) = app_label.filter(|label| is_valid_app_label(label)) {
+        header.push_str("; app=");
+        header.push_str(label);
+    }
     if ci {
         header.push_str("; ci=1");
     }
@@ -436,6 +453,7 @@ fn classify_download_source(url: &str) -> &'static str {
 
 fn sanitize_binding(binding: &str) -> &str {
     let valid = !binding.is_empty()
+        && !is_reserved_binding(binding)
         && binding
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
@@ -516,6 +534,9 @@ pub struct RegistryClient {
     cache: CacheManager,
     /// HTTP agent with timeouts configured
     agent: ureq::Agent,
+    /// [`Self::agent`] without redirects, for metadata requests that carry
+    /// the traffic token (see [`traffic_token::call`]).
+    token_agent: ureq::Agent,
     /// Circuit breakers for each registry URL
     circuits: Vec<Arc<CircuitBreaker>>,
     /// Retry policy for API calls
@@ -548,11 +569,16 @@ impl RegistryClient {
             ));
         }
 
-        // Create HTTP agent with timeouts
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
-            .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
-            .build();
+        // Create HTTP agents with timeouts. A request carrying the traffic
+        // token follows no redirect: ureq would send the token on to the
+        // redirect's host.
+        let metadata_agent = || {
+            ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_millis(CONNECT_TIMEOUT_MS))
+                .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
+        };
+        let agent = metadata_agent().build();
+        let token_agent = metadata_agent().redirects(0).build();
 
         let cache = CacheManager::new()?;
 
@@ -572,6 +598,7 @@ impl RegistryClient {
             api_urls,
             cache,
             agent,
+            token_agent,
             circuits,
             retry_policy: RetryPolicy::default(),
             // Longer delays than API calls: downloads hit a CDN, not the registry.
@@ -587,9 +614,16 @@ impl RegistryClient {
     ///
     /// Each platform binding (Flutter, Kotlin, Swift, Unity) calls this with
     /// its own identifier so registry calls are attributed correctly. Defaults
-    /// to [`DEFAULT_BINDING`] when not set.
+    /// to [`DEFAULT_BINDING`] when not set. The reserved bindings `monitor`
+    /// and `fixtures` are ignored with a warning: the client keeps its binding.
     pub fn with_binding(mut self, binding: &'static str) -> Self {
-        self.binding = binding;
+        if is_reserved_binding(binding) {
+            warn!(
+                "RegistryClient::with_binding: binding {binding:?} is reserved for Xybrid's own traffic; ignored"
+            );
+        } else {
+            self.binding = binding;
+        }
         self
     }
 
@@ -607,28 +641,39 @@ impl RegistryClient {
         self
     }
 
-    /// Apply the [`CLIENT_HEADER_NAME`] header to a request when telemetry is opted in.
+    /// Send a registry metadata GET to `url`.
     ///
-    /// When [`is_telemetry_opted_out`] is true, returns the request unchanged so
-    /// no header is set on the wire.
-    fn apply_client_header(&self, req: ureq::Request) -> ureq::Request {
-        let req = xybrid_core::tracing::inject_trace_headers(req);
-        self.apply_client_header_with(req, is_telemetry_opted_out(), is_ci())
+    /// When telemetry is opted in, the request carries the
+    /// [`CLIENT_HEADER_NAME`] header, and the traffic token when it goes to a
+    /// Xybrid registry host (see [`crate::traffic_token`]). When
+    /// [`is_telemetry_opted_out`] is true, neither header is set on the wire.
+    /// A request with the token follows no redirect: on a redirect it is sent
+    /// again without the token, so the token never reaches another host.
+    /// Model downloads never come through here.
+    // The result is ureq's own, which `handle_response` takes as it is.
+    #[allow(clippy::result_large_err)]
+    fn get_metadata(&self, url: &str) -> Result<ureq::Response, ureq::Error> {
+        let opted_out = is_telemetry_opted_out();
+        traffic_token::call(&self.agent, &self.token_agent, opted_out, |agent| {
+            let req = xybrid_core::tracing::inject_trace_headers(agent.get(url));
+            self.apply_client_header_with(req, get_app_label(), opted_out, is_ci())
+        })
     }
 
-    /// Same as [`Self::apply_client_header`] but takes the opt-out and CI
-    /// flags explicitly.
+    /// Apply the [`CLIENT_HEADER_NAME`] header for [`Self::get_metadata`],
+    /// taking the app label and the opt-out and CI flags explicitly.
     ///
     /// Tests use this to exercise every branch without depending on the
-    /// process-global `OnceLock` caches that [`is_telemetry_opted_out`] and
-    /// [`is_ci`] keep.
+    /// process-global `OnceLock` caches that [`get_app_label`],
+    /// [`is_telemetry_opted_out`] and [`is_ci`] read.
     fn apply_client_header_with(
         &self,
         req: ureq::Request,
+        app_label: Option<&str>,
         opted_out: bool,
         ci: bool,
     ) -> ureq::Request {
-        match build_client_header_with(self.binding, opted_out, ci) {
+        match build_client_header_with(self.binding, app_label, opted_out, ci) {
             Some(value) => req.set(CLIENT_HEADER_NAME, &value),
             None => req,
         }
@@ -682,8 +727,7 @@ impl RegistryClient {
     pub fn list_models(&self) -> Result<Vec<ModelSummary>, SdkError> {
         self.execute_with_fallback(|api_url| {
             let url = format!("{}/v1/models", api_url);
-            let req = self.apply_client_header(self.agent.get(&url));
-            let response = req.call();
+            let response = self.get_metadata(&url);
             self.handle_response(response, "list models")
         })
         .and_then(|response| {
@@ -701,8 +745,7 @@ impl RegistryClient {
     pub fn get_model(&self, mask: &str) -> Result<ModelDetail, SdkError> {
         self.execute_with_fallback(|api_url| {
             let url = format!("{}/v1/models/{}", api_url, mask);
-            let req = self.apply_client_header(self.agent.get(&url));
-            let response = req.call();
+            let response = self.get_metadata(&url);
             self.handle_response_with_404(response, "get model", |_| {
                 SdkError::ModelNotFound(format!("Model '{}' not found", mask))
             })
@@ -741,8 +784,7 @@ impl RegistryClient {
                 xybrid_core::features::enabled(),
                 os.as_deref(),
             );
-            let req = self.apply_client_header(self.agent.get(&url));
-            let response = req.call();
+            let response = self.get_metadata(&url);
             self.handle_response_with_404(response, "resolve model", |response| {
                 resolve_not_found(response, mask, &platform)
             })
@@ -3645,7 +3687,7 @@ mod tests {
 
     #[test]
     fn build_client_header_default_binding_has_all_fields() {
-        let header = build_client_header_with("rust", false, false)
+        let header = build_client_header_with("rust", None, false, false)
             .expect("header must be built when not opted out");
         assert!(
             header.starts_with("binding=rust;"),
@@ -3679,14 +3721,14 @@ mod tests {
         // Tests the inner helper directly so it doesn't fight the OnceLock-
         // cached opt-out state owned by `is_telemetry_opted_out` in other tests.
         // The opt-out drops the whole header, CI label included.
-        assert!(build_client_header_with("rust", true, false).is_none());
-        assert!(build_client_header_with("rust", true, true).is_none());
+        assert!(build_client_header_with("rust", None, true, false).is_none());
+        assert!(build_client_header_with("rust", None, true, true).is_none());
     }
 
     #[test]
     fn build_client_header_ends_with_ci_label_under_ci() {
-        let plain = build_client_header_with("rust", false, false).unwrap();
-        let labelled = build_client_header_with("rust", false, true).unwrap();
+        let plain = build_client_header_with("rust", None, false, false).unwrap();
+        let labelled = build_client_header_with("rust", None, false, true).unwrap();
         assert_eq!(labelled, format!("{plain}; ci=1"));
     }
 
@@ -3696,13 +3738,13 @@ mod tests {
         // that dropped `is_ci()` there would pass every pure-helper test.
         assert_eq!(
             build_client_header("rust"),
-            build_client_header_with("rust", is_telemetry_opted_out(), is_ci())
+            build_client_header_with("rust", get_app_label(), is_telemetry_opted_out(), is_ci())
         );
     }
 
     #[test]
     fn build_client_header_never_sends_ci_zero() {
-        let header = build_client_header_with("rust", false, false).unwrap();
+        let header = build_client_header_with("rust", None, false, false).unwrap();
         assert!(!header.contains("ci="), "no ci key outside CI: {header}");
         assert!(
             header.ends_with(&format!(
@@ -3715,7 +3757,7 @@ mod tests {
 
     #[test]
     fn build_client_header_malformed_binding_falls_back_to_default() {
-        let header = build_client_header_with("flutter; injected", false, false)
+        let header = build_client_header_with("flutter; injected", None, false, false)
             .expect("header must be built when not opted out");
         assert!(
             header.starts_with("binding=rust;"),
@@ -3731,7 +3773,7 @@ mod tests {
 
     #[test]
     fn build_client_header_uppercase_binding_falls_back_to_default() {
-        let header = build_client_header_with("FLUTTER", false, false).unwrap();
+        let header = build_client_header_with("FLUTTER", None, false, false).unwrap();
         assert!(
             header.starts_with("binding=rust;"),
             "uppercase binding is not in the [a-z0-9_-] allowlist: {}",
@@ -3741,7 +3783,7 @@ mod tests {
 
     #[test]
     fn build_client_header_empty_binding_falls_back_to_default() {
-        let header = build_client_header_with("", false, false).unwrap();
+        let header = build_client_header_with("", None, false, false).unwrap();
         assert!(header.starts_with("binding=rust;"));
     }
 
@@ -3756,7 +3798,7 @@ mod tests {
             "swift",
             "unity",
         ] {
-            let header = build_client_header_with(binding, false, false).unwrap();
+            let header = build_client_header_with(binding, None, false, false).unwrap();
             let prefix = format!("binding={};", binding);
             assert!(
                 header.starts_with(&prefix),
@@ -3768,13 +3810,79 @@ mod tests {
     }
 
     #[test]
+    fn build_client_header_refuses_reserved_bindings() {
+        // `monitor` and `fixtures` are Xybrid's own probes and fixture
+        // scripts; an SDK caller that names them reports the default.
+        for binding in ["monitor", "fixtures"] {
+            let header = build_client_header_with(binding, None, false, false).unwrap();
+            assert!(header.starts_with("binding=rust;"), "{binding}: {header}");
+        }
+        // Bindings outside the reserved pair, xycloud's and the CLI's
+        // included, are unchanged.
+        for binding in ["xycloud", "cli", "monitoring", "fixture"] {
+            let header = build_client_header_with(binding, None, false, false).unwrap();
+            assert!(
+                header.starts_with(&format!("binding={binding};")),
+                "{binding}: {header}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_client_header_appends_the_app_label() {
+        let plain = build_client_header_with("flutter", None, false, false).unwrap();
+        let labelled = build_client_header_with("flutter", Some("offlinegpt"), false, false)
+            .expect("header must be built when not opted out");
+        assert_eq!(labelled, format!("{plain}; app=offlinegpt"));
+        assert!(
+            !plain.contains("app="),
+            "no app key without a label: {plain}"
+        );
+    }
+
+    #[test]
+    fn build_client_header_puts_the_ci_label_after_the_app_label() {
+        let plain = build_client_header_with("rust", None, false, false).unwrap();
+        let labelled = build_client_header_with("rust", Some("offlinegpt"), false, true).unwrap();
+        assert_eq!(labelled, format!("{plain}; app=offlinegpt; ci=1"));
+    }
+
+    #[test]
+    fn build_client_header_drops_a_malformed_app_label() {
+        // The setter refuses these too; the builder must never let one add or
+        // override a field.
+        let plain = build_client_header_with("rust", None, false, false).unwrap();
+        for label in [
+            "",
+            "OfflineGPT",
+            "2app",
+            "app;binding=monitor",
+            "app; ci=1",
+            "app=x",
+            &"a".repeat(33),
+        ] {
+            assert_eq!(
+                build_client_header_with("rust", Some(label), false, false).unwrap(),
+                plain,
+                "{label:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn opting_out_drops_the_app_label_with_the_header() {
+        assert!(build_client_header_with("rust", Some("offlinegpt"), true, false).is_none());
+        assert!(build_client_header_with("rust", Some("offlinegpt"), true, true).is_none());
+    }
+
+    #[test]
     fn build_client_header_renders_empty_backends_list_without_panic() {
         // We can't dynamically clear the compiled-in features table at runtime,
         // but we can assert the header always includes the literal `backends=`
         // key and never panics when the value is empty (the join on an empty
         // slice yields ""). When no features are enabled, the header would end
         // with `backends=` — and that is valid output, not a panic surface.
-        let header = build_client_header_with("rust", false, false).unwrap();
+        let header = build_client_header_with("rust", None, false, false).unwrap();
         assert!(
             header.contains("backends="),
             "header always carries the backends key: {}",
@@ -3896,7 +4004,7 @@ mod tests {
                 &["tts-zzz", "zzz-phonon-31m"],
                 Some(os),
             );
-            let request = client.apply_client_header_with(client.agent.get(&url), true, true);
+            let request = client.apply_client_header_with(client.agent.get(&url), None, true, true);
             assert_eq!(request.header(CLIENT_HEADER_NAME), None);
             assert_eq!(
                 request.url(),
@@ -4792,7 +4900,7 @@ mod tests {
         // by `is_telemetry_opted_out` and `is_ci`.
         let client = RegistryClient::with_url("http://127.0.0.1:1").unwrap();
         let req = client.agent.get("http://127.0.0.1:1/v1/models");
-        let req = client.apply_client_header_with(req, false, false);
+        let req = client.apply_client_header_with(req, None, false, false);
         let header = req.header(CLIENT_HEADER_NAME);
         assert!(header.is_some(), "header must be set when opt-out is false");
         let value = header.unwrap();
@@ -4810,7 +4918,7 @@ mod tests {
             .unwrap()
             .with_binding("python");
         let req = client.agent.get("http://127.0.0.1:1/v1/models");
-        let req = client.apply_client_header_with(req, false, true);
+        let req = client.apply_client_header_with(req, None, false, true);
         let value = req.header(CLIENT_HEADER_NAME).unwrap();
         assert!(value.starts_with("binding=python;"), "value: {}", value);
         assert!(value.ends_with("; ci=1"), "value: {}", value);
@@ -4821,7 +4929,7 @@ mod tests {
         let client = RegistryClient::with_url("http://127.0.0.1:1").unwrap();
         for ci in [false, true] {
             let req = client.agent.get("http://127.0.0.1:1/v1/models");
-            let req = client.apply_client_header_with(req, true, ci);
+            let req = client.apply_client_header_with(req, None, true, ci);
             assert_eq!(
                 req.header(CLIENT_HEADER_NAME),
                 None,
@@ -4836,13 +4944,40 @@ mod tests {
             .unwrap()
             .with_binding("flutter");
         let req = client.agent.get("http://127.0.0.1:1/v1/models");
-        let req = client.apply_client_header_with(req, false, false);
+        let req = client.apply_client_header_with(req, None, false, false);
         let value = req.header(CLIENT_HEADER_NAME).unwrap();
         assert!(
             value.starts_with("binding=flutter;"),
             "configured binding must flow into the header: {}",
             value
         );
+    }
+
+    #[test]
+    fn with_binding_refuses_reserved_bindings() {
+        for binding in ["monitor", "fixtures"] {
+            let client = RegistryClient::with_url("http://127.0.0.1:1")
+                .unwrap()
+                .with_binding("flutter")
+                .with_binding(binding);
+            assert_eq!(client.binding(), "flutter", "{binding} is refused");
+        }
+        let client = RegistryClient::with_url("http://127.0.0.1:1")
+            .unwrap()
+            .with_binding("xycloud");
+        assert_eq!(client.binding(), "xycloud");
+    }
+
+    #[test]
+    fn apply_client_header_carries_the_app_label() {
+        let client = RegistryClient::with_url("http://127.0.0.1:1")
+            .unwrap()
+            .with_binding("flutter");
+        let req = client.agent.get("http://127.0.0.1:1/v1/models");
+        let req = client.apply_client_header_with(req, Some("offlinegpt"), false, false);
+        let value = req.header(CLIENT_HEADER_NAME).unwrap();
+        assert!(value.starts_with("binding=flutter;"), "{value}");
+        assert!(value.ends_with("; app=offlinegpt"), "{value}");
     }
 
     // ------------------------------------------------------------------------
@@ -4867,9 +5002,10 @@ mod tests {
         // as a test failure, not a silent pass.
         use httpmock::prelude::*;
 
-        // The wire path reads the process's CI decision, so the expected
-        // value does too (`; ci=1` when the suite itself runs under CI).
-        let expected = build_client_header_with("flutter", false, is_ci())
+        // The wire path reads the process's app label and CI decision, so the
+        // expected value does too (`; ci=1` when the suite itself runs under
+        // CI).
+        let expected = build_client_header_with("flutter", get_app_label(), false, is_ci())
             .expect("header must be built when not opted out");
 
         let server = MockServer::start();
@@ -4964,7 +5100,7 @@ mod tests {
 
         let client = RegistryClient::with_url(server.base_url()).unwrap();
         let url = format!("{}/v1/models", server.base_url());
-        let req = client.apply_client_header_with(client.agent.get(&url), true, true);
+        let req = client.apply_client_header_with(client.agent.get(&url), None, true, true);
         let response = req.call().expect("request should reach mock server");
         assert_eq!(response.status(), 200);
 
@@ -4974,5 +5110,148 @@ mod tests {
             0,
             "X-Xybrid-Client header must NOT be sent when opted out"
         );
+    }
+
+    // ------------------------------------------------------------------------
+    // Traffic token on the wire.
+    //
+    // A `TestRegistry` makes the mock server count as a Xybrid registry host
+    // with a fake token, for this thread only, so these tests never read or
+    // send the process's own token.
+    // ------------------------------------------------------------------------
+
+    /// A well-formed fake token, made at run time.
+    fn fake_traffic_token() -> String {
+        format!("test.{}-{}", "Ab9_".repeat(8), std::process::id())
+    }
+
+    /// httpmock matcher: the request has no traffic token header.
+    fn no_traffic_token(req: &httpmock::prelude::HttpMockRequest) -> bool {
+        req.headers.as_ref().is_none_or(|headers| {
+            !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(traffic_token::TRAFFIC_TOKEN_HEADER))
+        })
+    }
+
+    #[test]
+    fn a_redirected_token_request_is_sent_again_without_the_token() {
+        // ureq sends custom headers on to wherever a redirect points, so a
+        // request carrying the token must not follow one. The redirect here
+        // goes to another host over plain HTTP: the token must never get
+        // there, and each call must still return that host's answer.
+        use httpmock::prelude::*;
+
+        let registry = MockServer::start();
+        let elsewhere = MockServer::start();
+        let token = fake_traffic_token();
+        let _test_registry =
+            traffic_token::test_registry::TestRegistry::new(&registry.base_url(), &token);
+
+        let model = r#"{"id":"moved-model","family":"test","task":"text-generation","parameters":1,"description":"from elsewhere","variants":["universal"]}"#;
+        let detail = r#"{"id":"moved-model","family":"test","task":"text-generation","parameters":1,"description":"from elsewhere","default_variant":null,"variants":{}}"#;
+        let resolved = r#"{"mask":"moved-model","platform":"x","resolved":{"hf_repo":"o/r","file":"moved.xyb","download_url":"https://x","format":"onnx","quantization":"fp32","size_bytes":1,"sha256":""}}"#;
+        let list_body = format!(r#"{{"models":[{model}]}}"#);
+        let routes = [
+            ("/v1/models", list_body.as_str()),
+            ("/v1/models/test-model", detail),
+            ("/v1/models/test-model/resolve", resolved),
+        ];
+
+        let mut mocks = Vec::new();
+        for (path, body) in routes {
+            let location = elsewhere.url(path);
+            let tagged = registry.mock(|when, then| {
+                when.method(GET)
+                    .path(path)
+                    .header(traffic_token::TRAFFIC_TOKEN_HEADER, token.as_str());
+                then.status(302).header("location", location.as_str());
+            });
+            let untagged = registry.mock(|when, then| {
+                when.method(GET)
+                    .path(path)
+                    .header_exists(CLIENT_HEADER_NAME)
+                    .matches(no_traffic_token);
+                then.status(302).header("location", location.as_str());
+            });
+            let landed = elsewhere.mock(|when, then| {
+                when.method(GET).path(path).matches(no_traffic_token);
+                then.status(200)
+                    .header("content-type", "application/json")
+                    .body(body);
+            });
+            let leaked = elsewhere.mock(|when, then| {
+                when.method(GET)
+                    .path(path)
+                    .header_exists(traffic_token::TRAFFIC_TOKEN_HEADER);
+                then.status(599).body("TOKEN FOLLOWED THE REDIRECT");
+            });
+            mocks.push((path, tagged, untagged, landed, leaked));
+        }
+
+        let client = RegistryClient::with_url(registry.base_url()).unwrap();
+        let models = client
+            .list_models()
+            .expect("list_models follows the redirect");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].description, "from elsewhere");
+        let detail = client
+            .get_model("test-model")
+            .expect("get_model follows the redirect");
+        assert_eq!(detail.description, "from elsewhere");
+        let resolved = client
+            .resolve("test-model", Some("apple-arm64-cpu"))
+            .expect("resolve follows the redirect");
+        assert_eq!(resolved.file, "moved.xyb");
+
+        for (path, tagged, untagged, landed, leaked) in mocks {
+            assert_eq!(
+                tagged.hits(),
+                1,
+                "{path}: the token went once, to the registry"
+            );
+            assert_eq!(untagged.hits(), 1, "{path}: sent again without the token");
+            assert_eq!(landed.hits(), 1, "{path}: the redirect was followed");
+            assert_eq!(leaked.hits(), 0, "{path}: the token followed the redirect");
+        }
+    }
+
+    #[test]
+    fn a_token_request_that_is_not_redirected_is_sent_once() {
+        use httpmock::prelude::*;
+
+        let registry = MockServer::start();
+        let token = fake_traffic_token();
+        let _test_registry =
+            traffic_token::test_registry::TestRegistry::new(&registry.base_url(), &token);
+
+        let tagged = registry.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/models")
+                .header_exists(CLIENT_HEADER_NAME)
+                .header(traffic_token::TRAFFIC_TOKEN_HEADER, token.as_str());
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(r#"{"models": []}"#);
+        });
+        let missing = registry.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/models/missing-model")
+                .header(traffic_token::TRAFFIC_TOKEN_HEADER, token.as_str());
+            then.status(404).body("not found");
+        });
+        let untagged = registry.mock(|when, then| {
+            when.method(GET).matches(no_traffic_token);
+            then.status(599).body("SENT AGAIN WITHOUT A REDIRECT");
+        });
+
+        let client = RegistryClient::with_url(registry.base_url()).unwrap();
+        assert!(client.list_models().expect("list_models").is_empty());
+        let err = client.get_model("missing-model").unwrap_err();
+        assert!(matches!(err, SdkError::ModelNotFound(_)), "{err:?}");
+
+        assert_eq!(tagged.hits(), 1);
+        assert_eq!(missing.hits(), 1, "a 404 is returned as it is");
+        assert_eq!(untagged.hits(), 0, "only a redirect sends a request again");
     }
 }

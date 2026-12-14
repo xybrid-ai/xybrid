@@ -24,10 +24,9 @@ name: "Release: Publish"
 #      finds an older zip; the job then fails with nothing public (no tag,
 #      no packages). release-prep can only recreate the draft while
 #      release/<tag> exists. If the merge deleted it, push release/<tag>
-#      again from master, then merge the new release PR, or re-run the
-#      failed jobs when release-prep pushed no checksum commit and so could
-#      open none. Otherwise let release-prep finish, then re-run the failed
-#      jobs. The error says which.
+#      again at the merge commit, then re-run the failed jobs, or merge the
+#      new release PR if release-prep pushed a checksum commit. Otherwise let
+#      release-prep finish, then re-run the failed jobs. The error says which.
 #      Also verifies the draft’s signed Flutter manifest and native inputs
 #      digest against the merge commit.
 #   3. Retargets the draft release at the PR's merge commit and publishes
@@ -102,7 +101,7 @@ jobs:
       merge_sha: ${{ steps.meta.outputs.merge_sha }}
       already_published: ${{ steps.meta.outputs.already_published }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           fetch-depth: 0
@@ -172,8 +171,15 @@ jobs:
       # Both scripts read the pins next to them: run the merge commit's copies.
       # release-prep creates the draft with --target release/<tag>, and this
       # repository deletes that branch on merge; without it, cut the release
-      # again. A re-cut whose zip has the checksum master already pins pushes
-      # no commit, so no release PR can open and this run is re-run instead.
+      # again, from the merge commit: a re-run of this job checks the draft
+      # against MERGE_SHA, and master may have moved on since. A re-cut whose
+      # zip has the checksum MERGE_SHA already pins pushes no commit, so no
+      # release PR can open and this run is re-run instead. A re-cut that
+      # pushes one opens a release PR. If master moved since MERGE_SHA, that PR
+      # needs an update, which runs release-prep again; it must not merge
+      # before that run recreates the draft. This job would catch stale
+      # natives then, but nothing compares the draft's other packages (the
+      # Android zip, the web and observability archives) with the merge.
       - name: Verify the draft's XCFramework against the merge commit
         id: draft-xcframework
         if: steps.meta.outputs.already_published == 'false'
@@ -188,7 +194,7 @@ jobs:
           if git ls-remote --exit-code --heads origin "release/${TAG}" > /dev/null; then
             NEXT="Let release-prep's run on release/${TAG} recreate the draft (re-run its failed jobs if it stopped), then re-run this job: ${RERUN}"
           else
-            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft. Cut the release again from an up-to-date master (git fetch origin && git push origin origin/master:refs/heads/release/${TAG}). If release-prep pushes a checksum commit, merge the Release ${TAG} PR it opens. If it pushes none, the branch holds nothing master lacks and GitHub can open no PR (release-prep's Open release PR job fails); once the draft is recreated, re-run this job: ${RERUN}"
+            NEXT="The merge deleted release/${TAG}, so release-prep cannot recreate the draft. Cut the release again from the merge commit, so the new draft is built from the commit this job checks: git fetch origin && git push origin ${MERGE_SHA}:refs/heads/release/${TAG}. If release-prep pushes no checksum commit, the branch holds nothing master lacks and GitHub can open no PR (release-prep's Open release PR job fails); once the draft is recreated, re-run this job: ${RERUN}. If it pushes one, merge the Release ${TAG} PR it opens instead. If master has moved since ${MERGE_SHA}, that PR needs an update, which runs release-prep again: merge only after that run has recreated the draft. This job checks only the XCFramework and the Flutter libraries, so an earlier merge would publish the old draft's Android, web and observability packages under the new tag"
           fi
           echo "next=${NEXT}" >> "$GITHUB_OUTPUT"
           HELD="Nothing was published and no tag was created: the release is still a draft."
@@ -206,7 +212,7 @@ jobs:
             exit 1
           fi
 
-      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         if: steps.meta.outputs.already_published == 'false'
 
       - name: Verify the draft's Flutter natives against the merge commit
@@ -267,7 +273,7 @@ jobs:
     needs: [publish-release]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
 
@@ -289,14 +295,14 @@ jobs:
     needs: [publish-release]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Use the verifier pinned by the workflow. Read the released
           # crate files and Git tree as data for the two digest checks.
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Download and verify all Flutter assets anonymously
         working-directory: bindings/flutter/cargokit/build_tool
@@ -337,18 +343,18 @@ jobs:
     needs: [publish-release, verify-spm-checksum]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
 
       - name: Populate native sources for the transcribe.cpp crate
         run: git submodule update --init --depth 1 -- vendor/transcribe-cpp
 
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           prefix-key: "v1-rust"
           shared-key: "publish-crates"
@@ -445,14 +451,14 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
-      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
       # flutter-actions/setup-flutter is pinned to an untagged commit
       # (mirrors the SHA the upstream pub.dev publish workflow uses; no
       # corresponding release tag exists on flutter-actions/setup-flutter).
-      - uses: flutter-actions/setup-flutter@18c66a64fb6f6d3338c63cabbc5cd6da395e7f1d
+      - uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc
       - name: Install dependencies
         run: dart pub get
         working-directory: bindings/flutter
@@ -586,18 +592,18 @@ jobs:
     needs: [publish-release, verify-spm-checksum]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
 
       - name: Set up JDK 17
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platform-tools
 
@@ -691,12 +697,12 @@ jobs:
       run:
         working-directory: bindings/react-native
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
 
       - name: Use Node.js
-        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
@@ -778,12 +784,12 @@ jobs:
       run:
         working-directory: bindings/observability-js
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
 
       - name: Use Node.js
-        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
@@ -855,12 +861,12 @@ jobs:
       run:
         working-directory: bindings/web
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
 
       - name: Use Node.js
-        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
@@ -948,7 +954,7 @@ jobs:
     needs: [publish-release, verify-spm-checksum]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
           fetch-depth: 0
