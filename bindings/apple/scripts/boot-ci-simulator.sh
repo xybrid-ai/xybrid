@@ -13,7 +13,7 @@
 #
 # --start-only returns once the boot is requested instead of waiting for the
 # device to finish booting, and looks for a runtime once instead of retrying.
-# A fresh simulator spends about two minutes in data migration, so a job can
+# A fresh simulator spends one to four minutes in data migration, so a job can
 # start it before a long build and wait for it afterwards with
 # `xcrun simctl bootstatus "$SIM_ID" -b`.
 #
