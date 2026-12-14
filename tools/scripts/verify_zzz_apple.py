@@ -27,7 +27,7 @@ carry bitcode from Rust's LLVM, which an older Xcode's llvm-nm cannot parse
 (Xcode 16.4's fails on LLVM 21's). With that flag llvm-nm skips a member that
 is bitcode only (C or C++ built with -flto) without a word, so the gate first
 requires every member but the archive's symbol table to be an arm64 Mach-O
-object.
+relocatable object (MH_OBJECT).
 
 Both modes also run the libc canary. The engine's bundled runtime defines
 memcpy, strlen, expf, __stack_chk_fail and more; an XCFramework is a static
@@ -107,8 +107,12 @@ AR_MAGIC = b"!<arch>\n"
 AR_HEADER = 60
 # The ranlib table libtool puts first; every other member must be an object.
 SYMBOL_TABLES = frozenset((b"__.SYMDEF", b"__.SYMDEF SORTED", b"__.SYMDEF_64", b"__.SYMDEF_64 SORTED"))
-# MH_MAGIC_64 then CPU_TYPE_ARM64, little-endian: both slices are arm64.
+# MH_MAGIC_64 then CPU_TYPE_ARM64, little-endian: both slices are arm64. The
+# 64-bit header is 32 bytes; its filetype (offset 12) must be MH_OBJECT, as a
+# dylib or bundle shares the first eight bytes.
 MACHO_ARM64 = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
+MACH_HEADER_64 = 32
+MH_OBJECT = 1
 MAX_DIAGNOSTIC_LINES = 20
 MAX_DIAGNOSTIC_LINE = 400
 MAX_LIBRARY = 1024 * 1024 * 1024
@@ -163,7 +167,8 @@ def require_macho_members(data: bytes, label: str, public: bool) -> None:
         if index == 0 and name in SYMBOL_TABLES:
             continue
         objects += 1
-        if data[start:min(end, start + len(MACHO_ARM64))] != MACHO_ARM64:
+        if not (end - start >= MACH_HEADER_64 and data[start:start + len(MACHO_ARM64)] == MACHO_ARM64
+                and int.from_bytes(data[start + 12:start + 16], "little") == MH_OBJECT):
             foreign += 1
             first = first or name
     require(objects, f"{label}: the archive has no object members")

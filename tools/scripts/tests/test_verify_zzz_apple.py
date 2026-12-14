@@ -2,7 +2,9 @@
 
 Slice archives are real BSD ar archives, as libtool writes them: a ranlib
 table, then object members. A Mach-O member is the arm64 Mach-O magic followed
-by a JSON symbol spec; a bitcode member starts with LLVM's bitcode magic. A
+by the rest of a 64-bit header (filetype MH_OBJECT unless a test says
+otherwise) and a JSON symbol spec; a bitcode member starts with LLVM's bitcode
+magic. A
 fake nm renders them the way Darwin's LLVM nm prints `nm -A -P -g` for a
 static archive, including how it treats bitcode: without --no-llvm-bc it reads
 the bitcode a Mach-O member embeds (and fails on bitcode newer than its own
@@ -45,6 +47,7 @@ FRAMEWORK = "XybridFFI.xcframework"
 SECRET = "_zzz_private_engine_symbol"
 MACHO_ARM64 = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
 MACHO_X86_64 = b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"
+MH_OBJECT, MH_DYLIB, MH_BUNDLE = 1, 6, 8
 BITCODE = b"BC\xc0\xde"
 # What Rust's prebuilt std ships for Apple targets: a Mach-O object whose
 # __LLVM,__bitcode section holds bitcode from Rust's LLVM.
@@ -74,7 +77,7 @@ while offset < len(data):
     if member.startswith("__.SYMDEF"):
         continue
     if body.startswith(b"\xcf\xfa\xed\xfe"):
-        spec = json.loads(body[8:].split(b"\n", 1)[0])
+        spec = json.loads(body[32:].split(b"\n", 1)[0])
     elif body.startswith(b"BC\xc0\xde"):
         if object_view:
             continue  # --no-llvm-bc: a bitcode-only member is skipped silently
@@ -120,10 +123,11 @@ def ar_archive(members, symdef=True):
     return bytes(out)
 
 
-def macho(symbols, cpu=MACHO_ARM64, tail=b"", **spec):
-    """A Mach-O member: [(name, nm type)], plus fake-nm controls (stderr,
-    extra_lines, bitcode) and bytes the gate's marker check reads."""
-    return cpu + json.dumps(dict(symbols=symbols, **spec)).encode() + b"\n" + tail
+def macho(symbols, cpu=MACHO_ARM64, filetype=MH_OBJECT, **spec):
+    """A Mach-O member: a 32-byte header, then [(name, nm type)] plus fake-nm
+    controls (stderr, extra_lines, bitcode)."""
+    header = cpu + (0).to_bytes(4, "little") + filetype.to_bytes(4, "little") + bytes(16)
+    return header + json.dumps(dict(symbols=symbols, **spec)).encode() + b"\n"
 
 
 def bitcode(symbols):
@@ -335,7 +339,10 @@ class GateTests(unittest.TestCase):
                                                  "-flto?), which nm would skip unread"), stderr)
 
     def test_members_of_another_architecture_or_format_fail(self):
-        for body in (macho([("_x86_only", "T")], cpu=MACHO_X86_64), b"\x7fELF\x02\x01\x01", b"", b"\xcf\xfa"):
+        foreign = (macho([("_x86_only", "T")], cpu=MACHO_X86_64), macho([("_dylib", "T")], filetype=MH_DYLIB),
+                   macho([("_bundle", "T")], filetype=MH_BUNDLE), macho([])[:31], MACHO_ARM64,
+                   b"\x7fELF\x02\x01\x01", b"", b"\xcf\xfa")
+        for body in foreign:
             with self.subTest(body=body[:8]):
                 members = {"foreign.o": body}
                 self.assertFails(self.gate(plain_library(members), speech=False),
