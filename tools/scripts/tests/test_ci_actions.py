@@ -12,6 +12,9 @@ things true that nothing else would catch:
   * Every job that fetches a registry-hosted model may mint the registry
     traffic token (`id-token: write`), so its requests are labelled as this
     repository's CI rather than counted as an unknown caller.
+
+It also pins the Android consumer jobs' Gradle dependency cache, which keeps
+Maven Central's rate limit away from their builds.
 """
 
 import json
@@ -107,6 +110,41 @@ class SharedActionTests(unittest.TestCase):
     def test_setup_rust_saves_the_cache_only_on_master(self):
         action = (ACTIONS / "setup-rust" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/master' }}", action)
+
+    def test_android_consumer_jobs_resolve_from_their_master_cache(self):
+        # Maven Central's 429s failed these jobs' Gradle resolution. Each
+        # restores its own dependency cache before its first Gradle call and
+        # saves it, from master only, after its last.
+        body = (WORKFLOWS / "build-android.yml").read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+        parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
+        jobs = dict(zip(parts[1::2], parts[2::2]))
+        gradle_jobs = [job for job, text in jobs.items() if "consumer-smoke" in text and "gradlew" in text]
+        self.assertEqual(sorted(gradle_jobs), ["dlopen-gate", "observability-scenario"])
+        for job in gradle_jobs:
+            with self.subTest(job=job):
+                steps = re.split(r"^      - ", jobs[job].split("\n    steps:\n", 1)[1], flags=re.MULTILINE)[1:]
+                steps = ["".join(line for line in step.splitlines(True) if not line.lstrip().startswith("#"))
+                         for step in steps]
+                gradle = [i for i, step in enumerate(steps) if "gradlew" in step]
+                restore = [i for i, step in enumerate(steps) if "actions/cache/restore@" in step]
+                save = [i for i, step in enumerate(steps) if "actions/cache/save@" in step]
+                self.assertEqual(len(restore), 1, "one restore step")
+                self.assertEqual(len(save), 1, "one save step")
+                self.assertLess(restore[0], gradle[0], "restore before the first Gradle call")
+                self.assertGreater(save[0], gradle[-1], "save after the last Gradle call")
+                restore, save = steps[restore[0]], steps[save[0]]
+                self.assertIn("id: consumer-gradle\n", restore)
+                self.assertIn("path: ~/.gradle/caches/modules-2\n", restore)
+                # Its own key: the two jobs resolve different sets, and the
+                # first save under a shared key would win.
+                self.assertIn(f"key: consumer-gradle-${{{{ runner.os }}}}-{job}-${{{{ hashFiles(", restore)
+                self.assertIn(f"restore-keys: consumer-gradle-${{{{ runner.os }}}}-{job}-\n", restore)
+                self.assertIn("'bindings/kotlin/consumer-smoke/**/*.gradle.kts'", restore)
+                self.assertIn("'bindings/kotlin/gradle/wrapper/gradle-wrapper.properties'", restore)
+                self.assertIn("if: github.ref == 'refs/heads/master' && "
+                              "steps.consumer-gradle.outputs.cache-hit != 'true'\n", save)
+                self.assertIn("path: ~/.gradle/caches/modules-2\n", save)
+                self.assertIn("key: ${{ steps.consumer-gradle.outputs.cache-primary-key }}\n", save)
 
 
 MODELS = REPO / "integration-tests" / "fixtures" / "models" / "models.json"

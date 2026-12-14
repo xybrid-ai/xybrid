@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **App label for Xybrid's own apps.** `xybrid_sdk::init().app_label("…")`
+  (Rust) and `Xybrid.init(appLabel: '…')` (Flutter) add `app=<label>` to the
+  `X-Xybrid-Client` registry header, so first-party apps such as OfflineGPT
+  are reported apart from third-party adoption. The registry keeps only its
+  allowlisted first-party names and records any other value as `other`. A
+  label must match `[a-z][a-z0-9_-]{0,31}`; any other value is dropped with a
+  warning, and init does not fail. Pass a string literal: CI now fails when
+  an app label is not one, or when a label, `XYBRID_CI` or
+  `XYBRID_TRAFFIC_TOKEN` is read at build time
+  (`tools/scripts/check_build_time_labels.py`). Other bindings will follow.
+- **Traffic token for Xybrid's own traffic.** The Rust SDK sends
+  `X-Xybrid-Traffic-Token` on registry metadata calls when
+  `XYBRID_TRAFFIC_TOKEN` or `~/.config/xybrid/traffic-token` holds one, so
+  the registry can label requests from Xybrid's CI, monitors, team machines
+  and coding-agent sandboxes. It is read at run time and sent only over HTTPS
+  to Xybrid's registry hosts: never to a custom registry URL, a model
+  download or a redirect's target (a redirected request is sent again
+  without it). The SDK never logs it, and leaves it off while ureq debug
+  logging is on, because that logging prints request headers. It is not sent
+  when telemetry is opted out. Outside developers have no token and need
+  none. It grants nothing: responses and rate limits are unchanged. See
+  `docs/telemetry/registry.md`.
+
 - **Inkling chat protocol on llama.cpp.** Thinking Machines' Inkling 2 models
   write each part of a turn as its own message block. xybrid now splits their
   turns by block on every chat, streaming and tool-continuation path: `text`
@@ -27,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The registry bindings `monitor` and `fixtures` are reserved** for
+  Xybrid's synthetic checks and test-fixture downloads, which registry
+  analytics leave out. `set_binding`, `set_fallback_binding`,
+  `init().binding()` and `RegistryClient::with_binding` now ignore them with
+  a warning, and `build_client_header` reports them as `rust`.
 - **zzz speech engine:** update the pinned engine to `v0.1.0-rc.10`
   (`crates/zzz-sys/natives-manifest.json`), the Phonon and Kitten TTS 2
   engine that the Android AAR's arm64-v8a slice links (Kotlin, React Native)
@@ -47,7 +75,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Flutter native libraries ship on the versioned GitHub release.** Each
   release includes ten gzip libraries and their signed manifest. Release
   preparation verifies the staged libraries, and publication checks that
-  their native inputs match the release PR's merge commit before tagging.
+  their native inputs match the release PR's merge commit before tagging. A
+  stalled library download (no response 90 seconds after the request, or no
+  data for 60 seconds) is retried instead of hanging the build; a release
+  host that does not accept the connection within 30 seconds fails the
+  download without retries.
 
 ### Fixed
 
