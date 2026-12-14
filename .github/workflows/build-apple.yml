@@ -102,8 +102,8 @@ jobs:
       # The watcher has usually shut the migrated simulator down by now. Its
       # second boot takes about a minute and settles while the XCFramework is
       # staged and verified and the wrapper compiles, three minutes or so, so
-      # the unit tests start at once: that step took 50 to 124 s, against
-      # 245 s when it booted the simulator itself (control runs, 2026-12-12).
+      # the unit tests start at once: that step took 50 to 145 s, against
+      # 245 s when it booted the simulator itself (runs of 2026-12-12 and 13).
       # A build that ends near the first boot's end (a fully cached one) races
       # the watcher for the claim directory. If this step claims it first, the
       # watcher leaves the simulator booted. If the watcher did, this step
