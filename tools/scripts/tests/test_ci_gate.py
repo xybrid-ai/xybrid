@@ -586,6 +586,8 @@ class LaneTests(unittest.TestCase):
             "tools/scripts/stage_unity_native.py": {"unity_editor"},
             "tools/scripts/write-buildbuddy-rc.sh": {"android", "apple", "react_native", "unity_editor"},
             "tools/scripts/bazel-remote-fallback.sh": {"apple", "react_native"},
+            # React Native's iOS job compares the app's notices with it.
+            "crates/llama-cpp-sys/NOTICE": {"android", "apple", "react_native"},
             ".github/workflows/build-android.yml": {"android"},
             # The speech-free AAR gate and the engine contract it reads.
             "tools/scripts/verify_zzz_android.py": {"android"},

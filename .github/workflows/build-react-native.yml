@@ -161,7 +161,29 @@ jobs:
             -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO
+
+      # The XCFramework's license notices sit beside its slices, where no
+      # build phase copies them; the podspec's XybridNotices resource bundle
+      # is what carries them into an app. Fail unless the built app holds the
+      # framework's Notices tree byte for byte, llama.cpp's NOTICE included.
+      - name: The example app carries the XCFramework's notices
+        working-directory: bindings/react-native/example/ios
+        run: |
+          set -euo pipefail
+          app=build/DerivedData/Build/Products/Debug-iphonesimulator/example.app
+          notices="$GITHUB_WORKSPACE/bindings/react-native/ios/Frameworks/XybridFFI.xcframework/Notices"
+          [ -d "$app" ] || { echo "::error::$app was not built"; exit 1; }
+          [ -f "$notices/llama/NOTICE" ] || { echo "::error::the staged XCFramework has no Notices/llama/NOTICE"; exit 1; }
+          count=$(find "$app" -type d -name XybridNotices.bundle | wc -l | tr -d ' ')
+          [ "$count" = 1 ] || { echo "::error::example.app holds $count XybridNotices.bundle directories, expected 1"; exit 1; }
+          bundle=$(find "$app" -type d -name XybridNotices.bundle)
+          diff -r "$notices" "$bundle/Notices" \
+            || { echo "::error::${bundle#"$app"/}/Notices differs from the XCFramework's Notices"; exit 1; }
+          cmp "$GITHUB_WORKSPACE/crates/llama-cpp-sys/NOTICE" "$bundle/Notices/llama/NOTICE"
+          echo "${bundle#"$app"/}/Notices matches the XCFramework's:"
+          (cd "$bundle/Notices" && find . -type f | sort)
 
   # The Android half: build the Expo example from working-tree source. This
   # compiles the bolt .so, publishes the Kotlin SDK to mavenLocal, runs RN
