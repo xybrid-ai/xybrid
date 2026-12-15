@@ -11,6 +11,32 @@ Platform-specific reference implementations demonstrating how to integrate the X
 | [iOS (Swift)](#ios-swift) | `ios/` | `open ios/XybridExample.xcodeproj` | [README](ios/README.md) |
 | [Android (Kotlin)](#android-kotlin) | `android/` | `cd android && ./gradlew assembleDebug` | [README](android/README.md) |
 | [Unity](#unity) | `unity/` | Open in Unity Hub | [xybrid-unity-tavern](https://github.com/xybrid-ai/xybrid-unity-tavern) |
+| [Godot](#godot) | `godot/starter/` | `../tools/scripts/godot-smoke.sh` | [README](../bindings/godot/README.md) |
+
+---
+
+## Godot
+
+The Godot 4.5+ desktop starter uses `load_async()` and `run_async()` to keep the scene responsive.
+Build the [GDExtension](../bindings/godot/README.md) from source and copy it into the project.
+Run these commands from the repository root.
+
+```bash
+tools/scripts/build-godot.sh debug
+mkdir -p examples/godot/starter/addons
+cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
+XYBRID_GODOT_MODEL=lfm2.5-230m godot --editor --path examples/godot/starter
+```
+
+Press **F5** to run the model. The first load downloads it. Without `XYBRID_GODOT_MODEL`,
+the scene only initializes the SDK. The addon uses godot-rust (MPL-2.0).
+
+For a headless check without model weights, run the smoke script from the repository root.
+It builds and stages the addon automatically. Set `GODOT_BIN` if needed.
+
+```bash
+tools/scripts/godot-smoke.sh
+```
 
 ---
 
@@ -40,8 +66,10 @@ Cross-platform example app for iOS, Android, and macOS using the Flutter SDK bin
 |------|------------------|--------------|
 | Flutter | 3.19.0+ | [flutter.dev/docs/get-started/install](https://flutter.dev/docs/get-started/install) |
 | Dart | 3.3.0+ | Included with Flutter |
-| Xcode | 14.0+ | Mac App Store (for iOS/macOS) |
+| Xcode | 15.0+ | Mac App Store (for iOS/macOS) |
 | Android Studio | Hedgehog+ | [developer.android.com/studio](https://developer.android.com/studio) (for Android) |
+| Deployment Target | iOS 16.0+, macOS 14.0+ (Apple Silicon) | - |
+| Android SDK | API 28+ (Android 9) | Via SDK Manager |
 
 ### Getting Started
 
@@ -72,9 +100,9 @@ Native iOS example using SwiftUI and the Xybrid Swift SDK.
 
 | Tool | Required Version | Installation |
 |------|------------------|--------------|
-| Xcode | 14.0+ | Mac App Store |
-| iOS Deployment Target | 15.0+ | - |
-| Rust | 1.70+ | [rustup.rs](https://rustup.rs) (for XCFramework build) |
+| Xcode | 15.3+ | Mac App Store |
+| iOS Deployment Target | 16.0+ | - |
+| Bazel (via bazelisk) | per `.bazelversion` | `brew install bazelisk` (for the XCFramework build) |
 
 ### Getting Started
 
@@ -87,6 +115,7 @@ cd ios
 xcodebuild -project XybridExample.xcodeproj \
   -scheme XybridExample \
   -destination 'generic/platform=iOS Simulator' \
+  EXCLUDED_ARCHS=x86_64 \
   CODE_SIGNING_ALLOWED=NO
 ```
 
@@ -104,6 +133,8 @@ unzip -o bazel-bin/bindings/apple/XybridFFI.xcframework.zip -d bindings/apple/XC
 - **SDK Initialization**: Async startup with Swift concurrency
 - **Model Loading**: Text field for model ID, load button with progress
 - **TTS Inference**: Text input, inference execution, audio playback
+- **Live Camera Vision**: On-device VLM captions that refresh as the scene changes
+- **Structured Extraction**: LFM2.5-230M turns text into schema-valid JSON through GBNF constrained decoding
 - **Result Display**: Status, latency metrics, Play Audio button
 - **Error Handling**: User-friendly error messages with retry
 
@@ -121,7 +152,7 @@ Native Android example using Jetpack Compose and the Xybrid Kotlin SDK.
 |------|------------------|--------------|
 | Android Studio | Hedgehog (2023.1.1)+ | [developer.android.com/studio](https://developer.android.com/studio) |
 | JDK | 11+ | Included with Android Studio |
-| Android SDK | API 28+ | Via SDK Manager |
+| Android SDK | API 29+ (Android 10) | Via SDK Manager |
 | Rust | 1.70+ | [rustup.rs](https://rustup.rs) (for native lib build) |
 
 ### Getting Started
@@ -237,7 +268,7 @@ Native libraries need to be built from Rust before the SDK works:
 |-------|----------|
 | "SDK location not found" (Android) | Set `ANDROID_HOME` environment variable |
 | "Target 'aarch64-apple-ios' not installed" | Run `rustup target add aarch64-apple-ios` |
-| "minSdk is too high" (Android) | Use Android 9.0+ device/emulator (API 28) |
+| "minSdk is too high" (Android) | Use a device/emulator at or above the example's minimum: Android 10 (API 29) for Android (Kotlin), Android 9 (API 28) for Flutter and Unity |
 | Xcode signing errors | Configure development team in Xcode |
 
 ### Microphone permission denied
@@ -265,14 +296,14 @@ The Xybrid SDK follows a consistent pattern across all platforms:
 ### Core API Documentation
 
 - **[API Reference](../docs/sdk/API_REFERENCE.md)** - Complete SDK API specification
-- **[Flutter SDK](../docs/sdk/flutter.md)** - Flutter-specific documentation
-- **[Kotlin SDK](../docs/sdk/kotlin.md)** - Kotlin-specific documentation
-- **[Swift SDK](../docs/sdk/swift.md)** - Swift-specific documentation (planned)
+- **[Flutter SDK](../bindings/flutter/README.md)** - Flutter-specific documentation
+- **[Kotlin SDK](../bindings/kotlin/README.md)** - Kotlin-specific documentation
+- **[Swift SDK](../bindings/apple/README.md)** - Swift-specific documentation
 
 ### Online Documentation
 
 - **[docs.xybrid.dev](https://docs.xybrid.dev)** - Full documentation site
-- **[docs.xybrid.dev/sdk](https://docs.xybrid.dev/sdk)** - SDK guides and tutorials
+- **[docs.xybrid.dev/docs/quickstart](https://docs.xybrid.dev/docs/quickstart)** - Quickstart, then a guide per SDK
 
 ---
 

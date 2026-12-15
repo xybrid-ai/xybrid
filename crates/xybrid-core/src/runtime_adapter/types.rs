@@ -351,6 +351,8 @@ fn parts_from_envelope(envelope: &Envelope) -> Result<Vec<MultimodalMessagePart>
         EnvelopeKind::Audio(_)
         | EnvelopeKind::Embedding(_)
         | EnvelopeKind::ChoiceRequest(_)
+        | EnvelopeKind::DecisionRequest(_)
+        | EnvelopeKind::Decisions(_)
         | EnvelopeKind::ChoiceScores(_) => Err(AdapterError::InvalidInput(format!(
             "unsupported multimodal envelope kind {}",
             envelope.kind.as_str()
@@ -430,8 +432,9 @@ pub struct GenerationConfig {
     ///
     /// When non-empty, the local llama.cpp backend renders the definitions
     /// into the model's embedded chat template and the executor parses any
-    /// emitted tool-call blocks (LFM2-family pythonic and gemma-4-family
-    /// `call:` notation) into the response envelope's `tool_calls` metadata.
+    /// emitted tool-call blocks (LFM2-family pythonic, LFM3 `<tool_call>`
+    /// XML, typed against these schemas, and gemma-4-family `call:`
+    /// notation) into the response envelope's `tool_calls` metadata.
     /// Tool calling is llama.cpp-only today and unsupported paths fail
     /// closed: a model without an embedded chat template, the mistralrs
     /// backend, and the SDK's cloud-fallback leg all reject tool-bearing
@@ -593,6 +596,35 @@ impl GenerationConfig {
 // LLM Configuration
 // =============================================================================
 
+/// How long a reasoning model thinks before it answers, for chat templates
+/// that take a `reasoning_effort`. Inkling's accepts a named level (`"none"`,
+/// `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`) or a
+/// number in `[0.0, 0.99]`.
+///
+/// Sourced from the model metadata's `reasoning_effort` (a string or a
+/// number). The template validates it: a value it does not accept fails the
+/// render with the template's own message.
+///
+/// # Examples
+///
+/// ```
+/// use xybrid_core::runtime_adapter::ReasoningEffort;
+///
+/// let level: ReasoningEffort = serde_json::from_str(r#""low""#).unwrap();
+/// assert_eq!(level, ReasoningEffort::Level("low".to_string()));
+///
+/// let value: ReasoningEffort = serde_json::from_str("0.5").unwrap();
+/// assert_eq!(value, ReasoningEffort::Value(0.5));
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ReasoningEffort {
+    /// A named level, passed to the template as a string.
+    Level(String),
+    /// A numeric level, passed to the template as a number.
+    Value(f64),
+}
+
 /// Configuration for loading a local LLM.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmConfig {
@@ -609,6 +641,13 @@ pub struct LlmConfig {
     /// mtmd chunk/eval path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vision_encoder_path: Option<String>,
+
+    /// Most tokens one image may become (optional). The vision encoder scales
+    /// larger images down to fit. `None` keeps the encoder's own limit, which
+    /// for a native-resolution encoder such as LFM3-VL's is thousands of
+    /// tokens per photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_image_tokens: Option<usize>,
 
     /// Maximum context length (tokens). Default: 4096
     #[serde(default = "default_context_length")]
@@ -651,8 +690,17 @@ pub struct LlmConfig {
     /// `reasoning` flag. When set, the chat-prompt builder primes the
     /// `<think>` channel so the model produces its reasoning, which the backend
     /// captures into `reasoning_content`. Default: false.
+    ///
+    /// Templates that frame reasoning themselves (Inkling) are not primed:
+    /// the flag turns their thinking on or off instead.
     #[serde(default)]
     pub reasoning: bool,
+
+    /// How long the model thinks when [`Self::reasoning`] is set, for chat
+    /// templates that take a `reasoning_effort`. Sourced from the model
+    /// metadata's `reasoning_effort`. `None` leaves the template's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 fn default_context_length() -> usize {
@@ -711,6 +759,7 @@ impl Default for LlmConfig {
             model_path: String::new(),
             chat_template: None,
             vision_encoder_path: None,
+            max_image_tokens: None,
             context_length: default_context_length(),
             gpu_layers: default_gpu_layers(),
             paged_attention: default_paged_attention(),
@@ -719,6 +768,7 @@ impl Default for LlmConfig {
             n_batch: default_n_batch(),
             flash_attn: default_flash_attn(),
             reasoning: false,
+            reasoning_effort: None,
         }
     }
 }
@@ -744,6 +794,13 @@ impl LlmConfig {
         self
     }
 
+    /// Cap how many tokens one image may become. See
+    /// [`Self::max_image_tokens`].
+    pub fn with_max_image_tokens(mut self, tokens: usize) -> Self {
+        self.max_image_tokens = Some(tokens);
+        self
+    }
+
     /// Set the context length.
     pub fn with_context_length(mut self, length: usize) -> Self {
         self.context_length = length;
@@ -754,6 +811,13 @@ impl LlmConfig {
     /// channel during chat-prompt construction. See [`Self::reasoning`].
     pub fn with_reasoning(mut self, reasoning: bool) -> Self {
         self.reasoning = reasoning;
+        self
+    }
+
+    /// Set how long a reasoning model thinks. See
+    /// [`Self::reasoning_effort`].
+    pub fn with_reasoning_effort(mut self, effort: Option<ReasoningEffort>) -> Self {
+        self.reasoning_effort = effort;
         self
     }
 
@@ -1029,6 +1093,21 @@ mod tests {
             config.vision_encoder_path.as_deref(),
             Some("/path/to/mmproj.gguf")
         );
+    }
+
+    #[test]
+    fn test_llm_config_max_image_tokens_defaults_to_the_encoders_limit() {
+        let config = LlmConfig::new("/path/to/model.gguf");
+        assert_eq!(config.max_image_tokens, None);
+        assert!(!serde_json::to_string(&config)
+            .unwrap()
+            .contains("max_image_tokens"));
+
+        let capped = config.with_max_image_tokens(1024);
+        assert_eq!(capped.max_image_tokens, Some(1024));
+        let round_trip: LlmConfig =
+            serde_json::from_str(&serde_json::to_string(&capped).unwrap()).unwrap();
+        assert_eq!(round_trip.max_image_tokens, Some(1024));
     }
 
     #[test]

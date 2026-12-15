@@ -1,26 +1,52 @@
-# Purpose: Rust format, lint, tests and feature matrix, plus binding drift, API contract, Python and Web SDK checks. Gates merges.
+# Purpose: The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master.
 name: "CI: Workspace"
 
+# The one workflow that validates pull requests (with bazel.yml). New coverage
+# extends it: .github/workflows/README.md, "Adding CI".
 on:
   push:
     branches: [master]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'examples/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - 'LICENSE'
   pull_request:
     branches: [master]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'examples/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - 'LICENSE'
+  # The merge queue's test of master plus the pull requests queued up to and
+  # including this one. CI Success is required here as on the pull request:
+  # without this trigger a queued PR waits for a check that never reports.
+  # The group is gated like a push, on its diff against its parent: master for
+  # the first queued PR, the group ahead of it otherwise
+  # (ci_gate.py changes merge_group).
+  merge_group:
+    types: [checks_requested]
+  # A manual run executes every job; `lanes` narrows the lanes, except on
+  # master, where ci_gate.py ignores it and runs every lane.
+  workflow_dispatch:
+    inputs:
+      lanes:
+        description: >-
+          Lanes to run, comma-separated: candle, whispercpp, transcribecpp, policy_routing,
+          llamacpp, android, apple, flutter, react_native, unity_editor,
+          choice, decision. Empty runs every lane.
+        type: string
+        required: false
+        default: ''
+  # Every job and lane on master's HEAD but the conformance lanes, whose files
+  # keep their own nightly (ci_gate.py nightly): a push runs only what its
+  # diff selects, and what no commit changes (runner images, toolchains,
+  # upstream downloads) can break a lane meanwhile. 02:29 UTC, so it finishes
+  # before the llama.cpp release plan (llamacpp-update.yml, 07:43) reads
+  # HEAD's checks; a failure holds that release until a rerun or a push.
+  schedule:
+    - cron: '29 2 * * *'
 
+# A pull request or manual run cancels its superseded run. A master push never
+# does (its group is its commit): each push selects lanes from its own diff, so
+# a later push would not run the earlier one's lanes again, and only master
+# runs save the shared caches. The nightly has a group of its own, so neither
+# kind cancels it. A merge group keys on its head commit, never its ref: the
+# ref (gh-readonly-queue/master/pr-<n>-<base sha>) repeats when a PR is
+# re-queued onto the same base, and a re-run of the old group's run would then
+# cancel the live group's, which ejects the PR from the queue.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha) || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions: read-all
@@ -31,114 +57,163 @@ env:
 
 jobs:
   tooling-changes:
-    name: Detect tooling-relevant changes
+    name: Detect CI-relevant changes
     runs-on: ubuntu-latest
+    # One output per tools/scripts/ci_gate.py flag (PATH_FILTERS, LANE_PATHS).
     outputs:
-      relevant: ${{ steps.filter.outputs.relevant }}
-      unity_bolt: ${{ steps.filter.outputs.unity_bolt }}
+      full_ci: ${{ steps.filter.outputs.full_ci }}
+      ort_staging: ${{ steps.filter.outputs.ort_staging }}
+      bindings_drift: ${{ steps.filter.outputs.bindings_drift }}
       python_sdk: ${{ steps.filter.outputs.python_sdk }}
-      kotlin_jni: ${{ steps.filter.outputs.kotlin_jni }}
-      apple_bolt: ${{ steps.filter.outputs.apple_bolt }}
+      web: ${{ steps.filter.outputs.web }}
+      observability: ${{ steps.filter.outputs.observability }}
+      rust: ${{ steps.filter.outputs.rust }}
+      rust_tests: ${{ steps.filter.outputs.rust_tests }}
+      candle: ${{ steps.filter.outputs.candle }}
+      whispercpp: ${{ steps.filter.outputs.whispercpp }}
+      transcribecpp: ${{ steps.filter.outputs.transcribecpp }}
+      policy_routing: ${{ steps.filter.outputs.policy_routing }}
+      llamacpp: ${{ steps.filter.outputs.llamacpp }}
+      android: ${{ steps.filter.outputs.android }}
+      apple: ${{ steps.filter.outputs.apple }}
+      flutter: ${{ steps.filter.outputs.flutter }}
+      react_native: ${{ steps.filter.outputs.react_native }}
+      unity_editor: ${{ steps.filter.outputs.unity_editor }}
+      choice: ${{ steps.filter.outputs.choice }}
+      choice_gguf: ${{ steps.filter.outputs.choice_gguf }}
+      decision: ${{ steps.filter.outputs.decision }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Per-group job selection and the release guard below hold only while a
+      # queued pull request lands on its own group's result ("Only merge
+      # non-failing pull requests"). GITHUB_TOKEN reads that setting from the
+      # queue's ruleset; a queue in classic branch protection is unreadable, so
+      # it fails too (ci_gate.py queue_strategy says why).
+      - name: Check the merge queue lands a pull request only on its own group's result
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          BRANCH="${BASE_REF#refs/heads/}"
+          gh api "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100" \
+            | python3 tools/scripts/ci_gate.py queue-strategy "$BRANCH"
+      # The queue does not update a release branch the way the up-to-date rule
+      # did, so a release PR's group must test exactly the tree release-prep
+      # built the draft from (ci_gate.py release_guard says why).
+      - name: Check a queued release PR lands its release branch's exact tree
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          PR="$(python3 tools/scripts/ci_gate.py queued-pr "$QUEUE_REF")"
+          PR_JSON="$(gh api "repos/$REPOSITORY/pulls/$PR")"
+          PR_BRANCH="$(jq -r .head.ref <<<"$PR_JSON")"
+          PR_SHA="$(jq -r .head.sha <<<"$PR_JSON")"
+          PR_TREE="$(gh api "repos/$REPOSITORY/commits/$PR_SHA" --jq .commit.tree.sha)"
+          GROUP_TREE="$(gh api "repos/$REPOSITORY/commits/$GROUP_SHA" --jq .commit.tree.sha)"
+          python3 tools/scripts/ci_gate.py release-guard "$PR_BRANCH" "$PR_TREE" "$GROUP_TREE"
       - name: Check changed paths
         id: filter
+        # pipefail: a ci_gate.py error must fail the step, not vanish into tee.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BEFORE_SHA: ${{ github.event.before }}
+          # A push compares the pushed range. A merge group compares its parent
+          # (master, or the group queued ahead of it) with its head, so it
+          # selects for its own PR; each group ahead selected for its own.
+          BEFORE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
+          LANES: ${{ inputs.lanes }}
+          REF: ${{ github.ref }}
         run: |
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            python3 tools/scripts/ci_gate.py nightly | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # Check runs attach to the commit, not the branch: a run on any
+            # branch whose tip is master's HEAD counts as a run on master, and
+            # so does a run whose master lookup fails (every lane runs).
+            if ! MASTER_SHA="$(gh api "repos/$REPOSITORY/commits/master" --jq .sha)" \
+              || [ "$CURRENT_SHA" = "$MASTER_SHA" ]; then
+              REF=refs/heads/master
+            fi
+            python3 tools/scripts/ci_gate.py dispatch "$LANES" --ref "$REF" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            FILES=$(gh api --paginate \
-              "repos/$REPOSITORY/pulls/$PR_NUMBER/files" \
-              --jq '.[].filename')
+            gh api --paginate --slurp \
+              "repos/$REPOSITORY/pulls/$PR_NUMBER/files" > "$RUNNER_TEMP/ci-files.json"
           else
-            FILES=$(gh api \
-              "repos/$REPOSITORY/compare/$BEFORE_SHA...$CURRENT_SHA" \
-              --jq '.files[].filename')
+            gh api "repos/$REPOSITORY/compare/$BEFORE_SHA...$CURRENT_SHA" > "$RUNNER_TEMP/ci-files.json"
           fi
-          if printf '%s\n' "$FILES" | grep -qE '^(tools/scripts/|\.github/workflows/ci\.yml$)'; then
-            RELEVANT=true
-          else
-            RELEVANT=false
-          fi
-          echo "relevant=$RELEVANT" >> "$GITHUB_OUTPUT"
-          echo "Tooling-relevant changes: $RELEVANT"
-          # Runtime/Api is in the list because the compile gate compiles it
-          # (UnityBoltCompileCheck.csproj globs Bolt/, BoltSupplement/ AND Api/),
-          # so a hand-written wrapper edit must run the same netstandard2.1 check.
-          if printf '%s\n' "$FILES" | grep -qE '^(bindings/unity/Runtime/Bolt/|bindings/unity/Runtime/BoltSupplement/|bindings/unity/Runtime/Api/|tools/unity-bolt-compile-check/|tools/scripts/gen_unity_bolt_csharp\.py$|crates/xybrid-bolt/boltffi\.toml$|\.github/workflows/ci\.yml$)'; then
-            UNITY_BOLT=true
-          else
-            UNITY_BOLT=false
-          fi
-          echo "unity_bolt=$UNITY_BOLT" >> "$GITHUB_OUTPUT"
-          echo "Unity bolt binding changes: $UNITY_BOLT"
-          if printf '%s\n' "$FILES" | grep -qE '^(bindings/python/|tools/scripts/gen_python_bolt\.py$|tools/scripts/build-python-bolt\.sh$|crates/xybrid-bolt/|\.github/workflows/ci\.yml$)'; then
-            PYTHON_SDK=true
-          else
-            PYTHON_SDK=false
-          fi
-          echo "python_sdk=$PYTHON_SDK" >> "$GITHUB_OUTPUT"
-          echo "Python SDK changes: $PYTHON_SDK"
-          if printf '%s\n' "$FILES" | grep -qE '^(bindings/kotlin/|tools/scripts/gen_kotlin_bolt\.py$|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|\.github/workflows/ci\.yml$)'; then
-            KOTLIN_JNI=true
-          else
-            KOTLIN_JNI=false
-          fi
-          echo "kotlin_jni=$KOTLIN_JNI" >> "$GITHUB_OUTPUT"
-          echo "Kotlin and JNI changes: $KOTLIN_JNI"
-          if printf '%s\n' "$FILES" | grep -qE '^(bindings/apple/|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|\.github/workflows/ci\.yml$)'; then
-            APPLE_BOLT=true
-          else
-            APPLE_BOLT=false
-          fi
-          echo "apple_bolt=$APPLE_BOLT" >> "$GITHUB_OUTPUT"
-          echo "Apple bolt binding changes: $APPLE_BOLT"
+          python3 tools/scripts/ci_gate.py changes "$EVENT_NAME" "$RUNNER_TEMP/ci-files.json" \
+            | tee -a "$GITHUB_OUTPUT"
 
-  kotlin-jni-drift:
-    name: Kotlin and JNI generation drift
+  # The committed bindings are generator output: Kotlin and the JNI glue, the
+  # Swift and C header the xcframework ships, and the Unity C#. A bolt export,
+  # a doc comment or a facade type change can leave them stale, so this job
+  # regenerates each with the pinned boltffi and compares (one install, one
+  # xybrid-bolt build for all three), then compiles the Unity C# against
+  # Unity's frozen scripting profile. Generation is host-agnostic (boltffi + a
+  # cargo metadata build), so it runs on Linux; the Swift compile stays on
+  # macOS in build-apple.yml. Each check runs even when an earlier one failed.
+  bindings-drift:
+    name: Binding generation drift
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.kotlin_jni == 'true'
+    if: needs.tooling-changes.outputs.bindings_drift == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-      - name: Install the pinned boltffi CLI
-        run: cargo install boltffi_cli --version 0.30.1 --locked
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - id: boltffi
+        uses: ./.github/actions/install-boltffi
       - name: Compare committed Kotlin and JNI with fresh generation
+        if: ${{ !cancelled() && steps.boltffi.outcome == 'success' }}
         run: python3 tools/scripts/gen_kotlin_bolt.py --check
-
-  # The committed Swift bindings and the C header the xcframework ships are
-  # generator output, like Kotlin/Python/Unity — but until now they had no
-  # drift gate, so a regeneration could silently disagree with the crate.
-  # Generation is host-agnostic (boltffi + a cargo metadata build), so this
-  # runs on Linux; the Swift *compile* stays on macOS in build-apple.yml.
-  apple-bolt-drift:
-    name: Swift and C header generation drift
-    needs: tooling-changes
-    if: needs.tooling-changes.outputs.apple_bolt == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-      - name: Install the pinned boltffi CLI
-        run: cargo install boltffi_cli --version 0.30.1 --locked
       - name: Compare committed Swift and C header with fresh generation
+        if: ${{ !cancelled() && steps.boltffi.outcome == 'success' }}
         run: bindings/apple/scripts/gen-bolt-bindings.sh --check
+      - name: Compare committed Unity C# with fresh generation
+        if: ${{ !cancelled() && steps.boltffi.outcome == 'success' }}
+        run: python3 tools/scripts/gen_unity_bolt_csharp.py --check
+      # netstandard2.1 + C# 9, Unity's scripting profile: catches a boltffi
+      # output change or a missed down-level in gen_unity_bolt_csharp.py at PR
+      # time instead of in the Editor. ubuntu-latest ships SDK 8+ for the
+      # reflection check.
+      - name: Compile Unity bindings and check desktop native imports
+        if: ${{ !cancelled() }}
+        run: |
+          dotnet --version
+          dotnet build tools/unity-bolt-compile-check/UnityBoltCompileCheck.csproj -c Release
+          dotnet run --project tools/unity-bolt-compile-check/UnityBoltCompileCheck.csproj -c Release -f net8.0 --no-build -- xybrid_bolt
+      - name: Check iOS player native imports
+        if: ${{ !cancelled() }}
+        run: |
+          dotnet build tools/unity-bolt-compile-check/UnityBoltCompileCheck.csproj -c IOSPlayer -p:DefineConstants=UNITY_IOS
+          dotnet run --project tools/unity-bolt-compile-check/UnityBoltCompileCheck.csproj -c IOSPlayer -f net8.0 --no-build -- __Internal
+      - name: Check Unity Editor native imports with iOS selected
+        if: ${{ !cancelled() }}
+        run: |
+          dotnet build tools/unity-bolt-compile-check/UnityBoltCompileCheck.csproj -c IOSEditor -p:DefineConstants=UNITY_IOS%3BUNITY_EDITOR
+          dotnet run --project tools/unity-bolt-compile-check/UnityBoltCompileCheck.csproj -c IOSEditor -f net8.0 --no-build -- xybrid_bolt
 
+  # Stage the pinned ONNX Runtime the Unity desktop plugin ships and load it,
+  # on the two hosts it ships for. The tooling unit tests run in repo-checks.
   tooling-tests:
     name: Tooling tests (${{ matrix.platform }})
     needs: tooling-changes
-    if: needs.tooling-changes.outputs.relevant == 'true'
+    if: needs.tooling-changes.outputs.ort_staging == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -153,31 +228,11 @@ jobs:
             python: python
             runtime: onnxruntime.dll
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - name: Test native staging tools
-        if: matrix.platform == 'linux'
-        run: python3 -m unittest discover -s tools/scripts/tests -p 'test_*.py'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Stage and load the real ONNX Runtime
         run: |
           ${{ matrix.python }} tools/scripts/stage_unity_desktop_ort.py ${{ matrix.platform }} "${{ runner.temp }}/unity-ort"
           ${{ matrix.python }} -c "import ctypes, sys; ctypes.CDLL(sys.argv[1])" "${{ runner.temp }}/unity-ort/${{ matrix.runtime }}"
-
-  # Compile the committed BoltFFI C# bindings against Unity's frozen scripting
-  # profile (netstandard2.1 + C# 9). Catches a boltffi output change or a missed
-  # down-level in gen_unity_bolt_csharp.py at PR time instead of in the Editor.
-  unity-bolt-compile:
-    name: Compile Unity bolt bindings (netstandard2.1)
-    needs: tooling-changes
-    if: needs.tooling-changes.outputs.unity_bolt == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - name: Compile against Unity's C# 9 / netstandard2.1 profile
-        # ubuntu-latest ships the .NET SDK preinstalled; netstandard2.1 builds
-        # with any 6+ SDK. The csproj pins LangVersion 9 to match Unity.
-        run: |
-          dotnet --version
-          dotnet build tools/unity-bolt-compile-check/UnityBoltCompileCheck.csproj -c Release
 
   # The Python SDK is the one binding CI cannot test from the committed tree
   # alone: boltffi's Python target compiles a CPython bridge per interpreter,
@@ -191,17 +246,16 @@ jobs:
     if: needs.tooling-changes.outputs.python_sdk == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           # Floor of the SDK: boltffi's generated package needs >= 3.10.
           python-version: '3.12'
-      - name: Install the pinned boltffi CLI
-        run: cargo install boltffi_cli --version 0.30.1 --locked
+      - uses: ./.github/actions/install-boltffi
+      # The suite runs the SDK in-process: keep it off the production model
+      # registry.
+      - uses: ./.github/actions/empty-registry
       - name: Check the committed bindings match the crate
         run: python3 tools/scripts/gen_python_bolt.py --check
       - name: Build and stage the native artifacts
@@ -215,128 +269,143 @@ jobs:
           python -c "import xybrid; print('xybrid', xybrid.version())"
           python -m pytest bindings/python/tests -q
 
+  # The cargo jobs run when the Cargo workspace changes (ci_gate.py's
+  # PATH_FILTERS["rust"]): its members (bindings/godot/rust among them),
+  # vendor/, the manifests, lockfile, cargo
+  # config, rustfmt/clippy configs and the web metadata fixtures xybrid-core's
+  # tests read, plus the Vulkan SDK installer the Vulkan check runs. `test`
+  # uses "rust_tests": the same workspace without that installer, plus the
+  # binding sources one of its tests scans. PIPELINE_PATHS (this file,
+  # .github/actions/, ci_gate.py, the checkout and toolchain config) run them
+  # too. Any other change to a binding, a script or a lane file skips them.
   fmt:
     name: Format
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: stable
           components: rustfmt
+          cache: 'false'
       - run: cargo fmt --all --check
 
-  # .github/workflows/README.md's inventory is generated from the workflow files;
-  # this also enforces the "Group: Subject" names and literal concurrency keys it
-  # describes. It takes about a second, so it runs on every PR rather than behind
-  # a path gate that a new workflow could slip past.
-  workflow-index:
-    name: Workflow index
+  # Checks that take seconds and need no toolchain, on every change, docs-only
+  # included: docs carry the install pins version-sync.sh keeps current, the
+  # agent skills are Markdown, and a new workflow must not slip past the index
+  # rules behind a path gate. A new check of this kind is a test under
+  # tools/scripts/tests/, which this job discovers.
+  repo-checks:
+    name: Repo checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - run: python3 tools/scripts/gen_workflow_index.py --check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Workflow index and rules
+        run: python3 tools/scripts/gen_workflow_index.py --check
+      # Each check reports even when an earlier one failed.
+      - name: Version sync
+        if: ${{ !cancelled() }}
+        run: bash tools/scripts/version-sync.sh --check
+      # Registry labels and the traffic token are read at run time only; its
+      # self-test is test_check_build_time_labels.py under Tooling tests.
+      - name: No build-time registry labels
+        if: ${{ !cancelled() }}
+        run: python3 tools/scripts/check_build_time_labels.py
+      # Includes test_install_pins.py, test_agent_skills.py and test_clean.py.
+      - name: Tooling tests
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s tools/scripts/tests -p 'test_*.py'
 
   clippy:
     name: Clippy
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
-  # Feature combination checks - ensure platform builds don't break
-  check-no-default-features:
-    name: check (no-default-features, ubuntu-latest)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          key: ubuntu-latest-no-default
-      - name: Check without default features
-        run: cargo check -p xybrid-core --no-default-features
-
   check-platform-macos:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: check (platform-macos, macos-latest)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          key: macos-platform-no-bin
-          cache-bin: false
+          cache-key: macos-platform-no-bin
+          cache-bin: 'false'
       - name: Check platform-macos
         run: cargo check -p xybrid-sdk --features platform-macos
+      # The Godot binding is cargo-built and has no lane yet: compile its macOS
+      # build here. Linux compiles it through the workspace jobs.
+      - name: Check the Godot binding (platform-macos)
+        run: cargo check -p xybrid-godot --features platform-macos
       - name: Test native Core ML bundle ownership
-        run: cargo test -p xybrid-core --features coreml,ort-download --lib runtime_adapter::coreml::native::tests
+        # ort-coreml as well, so features::tests runs where ONNX Runtime's Core
+        # ML provider is linked: ExecutionProviderInfo reports that list as
+        # coreml_available (#806), and no other job compiles core's lib tests
+        # with it.
+        run: cargo test -p xybrid-core --features coreml,ort-coreml,ort-download --lib -- runtime_adapter::coreml::native::tests features::tests
       - name: Test native Core ML fixture
         run: cargo test -p integration-tests --features coreml --test coreml_native
 
+  # Feature combinations, so platform builds don't break. platform-desktop
+  # and platform-macos include llm-llamacpp-vision (xybrid-sdk's Cargo.toml),
+  # so these checks also cover the vision build on Linux and macOS.
   check-platform-desktop:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: check (platform-desktop, ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - id: rust
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          key: ubuntu-platform-desktop
+          cache-key: ubuntu-platform-desktop
+      - name: Check without default features
+        run: cargo check -p xybrid-core --no-default-features
+      # Reports even when the check above failed; they were separate jobs.
       - name: Check platform-desktop
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         run: cargo check -p xybrid-sdk --features platform-desktop
 
+  # The only Windows compile on a pull request. Its Linux and macOS legs
+  # repeated check-platform-desktop and check-platform-macos exactly.
   check-vision-platforms:
-    name: check vision (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux
-            os: ubuntu-latest
-            features: platform-desktop,llm-llamacpp-vision
-            cache-key: linux-vision-platform
-          - name: macos
-            os: macos-latest
-            features: platform-macos,llm-llamacpp-vision
-            cache-key: macos-vision-platform
-          - name: windows
-            os: windows-latest
-            features: platform-desktop,llm-llamacpp-vision
-            cache-key: windows-vision-platform
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
+    name: check vision (windows)
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          key: ${{ matrix.cache-key }}
+          cache-key: windows-vision-platform
       - name: Check vision build without model artifacts
-        run: cargo check -p xybrid-sdk --features ${{ matrix.features }}
+        run: cargo check -p xybrid-sdk --features platform-desktop,llm-llamacpp-vision
+      - name: Check the Godot binding (platform-desktop)
+        run: cargo check -p xybrid-godot --features platform-desktop
 
   # Linux only. Windows cannot build ggml's `vulkan-shaders-gen` under cargo's
   # OUT_DIR: the nested CMake ExternalProject blows past MAX_PATH and MSBuild's
   # FileTracker fails (FTK1011). See the comment in llama-cpp-sys/build.rs.
   check-llamacpp-vulkan:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: check llama.cpp Vulkan (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     # 7-11 min warm. Without a bound, a stalled step holds the runner for
@@ -350,36 +419,36 @@ jobs:
             os: ubuntu-latest
             cache-key: linux-llamacpp-vulkan
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
-        with:
-          toolchain: stable
       - uses: ./.github/actions/setup-vulkan-sdk
         timeout-minutes: 15
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: ./.github/actions/setup-rust
         with:
-          key: ${{ matrix.cache-key }}
+          cache-key: ${{ matrix.cache-key }}
       - name: Check llama.cpp Vulkan build
         env:
           XYBRID_LLAMA_CPP_VULKAN: "1"
         run: cargo check -p xybrid-sdk --features platform-desktop
+      - name: Test transcribe.cpp with Vulkan-enabled ggml
+        env:
+          XYBRID_LLAMA_CPP_VULKAN: "1"
+        run: cargo test --locked -p xybrid-transcribe-sys --features bindings,xybrid-llama-sys/vision --lib
 
   clippy-llm:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: clippy (llm-llamacpp, ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          key: ubuntu-clippy-llm
+          cache-key: ubuntu-clippy-llm
       # `--all-targets` is what compiles the examples. Without it the
       # llm-llamacpp examples (the tool-calling reference loops) are checked by
       # nobody: the plain `clippy` job passes --all-targets but not the feature,
@@ -391,18 +460,17 @@ jobs:
         run: cargo clippy -p xybrid-core --features "ort-download,llm-llamacpp" --all-targets -- -D warnings
 
   test-llm:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust == 'true'
     name: test (llm-llamacpp, ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+      - uses: ./.github/actions/setup-rust
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          key: ubuntu-test-llm
+          cache-key: ubuntu-test-llm
       - name: Test with llm-llamacpp
         run: cargo test -p xybrid-core --features "ort-download,llm-llamacpp" --lib
 
@@ -410,10 +478,12 @@ jobs:
   # at release time, and check-platform-macos / build-apple.yml cover
   # Apple-specific compilation when bindings/apple changes.
   test:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.rust_tests == 'true'
     name: Test (ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The full --workspace debug build compiles llama.cpp from source (hundreds
       # of model .cpp objects) on top of ort-download's ONNX Runtime and every
@@ -421,19 +491,17 @@ jobs:
       # (the libllama.a link fails with "No space left on device"). Reclaim space
       # from preinstalled toolchains this build never touches.
       - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /usr/local/lib/android /opt/hostedtoolcache/CodeQL
-          sudo docker image prune --all --force || true
-          df -h /
-
-      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+        uses: ./.github/actions/free-disk-space
         with:
-          toolchain: stable
+          remove-android: 'true'
 
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: ./.github/actions/setup-rust
         with:
-          key: ubuntu-latest-ort-download
+          cache-key: ubuntu-latest-ort-download
+
+      # No test may reach the production model registry: point the SDK at a
+      # local one that lists no model.
+      - uses: ./.github/actions/empty-registry
 
       # Skip examples — they statically link llama.cpp + ort and exhaust
       # runner disk during link. `clippy --all-targets` already verifies
@@ -461,16 +529,410 @@ jobs:
       - name: Run tests (huggingface cache integration)
         run: cargo test -p xybrid-sdk --features huggingface --lib
 
+  # ---------------------------------------------------------------------------
+  # Backend lanes. Each runs when one of its paths in ci_gate.py's LANE_PATHS
+  # changes (any edit to this file, .github/actions/ or ci_gate.py runs them
+  # all), with real weights fetched by .github/actions/fetch-model. CI Success
+  # requires each one the change selected.
+  # tools/scripts/llamacpp_update.py waits on four of these job names before
+  # it cuts a llama.cpp release: never rename them.
+  # ---------------------------------------------------------------------------
+
+  # Candle is the pure-Rust ML framework behind xybrid-core's `candle` feature,
+  # and macOS is the only place its Metal backend can run. The second half runs
+  # real Whisper weights on real audio: the mel-windowing and per-request
+  # language/task defects it guards against are invisible without them.
+  test-candle:
+    name: Test Candle
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.candle == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    # id-token: fetch-model labels the registry request with a GitHub OIDC
+    # token (.github/actions/registry-traffic-token). A job-level block
+    # replaces the workflow's read-all, so contents: read is restated.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: candle
+          per-image: 'true'
+      - name: Test Candle (xybrid-core only)
+        run: cargo test -p xybrid-core --features "ort-download,candle" --lib --tests
+      # The real-model half was a job of its own: it still runs when the unit
+      # tests fail.
+      - id: model
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/fetch-model
+        with:
+          model: whisper-tiny
+      # Scoped to this one test binary on purpose: the crate's other E2E files
+      # gate on models this job does not download (wav2vec2, kokoro, the GGUF
+      # LLMs), and XYBRID_REQUIRE_MODELS would turn each of their skips into a
+      # failure. With it set, `fixtures::model_for_test` panics instead of
+      # skipping, so a silently failed download cannot leave the suite green.
+      - name: Test Whisper end to end
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' && steps.model.outcome == 'success' }}
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          cargo test -p integration-tests --features candle \
+            --test whisper_candle_integration -- --nocapture
+
+  # Real multilingual weights exercise behavior that compile-only lanes cannot:
+  # translation, per-request language selection, long-window handling, and the
+  # suppression of bracketed non-speech tokens in user-facing transcripts.
+  # test-whispercpp-cpu runs that whole suite on Linux, on the CPU. This job is
+  # the Metal check: whisper.cpp uses the GPU on macOS arm64 only
+  # (DEFAULT_USE_GPU in crates/xybrid-whisper/src/model.rs), and this runner's
+  # GPU is a virtual Apple Paravirtual device, so every test is slow here. It
+  # runs three tests that cover a full clip's error rate, translation and a full
+  # 30-second window, which the whole suite took 13 minutes of a macOS slot to do.
+  test-whispercpp-integration:
+    name: Test whisper.cpp (integration, real model)
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.whispercpp == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    # id-token: fetch-model labels the registry request with a GitHub OIDC
+    # token (.github/actions/registry-traffic-token). A job-level block
+    # replaces the workflow's read-all, so contents: read is restated.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: whispercpp-integration
+          per-image: 'true'
+      # The checksum pins the exact multilingual Q5_1 weights whose quality
+      # thresholds this suite calibrates.
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: whisper-tiny-ggml
+          sha256: 818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7
+          file: ggml-tiny-q5_1.bin
+      # One cargo invocation, then require every named test to have passed: a
+      # filter that matches nothing still passes (cargo test exits 0 on an
+      # empty set). With a separate `--list` call first, the second call
+      # rebuilt xybrid-llama-sys, 48 s of this runner.
+      - name: Test Whisper end to end on Metal
+        shell: bash
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          TESTS=(
+            transcribes_full_clip_within_wer_budget
+            translate_task_returns_english_for_french_audio
+            transcribes_exactly_thirty_seconds
+          )
+          cargo test -p integration-tests --features asr-whispercpp \
+            --test whispercpp_integration -- --exact "${TESTS[@]}" --nocapture 2>&1 \
+            | tee "$RUNNER_TEMP/whisper-metal.log"
+          grep -qE "^test result: ok\. ${#TESTS[@]} passed; 0 failed" "$RUNNER_TEMP/whisper-metal.log" \
+            || { echo "expected all ${#TESTS[@]} to pass: ${TESTS[*]}" >&2; exit 1; }
+
+  # The whole whisper.cpp suite on the CPU path, which every target but macOS
+  # arm64 takes. Same flag and weights as test-whispercpp-integration, and the
+  # llama.cpp release waits on both.
+  test-whispercpp-cpu:
+    name: Test whisper.cpp on CPU (integration, real model)
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.whispercpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # id-token: fetch-model labels the registry request with a GitHub OIDC
+    # token (.github/actions/registry-traffic-token). A job-level block
+    # replaces the workflow's read-all, so contents: read is restated.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: whispercpp-cpu
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: whisper-tiny-ggml
+          sha256: 818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7
+          file: ggml-tiny-q5_1.bin
+      - name: Test Whisper end to end on the CPU
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          cargo test -p integration-tests --features asr-whispercpp \
+            --test whispercpp_integration -- --nocapture
+
+  test-transcribecpp-batch:
+    name: Test transcribe.cpp batch timestamps (real model)
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.transcribecpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: transcribecpp-batch
+          components: clippy
+      - name: Lint the enabled transcription backend and SDK
+        run: cargo clippy -p xybrid-core -p xybrid-sdk --all-targets --features asr-transcribecpp -- -D warnings
+      - name: Test the transcription adapter and native ABI
+        run: |
+          cargo test -p xybrid-core --features asr-transcribecpp --lib runtime_adapter::transcribe_cpp
+          cargo test --locked -p xybrid-transcribe-sys --features committed-bindings --lib --test bindings_snapshot
+      - name: Check the Cargo package includes the pinned native sources
+        run: |
+          cargo package --offline --list -p xybrid-transcribe-sys > "$RUNNER_TEMP/package-files"
+          grep -qx NOTICE "$RUNNER_TEMP/package-files"
+          git -C vendor/transcribe-cpp ls-files -- src include | LC_ALL=C sort > "$RUNNER_TEMP/expected-sources"
+          sed -n 's|^native/||p' "$RUNNER_TEMP/package-files" | LC_ALL=C sort | diff -u "$RUNNER_TEMP/expected-sources" -
+      - name: Check speculative loading with the speech backend enabled
+        run: cargo test -p xybrid-sdk --features asr-transcribecpp --lib downloaded_speech_gguf_cannot_replace
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: parakeet-tdt-ctc-110m
+          file: model.gguf
+          sha256: 486414fd90185a8c8a4ced7c123cfb133ff4f7958426c6b8bd9049946b56b448
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: moonshine-streaming-tiny
+          file: model.gguf
+          sha256: 38ad83ec7a9db0b23be02f71fea1615ef8403eb28e79a915668d26026415d5f6
+      - name: Check batch transcription through the Rust SDK
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          cargo test -p integration-tests --features asr-transcribecpp \
+            --test transcribecpp_batch --test transcribecpp_moonshine
+
+  # Drives the real `xybrid` binary through a policy-routed hybrid stage: the
+  # local leg is a real GGUF model (FunctionGemma 270M), the cloud leg is a
+  # local fake DeepSeek endpoint. Compile-only lanes cannot prove that a policy
+  # actually keeps a prompt on the device or actually sends it to the provider
+  # with the right model, credential and options; this one does.
+  test-policy-routing:
+    name: Test policy routing (real local model, fake DeepSeek)
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.policy_routing == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: policy-routing-integration
+          per-image: 'true'
+      # The checksum pins the exact Q8_0 weights the test is calibrated
+      # against (integration-tests/fixtures/models/models.json).
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: functiongemma-270m-it
+          sha256: 83940d4dd9676710856f43523bed096164a595a96f6b34771610a03937de5270
+          file: functiongemma-270m-it-q8_0.gguf
+
+      - name: CLI routing helpers (unit)
+        run: cargo test -p xybrid-cli --bin xybrid commands::run
+
+      - name: Policy routing end to end
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          # Enumerate and assert the required tests: printing `--list` alone
+          # would still pass if every test were compiled out (cargo test exits
+          # 0 on an empty set).
+          LIST="$(cargo test -p xybrid-cli --features llm-llamacpp --test policy_routing_cli_test -- --list)"
+          printf '%s\n' "$LIST"
+          for test in \
+            local_only_policy_runs_the_gguf_model \
+            prefer_cloud_policy_calls_the_fake_deepseek_endpoint \
+            dry_run_loads_policy_without_inference \
+            cold_cache_hybrid_downloads_extracts_and_then_runs_offline; do
+            printf '%s\n' "$LIST" | grep -qE "^${test}: test$" \
+              || { echo "missing required test: ${test}" >&2; exit 1; }
+          done
+          cargo test -p xybrid-cli --features llm-llamacpp --test policy_routing_cli_test -- --nocapture
+
+      - name: SDK streaming fast path (real GGUF fixture)
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          LIST="$(cargo test -p xybrid-sdk --features llm-llamacpp --test streaming_fast_path -- --list)"
+          printf '%s\n' "$LIST"
+          for test in \
+            yaml_max_tokens_caps_streaming_generation \
+            envelope_metadata_overrides_yaml_in_streaming \
+            invalid_yaml_option_fails_before_any_token; do
+            printf '%s\n' "$LIST" | grep -qE "^${test}: test$" \
+              || { echo "missing required test: ${test}" >&2; exit 1; }
+          done
+          cargo test -p xybrid-sdk --features llm-llamacpp --test streaming_fast_path -- --nocapture
+
+  # Checks the llama.cpp pins and generated bindings, then runs real text and
+  # vision models on a source build (no prebuilt natives).
+  llamacpp-validate:
+    name: llama.cpp stable validation
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.llamacpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      XYBRID_NATIVES_FORCE_SOURCE: 1
+      XYBRID_REQUIRE_MODELS: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: llamacpp-stable-validation
+
+      - name: Validate pin consistency and generated bindings
+        run: |
+          python3 tools/scripts/llamacpp_update.py check-pin
+          python3 tools/scripts/llamacpp_update.py bindings --check
+
+      # Downloaded on every run, as before: caching both models would take
+      # several hundred MB of the repository's 10 GB.
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: functiongemma-270m-it
+          sha256: 83940d4dd9676710856f43523bed096164a595a96f6b34771610a03937de5270
+          file: functiongemma-270m-it-q8_0.gguf
+          cache: 'false'
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: lfm2-vl-450m
+          cache: 'false'
+
+      - name: Require the vision model files before running tests
+        run: |
+          test -s integration-tests/fixtures/models/lfm2-vl-450m/LFM2-VL-450M-Q4_0.gguf
+          test -s integration-tests/fixtures/models/lfm2-vl-450m/mmproj-LFM2-VL-450M-Q8_0.gguf
+
+      - name: Test constrained text generation
+        run: |
+          LIST="$(cargo test -p integration-tests --features llm-llamacpp --test llamacpp_release -- --list)"
+          printf '%s\n' "$LIST" | grep -qx 'text_generation_obeys_grammar: test'
+          printf '%s\n' "$LIST" | grep -qx 'json_schema_grammar_extracts_fields: test'
+          cargo test -p integration-tests --features llm-llamacpp --test llamacpp_release -- --nocapture
+
+      - name: Test streamed text across token boundaries
+        run: |
+          LIST="$(cargo test -p xybrid-core --features llm-llamacpp,ort-download --test llamacpp_stream_text -- --list)"
+          printf '%s\n' "$LIST" | grep -qx 'characters_split_into_byte_tokens_survive_on_functiongemma: test'
+          printf '%s\n' "$LIST" | grep -qx 'text_ahead_of_a_stop_inside_a_token_is_streamed: test'
+          # The FunctionGemma tests only: this job does not download
+          # qwen3-0.6b, and XYBRID_REQUIRE_MODELS fails a missing model.
+          cargo test -p xybrid-core --features llm-llamacpp,ort-download --test llamacpp_stream_text -- --nocapture functiongemma text_ahead_of_a_stop
+
+      - name: Test real vision inference
+        run: |
+          LIST="$(cargo test -p xybrid-core --features llm-llamacpp-vision,ort-download --test vlm_lfm2_smoke -- --list)"
+          printf '%s\n' "$LIST" | grep -qx 'lfm2_vl_runtime_caption_smoke_when_fixture_is_downloaded: test'
+          cargo test -p xybrid-core --features llm-llamacpp-vision,ort-download --test vlm_lfm2_smoke -- --nocapture
+
+  # ---------------------------------------------------------------------------
+  # SDK lanes: one lane file per binding or platform, called when one of its
+  # paths in LANE_PATHS changes. GitHub names a called job's check
+  # `<caller name> / <job name>`, so these caller names are part of every
+  # check name below them. CI Success requires each one the change selected.
+  # A caller job takes no runs-on, env or timeout: those stay in the lane
+  # file, and it inherits this workflow's read-all permissions.
+  # ---------------------------------------------------------------------------
+
+  android:
+    name: Android
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.android == 'true'
+    uses: ./.github/workflows/build-android.yml
+    secrets:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+
+  apple:
+    name: Apple
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.apple == 'true'
+    uses: ./.github/workflows/build-apple.yml
+    secrets:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+
+  flutter:
+    name: Flutter
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.flutter == 'true'
+    uses: ./.github/workflows/build-flutter.yml
+
+  react-native:
+    name: React Native
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.react_native == 'true'
+    uses: ./.github/workflows/build-react-native.yml
+    secrets:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+
+  # game-ci/unity-test-runner publishes `Unity EditMode results` through the
+  # Checks API. A lane file cannot grant itself more than its caller job has.
+  unity-editor:
+    name: Unity Editor
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.unity_editor == 'true'
+    permissions:
+      contents: read
+      checks: write
+    uses: ./.github/workflows/unity-editor.yml
+    secrets:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+
+  # ---------------------------------------------------------------------------
+  # Conformance lanes. tools/scripts/llamacpp_update.py waits on
+  # `Choice conformance / Provenance and fixture digests` and
+  # `Decision conformance / Decision CPU conformance` before it cuts a
+  # llama.cpp release: never rename these caller jobs. Each lane file keeps
+  # its own nightly schedule (a cold rebuild), so ci.yml's nightly skips them.
+  # ---------------------------------------------------------------------------
+
+  choice-conformance:
+    name: Choice conformance
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.choice == 'true'
+    uses: ./.github/workflows/test-choice-conformance.yml
+    with:
+      gguf: ${{ needs.tooling-changes.outputs.choice_gguf }}
+
+  # About 27 minutes, so it runs only when one of its inputs changes
+  # (LANE_PATHS["decision"]) and reports skipped otherwise.
+  decision-conformance:
+    name: Decision conformance
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.decision == 'true'
+    uses: ./.github/workflows/test-decision-conformance.yml
+
   # (Retired) The cargo linux-CLI build lived here. The required Bazel check
   # ("Bazel graph + RBE targets", bazel.yml) now builds + smokes the linux CLI
   # on every Bazel-relevant PR, so this cargo build was redundant.
 
   # API contract validation (soft warning — does not block CI)
   api-contract:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.full_ci == 'true'
     name: API Contract Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install yq
         run: |
           sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
@@ -478,17 +940,71 @@ jobs:
       - name: Check API contract
         run: ./tools/scripts/api-contract-check.sh --check
 
+  # Runs when the observability crate, its JS twin or the SDK and core its
+  # one SDK test compiles change (ci_gate.py's PATH_FILTERS["observability"]).
+  observability:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.observability == 'true'
+    name: Observability contract (Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: observability-contract
+      - name: Test Rust instrumentation, transport and shared contract fixtures
+        run: cargo test --locked -p xybrid-observability --features test-util
+      - name: Check instrumentation without the optional exporter
+        run: cargo check --locked -p xybrid-observability --no-default-features
+      # `cargo test` builds no bench; this also compiles them with test-util.
+      - name: Compile the overhead and memory benchmarks
+        run: cargo check --locked -p xybrid-observability --benches --features test-util
+      # The SDK lib test that steps the wall clock under a stream needs the
+      # observability test clocks, which only xybrid-sdk's `test-util` enables.
+      # No other lane builds the SDK with it, and Bazel builds
+      # xybrid-observability without `test-util`.
+      - name: Test SDK chunk timing across a wall-clock step
+        run: cargo test --locked -p xybrid-sdk --features test-util --lib observability::tests::a_delivered_chunk_is_timed_on_the_operation_clock_across_a_wall_clock_step
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.9
+      - name: Activate pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.2.2 --activate
+      - name: Install observability dependencies
+        working-directory: bindings/observability-js
+        run: pnpm install --frozen-lockfile
+      - name: Check JS instrumentation and shared contract fixtures
+        working-directory: bindings/observability-js
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm pack:release
+      - name: Check packed consumers against aligned OpenTelemetry 3.0 and 3.1 families
+        working-directory: bindings/observability-js
+        run: pnpm test:families
+
+  # 12-14 minutes of Bazel WASM builds and a Chromium run. It runs when the
+  # package, its sibling observability package or the Bazel graph under
+  # //bindings/web/runtime changes (ci_gate.py's PATH_FILTERS["web"]).
   web:
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.web == 'true'
     name: Web SDK (Rust/WASM)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       - name: Use Bazelisk
-        uses: bazel-contrib/setup-bazel@4fd964a13a440a8aeb0be47350db2fc640f19ca8 # 0.15.0
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
 
@@ -498,17 +1014,17 @@ jobs:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
       - name: Cache browser runtime build outputs
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .context/bazel-disk-cache
-          key: web-wasm-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'emsdk.patch', 'rules_rs.patch', 'BUILD.bazel', 'bindings/web/runtime/**', 'crates/xybrid-llama/**', 'crates/llama-cpp-sys/**') }}
+          key: web-wasm-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'emsdk.patch', 'rules_rust.patch', 'BUILD.bazel', 'bindings/web/runtime/**', 'crates/xybrid-llama/**', 'crates/llama-cpp-sys/**') }}
           restore-keys: web-wasm-${{ runner.os }}-
 
       - name: Bound the browser build cache
         run: echo 'build --experimental_disk_cache_gc_max_size=536870912' >> .context/local.bazelrc
 
       - name: Use Node.js
-        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
@@ -539,6 +1055,10 @@ jobs:
         working-directory: bindings/web
         run: pnpm test
 
+      - name: Test package verification from a clean checkout
+        working-directory: bindings/web
+        run: pnpm test:release
+
       - name: Build Web SDK with CPU and WebGPU Rust runtimes
         id: web-build
         working-directory: bindings/web
@@ -551,7 +1071,7 @@ jobs:
       # The demo and browser suite use the same 92 MB GGUF. Preparation and
       # the SDK verify size/SHA-256; runtime assets are rebuilt from source.
       - name: Cache Web example model assets
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bindings/web/example/public/model.gguf
           key: web-gguf-${{ hashFiles('bindings/web/example/model.ts') }}
@@ -579,7 +1099,7 @@ jobs:
 
       - name: Upload Web SDK and browser measurements
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xybrid-web-wasm
           path: |
@@ -594,42 +1114,43 @@ jobs:
     runs-on: ubuntu-latest
     # Inspect dependency results even when the tooling path gate skips its matrix.
     if: ${{ !cancelled() }}
-    needs: [tooling-changes, tooling-tests, unity-bolt-compile, python-sdk, kotlin-jni-drift, apple-bolt-drift, fmt, workflow-index, clippy, check-no-default-features, check-platform-macos, check-platform-desktop, check-vision-platforms, check-llamacpp-vulkan, clippy-llm, test-llm, test, api-contract, web]
+    # Every ci.yml job except ci_gate.ADVISORY_JOBS, one per line so
+    # concurrent edits merge; test_ci_gate.py keeps the two in step.
+    needs:
+      - tooling-changes
+      - repo-checks
+      - tooling-tests
+      - bindings-drift
+      - python-sdk
+      - fmt
+      - clippy
+      - check-platform-macos
+      - check-platform-desktop
+      - check-vision-platforms
+      - check-llamacpp-vulkan
+      - clippy-llm
+      - test-llm
+      - test
+      - api-contract
+      - observability
+      - web
+      - test-candle
+      - test-whispercpp-integration
+      - test-whispercpp-cpu
+      - test-transcribecpp-batch
+      - test-policy-routing
+      - llamacpp-validate
+      - android
+      - apple
+      - flutter
+      - react-native
+      - unity-editor
+      - choice-conformance
+      - decision-conformance
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify required job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
-          jq --exit-status '
-            . as $needs
-            |
-            to_entries
-            | all(
-                .value.result == "success"
-                or (
-                  .key == "tooling-tests"
-                  and .value.result == "skipped"
-                  and $needs["tooling-changes"].outputs.relevant == "false"
-                )
-                or (
-                  .key == "unity-bolt-compile"
-                  and .value.result == "skipped"
-                  and $needs["tooling-changes"].outputs.unity_bolt == "false"
-                )
-                or (
-                  .key == "python-sdk"
-                  and .value.result == "skipped"
-                  and $needs["tooling-changes"].outputs.python_sdk == "false"
-                )
-                or (
-                  .key == "kotlin-jni-drift"
-                  and .value.result == "skipped"
-                  and $needs["tooling-changes"].outputs.kotlin_jni == "false"
-                )
-                or (
-                  .key == "apple-bolt-drift"
-                  and .value.result == "skipped"
-                  and $needs["tooling-changes"].outputs.apple_bolt == "false"
-                )
-              )
-          ' <<<"$NEEDS_JSON"
+          python3 tools/scripts/ci_gate.py check <<<"$NEEDS_JSON"

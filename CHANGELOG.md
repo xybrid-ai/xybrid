@@ -7,6 +7,970 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Godot 4.5+ desktop binding.** Build the [GDExtension](bindings/godot/README.md)
+  from source to load and run models from GDScript. The included starter uses
+  async tasks to keep the scene responsive during inference. Thanks to
+  [@dsh0416](https://github.com/dsh0416) for the original binding in
+  [#306](https://github.com/xybrid-ai/xybrid/pull/306).
+
+## [0.23.0] - 2026-12-14
+
+### Added
+
+- **App label for Xybrid's own apps.** `xybrid_sdk::init().app_label("…")`
+  (Rust) and `Xybrid.init(appLabel: '…')` (Flutter) add `app=<label>` to the
+  `X-Xybrid-Client` registry header, so first-party apps such as OfflineGPT
+  are reported apart from third-party adoption. The registry keeps only its
+  allowlisted first-party names and records any other value as `other`. A
+  label must match `[a-z][a-z0-9_-]{0,31}`; any other value is dropped with a
+  warning, and init does not fail. Pass a string literal: CI now fails when
+  an app label is not one, or when a label, `XYBRID_CI` or
+  `XYBRID_TRAFFIC_TOKEN` is read at build time
+  (`tools/scripts/check_build_time_labels.py`). Other bindings will follow
+  (#902).
+- **Traffic token for Xybrid's own traffic.** The Rust SDK sends
+  `X-Xybrid-Traffic-Token` on registry metadata calls when
+  `XYBRID_TRAFFIC_TOKEN` or `~/.config/xybrid/traffic-token` holds one, so
+  the registry can label requests from Xybrid's CI, monitors, team machines
+  and coding-agent sandboxes. It is read at run time and sent only over HTTPS
+  to Xybrid's registry hosts: never to a custom registry URL, a model
+  download or a redirect's target (a redirected request is sent again
+  without it). The SDK never logs it, and leaves it off while ureq debug
+  logging is on, because that logging prints request headers. It is not sent
+  when telemetry is opted out. Outside developers have no token and need
+  none. It grants nothing: responses and rate limits are unchanged. See
+  `docs/telemetry/registry.md` (#902).
+- **Inkling chat protocol on llama.cpp.** Thinking Machines' Inkling 2 models
+  write each part of a turn as its own message block. xybrid now splits their
+  turns by block on every chat, streaming and tool-continuation path: `text`
+  holds the answer, `reasoningContent` the thinking blocks, and text inside a
+  block (a literal `<think>`, or another model's tool-call notation) stays
+  text. Tool calls come only from Inkling's call blocks (JSON in
+  `<|content_invoke_tool_json|>`): they are parsed, suppressed from streams and
+  continued with their results, and the backend reports them on the new
+  `GenerationOutput::tool_calls`. Prompts render through the model's own
+  template, where `reasoning: false` sets the thinking effort to `"none"` and
+  the new optional `reasoning_effort` model metadata (a level such as `"low"`,
+  or a number) sets it for a reasoning model. The template engine now accepts
+  `tojson(sort_keys=…, separators=…)` and `raise_exception`, which Inkling's
+  template uses. Loading an Inkling GGUF also needs the `inkling2` /
+  `inkling2_loop` architectures, which llama.cpp added in v1.1.0 and the
+  v1.1.1 pin below includes (#858).
+
+### Changed
+
+- **iOS speech groundwork (no speech ships yet).** The zzz speech engine
+  (Phonon, Kitten TTS 2) can now be linked into the iOS XCFramework in
+  isolation: a Mach-O prelink keeps only its eight `zzz_embed_*` functions
+  external, so the libc and libm copies the engine bundles cannot serve the
+  rest of an app. Release preparation still ships the speech-free
+  XCFramework, and now checks it with `tools/scripts/verify_zzz_apple.py
+  --no-speech` before it attests and pins the checksum (#896, #910).
+- **The registry bindings `monitor` and `fixtures` are reserved** for
+  Xybrid's synthetic checks and test-fixture downloads, which registry
+  analytics leave out. `set_binding`, `set_fallback_binding`,
+  `init().binding()` and `RegistryClient::with_binding` now ignore them with
+  a warning, and `build_client_header` reports them as `rust` (#902).
+- **zzz speech engine:** update the pinned engine to `v0.1.0-rc.10`
+  (`crates/zzz-sys/natives-manifest.json`), the Phonon and Kitten TTS 2
+  engine that the Android AAR's arm64-v8a slice links (Kotlin, React Native)
+  and custom `tts-zzz` builds stage. Only the six archives and their SHA-256
+  pins change: the `phonon-kitten-tts2` profile, the `zzz_embed` ABI 1,
+  receipt schema 5 and its fourteen notices, and every slice's CPU target,
+  deployment minimum and system libraries are as in `v0.1.0-rc.9` (#903).
+- **llama.cpp:** update to [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1) (commit `1579b02545274244eb159d204218d8dfab37baf0`) (#860, #884).
+- **Liquid d1 decisions answer every question of a request in one pass.** As
+  in llama.cpp v1.1.0's server, the questions are packed after the state,
+  each attending to the state but not to the others: a request takes one
+  model evaluation, `usage.passes` is 1 and `evaluated_tokens` counts the
+  packed prompt. Answers to requests with several questions differ from
+  0.22.0's, at times markedly, and match `llama-server`'s; single-question
+  answers are unchanged. The 4,096-token budget covers the whole packed
+  prompt, so questions that fit one at a time can be refused together
+  (#860).
+- **Breaking (Rust):** `xybrid_llama::DecisionContext::evaluate` takes a
+  `&DecisionPass` instead of separate token and label slices, and refuses a
+  pass that reads more than 16 positions;
+  `xybrid_core::execution::decision::prepare::prepare` returns
+  `PreparedPass`es, `PreparedQuestion::tokens` is replaced by
+  `output_index`, and `prepare_one` is now `prepare_set` (#860).
+- **Breaking (Rust):** in `xybrid_core::runtime_adapter`, `GenerationOutput`
+  has a new public `tool_calls` field, so a custom `LlmBackend` (the trait,
+  not `xybrid_sdk::LlmBackend`) that builds one with a struct literal must
+  set it: `None` keeps xybrid parsing tool calls from `text`, as before, and
+  is right unless the backend reads calls from its own output framing.
+  `LlmConfig` has a new public `reasoning_effort` field: a struct literal
+  sets it or ends with `..Default::default()` (#858).
+- **Flutter native libraries ship on the versioned GitHub release.** Each
+  release includes ten gzip libraries and their signed manifest. Release
+  preparation verifies the staged libraries, and publication checks that
+  their native inputs match the release PR's merge commit before tagging. A
+  stalled library download (no response 90 seconds after the request, or no
+  data for 60 seconds) is retried instead of hanging the build; a release
+  host that does not accept the connection within 30 seconds fails the
+  download without retries. `XYBRID_PRECOMPILED_URL_PREFIX` points the
+  downloads at a mirror with the same `v<version>/<asset>` layout and the
+  original signed files (#874, #897).
+
+### Fixed
+
+- **Speech playback.** Batch synthesis with `TTSAudioEncode` now reports
+  `format`, `sample_rate` and `channels` in the output metadata. Players can
+  interpret the PCM bytes even when the model supplies no phoneme timings.
+- **Android, React Native and Expo: the SDK loads in apps that shrink with R8.**
+  The Kotlin AAR shipped no keep rules, so a minified release build (Expo 58's
+  default among them) removed the Java names `libxybrid_bolt.so` looks up
+  through JNI; `JNI_OnLoad` returned `JNI_ERR` and every call failed with
+  `NoSuchMethodError` in `ai.xybrid.Native.<clinit>`. The AAR now ships
+  `bindings/kotlin/consumer-rules.pro` as its `proguard.txt`. On 0.22.0 and
+  earlier, add that file's two `-keep` rules to the app's `proguard-rules.pro`
+  (#870).
+- **`jsonSchemaToGbnf` grammars no longer force small models into junk JSON.**
+  The converter allowed no whitespace anywhere (#310), but models write
+  `"key": "value"` with a space, and Gemma's tokenizer puts that space in the
+  same token as the next quote. The grammar banned the one token the model
+  wanted, so greedy decoding filled values with junk such as
+  `{"day":": ","task":": "}` or special-token text, on FunctionGemma 270M
+  among others. Grammars now allow a bounded amount of whitespace between
+  tokens: at most two newlines and twenty spaces or tabs per position, as
+  llama.cpp's own converter does, so #310's whitespace loop cannot return.
+  String values now reject raw control characters, which JSON allows only
+  escaped. Properties keep the order the schema lists them in: every SDK's
+  `jsonSchemaToGbnf` and Rust's `json_schema_str_to_gbnf` used to sort them
+  alphabetically. Rust's `json_schema_to_gbnf(&Value)` follows the `Value`'s
+  own key order (#873).
+- **Changing a model's `reasoning` (or new `reasoning_effort`) metadata
+  reloads its cached LLM adapter.** The executor reused an adapter loaded for
+  the same GGUF under other thinking settings, so prompts kept rendering with
+  the first ones (#858).
+- **Gateway cost estimates for GPT-4o use OpenAI's current rates.**
+  `ModelInfo::for_model("gpt-4o")` priced it at $5 input and $15 output per
+  million tokens, so `estimate_cost` overstated input by 2x and output by
+  1.5x. It now uses $2.50 and $10 (#889).
+- **The Android example no longer builds its API key into the APK.** It
+  copied `XYBRID_API_KEY` and `XYBRID_TRACES_ENDPOINT` from the build
+  machine's environment, a Gradle property or `local.properties` into
+  `BuildConfig`, so an APK built with the key set carried it to everyone who
+  installed it. The app now reads both at run time from a private file that
+  device backups leave out, and sets them from an in-app card. If you built
+  or shared the example with a key set, rotate that key. The Flutter
+  example's README now warns that `--dart-define` values are compiled into
+  the app (#901).
+
+## [0.22.0] - 2026-12-02
+
+### Added
+
+- **Batch speech recognition with timestamps in Rust.** Enable
+  `asr-transcribecpp` to run GGUF speech models on the CPU through the
+  `TranscribeCpp` template. `InferenceResult::transcript_timestamps()` returns
+  model-provided alignment in milliseconds from the start of the recording.
+  Parakeet supplies segment, word and token timings when available. The
+  transcript remains available if alignment fails (#864).
+- **Kotlin: load a local GGUF file.** `ModelLoader.fromModelFile(path)` and
+  `Xybrid.model(ModelSource.modelFile(path))` load a raw GGUF with no
+  `model_metadata.json`, as Swift, React Native and Unity already do: `load()`
+  generates the metadata from the GGUF header and writes it next to the file
+  unless one is there. `ModelSource` gains a `ModelFile` case, so a `when` over
+  it without an `else` needs one more branch (#812).
+- **CLI: Keenable web search in the REPL.** `XYBRID_SEARCH_PROVIDER=keenable`
+  searches the open web with no API key; set `KEENABLE_API_KEY` to use the
+  authenticated endpoint instead (#735).
+
+### Changed
+
+- **llama.cpp:** update to [v1.0.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0) (commit `b1b770d90d94cad9e9ea5b993bdbc383a522fb28`).
+- **React Native release verification.** An Expo 58 consumer smoke test
+  exercises the published SDK on the Android emulator and iOS Simulator (#862).
+
+### Fixed
+
+- **Whisper transcription prompts** now have surrounding whitespace trimmed
+  and a single leading space added before tokenization. Blank prompts are
+  treated as absent, and prompts containing an embedded NUL byte return an
+  error (#674).
+
+## [0.21.0] - 2026-11-22
+
+### Added
+
+- **A run that recovers on-device after a failed speculative cloud attempt
+  reports the gateway's error** in `speculative_cloud_error` result metadata:
+  `speculative_cloud_error()` in Rust, `speculativeCloudError` in Flutter and
+  `SpeculativeCloudError` in Unity.
+- **Flutter: load a local GGUF file.** `XybridModelLoader.fromModelFile(path)`
+  loads a raw llama.cpp GGUF with no `model_metadata.json`, as Swift's
+  `ModelLoader.fromModelFile`, React Native's `fromModelFile` and Unity's
+  `FromModelFile` already do: `load()` generates the metadata from the GGUF
+  header and writes it next to the file unless one is there, with the context
+  capped at 4,096 tokens. Creating the loader does no disk I/O, and
+  `loadWithProgress()` reports only `LoadComplete` or `LoadError`. The
+  facade's sidecar step is now the public `prepare_model_file`, shared by the
+  bolt bindings and Flutter (#813).
+- **CLI: `xybrid connect --via <entrypoint>`** names the setup entrypoint that
+  led to a new workspace: `web-copy`, `setup-prompt`, `llms-txt`, `skill`,
+  `mcp` or `docs`; any other value is dropped. It is sent as `client_info.via`
+  only when the platform's challenge allows collection. A saved request
+  retries with the same value unless a replacement challenge no longer allows
+  it, and reusing a saved key or adding a project sends nothing new. The
+  `xybrid-connect` skill and the `connect` docs pass `--via` only when
+  `xybrid connect --help` lists it, so an older CLI keeps working. The skill's
+  reference script, `xybrid_agent_connect.py`, takes the same option, so its
+  published SHA-256 changed (#831).
+
+### Changed
+
+- **Apple: the SDKs no longer link MetalPerformanceShaders.** `Package.swift`,
+  the `swift` branch manifest, the React Native pod and the Flutter iOS and
+  macOS pods dropped `MetalPerformanceShaders`, and the first three also
+  dropped `MetalPerformanceShadersGraph`. They were added in 0.1.0-beta4 for
+  Candle's Metal backend, whose `metal` dependency references
+  `MPSSupportsMTLDevice`; Candle left the platform presets in #476, and no
+  library shipped in v0.20.0 references either framework. CI now fails if the
+  XCFramework or the Flutter Apple libraries reference an MPS symbol, and links
+  the XCFramework's device slice. An app whose own code uses
+  MetalPerformanceShaders, or a custom build with `candle-metal`, must link the
+  framework itself (#807).
+
+### Fixed
+
+- **The trusted SDK source checker accepts normal release bumps.** It checks
+  only registered install pins in docs, accepts the observability JS and web
+  version pins, and recognizes the exact changelog heading and llama.cpp release
+  stamp written by the release tools without allowing unrelated edits (#811).
+- **The speculative cloud docs stop claiming the gateway serves every registry
+  chat model.** A speculative run requests the registry id, and the gateway
+  answers only when its catalog lists it.
+- **The Swift samples on the iOS page and in the Swift README compile.** Error
+  Handling catches the generated `XybridError` cases (`modelNotFound(id:)`,
+  `inferenceError(message:)`, `ioError(message:)`), Result Handling switches on
+  `XybridOutputType` instead of strings and no longer reads a `result.error`
+  that does not exist, and the README's audio envelope uses
+  `audio(pcmData:sampleRate:channels:)`. A failed run throws, so the samples no
+  longer check `result.success` (#804).
+- **The Swift README describes the current build.** Its Structure tree points
+  at the repo-root `Package.swift`, the local XCFramework steps include the
+  `set-natives-mode.sh` toggle, Troubleshooting covers the Bazel and SwiftPM
+  flow, and the dead "Full Plan" links are gone from the Swift, Kotlin and tools
+  READMEs, along with the two placeholder build scripts they described (#805).
+- **The docs stop claiming ONNX models run on Core ML or NNAPI.** The pipeline
+  `execution_provider` key is documented as parsed but not applied yet (every
+  ONNX session runs on the CPU), and the Flutter platform tables say what each
+  model format runs on (#806).
+- **Apple build comments describe the build.** `ort-coreml` is described as
+  linking ONNX Runtime's Core ML execution provider (not Neural Engine
+  acceleration), including in the error shown when it is enabled off Apple.
+  The iOS `.bazelrc` config no longer calls the iOS build CPU-only with Metal
+  off, and the XCFramework and Flutter pod comments no longer list Candle among
+  what the iOS library links (#807).
+- **The streaming docs list the real `finishReason` values** (`stop`,
+  `length`, `tool_calls`), say how each SDK reports a failed stream, and
+  document `tokenId`, `toolCalls` and `rawText` (#808).
+- **The Unity examples target iOS 16**, the floor the Unity iOS library is
+  built for, and the starter README's iOS, Windows and platform notes are
+  current (#809).
+- **Stale docs claims from #646.** The custom-models guide's Rust, Flutter and
+  Kotlin snippets match the SDKs, every page agrees that the platform presets
+  include the vision path, the cache docs say cached models do not expire, and
+  the feature matrix names `xybrid-llama-sys`, lists no CLI default features
+  and shows `candle-hub` on rustls (#646).
+- **Rust: `ExecutionProviderInfo::current()` reports what ONNX Runtime runs
+  on.** `name` is `cpu` on every build: it was `coreml-ane` or `coreml` when
+  xybrid-sdk's `ort-coreml` feature was on, although every ONNX session is
+  built on the CPU execution provider. `coreml_available` is true whenever
+  ONNX Runtime's Core ML execution provider is linked, including under the
+  `platform-ios` and `platform-macos` presets, where it was false; it means
+  linked, not in use. Loading a pipeline whose stage sets `execution_provider`
+  to anything but `cpu` logs a warning, and `xybrid run`, `xybrid repl` and
+  `xybrid prepare` print one (#806).
+- **Flutter: `runStreamingWithContext` ends a turn on one final token.** It
+  emitted the native terminal token and then a second final token for the
+  metrics. On a tool-call turn that second token reported `finishReason:
+  'stop'`, no `toolCalls`, and a `cumulativeText` that included the raw
+  tool-call block; a turn cut off by `maxTokens` also ended on `'stop'`
+  instead of `'length'`. The stream now merges the two, as `runStreaming` and
+  `runStreamingWithFallback` do: the last token keeps the native index, text,
+  finish reason, `toolCalls` and `rawText`, and carries `metrics` and
+  `observation`. Code that expected two `isFinal` tokens per turn sees one.
+  When a tool-call block is suppressed but does not parse, the stream no
+  longer carries the raw output; `runWithContext` returns it in
+  `XybridResult.text` (#820).
+- **`fromModelFile` accepts a bare file name.** A GGUF named without a
+  directory, such as `model.gguf` in the working directory, now loads. The
+  shared facade step wrote its `model_metadata.json` and then failed with
+  `Directory not found` (#813).
+- **Two first loads of the same GGUF no longer race.** `fromModelFile` wrote
+  `model_metadata.json` in place, so a load starting at the same moment could
+  read the file half written and fail to parse it. The sidecar is now written
+  to a temporary file and linked into place, and an existing one is never
+  replaced. Publishing it needs hard links: on a filesystem without them, such
+  as FAT32 or exFAT, a first load with no `model_metadata.json` beside the
+  GGUF now fails with an I/O error instead of writing the file in place. A
+  GGUF whose sidecar is already there still loads (#813).
+
+## [0.20.0] - 2026-11-17
+
+### Added
+
+- **Registry telemetry:** CI runs now label their registry calls. When the
+  `CI` environment variable is set (GitHub Actions, GitLab CI, CircleCI,
+  Buildkite and most other CI services set it) to anything but empty, `0` or
+  `false`, the `X-Xybrid-Client` header ends with `; ci=1`, so registry
+  analytics can leave test traffic, such as suites resolving fake model ids,
+  out of real usage. `XYBRID_CI=1` (or `true`) labels a run where `CI` is
+  unset, such as a coding-agent sandbox or a development machine, and
+  `XYBRID_CI=0` (or `false`) keeps a CI run unlabelled. `ci=0` is never sent,
+  registries that predate the key ignore it, and `XYBRID_TELEMETRY_OPTOUT`
+  still drops the whole header. Every SDK built on the Rust core sends it; the
+  browser SDK (`@xybrid/web`) can't read environment variables and doesn't.
+  See [Registry call telemetry](docs/telemetry/registry.md#labelling-ci-runs).
+- **Swift: load a local GGUF file.** `ModelLoader.fromModelFile(_:)` and
+  `Xybrid.model(.modelFile(url))` load a raw GGUF with no `model_metadata.json`,
+  as React Native's `fromModelFile` and Unity's `FromModelFile` already do:
+  `load()` generates the metadata from the GGUF header and writes it next to the
+  file unless one is there. `ModelSource` gains a `.modelFile(URL)` case, so a
+  `switch` over it without a `default` needs one more arm.
+
+### Fixed
+
+- **SDK:** loading a pipeline no longer asks the model registry about its
+  cloud and provider stages. `PipelineRef::load`, which every binding's
+  pipeline constructor goes through, checked whether each stage's model was
+  cached by resolving it in the registry, including stages that name a
+  provider or `target: cloud`, `server` or `integration`. Their models
+  (`gpt-4o-mini`) are not registry ids, so each load spent a registry round
+  trip per such stage and got a 404 back. Only device and auto stages are
+  checked now; what a stage reports (`Pipeline::stages`) is unchanged.
+- **Flutter:** the cloud fallback (`runStreamingWithFallback`) asks the Xybrid
+  gateway for `openai/gpt-4o-mini` when the app sets no `cloudModel`. It sent
+  `gpt-4o-mini`, a short id the managed gateway (`api.xybrid.dev`) no longer
+  accepts: it names frontier models by their canonical OpenRouter id
+  (`vendor/model`), so every such fallback failed with `404 model_not_found`.
+  A `cloudModel` the app sets is sent unchanged, so it needs a canonical id
+  too (`anthropic/claude-haiku-4.5`, not `claude-haiku-4.5`).
+- **Rust:** `LlmClientConfig::default()` and
+  `xybrid_core::gateway::GatewayConfig::default()`, which target the Xybrid
+  gateway, default to `openai/gpt-4o-mini` instead of `gpt-4o-mini`. An
+  `LlmClientConfig` with `backend: Direct` that relied on the default must now
+  set `default_model` to the provider's own id.
+- **Docs and examples:** the pipeline, hybrid execution and `xybrid run`
+  pages (English and Chinese), the CLI's `hybrid-platform.yaml` and
+  `hiiipe.yaml`, the `cloud_fallback_demo` and `voice_assistant_gateway_demo`
+  examples and the staging acceptance tooling name the gateway's cloud model
+  by its canonical id. A cloud stage written from them on the default
+  `backend: gateway` sent `gpt-4o-mini` (or `deepseek-flash`) and got
+  `404 model_not_found`. With `backend: direct`, a stage still uses the
+  provider's own model id.
+- **The Swift README no longer calls the SDK "Coming Soon".** Its opening banner
+  told production users to pick Flutter or Kotlin, while the same README
+  documents the SwiftPM install of the shipped package. The Chinese and
+  Japanese READMEs and the pipelines page also stop listing Swift, Kotlin and
+  Unity pipelines as coming soon or planned, matching the English README.
+- **The iOS docs match the Swift package.** The iOS page, the Swift README and
+  the pages that repeat them drop the "early access" label and the iOS 13 /
+  macOS 10.15 minimums: the package supports iOS 16.0 and later, on devices and
+  the arm64 Simulator, and ships no macOS slice. The accelerator tables (the
+  iOS page, the READMEs, the installation guide and the feature matrix) no
+  longer claim the Apple Neural Engine: GGUF models run on llama.cpp's Metal
+  backend on devices and on the CPU in the Simulator, and ONNX models run on the
+  CPU. The Simulator known issue
+  ([#179](https://github.com/xybrid-ai/xybrid/issues/179), fixed in 0.4.0-alpha)
+  is gone, and building needs Xcode 15.3 (Swift 5.10).
+- **The iOS example README is current.** It targets iOS 16.0, loads models
+  with `Xybrid.model(...).load()` instead of the blocking `Model(fromRegistry:)`,
+  and no longer says Swift lacks token streaming: `streamTokens` has shipped,
+  and the iOS page, the Swift README, the streaming docs and the API reference
+  now document it (Kotlin's `streamTokens` too), and the streaming page no
+  longer calls live transcription planned. What Swift still lacks for live
+  vision is named instead: Flutter's `preempt` flag and raw-frame `imageRaw`
+  envelopes.
+- **`Package.swift` points external users at the current release.** Its
+  install comment said `exact: "0.1.0-beta13"`; it now uses `from:` with the
+  current version, and `just bump-version` rewrites it with the other SwiftPM
+  install snippets. The trusted zzz SDK source policy accepts that line moving
+  with the version in a release bump.
+
+## [0.19.0] - 2026-11-14
+
+### Added
+
+- **Agent setup:** the skills installer now includes `xybrid-connect` and its
+  reference script, with a SHA-256 check before replacing an installed copy.
+  The CLI installers describe the optional `xybrid connect` command, and the
+  documentation covers `connect`, `auth` and provisional workspace deadlines
+  in English and Chinese. Agent signup is available in production; trace
+  export still requires explicit configuration.
+
+### Changed
+
+- **Cargo:** refreshed the generated llama.cpp native manifest for the LFM3
+  fix below, so matching prebuilt archives are available to external builds.
+- **Flutter:** regenerated the FRB binding comments for Rust 1.100.
+
+### Fixed
+
+- **SDK:** a pipeline stage with no `target:` and no provider runs locally
+  again when its model is a passthrough GGUF or not downloaded yet. The SDK
+  treated an extracted passthrough model as missing, skipped the download
+  when its routing check preferred the cloud, and the stage then failed with
+  `Missing 'provider' in metadata`. `Pipeline::load_models` now downloads
+  every local stage's model, as the CLI does, and `Pipeline::is_ready`
+  reports a stage downloaded by `load_models` as ready, so later runs don't
+  reload it.
+- **LFM3 with thinking off (llama.cpp):** a turn is one answer again. With a
+  system prompt or earlier turns in the conversation, LFM3 wrote a first
+  answer, a stray `</think>` and the answer once more. A batch run filed the
+  first answer under `reasoning_content`, but a stream had already sent all
+  three, so `xybrid repl --stream` printed
+  `The capital of France is Paris.</think>The capital of France is Paris.`
+  and stream and final text disagreed, on tool continuations too. LFM3's
+  thinking-off prompt ends with the think channel closed, and after such a
+  prompt the sampler can no longer pick `<think>` or `</think>`. That makes
+  thinking off strict for LFM3: it cannot open a think block of its own
+  either. Thinking-on runs are unchanged. In
+  `xybrid-llama`, `generate_with_stops`, `generate_streaming` and
+  `generate_from_current_logits_streaming` take a `banned_tokens` list after
+  `grammar`; pass `&[]` to ban nothing.
+- **CLI:** `xybrid connect` gave the wrong date to claim a provisional
+  workspace by. Its `tell_the_user` and the comment it writes above the key
+  in the `--write-env` file said to claim by the key's expiry
+  (`key_expires_at`), but the workspace can be claimed until it is deleted
+  (`claim_expires_at`, a week later on Xybrid's platform), and claiming
+  restores an expired key. Both now say to claim by `claim_expires_at`, and
+  still give `key_expires_at` as the date the key, and with it platform
+  access, stops. The `xybrid-connect` skill's reference script,
+  `xybrid_agent_connect.py`, made the same mistake and is fixed too, so its
+  published SHA-256 changed. The deadlines themselves, the JSON report and
+  the saved credentials are unchanged.
+
+## [0.18.0] - 2026-11-12
+
+### Added
+
+- **CLI:** `xybrid connect` gives a project a Xybrid key without an account,
+  for coding agents. It creates (or reuses) a claimable workspace with a
+  restricted client key, saves the key privately, and writes it to an
+  untracked, gitignored project file with `--write-env`. It never enables
+  trace export and never prints the key; `--json` prints one object with
+  `tell_the_user`, the claim link and the workspace's deadlines. A second
+  repository on the same machine becomes a new project in the same unclaimed
+  workspace; `--new` starts another. Exit codes: 0 created or existing, 3
+  signup closed, 4 offline, 5 CI or opted out, 6 project file tracked by Git,
+  7 workspace expired but still claimable. Agent signup is turned on per
+  environment by Xybrid; until then `connect` exits with 3.
+- **CLI:** `xybrid auth status` shows the project's key source, the
+  workspace's lifecycle and whether traces have arrived; `xybrid auth claim`
+  shows the private link to claim the workspace with GitHub; `xybrid auth
+  logout` removes the project's saved credentials. `--platform-url` accepts
+  the production and staging APIs and pins their console and ingest; other
+  hosts need `--allow-custom-host`.
+
+- Application-owned observability sessions and typed workflow, tool, inference
+  and model-load handles, with explicit parents, first-terminal-wins completion
+  and cancellation on last-owner disposal.
+- Observation controls and returned references across model loads, pipelines,
+  streamed TTS and live ASR, including native bindings and React Native cleanup.
+- Caller-owned device IDs, declarative redaction and opt-in third-party context
+  propagation. Export remains explicitly configured and offline use stays available.
+- Resource samples export peak CPU utilization
+  (`xybrid.genai.resource.cpu.peak_utilization`, 0–1), minimum available memory
+  (`xybrid.genai.resource.memory.min_available_bytes`) and memory pressure
+  (`xybrid.genai.resource.memory.pressure`: `normal`, `warn` or `critical`).
+  The Rust SDK maps them from its resource summary; unmeasured values stay
+  absent. Rust and JS `ResourceSample` gained the matching optional fields.
+- Live frame sessions in every binding. `RunOptions.frame_session_id` in the
+  facade and Bolt names one continuous capture loop (a camera or microphone)
+  on a model run: every frame is counted in metrics, and detailed traces are
+  kept for roughly one frame per live trace interval per session. It was
+  reachable only from Rust and Flutter, so the interval setting did nothing
+  elsewhere. Swift `XybridRunOptions.make(frameSessionId:)`, Kotlin
+  `runOptions(frameSessionId = …)`, Unity `ObservationOptions.FrameSessionId`
+  and React Native `frameSessionId` default to none. It applies to model
+  runs; a pipeline run ignores it. The generated
+  `XybridRunOptions` record gained the field, so code that builds it directly
+  (Python, or the Swift, Kotlin and C# initializers) passes one more
+  argument: `None`, `nil` or `null` for a one-shot run.
+- **Rust:** per-destination OTLP response hooks in `xybrid-observability`
+  (`otlp::ResponseHook`, `SignalEndpoint::with_response_hook`). A hook sees
+  every HTTP response of its destination once, including retries and the
+  shutdown drain, and may disable that destination alone; what it no longer
+  sends is counted as `dropped`, never as exported.
+  `SignalEndpoint::is_xybrid_preset` marks the endpoint the Xybrid preset built.
+- **Rust:** Xybrid workspace feedback. With the Xybrid preset, trace ingest
+  reports a `xybrid connect` key's provisional deadline or its expiry
+  (`WorkspaceNotice`), read through `ObservabilitySession::workspace_feedback`
+  or `observability::workspace_feedback`. The CLI prints it after a run's
+  final export, with one claim line a day pointing at `xybrid auth claim`.
+- **Liquid d1 decision models (`lfm3-d1/text/v1`).** A local LiquidAI d1-2B
+  GGUF answers 1 to 16 typed questions about a text or ordered-JSON state,
+  without generating text: one choice among up to 255 options, yes/no, or an
+  ordinal score with 2 to 10 levels. A request is an
+  `EnvelopeKind::DecisionRequest` on the ordinary `run`, `run_async` and
+  `run_with_options`, and the result (`OutputType::Decisions`) holds one
+  answer per question with the probabilities it was read from. Model metadata
+  uses the new `ExecutionTemplate::Decision`. It needs `llm-llamacpp` and runs
+  on the CPU, one pass of at most 4,096 tokens per question. Streaming,
+  conversation history, pipelines, cloud fallback and the browser refuse
+  decision requests. This is an implementation, not a qualified release: see
+  `docs/sdk/decisions.md` and `docs/development/decision-conformance.md`. The
+  registry serves no decision model yet (no build reports the
+  `llamacpp-lfm3-d1-text-v1` capability), so load a local directory.
+  - **Rust:** `xybrid_sdk::decode_decision_request`,
+    `InferenceResult::decisions`, `tokens_in` and `tokens_out`.
+  - **CLI:** `xybrid run --decision-request <file|->` prints one
+    `xybrid.decision.v1` JSON record; `--output` writes it to a file.
+  - **Bindings:** a `decisionRequest` and a `decisionRequestJson` envelope and
+    a `decisions` result accessor in Swift, Kotlin, Flutter and React Native,
+    `XybridEnvelope.decision_request_json` in Python and
+    `Envelope.DecisionRequestJson` in Unity. Pass structured state as JSON
+    text: a dictionary or a JavaScript object can reorder keys and lose
+    integers above 2^53.
+
+### Changed
+
+- A decision model ends a batch run with `SdkError::Cancelled` when its
+  `CancellationToken` is cancelled, before or during the run, whatever the
+  abort policy observes. Every other model keeps its batch contract.
+- llama.cpp chat loading refuses a GGUF that carries decision metadata (a
+  `systemone` template, `systemone.*` keys or `<architecture>.decision.*`
+  keys) and cannot generate text: it is a decision model, loaded through
+  `ExecutionTemplate::Decision`. A model that does both, such as Granite
+  Switch, still loads as a chat model.
+- At any `XYBRID_LLAMACPP_VERBOSITY`, a thread prints no llama.cpp log while
+  it tokenizes, or while it loads or runs a decision model: those diagnostics
+  can quote the prompt. Other threads keep their logs.
+- `Envelope::from_bytes` and `Envelope::from_json` errors no longer carry the
+  decoder's message, which could quote the payload. They name the kind of
+  failure, and for JSON its line and column.
+- Metadata generated from a GGUF (`from_model_file`, a Hugging Face repository
+  without `model_metadata.json`, `xybrid init`) reads the whole file header to
+  find decision metadata. A header that declares more than 65,536 metadata
+  entries is refused with `MetadataInvalid`. A sidecar marked `auto_generated`
+  that names a decision model as a chat model is rewritten on load.
+- **Python:** `XybridModel.run` releases the GIL during the native call, so
+  another thread can call `cancel()` on the run's token meanwhile. Calls on
+  one model run one at a time, and `close()` waits for an active run. Models
+  that share one cancellation token still run at the same time.
+- Packages that contain llama.cpp carry its notices (llama.cpp, ggml, Jinja
+  and nlohmann-json; the source is `crates/llama-cpp-sys/NOTICE`): the Kotlin
+  AAR and the Android zip at `assets/xybrid/llama/NOTICE`, the Flutter, Python,
+  Unity, React Native and web packages, the Apple XCFramework zip, and a `.NOTICE`
+  asset beside each CLI binary. Keep them when you redistribute.
+- When Xybrid's trace ingest reports that a key's unclaimed workspace expired
+  (HTTP 401 with `X-Xybrid-Workspace: expired` and a `workspace_expired`
+  status), every binding using the Xybrid preset stops sending traces to it
+  for the rest of the session. Later spans are counted as `dropped` in the
+  existing exporter stats; local inference, local spans and other destinations
+  continue. Claim the workspace and start observability again to resume.
+- The first-inference nudge points at `xybrid connect` and the console, and
+  says that a key alone exports nothing. Its docs link now opens the API keys
+  page (`/docs/concepts/api-keys`); the old `/sdk/observability` link was a 404.
+
+- Portable observability contract v2 preserves numeric/null wire types and
+  unsampled references, bounds retained content and delivery queues, and cancels
+  HTTP work on lifecycle deadlines. Per-signal counters report delivery outcomes.
+- Observability content budgets are clamped so that a span's content fits the
+  export request bound (480 KiB by default) with 64 KiB left for the span's
+  other data: a raised budget truncates or omits (and lists) content instead
+  of dropping the span. The clamp follows how the exporter writes content.
+  OTLP/protobuf, the default protocol, sends it as retained, so the default
+  retained-operation budget is 416 KiB; OTLP/JSON can double it, so the same
+  request carries 208 KiB. A packaged pipeline fits content as protobuf only
+  when its traces signal, and its logs signal if it has one (content sent as
+  events rides it within the same budget), both use protobuf. Providers the
+  application owns are fitted as JSON until the policy names protobuf (Rust
+  `ContentPolicy::with_span_content_encoding`, JS
+  `content.spanContentEncoding`). A request bound under 128 KiB reserves half
+  of itself instead of 64 KiB, so a small bound still carries content.
+  That allowance is reserved, not enforced, so a span whose other data
+  outgrows it (large application attributes or resource, many or very long
+  omitted prompt-variable names) can still be dropped as an oversized item.
+  Content for spans that are not recording is no longer processed, a Rust
+  redaction hook that panics fails closed, a span processor that panics (Rust)
+  or throws (JS) while a span ends is contained (that span is lost; a failure
+  while a span starts still propagates), and Rust and JS per-signal stats
+  report `buffered_bytes` / `bufferedBytes`.
+- After `shutdown_observability` (and the bindings' observability shutdown),
+  `stats()` keeps the shut-down session's final per-signal counters, including
+  what the shutdown failed in flight or dropped from the queue, until the next
+  initialization; it used to read zero. Export still reports disabled.
+- A per-run observability session or observer (`ObservationOptions::session`,
+  `::observer`) can only lower content capture: its policy is capped by the
+  session the run would otherwise use (the enclosing operation's, else the
+  default; a disabled one caps nothing, so the next one out caps), so a
+  per-run setting that would capture more is ignored.
+  `ContentPolicy::capped_by` and `Observer::content_capped_by` (Rust) build
+  such capped policies and observers.
+- The live-frame sampler remembers at most 1,024 frame sessions (least
+  recently used evicted) besides forgetting sessions 300 s after their last
+  frame, and no longer scans every session per frame.
+- `XybridModel::run_async` and `run_stream` (and the facade's async run) take
+  their caller's parent only from the ambient OpenTelemetry context; this is
+  now documented, with `FutureExt::with_context` for spawned futures.
+- Dropping a Rust `XybridModel::run_stream` stream before its terminal event
+  now stops the run at its next token and releases the model write lock; the
+  run used to generate to the end. Unsubscribing a Flutter token stream
+  started without a `CancellationToken` now does the same, as it already did
+  with one, and closing a facade streaming session or a Bolt stream
+  (`stream_close`) early already stopped its run. Observability records these
+  runs as `cancelled`.
+- A token callback that returns an error stops a model stream as the
+  caller's cancellation whatever the error's type (a typed
+  `CloudFallbackAbort` aside, which hands over to the cloud leg):
+  observability records the run as `cancelled`, as a streaming pipeline
+  already did. An untyped
+  callback error used to be recorded as `inference_error`, although the model
+  had not failed. The error returned to the caller is unchanged.
+- JavaScript exporter support covers aligned OpenTelemetry 3.0/0.300 and
+  3.1/0.301 families. The core entry point stays independent of SDK packages.
+- CLI traces are scoped to each operation; `--trace-export PATH` explicitly
+  writes an artifact. See `docs/sdk/observability-coverage.md` for migration and
+  execution coverage.
+
+### Fixed
+
+- Cloud calls no longer sleep for whatever `Retry-After` a server sends. A 429
+  whose error code or type is `insufficient_quota` (a spent quota, such as an
+  unclaimed agent workspace's) fails at once with the server's message instead
+  of being retried, and repeats of it no longer open the gateway circuit
+  breaker, so a long-lived `Cloud` keeps returning that message rather than
+  "try again later". Other waits are honored up to
+  `xybrid_core::http::MAX_RETRY_AFTER` (60 s per call, in total); a longer
+  `Retry-After` returns the rate-limit error at once. `Retry-After` is read as
+  seconds or as an HTTP-date (`xybrid_core::http::parse_retry_after`), so a
+  far-off date gives up at once instead of waiting a 60 s default. Registry
+  calls (across every registry URL they try) and model downloads follow the
+  same bound.
+- An opened circuit breaker recovers after its open duration instead of
+  refusing every later call until reset. The gateway client and registry calls
+  took a half-open circuit's only test request twice (once to fail fast, once
+  for the attempt), so the probe was never sent. Nor is that request kept any
+  longer by a retried call that gives up on a long `Retry-After`, or by a
+  registry probe that ends offline (it is given back) or with a compatibility
+  refusal (it closes the circuit). `CircuitBreaker::is_refusing` checks without
+  taking a request, and `CircuitBreaker::release` gives one back.
+- A registry call whose failures open a URL's circuit (three 5xx, or one 429)
+  now moves on to the next registry URL instead of failing with "circuit
+  open", and without first sleeping out a `Retry-After` for a retry the open
+  circuit would refuse. When no URL answers, the call reports the registry's
+  own error, so a 429 surfaces as `RateLimited` with its `Retry-After`.
+
+### Migration
+
+- Analyze saved traces with `xybrid trace FILE`; the session/latest selectors
+  were removed. `--trace-export PATH` now writes OTLP/JSON instead of Chrome
+  trace JSON.
+- Observability stats now contain per-signal accepted, exported, dropped,
+  failed and pending counters. Update consumers of the previous flat fields.
+- Rust streamed TTS returns `TtsStreamResult` (core summary plus observation),
+  and ASR flush returns a transcription result carrying its session reference.
+  Public streaming, stage and pipeline result records gained observation fields;
+  update exhaustive struct literals and serialized-result consumers.
+- Live ASR `flush()` returns a transcription record instead of a string in every
+  binding: Swift, Kotlin and Python `XybridTranscriptionResult`, Unity
+  `XybridBolt.XybridTranscriptionResult`, React Native `TranscriptionResult`
+  and Flutter `FfiTranscriptionResult`. Read `text` (Unity `Text`) for the
+  transcript; the record also carries the duration, the chunk count and the
+  session's observation reference.
+- Flutter `FfiTtsStreamEvent.complete` carries an `FfiTtsStreamResult`.
+  `runTtsStreaming` reports it through `onComplete` and fails the stream with
+  a `StateError` when the output was limited.
+- Invalid explicit W3C parents are rejected. Validate caller-supplied
+  `traceparent` values before passing observation options.
+- React Native observation references use `{trace_id, span_id}`. Replace reads
+  of `traceId` and `spanId` with the corresponding snake-case fields.
+- Unity `Pipeline.Run` and `Model.Stream` accept optional observation controls.
+  Recompile assemblies using the wrappers to pick up the changed signatures.
+- Python observation context managers classify interruption and cancellation
+  separately from application errors. Release still cancels unfinished work
+  without flushing.
+- Delivery failures from flush/shutdown use `TelemetryDelivery` in native
+  bindings. Inspect delivery stats or retry export; do not rerun inference to
+  recover a missing acknowledgement.
+- **Rust:** `xybrid_observability::otlp::SignalEndpoint` gained a private
+  field, so it can no longer be built with a struct literal. Use
+  `SignalEndpoint::new` and its `with_*` methods.
+
+## [0.17.0] - 2026-11-05
+
+### Added
+
+- **Rust:** decision-model data types in `xybrid_core::ir::decision`,
+  re-exported from `xybrid_core::ir` and `xybrid_sdk`. `DecisionRequest` is a
+  state plus choice, yes/no and score questions; `Decisions` holds one answer
+  per question with the distribution it was read from, checked against it on
+  construction and decoding. `OrderedJson` carries JSON content with its key
+  order and number identity. Decoding refuses oversized payloads before
+  allocating them. Data only: nothing runs them yet.
+- **LFM3 tool calling (llama.cpp backend):** tool-bearing requests to LFM3
+  models parse their `<tool_call><function=…><parameter=…>` calls into
+  `tool_calls`. LFM3 writes every argument as text, and each one is typed
+  against the tool's JSON Schema the way llama.cpp types it: a `string`
+  parameter keeps `75001` as text, an `integer` one gets `75001`.
+  `Envelope::tool_results` continuations replay the call and each result as
+  LFM3's own `tool` turn, and streaming suppresses LFM3 call blocks like the
+  other families'. With thinking on, a continuation's reasoning goes to
+  `reasoning_content`, never to the stream or to `text`, even when the token
+  budget runs out mid-thought. Qwen 3.5 writes the same notation, so its calls
+  parse too, but its continuations are rejected: xybrid implements LFM3's
+  tool-result framing, not Qwen 3.5's. Rust callers can type the arguments
+  with `tool_call::parse_tool_calls_with_tools`.
+- **Vision (llama.cpp):** `vision_encoder.max_image_tokens` in
+  `model_metadata.json` caps how many tokens one image becomes; the vision
+  encoder scales larger images down to fit. Native-resolution encoders need it:
+  LFM3-VL 2B turns a 12-megapixel photo into about 4,000 tokens, which alone
+  fills a 4,096-token context and takes minutes to encode on a CPU. Without the
+  field each encoder keeps its own limit, so existing bundles are unchanged.
+  Loading `LiquidAI/LFM3-VL-2B-GGUF` from Hugging Face now loads its vision
+  projector too (it ran text-only), with a 1,024-token image cap and LiquidAI's
+  recommended sampling.
+- **LFM3 (llama.cpp backend):** LiquidAI's LFM3 1.7B and LFM3-VL 2B GGUFs
+  load and run, with thinking switched by the metadata `reasoning` flag, tool
+  calling and image input (see the [reasoning](docs/content/docs/guides/reasoning.mdx),
+  [tool calling](docs/content/docs/guides/tool-calling.mdx) and
+  [vision](docs/content/docs/guides/vision-models.mdx) guides). The integration
+  fixtures `lfm3-1.7b` and `lfm3-vl-2b` pin LiquidAI's quantization-aware Q4_0
+  builds. LFM3-Audio 2B and LFM3-Omni 2B are not supported: they need
+  llama.cpp's audio input and speech generation, which xybrid does not wrap.
+- **`llamacpp-lfm3` and `llamacpp-lfm3vl` registry backends.** Every
+  `llm-llamacpp` build reports `llamacpp-lfm3`, and every
+  `llm-llamacpp-vision` build also reports `llamacpp-lfm3vl`. `resolve` sends
+  both in its `&backends=` query even when telemetry is opted out, so the
+  registry can serve the LFM3 models only to builds that run them. Older
+  builds report `llm-llamacpp` too but can't run LFM3: 0.15.0 and earlier
+  lack the `lfm3` architecture, and 0.16.0 loads it without LFM3's prompt
+  format, tool calls or image-token cap.
+
+- **Phoneme timings from ONNX TTS models, for lip sync.** When an ONNX TTS
+  model declares a per-token duration output (named `duration`, `durations`
+  or `pred_dur`), the result now says when each phoneme is spoken: the
+  phoneme and its start and end, in seconds from the first sample of the
+  returned audio. Silence trimming and the crossfades between long-text
+  chunks are already accounted for, and pads and silence tokens are left out.
+  Rust reads them with `InferenceResult::phoneme_timings()` and Unity with
+  `InferenceResult.PhonemeTimings` and `HasPhonemeTimings`. Kotlin, Swift and
+  Python have no typed field yet: they parse the `phoneme_timings` JSON entry
+  of the result envelope's metadata. Dart results carry no metadata, so Dart
+  gets no timings. KittenTTS 0.8 already declares `duration`. Stock Kokoro-82M
+  does not; `tools/conformance/expose_tts_duration.py` adds the output to its
+  ONNX graph without changing the audio (see
+  [`TTSAudioEncode`](docs/sdk/MODEL_METADATA.md#ttsaudioencode)). A model
+  without such an output returns the same audio as before and no new metadata
+  key. Streaming TTS, the zzz speech engines (Phonon, Kitten TTS 2), codec TTS
+  (NeuTTS) and runs answered by the cloud report no timings.
+
+### Changed
+
+- **Rust:** `xybrid-core` turns on serde_json's `float_roundtrip` feature, so
+  every crate that links it parses JSON floats correctly rounded (serde_json's
+  default is best-effort and can be one ulp off). Float-dense JSON parses about
+  19–32% slower.
+- **Breaking (Flutter):** `xybrid_flutter` now declares the platform minimums
+  its precompiled libraries are built for: iOS 16.0 (was 13.0), macOS 14.0
+  (was 10.15) and Android 9, API 28 (`minSdkVersion` was 21). An app that
+  targets an older version used to build and could then fail to load the
+  native library on an older device; now `pod install` rejects the plugin or
+  the Android manifest merge fails. Raise the app's minimums: `minSdk = 28` in
+  the app's Gradle `defaultConfig` (Flutter's default, `flutter.minSdkVersion`,
+  is lower); `platform :ios, '16.0'` in `ios/Podfile` and an iOS Deployment
+  Target of 16.0 for the Runner target; `platform :osx, '14.0'` in
+  `macos/Podfile` and a macOS Deployment Target of 14.0. The libraries are
+  unchanged. The Flutter README's macOS 13.3 was too low: the libraries'
+  llama.cpp and whisper.cpp code is built for macOS 14.0.
+- **Build tooling:** upgrade rules_rs to 0.2.0 and remove its local patch.
+  llama.cpp remains pinned to v0.8.0.
+
+### Fixed
+
+- Text GGUFs whose `model_metadata.json` xybrid generates (a Hugging Face repo
+  without one, `--model-file`, `fromModelFile`, `xybrid init`) now run with
+  the model's native context capped at 4,096 tokens, as generated vision GGUF
+  metadata already did. The generated file used the native context, and
+  llama.cpp reserves the KV cache for all of it at load: LFM3 1.7B (262,144
+  tokens) reserved about 5.9 GB of f16 KV cache and now reserves about 92 MB;
+  Qwen 3.5 0.8B went from about 3.2 GB to 50 MB. The native value is kept as
+  `metadata.max_context_length`, and `metadata.context_length` records the
+  context in use. A conversation that outgrows 4,096 tokens fails with
+  "Input too long". To allow more, raise `execution_template.context_length`
+  in the generated file (the `metadata` keys only describe it) and run the
+  directory with `xybrid run --directory`: `xybrid run --model-file`
+  regenerates the metadata on every run (see
+  [`Gguf`](docs/sdk/MODEL_METADATA.md#gguf)). Files generated by earlier
+  versions keep their native context until deleted, except under
+  `xybrid run --model-file`, which regenerates them.
+- llama.cpp raw-prompt generation (`generate_raw`, which tool-result
+  continuations use) reported `finish_reason: "length"` for every answer, even
+  one that ended on an end-of-generation token or a stop sequence. Every
+  llama.cpp path now reports `stop` for those, and `length` only for an answer
+  cut off unfinished, by the token budget or a failed decode. Codec TTS reads
+  only the generated text and is unaffected. In chat and streaming generation,
+  an empty stop sequence no longer erases the answer or suppresses the whole
+  stream, and a partial stop trimmed off an answer the budget cut short no
+  longer counts as `stop`.
+- llama.cpp streaming always ends with the terminal token that carries
+  `finish_reason` once any token was generated. When the text filter suppressed
+  every delta, as for a reasoning model whose budget ran out mid-thought, the
+  callback never received it.
+- llama.cpp chat answers keep a final `e`. The cleanup that trims a partial
+  chat-template marker off the end matched the start of `end_of_turn>`, so a
+  grammar-constrained `true` came back as `tru` after the stream had shown
+  `true`.
+- llama.cpp output keeps characters the vocabulary splits across tokens. Each
+  token's bytes were decoded on their own, so a character spread over several
+  tokens vanished from the stream and from the final text: qwen3-0.6b returned
+  `ok` for a grammar-constrained `🙂 ok`, and `本` for `日本語`. Text is now
+  decoded across token boundaries. Bytes that cannot be UTF-8 become U+FFFD, and
+  a character the budget cuts off midway is dropped from both.
+- llama.cpp streaming emits the text ahead of a stop sequence that completes
+  inside a token. With the stop `he` and the token `The`, the stream sent
+  nothing while the final text was `T`. When two stops complete in one chunk,
+  the stream now cuts at the earlier one, as the final text does.
+- **llama.cpp backend:** LFM3 chat prompts render through the model's own chat
+  template. llama.cpp's built-in matcher reads LFM3's template as plain ChatML
+  and drops the thinking state every assistant turn opens with (`<think>` to
+  reason, `<think></think>` to answer directly), so the model reasoned without
+  an opening tag and sometimes answered a question nobody asked. The `reasoning`
+  flag in the model metadata picks the state.
+- **llama.cpp backend:** prompts rendered through a model's chat template now
+  start with BOS when its vocabulary leaves BOS to the template (LFM3's
+  GGUFs set `tokenizer.ggml.add_bos_token` to false), as llama.cpp's own chat
+  path does. Vocabularies that add BOS themselves are unchanged.
+- **llama.cpp backend:** reasoning models no longer get a doubled think block
+  in tool-bearing prompts. The template render asked for thinking off, so
+  templates such as Qwen 3.5's closed an empty think block that priming then
+  reopened (`<think>\n\n</think>\n\n<think>\n`); it now asks for thinking on
+  when the model's `reasoning` flag is set. gemma-4 still renders with
+  thinking off.
+- **Rust builds:** refresh the generated llama.cpp native manifest for the
+  current wrapper, restoring matching prebuilt archives for external Cargo
+  builds on supported targets.
+- **Release preparation:** reject stale Flutter precompiled libraries after
+  native inputs change, verify Apple libraries against their declared OS
+  minimums, and check the draft XCFramework against the SwiftPM and React
+  Native checksums before publishing. Documentation install pins now update
+  with every version bump and are checked in CI.
+
+## [0.16.0] - 2026-10-30
+
+### Added
+
+- **Android, React Native:** on-device speech with Phonon and Kitten TTS 2 in
+  `ai.xybrid:xybrid-kotlin` and `@xybrid/react-native` on Android. The AAR's
+  arm64-v8a library now links the zzz speech engine statically, so on Android
+  arm64-v8a devices `phonon-31m-en` loads from the xybrid registry and a
+  Kitten TTS 2 bundle loads from a local directory, through the existing model
+  and run APIs (see [Phonon speech](docs/sdk/PHONON.md)). The armeabi-v7a and
+  x86_64 libraries are built without the engine: there the registry does not
+  serve `phonon-31m-en` and a Kitten bundle fails to load. On iOS the standard
+  Swift package, Flutter plugin and React Native module are unchanged and have
+  no speech engine, so the registry does not serve them `phonon-31m-en`; its
+  `ios-arm64` entry serves only custom `tts-zzz` builds, whose speech linkage
+  remains unqualified. The AAR also carries the
+  engine's fourteen notice files (its runtime terms and the upstream licenses)
+  under `assets/xybrid/zzz/`. Android merges library assets into the APK, so
+  every app that ships the SDK carries them.
+
+### Changed
+
+- **llama.cpp:** update to [v0.8.0](https://github.com/ggml-org/llama.cpp/releases/tag/v0.8.0) (commit `8642541b255bfb5dc39cd351a178be09013a55d6`).
+
+- **Breaking (Android, React Native):** `ai.xybrid:xybrid-kotlin` and
+  `@xybrid/react-native` now require Android 10 (API 29); their `minSdk` was 24.
+  The AAR's arm64-v8a natives are now built against API 29. An app with a lower
+  `minSdk` fails the manifest merge at build time. Raise it to 29: `minSdk = 29`
+  in the app's Gradle `defaultConfig`; with Expo, `android.minSdkVersion: 29`
+  through `expo-build-properties` (or set the `android.minSdkVersion=29` gradle
+  property from your own config plugin, since `expo prebuild` regenerates
+  `android/`); in bare React Native, `minSdkVersion = 29` in the root
+  `android/build.gradle` `ext` block. Flutter and Unity Android requirements are
+  unchanged.
+
+### Removed
+
+- **Breaking (Rust):** the inert Android speech companion is removed: the
+  `android-companion` Cargo feature on `xybrid-zzz-sys`, the
+  `tts-zzz-android-companion` features on `xybrid-core`, `xybrid-sdk` and
+  `xybrid-bolt`, the Bazel flag `--//:tts_zzz_android_companion` and the
+  `//bindings/kotlin:xybrid_kotlin_zzz_aar` target. Crates that enable either
+  feature must drop it. `xybrid_zzz_sys::UnavailableReason` drops its
+  companion-only variants and keeps `UnsupportedCpu`, so code naming a removed
+  variant must be updated. The removal does not affect custom static `tts-zzz`
+  builds.
+
+### Fixed
+
+- Registry resolution sends the runtime Android API, Apple OS or GNU libc
+  version and retains backend/OS compatibility refusal reasons. Rust registry
+  responses expose the artifact's `min_os` floors; older registry responses
+  remain readable.
+- Flutter Android builds support Gradle 9 / AGP 9 and copy `libc++_shared.so`
+  from the host app's selected NDK. Apple build logs no longer dump the environment.
+- Custom speech builds accept a configurable Python 3.11+ interpreter through
+  `XYBRID_ZZZ_PYTHON` and a per-target root in `XYBRID_ZZZ_PREBUILT_DIR`.
+- Speech models fail during load when the runtime lacks a usable zzz backend,
+  including when the model is cached. Flutter load failures throw
+  `XybridException`, and native diagnostics retain their causes without an extra
+  inference prefix.
+- Rust builds with `asr-whispercpp` on hosts with libclang 22 or newer generate
+  a usable `whisper_full_params` binding. The llama.cpp and whisper.cpp build
+  scripts now use bindgen 0.72.1, which resolves forward-declared structs that
+  older bindgen emitted as opaque placeholders.
+- Unity iOS players import native symbols from the statically linked application
+  (`__Internal`). The generated bindings previously tried to load `xybrid_bolt`
+  as a dynamic library. The Unity Editor continues using its host's dynamic library,
+  including when iOS is the selected build target.
+- Unity iOS builds link Accelerate for the native archive's vDSP calls.
+  The build hook also repairs framework metadata in already downloaded native
+  bundles, preserving custom dependencies and the plugin GUID.
+
+## [0.15.0] - 2026-10-26
+
+### Changed
+
+- **llama.cpp:** update to [v0.7.0](https://github.com/ggml-org/llama.cpp/releases/tag/v0.7.0) (commit `620d2225cc436ab0b001e3200e590e3b286ef9ab`).
+
+### Fixed
+
+- Windows Cargo builds from a Git checkout now use the prebuilt llama.cpp
+  archives. The hashed source files retain LF line endings, so their hashes
+  match the generated native manifest.
+
+## [0.14.0] - 2026-10-25
+
+### Changed
+
+- Custom `tts-zzz` builds now pin engine `v0.1.0-rc.9`. Its
+  `phonon-kitten-tts2` archives carry the engine's runtime terms and fourteen
+  third-party notices, which the verifier checks byte for byte. The pins add
+  static slices for iOS devices, the iOS arm64 simulator and Linux arm64.
+  Standard prebuilt SDK packaging is unchanged and still omits zzz.
+- **llama.cpp:** update to [v0.6.0](https://github.com/ggml-org/llama.cpp/releases/tag/v0.6.0) (commit `d81235049384534c167caea52b85a694f6103d14`).
+
+### Fixed
+
+- **Unity Android builds no longer fail on a duplicate `libc++_shared.so`.**
+  When Unity's GameActivity packages its own copy, Gradle stopped at
+  `mergeDebugNativeLibs` with "2 files found with path
+  'lib/arm64-v8a/libc++_shared.so'" (seen with Unity 6000.6.4f1). The Unity
+  Android library now links libc++ statically, and the Unity Android natives
+  no longer include `libc++_shared.so`. That also removes two packaging
+  faults: the x86_64 bundle shipped an arm64 `libc++_shared.so`, and the
+  armeabi-v7a bundle shipped none although its library needs one. After an
+  update, the copy earlier releases installed under
+  `Assets/Xybrid/Plugins/Android/` is removed the next time the Android
+  natives are downloaded.
+- **The Unity README gives the real Android cache location.** Models live
+  under `Application.persistentDataPath/xybrid`: the SDK is given its `models`
+  subfolder and keeps runtime-ready files beside it in `extracted`.
+- **The Unity docs no longer claim Intel Mac support.** The macOS native
+  library is Apple Silicon (arm64) only; the README said Intel Macs ran it
+  through Rosetta 2, which runs x86_64 code on Apple Silicon and not the
+  reverse. The docs site's Unity page also listed Windows and Linux as planned
+  and left out iOS and Android. Both now carry the same platform table, with
+  the iOS 16 minimum and Unity's removal of Android x86_64 in Unity 6.5.
+
 ### Planned
 
 - **Multimodal KV-prefix reuse**: the per-frame prefill cost lever for live vision — **deferred** from 0.2.0, not yet implemented.

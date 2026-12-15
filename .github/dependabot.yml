@@ -15,9 +15,20 @@ updates:
           - minor
           - patch
 
-  # GitHub Actions
+  # GitHub Actions. "/" covers .github/workflows/ only; each composite action
+  # under .github/actions/ is its own directory (test_ci_actions.py checks
+  # that every one is listed).
   - package-ecosystem: github-actions
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/bazel-repo-cache"
+      - "/.github/actions/empty-registry"
+      - "/.github/actions/fetch-model"
+      - "/.github/actions/free-disk-space"
+      - "/.github/actions/install-boltffi"
+      - "/.github/actions/registry-traffic-token"
+      - "/.github/actions/setup-rust"
+      - "/.github/actions/setup-vulkan-sdk"
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -28,3 +39,22 @@ updates:
       github-actions:
         patterns:
           - "*"
+    # Upgrades that break us and that PR CI cannot always catch. Lift an
+    # entry in the PR that fixes our side.
+    ignore:
+      # v2 onward lists every PR in the repository, not the author's, so it
+      # welcomes each PR from anyone who never filed an issue, Dependabot
+      # included (actions/first-interaction#369). welcome.yml only runs from
+      # master, so no PR run shows it.
+      - dependency-name: "actions/first-interaction"
+        versions: [">= 2"]
+      # unity-builder v6 and unity-test-runner v4.4 run through game-ci/cli,
+      # fetched unpinned. Its build validation fails our custom build method
+      # (Builder.cs never prints "Build succeeded!"), and test-runner's new
+      # githubToken default adds a check run the observability step was
+      # written to avoid. unity-editor.yml skips Dependabot's own runs, which
+      # carry no Unity secrets.
+      - dependency-name: "game-ci/unity-builder"
+        versions: [">= 6"]
+      - dependency-name: "game-ci/unity-test-runner"
+        versions: [">= 4.4"]

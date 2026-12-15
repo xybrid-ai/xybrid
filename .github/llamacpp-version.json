@@ -1,7 +1,10 @@
 {
-  "tag": null,
-  "commit": "b46812de78f8fbcb6cf0154947e8633ebc78d9ac",
-  "sdk_base_version": null,
-  "update_kind": null,
-  "sdk_release": null
+  "tag": "v1.1.1",
+  "commit": "1579b02545274244eb159d204218d8dfab37baf0",
+  "sdk_base_version": "0.22.0",
+  "update_kind": "patch",
+  "sdk_release": {
+    "version": "0.23.0",
+    "commit": "1579b02545274244eb159d204218d8dfab37baf0"
+  }
 }

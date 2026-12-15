@@ -81,6 +81,7 @@ common:remote --extra_execution_platforms=@llvm//:rbe_linux_x86_64
 
 common:remote-cache --bes_results_url=https://app.buildbuddy.io/invocation/
 common:remote-cache --bes_backend=grpcs://remote.buildbuddy.io
+common:remote-cache --bes_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}
 common:remote-cache --remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}
 common:remote-cache --remote_cache=grpcs://remote.buildbuddy.io
 common:remote-cache --remote_cache_compression

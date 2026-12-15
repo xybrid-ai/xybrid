@@ -27,17 +27,33 @@ updates. If you close an update PR to reject it, leave its branch in place to
 suppress retries for that version; delete it when you want another attempt.
 Re-running discovery without a new upstream commit is a no-op.
 
-The update PR runs the existing Cargo, Bazel, SDK streaming, policy-routing,
-and Whisper workflows. `llamacpp-validate.yml` additionally verifies the pins
-and binding snapshot, runs real grammar-constrained text generation, and runs
-the existing LFM2-VL caption test with both model files present. Missing model
-files fail validation. Whisper consumes llama.cpp's ggml, so its real-model
-suite is a release prerequisite too.
+The update PR runs `ci.yml` and `bazel.yml`: the Cargo, Bazel, SDK streaming,
+policy-routing and Whisper checks. `ci.yml`'s `llama.cpp stable validation`
+lane additionally verifies the pins and binding snapshot, runs real
+grammar-constrained text generation, and runs the existing LFM2-VL caption test
+with both model files present. Missing model files fail validation. Whisper consumes llama.cpp's ggml, so its real-model
+suite is a release prerequisite too: the whole suite on the CPU (Linux), and
+three of its tests on Metal (macOS).
+
+One update triggers several workflows for platform builds and integration
+tests. These are checks on the same PR, not repeated discoveries. The single
+`CI Success` check belongs to `ci.yml`; its build matrix is skipped only when
+every changed path is documentation. A changelog alongside a native update
+still requires the complete matrix.
+
+SDK builds disable llama.cpp's application and CLI tools and enable standalone
+mtmd for vision. Static vision builds also stage and link upstream's internal
+`vendor-hash` archive. Cargo, Bazel, and the native publisher must all carry
+that dependency; an incomplete prebuilt slice falls back to a source build.
 
 The choice-conformance provenance pins the llama.cpp converter as well as the
 runtime submodule. An update will report that drift. Review its conversion
 recipe and regenerate the derived artifacts deliberately; do not replace
 expected digests merely to make the check green.
+The Qwen fixture excludes the optional MTP prediction head with `--no-mtp`,
+preserving the text trunk covered by the reference goldens. Record new artifact
+digests only after rebuilding from the pinned inputs on the CI platform (macOS
+arm64) and checking the embedded chat template.
 
 ## Release preparation
 
@@ -48,11 +64,29 @@ to match, and requires every base/vision target in the native build matrix.
 It also verifies that the slices are anonymously reachable before cutting a
 release branch.
 
-The daily run checks validation on the exact master commit it will release:
-CI Success, Bazel, stable-update validation, policy routing, Whisper, and
-choice-conformance provenance must all succeed. Any other pending or failing
-check also blocks preparation. The intake/preparation jobs themselves are
-excluded so the bot does not wait on its own running check.
+The daily run checks validation of the exact master commit it will release: CI
+Success, Bazel, stable-update validation, policy routing, Whisper on CPU and on
+Metal, choice-conformance provenance and decision conformance must all succeed
+(`REQUIRED_CHECKS` in `tools/scripts/llamacpp_update.py` names them). The
+conformance workflows' nightly runs report their jobs without `ci.yml`'s caller
+prefix; the bot counts each as the same check (`CHECK_ALIASES`), so a nightly
+success still covers a commit whose push did not select the lane, or replaces a
+failed push run. Decision conformance runs on a push only when one of its
+inputs changed, and its `ci_gate.py` gate lists every input it reads
+(`GATED_CHECKS`). When the commit's push skipped it, the bot takes the newest
+run of that check on master's first-parent history instead. That run counts
+only if it succeeded and no input of the check changed between its commit and
+the release commit, judged by the same gate. A failed or unfinished newest run,
+a changed input, a comparison of 300 files or more, or no run in the last 100
+commits keeps the bot waiting, and the plan lists the commits it took results
+from under `covered_checks`. Bazel, stable-update validation, policy routing,
+both Whisper checks and choice provenance are gated on lists of trigger paths that miss
+some of what their jobs compile, so each must have run on the release commit
+itself. The generated manifest's merge runs them all; a later merge that skips
+them keeps the bot waiting. Any other pending or failing check also blocks
+preparation. The
+intake/preparation jobs themselves are excluded so the bot does not wait on its
+own running check.
 
 For a stable `0.x` workspace with a classified patch or minor upstream update,
 the default target is the next minor version (currently `0.11.0`). This includes

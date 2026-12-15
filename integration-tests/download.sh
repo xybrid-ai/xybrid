@@ -129,6 +129,109 @@ sha256_file() {
     fi
 }
 
+# Trim surrounding whitespace.
+trim() {
+    local value="$1"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    printf '%s' "$value"
+}
+
+# Trim surrounding whitespace and lowercase, like the SDK's env parsing.
+trim_lower() {
+    trim "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+# Same rule as the SDK (crates/xybrid-sdk/src/telemetry_optout.rs).
+telemetry_opted_out() {
+    case "$(trim_lower "${XYBRID_TELEMETRY_OPTOUT-}")" in
+        1|true|yes) return 0 ;;
+    esac
+    return 1
+}
+
+# Same rule as the SDK (crates/xybrid-sdk/src/ci.rs): XYBRID_CI=1/true or
+# 0/false decides; otherwise CI marks a CI run unless empty, 0 or false.
+is_ci() {
+    case "$(trim_lower "${XYBRID_CI-}")" in
+        1|true) return 0 ;;
+        0|false) return 1 ;;
+    esac
+    case "$(trim_lower "${CI-}")" in
+        ""|0|false) return 1 ;;
+    esac
+    return 0
+}
+
+# A traffic token is sent only when it is 1 to 4096 characters, all from
+# [A-Za-z0-9._-]. The class is spelled out: a range such as A-Z can match other
+# characters in some locales.
+valid_traffic_token() {
+    local token="$1"
+    [ -n "$token" ] || return 1
+    case "$token" in
+        *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) return 1 ;;
+    esac
+    [ "${#token}" -le 4096 ]
+}
+
+# Print the traffic token, by the SDK's rule
+# (crates/xybrid-sdk/src/traffic_token.rs): XYBRID_TRAFFIC_TOKEN when it is set
+# and not blank, else the first line of ~/.config/xybrid/traffic-token, with
+# surrounding whitespace trimmed. A variable that is set wins even when it is
+# malformed. Prints nothing unless the token is well formed. Only builtins see
+# the value, so it never reaches a process list.
+traffic_token() {
+    local token
+    local file="${HOME-}/.config/xybrid/traffic-token"
+    token="$(trim "${XYBRID_TRAFFIC_TOKEN-}")"
+    if [ -z "$token" ] && [ -n "${HOME-}" ] && [ -f "$file" ] && [ -r "$file" ]; then
+        IFS= read -r token < "$file" || true
+        token="$(trim "$token")"
+    fi
+    if valid_traffic_token "$token"; then
+        printf '%s' "$token"
+    fi
+}
+
+# Header lines for the registry's resolve request, one per line, for
+# `curl -H @-`. The registry counts resolves in its usage analytics:
+# `binding=fixtures` (plus `ci=1` under CI) marks this as a test-model download
+# so the analytics leave it out. The traffic token (XYBRID_TRAFFIC_TOKEN, or
+# else ~/.config/xybrid/traffic-token) is for Xybrid's own machines and CI; it
+# only labels the request and changes nothing else. These go to the registry
+# only, never to the hosts the files download from. XYBRID_TELEMETRY_OPTOUT=1
+# sends neither and reads no token.
+registry_request_headers() {
+    telemetry_opted_out && return 0
+    local client="binding=fixtures"
+    if is_ci; then
+        client="$client; ci=1"
+    fi
+    printf 'X-Xybrid-Client: %s\n' "$client"
+    local token
+    token="$(traffic_token)"
+    if [ -n "$token" ]; then
+        printf 'X-Xybrid-Traffic-Token: %s\n' "$token"
+    fi
+}
+
+# GET a registry URL into a file and print the HTTP status code. The headers
+# reach curl on stdin, so the token never appears in a process list, and
+# xtrace is paused so it never reaches a log either.
+registry_get() {
+    local url="$1"
+    local output="$2"
+    local xtrace=false
+    case $- in
+        *x*) xtrace=true; { set +x; } 2>/dev/null ;;
+    esac
+    local status=0
+    registry_request_headers | curl -s -H @- -w "%{http_code}" -o "$output" "$url" 2>/dev/null || status=$?
+    if $xtrace; then set -x; fi
+    return "$status"
+}
+
 # Detect current platform
 detect_platform() {
     local os
@@ -175,7 +278,7 @@ download_from_registry() {
     temp_file=$(mktemp)
 
     # Capture both response body and HTTP status code
-    http_code=$(curl -s -w "%{http_code}" -o "$temp_file" "$resolve_url" 2>/dev/null)
+    http_code=$(registry_get "$resolve_url" "$temp_file")
     resolve_response=$(cat "$temp_file")
     rm -f "$temp_file"
 
@@ -575,6 +678,11 @@ download_all() {
         exit 1
     fi
 }
+
+# Sourced (tools/scripts/tests/test_download_sh.py): define the functions only.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+    return 0
+fi
 
 # Main
 check_dependencies

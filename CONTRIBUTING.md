@@ -203,6 +203,10 @@ builds are reproducible.
 - Prefer the standard library; add a dependency only when it earns its keep.
 - Prefer well-maintained, widely-used crates with a license compatible with
   Apache-2.0 (e.g. MIT/Apache-2.0). Avoid copyleft licenses for linked code.
+  The Godot binding (`bindings/godot`) may use the MPL-2.0 godot-rust crates,
+  including `gdextension-api`. Keep these dependencies confined to that binding.
+  When updating them, update the [source links](bindings/godot/MPL-2.0-NOTICE.txt)
+  to match `Cargo.lock` and follow the [redistribution instructions](bindings/godot/README.md#redistribution).
 - Match the surrounding crate's existing version-pinning style (see
   `CLAUDE.md`); don't unilaterally migrate conventions.
 

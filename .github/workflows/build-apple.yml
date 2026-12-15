@@ -1,59 +1,16 @@
-# Purpose: Build and verify the Apple XCFramework, then compile and unit-test the Swift wrapper on an iOS Simulator.
+# Purpose: Build and verify the Apple XCFramework, then unit-test the Swift wrapper and run the observability runtime scenario on an iOS Simulator.
 name: "SDK: Apple"
 
+# A lane: ci.yml's `Apple` job calls this file when one of the paths in
+# LANE_PATHS["apple"] (tools/scripts/ci_gate.py) changes, on pull requests and
+# on master pushes, which keep master's caches warm for new branches. Its
+# checks are named `Apple / <job>`. Dispatch it here to run it alone.
 on:
-  pull_request:
-    branches: [master]
-    paths:
-      - 'bindings/apple/**'
-      - 'crates/xybrid-bolt/**'
-      - 'crates/xybrid-ffi-facade/**'
-      - 'crates/xybrid-core/**'
-      - 'crates/xybrid-sdk/**'
-      - 'crates/xybrid-llama/**'
-      - 'crates/llama-cpp-sys/**'
-      # The Bazel graph that assembles the xcframework (G4): sim triple + ort-sys
-      # annotation, the llama iOS arms, --config=ios, the fetched sim-ORT rule,
-      # and the committed device ORT slice.
-      - 'MODULE.bazel'
-      - 'BUILD.bazel'
-      - '.bazelrc'
-      - 'bazel/**'
-      - 'vendor/ort-ios/**'
-      - 'Cargo.lock'
-      - 'Cargo.toml'
-      - '.github/workflows/build-apple.yml'
-      # Docs-only changes under the paths above (READMEs, examples) never
-      # affect the native build — exclude markdown so they don't trigger it.
-      - '!**.md'
-  # Run on master merges too, so the Bazel xcframework build stays green on the
-  # default branch (and warms any future Bazel remote/disk cache — the build is
-  # currently uncached, so a cold iOS build is ~15-20 min; caching is a follow-up).
-  # Keep these paths in sync with the pull_request trigger above.
-  push:
-    branches: [master]
-    paths:
-      - 'bindings/apple/**'
-      - 'crates/xybrid-bolt/**'
-      - 'crates/xybrid-ffi-facade/**'
-      - 'crates/xybrid-core/**'
-      - 'crates/xybrid-sdk/**'
-      - 'crates/xybrid-llama/**'
-      - 'crates/llama-cpp-sys/**'
-      - 'MODULE.bazel'
-      - 'BUILD.bazel'
-      - '.bazelrc'
-      - 'bazel/**'
-      - 'vendor/ort-ios/**'
-      - 'Cargo.lock'
-      - 'Cargo.toml'
-      - '.github/workflows/build-apple.yml'
-      - '!**.md'
+  workflow_call:
+    secrets:
+      BUILDBUDDY_API_KEY:
+        required: false
   workflow_dispatch:
-
-concurrency:
-  group: build-apple-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions: read-all
 
@@ -68,7 +25,7 @@ jobs:
     # test step below needs a bootable device, and macos-14 is on its way out.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Bazel's //:llama_src globs the vendored llama.cpp submodule
           # (vendor/llama-cpp); without this the cmake source dir is empty and the
@@ -88,6 +45,12 @@ jobs:
           which pkg-config >/dev/null || brew install pkg-config
           which xz >/dev/null || brew install xz   # decodes the fetched sim ORT slice
 
+      # Reuse compiled actions across Mac runners. Xcode actions execute locally.
+      - name: Configure BuildBuddy remote cache
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: tools/scripts/write-buildbuddy-rc.sh remote-cache
+
       # Without this the macOS SDK is re-fetched from Apple's CDN every run, and
       # that pinned URL now 403s — see the action for the full failure mode.
       - name: Cache the pinned macOS SDK
@@ -95,11 +58,44 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
+      # Before the simulator: its data migration can starve a starting Bazel
+      # server's JVM, and the client gives up after 120 seconds ("couldn't
+      # connect to server"), which failed a run of this lane. The build below
+      # reuses this server, since no startup option differs between the two.
+      - name: Start the Bazel server
+        timeout-minutes: 5
+        run: bazelisk info release
+
+      # A fresh simulator spends about two minutes in data migration, which
+      # the Swift unit tests used to wait out after the build. Starting it here
+      # overlaps that with Bazel. Best effort: when this fails or runs out of
+      # time, SIM_ID stays unset and the test step creates and boots one itself.
+      - name: Start the test simulator
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh --start-only)"
+          echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
       # must exercise the LTO'd build that ships, not a differently-linked one.
+      #
+      # Bazel queries BuildBuddy's capabilities in the background when the
+      # command starts, and that call sometimes fails (a closed channel or a
+      # TLS handshake timeout). The failure is stored, and the first action
+      # that uses the cache, after about five minutes of analysis, reports it:
+      # "Failed to query remote execution capabilities", exit 34. Three of the
+      # first seventeen runs with the cache failed this way; the two that were
+      # re-run passed. tools/scripts/bazel-remote-fallback.sh starts a new
+      # invocation on exits 34 (REMOTE_ERROR) and 39 (REMOTE_CACHE_EVICTED),
+      # three attempts 30 s apart, and if BuildBuddy fails all three, builds
+      # once more without it. Exit 38, a failed build-event upload, ends the
+      # step like any other exit: Bazel reports it in place of a build error
+      # when the upload fails too.
       - name: Build XCFramework (Bazel)
-        run: bazelisk build --config=ios --config=rust-lto //bindings/apple:XybridFFI
+        run: tools/scripts/bazel-remote-fallback.sh build --config=ios --config=rust-lto //bindings/apple:XybridFFI
 
       - name: Stage XCFramework
         # Unzip the Bazel output to the path Package.swift's local-natives mode +
@@ -129,8 +125,51 @@ jobs:
             file "$BIN" | grep -qi 'archive' || { echo "Error: $BIN is not an ar archive"; exit 1; }
             grep -q "<string>$slice</string>" "$XCFW/Info.plist" || { echo "Error: $slice not in Info.plist"; exit 1; }
             echo "OK: $slice -> $(lipo -info "$BIN" | sed 's/.*: //')"
+            # No Apple manifest links MetalPerformanceShaders (#807), so an MPS
+            # symbol here is undefined in every app that links this slice: link
+            # the framework again in Package.swift, the swift-branch manifest
+            # (release-publish.yml) and the React Native and Flutter podspecs
+            # in the same change. This sees link-time references only. Metal is
+            # the control: without its symbol the scan read nothing.
+            UNDEF="$(nm -u "$BIN" 2>/dev/null || true)"
+            test "$(printf '%s\n' "$UNDEF" | grep -cE '(^| )_MTLCreateSystemDefaultDevice$' || true)" -gt 0 \
+              || { echo "Error: $slice: nm -u lists no Metal symbol, so the MPS check would prove nothing"; exit 1; }
+            if printf '%s\n' "$UNDEF" | grep -E '(^| )_(MPS|OBJC_(CLASS|METACLASS)_\$_MPS)' | sort -u; then
+              echo "::error::$slice references MetalPerformanceShaders, which no Apple manifest links (#807)"; exit 1
+            fi
+            echo "OK: $slice references no MetalPerformanceShaders symbol"
           done
           echo "XCFramework verify: device + simulator slices OK"
+
+      # The default XCFramework ships without speech. This is the same gate
+      # release-prep runs with --speech on the speech-enabled one: no
+      # zzz_embed_* name, no tts-zzz runtime, no engine notices, and no
+      # external memcpy/strlen/expf/... definition that would serve the app
+      # instead of libSystem (with the libc canary as the scan's control).
+      - name: Gate the XCFramework (speech-free, libc canary)
+        run: |
+          python3 tools/scripts/verify_zzz_apple.py xcframework \
+            bazel-bin/bindings/apple/XybridFFI.xcframework.zip --nm nm --no-speech
+
+      # The speech engine reaches the XCFramework only through
+      # //bazel/zzz:ios_engine and :ios_sim_engine, which prelink it with
+      # Xcode's ld (bazel/zzz/isolate_engine_macho.sh) so its bundled libc
+      # copies cannot serve the customer's app. PRs have no engine, so this
+      # proves the mechanism on a fake one with the same rule and toolchain:
+      # the build fails unless only the API stays external, a dylib linked
+      # from it imports memcpy, strlen and expf from libSystem, and
+      # -dead_strip still drops a dead member (bazel/zzz/selftest).
+      #
+      # Built as the XCFramework is, through tools/scripts/bazel-remote-fallback.sh:
+      # BuildBuddy's exits 34 and 39 start a new invocation, three attempts
+      # 30 s apart, and if BuildBuddy fails all three, the selftest builds
+      # once more without it. Every other exit, a failed selftest included,
+      # ends the step.
+      - name: Self-test the Mach-O speech engine isolation (fake engine)
+        run: |
+          set -euo pipefail
+          tools/scripts/bazel-remote-fallback.sh build --config=ios-sim //bazel/zzz/selftest:apple_selftest
+          cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt
 
       - name: Compile Swift binding wrapper (iOS Simulator)
         # Compiles the hand-written Xybrid.swift + the bolt-generated
@@ -159,33 +198,134 @@ jobs:
           # CI-runtime flip to the locally-built xcframework. Do NOT commit this.
           ./bindings/apple/scripts/set-natives-mode.sh --set-local
           xcodebuild -resolvePackageDependencies
+          # One DerivedData for this job: the unit tests reuse this build and
+          # the scenario below reuses the tests' build. (-resolvePackageDependencies
+          # refuses -derivedDataPath without a scheme; the build resolves there.)
           xcodebuild build \
             -scheme Xybrid \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Run Swift unit tests (iOS Simulator)
-        # The generic build above can't execute tests (no bootable device);
-        # a concrete simulator runs XybridTests against the xcframework the
-        # previous step already flipped Package.swift to. iPhone 17 / iOS 26.5
-        # is the pair macos-26 ships with its default Xcode 26.6 (no iPhone 16
-        # on that image); bump DEVELOPER_DIR and OS= together when the image
-        # rolls forward. Timeout guards against a simulator/test hang.
-        timeout-minutes: 10
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+        # The generic build above can't execute tests (no bootable device).
+        # This waits for the simulator "Start the test simulator" began booting.
+        # Without one, or when it does not finish booting in time,
+        # boot-ci-simulator.sh creates an iPhone on the newest available iOS
+        # runtime and boots it, rather than naming a pre-created device (see
+        # the script for why). Timeout guards against a simulator/test hang;
+        # it covers the bounded wait, a fresh boot and the tests.
+        timeout-minutes: 12
         run: |
           set -euo pipefail
+          # The pre-started simulator has been booting for the whole build, at
+          # least eight minutes, and a fresh boot takes about two and a half.
+          # One still booting after three more has stalled: replace it while
+          # this step still has time for a fresh boot and the tests.
+          PRESTARTED_BOOT_WAIT=180
+          # Succeeds when simulator $1 finishes booting within $2 seconds.
+          booted_within() {
+            xcrun simctl bootstatus "$1" -b >&2 &
+            local waiter=$!
+            local deadline=$((SECONDS + $2))
+            while kill -0 "$waiter" 2>/dev/null; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                kill "$waiter" 2>/dev/null || true
+                wait "$waiter" 2>/dev/null || true
+                return 1
+              fi
+              sleep 1
+            done
+            wait "$waiter"
+          }
+          if [ -n "${SIM_ID:-}" ] && booted_within "$SIM_ID" "$PRESTARTED_BOOT_WAIT"; then
+            echo "Pre-started simulator $SIM_ID ready after ${SECONDS}s in this step"
+          else
+            if [ -n "${SIM_ID:-}" ]; then
+              echo "::warning::Pre-started simulator $SIM_ID did not boot within ${PRESTARTED_BOOT_WAIT}s; creating another"
+              # Frees the stalled device's CPU and memory for its replacement.
+              xcrun simctl shutdown "$SIM_ID" >&2 || true
+            fi
+            SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"
+            # Replaces any pre-started SIM_ID: the observability scenario
+            # below runs on the same simulator as these tests.
+            echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+            echo "Simulator $SIM_ID ready after ${SECONDS}s in this step"
+          fi
           xcodebuild test \
             -scheme Xybrid \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Upload XCFramework artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: XybridFFI-xcframework
           path: bindings/apple/XCFrameworks/XybridFFI.xcframework
           if-no-files-found: error
+
+      # Runs the shared observability scenario
+      # (tools/scripts/observability_capture/scenario.md) through the public
+      # Swift API on the simulator the unit tests used, linked against the
+      # xcframework built above: parent-in, reference-out, manual operations,
+      # content redaction and omission, release and the flush/shutdown
+      # lifecycle. run_scenario.py starts capture_server.py, runs the test,
+      # stops the receiver and runs check_capture.py on what reached it. This
+      # is the Swift row of docs/sdk/observability-coverage.md.
+      #
+      # xcodebuild rather than `swift test --filter`: the xcframework ships
+      # only ios-arm64 + ios-arm64-simulator and Package.swift declares iOS
+      # only, so a macOS-host `swift test` has no slice to link.
+      # `-only-testing:` is the filter, and `test-without-building` reuses the
+      # unit tests' build. xcodebuild hands the test runner only
+      # TEST_RUNNER_-prefixed variables (prefix stripped), hence the `env`
+      # below. The simulator reaches the receiver on the host as 127.0.0.1 and
+      # reads and writes host paths.
+      - name: Run observability scenario (iOS Simulator)
+        id: scenario
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # {endpoint}, {expectations} and {workdir} are run_scenario.py
+          # placeholders, filled in once the receiver is listening.
+          python3 tools/scripts/observability_capture/run_scenario.py \
+            --binding swift --out-dir "$RUNNER_TEMP/observability-swift" --timeout 420 -- \
+            env \
+              "TEST_RUNNER_XYBRID_SCENARIO_ENDPOINT={endpoint}" \
+              "TEST_RUNNER_XYBRID_SCENARIO_EXPECTATIONS={expectations}" \
+              "TEST_RUNNER_XYBRID_SCENARIO_WORKDIR={workdir}" \
+              "TEST_RUNNER_XYBRID_SCENARIO_SPEC=$GITHUB_WORKSPACE/tools/scripts/observability_capture/scenario.json" \
+            xcodebuild test-without-building \
+              -scheme Xybrid \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -only-testing:XybridTests/ObservabilityRuntimeTests \
+              -skipPackagePluginValidation \
+              CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload scenario report
+        if: ${{ !cancelled() && steps.scenario.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: observability-runtime-swift
+          path: ${{ runner.temp }}/observability-swift
+          if-no-files-found: warn
+
+      # The steps above link only the simulator slice. build-for-testing on a
+      # generic iOS device links XybridTests.xctest for arm64 iphoneos against
+      # the ios-arm64 slice with Package.swift's linkerSettings, so a framework
+      # the device archive needs but the manifest does not link fails here
+      # (#807). It reuses the local-natives flip from the wrapper build; its own
+      # DerivedData leaves the simulator builds alone. No device, no signing.
+      - name: Link the device slice (iOS, no signing)
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing \
+            -scheme Xybrid \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData-device" \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO

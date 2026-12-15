@@ -9,11 +9,26 @@ android {
 
     defaultConfig {
         applicationId = "ai.xybrid.smoke"
-        minSdk = 24
+        minSdk = 29
         targetSdk = 34
         versionCode = 1
         versionName = "0.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        // Shrunk with R8, as a release app usually is, so the AAR's keep rules
+        // (its proguard.txt) are what keeps the names libxybrid_bolt.so
+        // resolves through JNI. build-android.yml's dlopen gate assembles it
+        // and checks the APK with tools/scripts/verify_android_r8.py. The
+        // instrumented tests keep running against the unshrunk debug build.
+        release {
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
     }
 
     compileOptions {

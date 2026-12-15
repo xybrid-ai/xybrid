@@ -1,0 +1,24 @@
+name: Registry traffic token
+description: >
+  Ask GitHub for an OIDC identity token addressed to the model registry and
+  export it as XYBRID_TRAFFIC_TOKEN for the rest of the job, so the registry
+  can label this repository's CI requests as Xybrid's own and leave them out
+  of its usage analytics. Needs `id-token: write` on the job. Without it, on
+  forks and for Dependabot, it does nothing. It never fails the job.
+
+# The token only labels traffic: the registry checks its signature and the
+# organization it was issued to, and grants nothing for it (no rate limit,
+# quota, cache or response changes). integration-tests/download.sh sends it on
+# the registry's resolve request only. The value is masked in the log and
+# never printed.
+runs:
+  using: composite
+  steps:
+    - name: Registry traffic token
+      shell: bash
+      run: |
+        if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+          tok=$(curl -sfS --max-time 10 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://registry.xybrid.dev" | jq -r '.value // empty') || tok=""
+          if [ -n "$tok" ]; then echo "::add-mask::$tok"; echo "XYBRID_TRAFFIC_TOKEN=$tok" >> "$GITHUB_ENV"; fi
+        fi

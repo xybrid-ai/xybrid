@@ -609,6 +609,24 @@
           ]
         },
         {
+          "description": "GGUF speech recognition with the transcribe.cpp batch runtime.",
+          "type": "object",
+          "properties": {
+            "model_file": {
+              "description": "Path to the speech model GGUF relative to the bundle root.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "TranscribeCpp"
+            }
+          },
+          "required": [
+            "type",
+            "model_file"
+          ]
+        },
+        {
           "description": "Vision-language model execution for image+text LLM inputs.",
           "type": "object",
           "properties": {
@@ -1918,6 +1936,15 @@
         "image_size": {
           "description": "Square image size expected by the encoder.",
           "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "max_image_tokens": {
+          "description": "Optional cap on how many tokens one image may become. The encoder\nscales larger images down to fit; without a cap its own limit\napplies, and native-resolution encoders (LFM3-VL) turn one photo into\nthousands of tokens.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint",
           "minimum": 0
         },

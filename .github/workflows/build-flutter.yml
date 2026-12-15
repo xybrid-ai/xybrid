@@ -1,37 +1,13 @@
-# Purpose: Analyze and test the Dart wrapper, build the native libraries, and build a consumer app against the packaged layout.
+# Purpose: Analyze and test the Dart wrapper, build the native libraries, run the observability runtime scenario, and test signed native downloads from a packaged Linux consumer.
 name: "SDK: Flutter"
 
+# A lane: ci.yml's `Flutter` job calls this file when one of the paths in
+# LANE_PATHS["flutter"] (tools/scripts/ci_gate.py) changes, on pull requests and
+# on master pushes, which keep master's caches warm for new branches. Its
+# checks are named `Flutter / <job>`. Dispatch it here to run it alone.
 on:
-  pull_request:
-    branches: [master]
-    paths:
-      - 'bindings/flutter/**'
-      - 'crates/xybrid-ffi-facade/**'
-      - 'xtask/**'
-      - '.github/workflows/build-flutter.yml'
-      # Docs-only changes under the paths above (READMEs, examples) never
-      # affect the native build — exclude markdown so they don't trigger it.
-      - '!**.md'
-  # Run on master merges too, so each merge saves a default-branch-scoped
-  # cache (sccache + rust-cache). GitHub Actions caches are branch-scoped:
-  # a PR run can only restore caches from its own branch or the default
-  # branch. Without this trigger master never builds, so master has no
-  # cache, so every new PR branch's first run is cold. Warming master here
-  # lets new branches start warm. Keep these paths in sync with the
-  # pull_request trigger above.
-  push:
-    branches: [master]
-    paths:
-      - 'bindings/flutter/**'
-      - 'crates/xybrid-ffi-facade/**'
-      - 'xtask/**'
-      - '.github/workflows/build-flutter.yml'
-      - '!**.md'
+  workflow_call:
   workflow_dispatch:
-
-concurrency:
-  group: build-flutter-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions: read-all
 
@@ -45,7 +21,9 @@ jobs:
   # Pure-Dart gate for the hand-written wrapper in bindings/flutter/lib.
   #
   # Cheap and native-free on purpose: the wrapper classes are plain Dart and
-  # the cdylib is only dlopened by `Xybrid.init()`, which no unit test calls.
+  # the cdylib is only dlopened by `Xybrid.init()`, which no unit test calls
+  # here (the observability scenario test skips without the
+  # XYBRID_SCENARIO_ENDPOINT that the observability-runtime job sets).
   # That means this job needs no Rust, no FRB codegen and no cargokit — it
   # runs in ~1 minute alongside the (much slower) native build below.
   #
@@ -56,7 +34,7 @@ jobs:
     name: Analyze + test Dart wrapper
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Flutter SDK
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -93,7 +71,6 @@ jobs:
 
   # Linux-only on push/PR. macOS + Windows Flutter binaries are built and
   # validated in release-prep.yml (precompile-flutter-* jobs) at release time.
-  # Use workflow_dispatch + test-ci.yml for ad-hoc per-platform validation.
   #
   # This job is deliberately cargo, not Bazel: it covers the CONTRIBUTOR
   # path. Inside the monorepo, `flutter run` → cargokit → `cargo build`
@@ -112,12 +89,12 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           targets: ${{ matrix.rust_targets }}
@@ -125,7 +102,7 @@ jobs:
       # sccache: caches individual compiler outputs (Rust + C/C++)
       # Uses GitHub Actions cache as backend (no external service needed)
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Configure sccache environment
         shell: bash
@@ -136,7 +113,7 @@ jobs:
           echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $GITHUB_ENV
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           prefix-key: "v1-rust"
           shared-key: "flutter-${{ matrix.platform }}"
@@ -173,7 +150,7 @@ jobs:
       # Cache the FRB codegen binary to avoid compiling from source every run
       - name: Cache FRB codegen binary
         id: cache-frb
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/flutter_rust_bridge_codegen
@@ -193,18 +170,24 @@ jobs:
           echo "CXXFLAGS=-MD" >> $GITHUB_ENV
 
       - name: Run FRB codegen
+        shell: bash
         working-directory: bindings/flutter
-        run: flutter_rust_bridge_codegen generate
+        run: ./generate-frb.sh
 
+      # FRB writes both sides: the Dart glue and the Rust frb_generated.rs.
+      # Diff both, and fail on a generated file that was never committed.
       - name: Check FRB bindings are up-to-date
         shell: bash
         run: |
-          if ! git diff --exit-code bindings/flutter/lib/src/rust/; then
+          FRB_OUTPUTS="bindings/flutter/lib/src/rust/ bindings/flutter/rust/src/frb_generated.rs"
+          untracked="$(git status --porcelain --untracked-files=all -- $FRB_OUTPUTS | grep '^??' || true)"
+          if ! git diff --exit-code -- $FRB_OUTPUTS || [ -n "$untracked" ]; then
+            echo "$untracked"
             echo ""
             echo "ERROR: Flutter Rust Bridge bindings are out of date."
-            echo "A Rust API change was committed without regenerating Dart bindings."
+            echo "A Rust API change was committed without regenerating the Dart and Rust glue."
             echo ""
-            echo "Fix: run 'flutter_rust_bridge_codegen generate' in bindings/flutter/ and commit the result."
+            echo "Fix: run './generate-frb.sh' in bindings/flutter/ and commit the result."
             exit 1
           fi
           echo "FRB bindings are up-to-date."
@@ -217,7 +200,7 @@ jobs:
       # Flutter build consumes today; macOS/Windows legs build at release time).
       - name: Setup oras
         if: matrix.platform == 'linux'
-        uses: oras-project/setup-oras@38de303aac69abb66f3e6255b7198bff35f323e3 # v2.0.0
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
       # `oras login` (not docker/login-action) for cross-platform consistency.
       # Best-effort + same-repo only (forks have no token → anonymous pull).
       - name: Log in to ghcr (best-effort, same-repo)
@@ -262,7 +245,7 @@ jobs:
           Get-ChildItem -Path . -Recurse -Filter "xybrid_flutter_ffi*" -ErrorAction SilentlyContinue | Select-Object FullName
 
       - name: Upload Flutter native library artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flutter-native-${{ matrix.platform }}
           path: |
@@ -270,29 +253,88 @@ jobs:
             target/**/release/*xybrid_flutter_ffi*
           if-no-files-found: error
 
-  # Builds a scratch app against the package as consumers receive it, rather
-  # than against the monorepo. The job above goes through `cargo xtask`, and
-  # the release jobs go through cargokit's `precompile-binaries`, so neither
-  # exercises `ArtifactProvider` — the code path that decides between a
-  # downloaded binary and a source build. That gap let xybrid-ai/xybrid#338
-  # ship: every consumer with a Rust toolchain installed was routed into a
-  # source build the published package cannot perform, and CI was green
-  # throughout.
-  #
-  # A Rust toolchain is installed here on purpose. It is the condition that
-  # triggered the bug.
+  # The Flutter row of docs/sdk/observability-coverage.md: the shared
+  # observability scenario (tools/scripts/observability_capture/scenario.md)
+  # through the public Dart API, on the Linux release library the job above
+  # built and uploaded. test/observability_scenario_test.dart loads it with
+  # flutter_rust_bridge, exports OTLP/JSON to capture_server.py on the runner
+  # and writes expectations.json; check_capture.py then compares the two. Its
+  # checks cover parent-in, references out, manual operations, redaction and
+  # omission, release-cancels, the weightless load and failed run, flush and
+  # double shutdown. run_scenario.py starts the receiver, runs the test, stops
+  # the receiver and runs the checker; the test skips in the Dart job above,
+  # which sets no XYBRID_SCENARIO_ENDPOINT. Its own job, so a failure names the
+  # scenario rather than the native build.
+  observability-runtime:
+    name: Observability runtime scenario (flutter test on Linux)
+    needs: build-flutter
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Flutter SDK
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Download the Linux native library
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flutter-native-linux
+          path: ${{ runner.temp }}/flutter-native
+
+      # The upload names two roots, so the artifact keeps the cargo layout
+      # (target/<triple>/release/) under their common ancestor. Find the cdylib
+      # rather than hard-coding that layout.
+      - name: Locate libxybrid_flutter_ffi.so
+        run: |
+          set -euo pipefail
+          LIB="$(find "$RUNNER_TEMP/flutter-native" -name libxybrid_flutter_ffi.so -type f | head -1)"
+          if [ -z "$LIB" ]; then
+            echo "::error::no libxybrid_flutter_ffi.so in the flutter-native-linux artifact"
+            find "$RUNNER_TEMP/flutter-native" -type f
+            exit 1
+          fi
+          echo "XYBRID_FLUTTER_NATIVE_LIB=$LIB" >> "$GITHUB_ENV"
+          echo "using $LIB"
+
+      - name: Install Dart dependencies
+        working-directory: bindings/flutter
+        run: flutter pub get
+
+      - name: Run the observability scenario
+        working-directory: bindings/flutter
+        timeout-minutes: 15
+        run: |
+          python3 ../../tools/scripts/observability_capture/run_scenario.py \
+            --binding flutter --out-dir "$RUNNER_TEMP/observability-flutter" --timeout 600 -- \
+            flutter test --no-pub test/observability_scenario_test.dart
+
+      # capture.jsonl, expectations.json, report.json and the receiver log,
+      # for diagnosing a failed check.
+      - name: Upload the scenario capture and report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-observability-scenario
+          path: ${{ runner.temp }}/observability-flutter
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Exercise CargoKit from the packaged layout even with Rust installed
+  # (#338). The Linux library comes from the native build above.
   packaged-consumer:
     name: Build a consumer app against the packaged layout
+    needs: [build-flutter]
     runs-on: ubuntu-latest
-    env:
-      # Surfaces cargokit's decision (crate hash, precompiled on/off) in the
-      # build log, which the assertions below read.
-      CARGOKIT_VERBOSE: '1'
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
@@ -308,86 +350,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
 
-      # `git archive` gives us the committed tree only — no workspace root, no
-      # `crates/`, no build output — which is what pub.dev serves. The extra
-      # deletions mirror .pubignore entries that are gitignored anyway.
-      - name: Materialize the packaged layout outside the workspace
+      - name: Download the Linux Flutter library
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flutter-native-linux
+          path: ${{ runner.temp }}/flutter-native
+
+      - name: Check signed download, offline cache and corruption handling
         run: |
           set -euo pipefail
-          PKG="$RUNNER_TEMP/pkg"
-          mkdir -p "$PKG"
-          git archive HEAD bindings/flutter | tar -x -C "$PKG"
-          mv "$PKG/bindings/flutter" "$PKG/xybrid_flutter"
-          rmdir "$PKG/bindings"
-          rm -rf "$PKG/xybrid_flutter/android/src/main/jniLibs" \
-                 "$PKG/xybrid_flutter/ios/Frameworks" \
-                 "$PKG/xybrid_flutter/rust/target"
-          if [ -e "$PKG/Cargo.toml" ] || [ -d "$PKG/crates" ]; then
-            echo "::error::packaged layout is not isolated from the workspace"
-            exit 1
-          fi
-          echo "PKG=$PKG" >> "$GITHUB_ENV"
-
-      - name: Create a consumer app depending on it
-        run: |
-          set -euo pipefail
-          APP="$RUNNER_TEMP/consumer"
-          flutter config --enable-linux-desktop
-          flutter create --platforms=linux --project-name xybrid_consumer "$APP"
-          python3 - "$APP/pubspec.yaml" "$PKG/xybrid_flutter" <<'PY'
-          import sys
-          pubspec, package = sys.argv[1], sys.argv[2]
-          anchor = "dependencies:\n  flutter:\n    sdk: flutter\n"
-          text = open(pubspec).read()
-          assert anchor in text, "flutter create emitted an unexpected pubspec"
-          open(pubspec, "w").write(
-              text.replace(anchor, f"{anchor}  xybrid_flutter:\n    path: {package}\n", 1)
-          )
-          PY
-          cd "$APP"
-          flutter pub get
-          echo "APP=$APP" >> "$GITHUB_ENV"
-
-      # A failure here is not necessarily a problem — see the assertions below —
-      # so record the status instead of letting the step abort on it.
-      - name: Build it
-        run: |
-          cd "$APP"
-          set +e
-          flutter build linux --debug 2>&1 | tee "$RUNNER_TEMP/build.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          echo "BUILD_STATUS=$status" >> "$GITHUB_ENV"
-
-      - name: Assert the packaged layout never falls back to a source build
-        run: |
-          set -euo pipefail
-          LOG="$RUNNER_TEMP/build.log"
-
-          # The published package cannot compile its Rust — no workspace root
-          # to inherit `edition` from, and its xybrid-* path dependencies are
-          # not shipped. Reaching cargo at all is the #338 regression.
-          if grep -q 'Building xybrid_flutter for' "$LOG"; then
-            echo "::error::cargokit ran a source build from the packaged layout"
-            exit 1
-          fi
-
-          if [ "$BUILD_STATUS" -eq 0 ]; then
-            if ! find "$APP/build" -type d -name precompiled | grep -q .; then
-              echo "::error::build succeeded without downloading a precompiled binary"
-              exit 1
-            fi
-            echo "::notice::consumer app linked the downloaded precompiled binary"
-            exit 0
-          fi
-
-          # Expected when this commit changes bindings/flutter/rust: the crate
-          # hash is new, so no precompiled_<hash> release exists yet. The
-          # packaged layout still has to refuse the source fallback and say why.
-          if grep -q 'No native library available for' "$LOG"; then
-            echo "::notice::no precompiled release for this crate hash yet; the packaged layout correctly refused to fall back to a source build"
-            exit 0
-          fi
-
-          echo "::error::consumer app failed to build for an unexpected reason"
-          exit 1
+          LIB="$(find "$RUNNER_TEMP/flutter-native" -type f -name libxybrid_flutter_ffi.so -print -quit)"
+          test -n "$LIB"
+          tools/scripts/flutter-consumer-check.sh --linux-library "$LIB"

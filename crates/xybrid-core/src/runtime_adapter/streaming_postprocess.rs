@@ -17,8 +17,18 @@
 //!
 //! Engines that strip these internally (e.g. mistralrs) don't use
 //! this module.
+//!
+//! Output framed differently (Inkling writes every part of its turn as a
+//! message block) is split by its own blocks instead; see [`OutputFraming`].
 
-use crate::runtime_adapter::tool_call::{parse_tool_calls, TOOL_BLOCK_MARKERS};
+use std::borrow::Cow;
+
+use crate::gateway::{Tool, ToolCall};
+use crate::runtime_adapter::tool_call::{
+    decode_inkling_blocks, is_inkling_prompt, parse_tool_calls, parse_tool_calls_in,
+    parse_tool_calls_with_tools, InklingBlockDecoder, ToolCallProtocol, INKLING_TOOL_BLOCK_MARKERS,
+    INKLING_TURN_END_MARKERS, TOOL_BLOCK_MARKERS,
+};
 
 /// Stop markers emitted by common chat templates:
 /// - `<|im_end|>` / `<|im_start|>` / `<|endoftext|>`: ChatML (Qwen, Phi)
@@ -37,7 +47,8 @@ use crate::runtime_adapter::tool_call::{parse_tool_calls, TOOL_BLOCK_MARKERS};
 ///   EOT token, so Xybrid must filter the decoded literal as well.
 ///
 /// Always check for these in addition to user-supplied stop sequences —
-/// they're emitted by the chat template, not by the user.
+/// they're emitted by the chat template, not by the user. A framing adds its
+/// own ([`OutputFraming::stop_patterns`]).
 pub(crate) const CHAT_STOP_PATTERNS: &[&str] = &[
     "<|im_end|>",
     "<|im_start|>",
@@ -55,6 +66,9 @@ pub(crate) const CHAT_STOP_PATTERNS: &[&str] = &[
 /// Only safe to use in **final-text cleanup** — during streaming
 /// these would false-positive on legitimate text that happens to
 /// start with `|`. [`StreamingTextFilter`] does NOT include them.
+/// Only a complete match counts: [`trim_partial_stop_suffix`] skips
+/// them, because without the `<` their prefixes are ordinary text
+/// (`end_of_turn>` starts with `e`).
 ///
 /// NOTE: deliberately omits a `turn|>` entry. The marker body starts
 /// with the very common letter `t`, and `trim_partial_stop_suffix`
@@ -64,6 +78,150 @@ pub(crate) const CHAT_STOP_PATTERNS: &[&str] = &[
 /// below for the regression guard.
 pub(crate) const CHAT_STOP_PATTERNS_BROKEN: &[&str] =
     &["|im_end|>", "|im_start|>", "|endoftext|>", "end_of_turn>"];
+
+/// How a chat turn's raw output is framed, read off the prompt it follows.
+///
+/// Every family but Inkling writes its turn as answer text, with reasoning in
+/// a [`REASONING_BLOCK_MARKERS`] block and tool calls inline in any supported
+/// notation. Inkling writes each part as its own message block: its turn is
+/// split by those blocks ([`InklingBlockDecoder`]), so `<think>` or another
+/// family's call notation inside a block is plain text, and only its own call
+/// blocks are calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutputFraming {
+    /// Answer text with inline reasoning and tool-call blocks.
+    Plain,
+    /// Inkling message blocks.
+    Inkling,
+}
+
+impl OutputFraming {
+    /// The framing of the output generated after `prompt`.
+    pub(crate) fn of_prompt(prompt: &str) -> Self {
+        if is_inkling_prompt(prompt) {
+            Self::Inkling
+        } else {
+            Self::Plain
+        }
+    }
+
+    /// Whether output in this framing can start inside a primed `<think>`.
+    /// Inkling opens its own thinking blocks and is never primed.
+    pub(crate) fn allows_think_priming(self) -> bool {
+        self == Self::Plain
+    }
+
+    /// Stop patterns this framing adds to [`CHAT_STOP_PATTERNS`]: Inkling's
+    /// end-of-turn markers, which other families' output may quote.
+    pub(crate) fn stop_patterns(self) -> &'static [&'static str] {
+        match self {
+            Self::Plain => &[],
+            Self::Inkling => INKLING_TURN_END_MARKERS,
+        }
+    }
+
+    /// The streaming filter for a turn in this framing. Feed it the output of
+    /// [`Self::decoder`].
+    ///
+    /// Plain output is filtered for every recognized reasoning block,
+    /// starting inside one when `primed`, and, with `suppress_tools`, for
+    /// every family's tool-call blocks. Inkling's reasoning never reaches the
+    /// filter (the decoder keeps it apart), and only its own call blocks are
+    /// suppressed.
+    pub(crate) fn streaming_filter(
+        self,
+        stop_patterns: Vec<String>,
+        primed: bool,
+        suppress_tools: bool,
+    ) -> StreamingTextFilter {
+        let filter = match self {
+            Self::Plain if primed => StreamingTextFilter::new_reasoning_primed(stop_patterns),
+            Self::Plain => StreamingTextFilter::new(stop_patterns),
+            Self::Inkling => StreamingTextFilter::new(stop_patterns).for_inkling_blocks(),
+        };
+        if suppress_tools {
+            filter.with_tool_call_suppression()
+        } else {
+            filter
+        }
+    }
+
+    /// Split a finished turn, already cut at its stop patterns, into the
+    /// answer and the reasoning.
+    ///
+    /// Plain output goes through [`strip_and_capture_thinking_tags_primed`].
+    /// Inkling output is split by its blocks: the answer is its text and
+    /// tool-call blocks, the reasoning its thinking blocks.
+    pub(crate) fn split_reasoning(
+        self,
+        text: &str,
+        primed: bool,
+        truncated_by_budget: bool,
+    ) -> (String, Option<String>) {
+        match self {
+            Self::Plain => {
+                strip_and_capture_thinking_tags_primed(text, primed, truncated_by_budget)
+            }
+            Self::Inkling => {
+                let turn = decode_inkling_blocks(text);
+                let reasoning = turn.reasoning.trim();
+                let reasoning = (!reasoning.is_empty()).then(|| reasoning.to_string());
+                (turn.visible, reasoning)
+            }
+        }
+    }
+
+    /// The tool calls in an answer from [`Self::split_reasoning`]: every
+    /// family's for plain output, only Inkling's call blocks for Inkling's.
+    pub(crate) fn parse_tool_calls(self, text: &str, tools: &[Tool]) -> Vec<ToolCall> {
+        match self {
+            Self::Plain => parse_tool_calls_with_tools(text, tools),
+            Self::Inkling => parse_tool_calls_in(ToolCallProtocol::Inkling, text, tools),
+        }
+    }
+
+    /// The calls to record on the turn's output for callers that only see
+    /// its text (`GenerationOutput::tool_calls`). `None` for plain output,
+    /// whose text any caller can parse; Inkling's are parsed here, where the
+    /// framing is known.
+    pub(crate) fn output_tool_calls(self, text: &str, tools: &[Tool]) -> Option<Vec<ToolCall>> {
+        match self {
+            Self::Plain => None,
+            Self::Inkling => Some(self.parse_tool_calls(text, tools)),
+        }
+    }
+
+    /// A decoder for one streamed turn.
+    pub(crate) fn decoder(self) -> FramingDecoder {
+        FramingDecoder(match self {
+            Self::Plain => None,
+            Self::Inkling => Some(InklingBlockDecoder::new()),
+        })
+    }
+}
+
+/// Turns a streamed turn's raw chunks into the text its
+/// [`OutputFraming::streaming_filter`] reads: plain output unchanged, an
+/// Inkling turn's visible text (its reasoning is kept apart).
+pub(crate) struct FramingDecoder(Option<InklingBlockDecoder>);
+
+impl FramingDecoder {
+    /// Decode the next raw chunk.
+    pub(crate) fn push<'a>(&mut self, chunk: &'a str) -> Cow<'a, str> {
+        match &mut self.0 {
+            None => Cow::Borrowed(chunk),
+            Some(decoder) => Cow::Owned(decoder.push(chunk).visible),
+        }
+    }
+
+    /// The text still held back once the turn has ended.
+    pub(crate) fn finish(&mut self) -> String {
+        self.0
+            .as_mut()
+            .map(|decoder| decoder.finish().visible)
+            .unwrap_or_default()
+    }
+}
 
 /// Merge caller-supplied patterns with defaults, de-duplicated while
 /// preserving caller order first.
@@ -190,6 +348,19 @@ pub(crate) fn strip_and_capture_thinking_tags(text: &str) -> (String, Option<Str
     (clean, reasoning)
 }
 
+/// Whether output generated after `prompt` starts inside a reasoning block:
+/// the prompt ends in the `<think>` opener, primed by the llama.cpp adapter
+/// (`THINK_PRIME`) or written by the chat template itself (LFM3 with thinking
+/// on, including its tool continuations). The model's reasoning then carries
+/// no opener of its own.
+///
+/// The chat paths' double-prime guard applies the same test before appending
+/// `THINK_PRIME`. LFM3's thinking-off state (`<think></think>`) is closed, and
+/// raw codec-TTS prompts never end in `<think>`.
+pub(crate) fn is_reasoning_primed(prompt: &str) -> bool {
+    prompt.trim_end().ends_with(PRIMED_OPEN)
+}
+
 /// Like [`strip_and_capture_thinking_tags`], for output generated from a
 /// reasoning-primed prompt (the llama.cpp adapter's `THINK_PRIME`). The opener
 /// lives in the prompt, so output whose budget ran out before `</think>` is
@@ -223,10 +394,13 @@ fn push_reasoning(buf: &mut String, block: &str) {
 
 /// Truncate `text` at the earliest complete occurrence of any pattern
 /// in `patterns`. Returns `true` if a stop was found and truncated.
+///
+/// An empty pattern is skipped, as the native llama.cpp loop skips one:
+/// it would match at offset 0 and erase the whole text.
 pub(crate) fn truncate_at_first_stop<S: AsRef<str>>(text: &mut String, patterns: &[S]) -> bool {
     let mut earliest: Option<usize> = None;
-    for p in patterns {
-        if let Some(pos) = text.find(p.as_ref()) {
+    for p in patterns.iter().map(AsRef::as_ref).filter(|p| !p.is_empty()) {
+        if let Some(pos) = text.find(p) {
             earliest = Some(match earliest {
                 None => pos,
                 Some(cur) => cur.min(pos),
@@ -246,11 +420,18 @@ pub(crate) fn truncate_at_first_stop<S: AsRef<str>>(text: &mut String, patterns:
 /// prefixes (length `1..pattern.len()`) are trimmed; complete
 /// matches are the job of [`truncate_at_first_stop`].
 ///
+/// [`CHAT_STOP_PATTERNS_BROKEN`] entries are skipped: their prefixes are
+/// ordinary text, and `end_of_turn>` trimmed the `e` off every answer
+/// ending in one (`"true"` came back as `"tru"`).
+///
 /// Returns `true` on first trim and stops (matches the prior
 /// llama_cpp behavior).
 pub(crate) fn trim_partial_stop_suffix<S: AsRef<str>>(text: &mut String, patterns: &[S]) -> bool {
     for pattern in patterns {
         let p = pattern.as_ref();
+        if CHAT_STOP_PATTERNS_BROKEN.contains(&p) {
+            continue;
+        }
         for prefix_len in 1..p.len() {
             let prefix = &p[..prefix_len];
             if text.ends_with(prefix) {
@@ -287,10 +468,22 @@ pub(crate) struct StreamingTextFilter {
     reasoning: String,
     suppress_tool_call_blocks: bool,
     saw_tool_call_block: bool,
+    /// The reasoning delimiters recognized in the text:
+    /// [`REASONING_BLOCK_MARKERS`], or none for Inkling, whose reasoning
+    /// never reaches the filter.
+    reasoning_markers: &'static [(&'static str, &'static str)],
+    /// The tool-call blocks suppressed, and the one protocol whose calls they
+    /// must parse as (`None`: every family's).
+    tool_block_markers: &'static [(&'static str, &'static str, bool)],
+    tool_protocol: Option<ToolCallProtocol>,
 }
 
 impl StreamingTextFilter {
-    pub fn new(stop_patterns: Vec<String>) -> Self {
+    pub fn new(mut stop_patterns: Vec<String>) -> Self {
+        // An empty pattern is not a stop (the native llama.cpp loop drops one
+        // too); every text contains it, so it would end the stream before the
+        // first chunk.
+        stop_patterns.retain(|pattern| !pattern.is_empty());
         Self {
             stop_patterns,
             cumulative_text: String::new(),
@@ -300,6 +493,9 @@ impl StreamingTextFilter {
             reasoning: String::new(),
             suppress_tool_call_blocks: false,
             saw_tool_call_block: false,
+            reasoning_markers: REASONING_BLOCK_MARKERS,
+            tool_block_markers: TOOL_BLOCK_MARKERS,
+            tool_protocol: None,
         }
     }
 
@@ -323,6 +519,16 @@ impl StreamingTextFilter {
     /// that offered tools.
     pub fn with_tool_call_suppression(mut self) -> Self {
         self.suppress_tool_call_blocks = true;
+        self
+    }
+
+    /// Filter an Inkling turn's visible text: recognize no reasoning
+    /// delimiters (`<think>` there is answer text) and, with tool
+    /// suppression, only Inkling's own call blocks.
+    pub fn for_inkling_blocks(mut self) -> Self {
+        self.reasoning_markers = &[];
+        self.tool_block_markers = INKLING_TOOL_BLOCK_MARKERS;
+        self.tool_protocol = Some(ToolCallProtocol::Inkling);
         self
     }
 
@@ -373,7 +579,8 @@ impl StreamingTextFilter {
         // recognized marker forms and remember its matching close.
         if self.active_reasoning_close.is_none() {
             let scan_start = self.last_emitted_len;
-            if let Some((pos, close)) = REASONING_BLOCK_MARKERS
+            if let Some((pos, close)) = self
+                .reasoning_markers
                 .iter()
                 .filter_map(|&(open, close)| {
                     self.cumulative_text[scan_start..]
@@ -405,22 +612,20 @@ impl StreamingTextFilter {
             self.suppress_complete_tool_blocks();
         }
 
-        // Complete stop pattern observed?
-        for pattern in &self.stop_patterns {
-            if self.cumulative_text.contains(pattern.as_str()) {
-                self.hit_stop_pattern = true;
-                if let Some(pos) = self.cumulative_text.find(pattern.as_str()) {
-                    self.cumulative_text.truncate(pos);
-                    // The stop can complete at a position below text that was
-                    // already emitted (a partial prefix under-held in an
-                    // earlier chunk). Re-establish the boundary invariant
-                    // (`last_emitted_len <= cumulative_text.len()`) exactly
-                    // like the think-strip branch above, or
-                    // `cumulative_emitted()` slices out of bounds and panics.
-                    self.last_emitted_len = self.last_emitted_len.min(self.cumulative_text.len());
-                }
-                return None;
-            }
+        // Complete stop pattern observed? Cut at the earliest one, as the
+        // final-text cleanup does, and fall through: the chunk that completes
+        // a stop can carry text ahead of it ("The" completes the stop "he"),
+        // and that text is emitted below like any other. Later pushes return
+        // nothing.
+        if truncate_at_first_stop(&mut self.cumulative_text, &self.stop_patterns) {
+            self.hit_stop_pattern = true;
+            // The stop can complete at a position below text that was
+            // already emitted (a partial prefix under-held in an earlier
+            // chunk). Re-establish the boundary invariant
+            // (`last_emitted_len <= cumulative_text.len()`) exactly like the
+            // think-strip branch above, or `cumulative_emitted()` slices out
+            // of bounds and panics.
+            self.last_emitted_len = self.last_emitted_len.min(self.cumulative_text.len());
         }
 
         // Find the safe emission boundary (exclude potential partial
@@ -431,13 +636,17 @@ impl StreamingTextFilter {
             if let Some(start) = self.open_tool_block_start() {
                 safe_end = safe_end.min(start);
             }
-            if let Some(start) = find_potential_tool_start(&self.cumulative_text) {
+            if let Some(start) =
+                find_potential_tool_start(&self.cumulative_text, self.tool_block_markers)
+            {
                 safe_end = safe_end.min(start);
             }
         }
         // Hold back a partial reasoning-opener prefix at the tail so a marker
         // split across chunks isn't emitted before the block is recognized.
-        if let Some(start) = find_potential_reasoning_start(&self.cumulative_text) {
+        if let Some(start) =
+            find_potential_reasoning_start(&self.cumulative_text, self.reasoning_markers)
+        {
             safe_end = safe_end.min(start);
         }
 
@@ -454,7 +663,8 @@ impl StreamingTextFilter {
         let mut scan_start = self.last_emitted_len;
         loop {
             let search = &self.cumulative_text[scan_start..];
-            let Some((relative_start, start, end, is_call_block)) = find_next_tool_block(search)
+            let Some((relative_start, start, end, is_call_block)) =
+                find_next_tool_block(search, self.tool_block_markers)
             else {
                 break;
             };
@@ -465,8 +675,7 @@ impl StreamingTextFilter {
             };
             let remove_end = after_start_index + relative_end + end.len();
 
-            if is_call_block
-                && parse_tool_calls(&self.cumulative_text[start_index..remove_end]).is_empty()
+            if is_call_block && !self.parses_as_call(&self.cumulative_text[start_index..remove_end])
             {
                 scan_start = remove_end;
                 continue;
@@ -486,11 +695,20 @@ impl StreamingTextFilter {
         }
     }
 
+    /// Whether a complete call block holds a call this filter suppresses.
+    fn parses_as_call(&self, block: &str) -> bool {
+        match self.tool_protocol {
+            Some(protocol) => !parse_tool_calls_in(protocol, block, &[]).is_empty(),
+            None => !parse_tool_calls(block).is_empty(),
+        }
+    }
+
     fn open_tool_block_start(&self) -> Option<usize> {
         let mut scan_start = self.last_emitted_len;
         loop {
             let search = &self.cumulative_text[scan_start..];
-            let (relative_start, start, end, _) = find_next_tool_block(search)?;
+            let (relative_start, start, end, _) =
+                find_next_tool_block(search, self.tool_block_markers)?;
             let start_index = scan_start + relative_start;
             let after_start_index = start_index + start.len();
             let Some(relative_end) = self.cumulative_text[after_start_index..].find(end) else {
@@ -533,8 +751,11 @@ fn find_potential_stop_start(text: &str, patterns: &[String]) -> Option<usize> {
         })
 }
 
-fn find_next_tool_block(text: &str) -> Option<(usize, &'static str, &'static str, bool)> {
-    TOOL_BLOCK_MARKERS
+fn find_next_tool_block(
+    text: &str,
+    markers: &'static [(&'static str, &'static str, bool)],
+) -> Option<(usize, &'static str, &'static str, bool)> {
+    markers
         .iter()
         .filter_map(|(start, end, is_call_block)| {
             text.find(start)
@@ -543,8 +764,8 @@ fn find_next_tool_block(text: &str) -> Option<(usize, &'static str, &'static str
         .min_by_key(|(position, _, _, _)| *position)
 }
 
-fn find_potential_tool_start(text: &str) -> Option<usize> {
-    TOOL_BLOCK_MARKERS
+fn find_potential_tool_start(text: &str, markers: &[(&str, &str, bool)]) -> Option<usize> {
+    markers
         .iter()
         .filter_map(|(start, _, _)| potential_suffix_start(text, start))
         .min()
@@ -553,8 +774,8 @@ fn find_potential_tool_start(text: &str) -> Option<usize> {
 /// Position where a partial reasoning-opener prefix begins at the tail of
 /// `text`, if any — so a reasoning marker split across chunks is held back
 /// rather than leaked to the emit stream. Mirrors [`find_potential_tool_start`].
-fn find_potential_reasoning_start(text: &str) -> Option<usize> {
-    REASONING_BLOCK_MARKERS
+fn find_potential_reasoning_start(text: &str, markers: &[(&str, &str)]) -> Option<usize> {
+    markers
         .iter()
         .filter_map(|(open, _)| potential_suffix_start(text, open))
         .min()
@@ -606,6 +827,35 @@ mod tests {
         let (clean, reasoning) = strip_and_capture_thinking_tags_primed("   \n ", true, true);
         assert_eq!(clean, "");
         assert_eq!(reasoning, None);
+    }
+
+    #[test]
+    fn prompt_ending_in_an_open_think_is_reasoning_primed() {
+        // xybrid's own prime, and the channel an LFM3 continuation with
+        // thinking on reopens.
+        assert!(is_reasoning_primed(
+            "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        ));
+        assert!(is_reasoning_primed(
+            "</tool_response><|im_end|>\n<|im_start|>assistant\n<think>"
+        ));
+    }
+
+    #[test]
+    fn prompt_without_an_open_think_is_not_reasoning_primed() {
+        for prompt in [
+            // LFM3 with thinking off pre-fills a closed channel.
+            "<|im_start|>assistant\n<think></think>",
+            // A ChatML continuation opens a fresh turn.
+            "<|im_start|>tool\n<|tool_response_start|>{}<|tool_response_end|><|im_end|>\n<|im_start|>assistant\n",
+            // A replayed thought earlier in the prompt does not count.
+            "<|im_start|>assistant\n<think>plan</think>answer<|im_end|>\n<|im_start|>user\n",
+            // A codec-TTS raw prompt.
+            "user: Convert the text to speech:<|TEXT_PROMPT_START|>hi<|TEXT_PROMPT_END|>\nassistant:<|SPEECH_GENERATION_START|>",
+            "",
+        ] {
+            assert!(!is_reasoning_primed(prompt), "{prompt:?}");
+        }
     }
 
     #[test]
@@ -824,6 +1074,55 @@ mod tests {
         assert!(f.saw_tool_call_block());
     }
 
+    /// LFM3's call block, streamed in the token pieces the model produces:
+    /// nothing of it reaches the callback, prose on either side does.
+    #[test]
+    fn streaming_filter_suppresses_lfm3_tool_block_split_across_tokens() {
+        let mut f = StreamingTextFilter::new(vec![]).with_tool_call_suppression();
+
+        assert_eq!(f.push("Checking."), Some("Checking.".to_string()));
+        for piece in [
+            "<tool_call>",
+            "\n",
+            "<function=",
+            "get",
+            "_weather",
+            ">\n",
+            "<parameter=",
+            "city",
+            ">\nParis\n",
+            "</parameter>",
+            "\n",
+            "</function>",
+            "\n",
+            "</tool_call>",
+        ] {
+            assert_eq!(f.push(piece), None, "{piece:?} must not reach the callback");
+        }
+        assert_eq!(f.push(" Done."), Some(" Done.".to_string()));
+
+        assert_eq!(f.cumulative_emitted(), "Checking. Done.");
+        assert!(f.saw_tool_call_block());
+    }
+
+    /// A reasoning-primed LFM3 stream closes its thinking before the call:
+    /// neither the reasoning nor the call block is emitted.
+    #[test]
+    fn streaming_filter_hides_lfm3_reasoning_and_tool_block() {
+        let mut f = StreamingTextFilter::new_reasoning_primed(vec![]).with_tool_call_suppression();
+
+        assert_eq!(f.push("The user wants the weather."), None);
+        assert_eq!(f.push("</think>"), None);
+        assert_eq!(
+            f.push("<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>"),
+            None
+        );
+
+        assert_eq!(f.cumulative_emitted(), "");
+        assert_eq!(f.reasoning(), Some("The user wants the weather."));
+        assert!(f.saw_tool_call_block());
+    }
+
     #[test]
     fn streaming_filter_holds_back_split_tool_start_marker() {
         let (start, end, _) = TOOL_BLOCK_MARKERS[0];
@@ -944,6 +1243,19 @@ mod tests {
         assert_eq!(text, "no stops here");
     }
 
+    /// `""` occurs at offset 0 of every text. Counting it erased the whole
+    /// answer and reported a stop.
+    #[test]
+    fn truncate_at_first_stop_ignores_an_empty_pattern() {
+        let mut text = String::from("The rest");
+        assert!(!truncate_at_first_stop(&mut text, &[""]));
+        assert_eq!(text, "The rest");
+
+        // A real stop in the same list still applies.
+        assert!(truncate_at_first_stop(&mut text, &["", " rest"]));
+        assert_eq!(text, "The");
+    }
+
     #[test]
     fn trim_partial_stop_suffix_removes_partial_prefix() {
         let mut text = String::from("response tail <|im_");
@@ -988,6 +1300,23 @@ mod tests {
         assert!(f.is_stopped());
         // Further pushes are no-ops.
         assert_eq!(f.push(" ignored"), None);
+    }
+
+    /// Every text contains `""`, so counting it stopped the stream before
+    /// its first chunk and nothing was ever emitted.
+    #[test]
+    fn streaming_filter_ignores_an_empty_stop_pattern() {
+        let mut f = StreamingTextFilter::new(vec![String::new(), "<|im_end|>".to_string()]);
+        assert_eq!(f.push("The"), Some("The".to_string()));
+        assert_eq!(f.push(" rest"), Some(" rest".to_string()));
+        assert!(!f.is_stopped());
+
+        f.push("<|im_end|>");
+        assert!(f.is_stopped(), "the real stop in the list still applies");
+
+        let mut primed = StreamingTextFilter::new_reasoning_primed(vec![String::new()]);
+        primed.push("thought</think>");
+        assert_eq!(primed.push("answer"), Some("answer".to_string()));
     }
 
     #[test]
@@ -1182,6 +1511,449 @@ mod tests {
         }
     }
 
+    /// Inkling's raw turn, the way the native loop streams it: one special
+    /// token per chunk, text in pieces.
+    const INKLING_TURN: &[&str] = &[
+        "<|message_model|>",
+        "<|content_thinking|>",
+        "84 * 3 = 252",
+        ", halved: 126.",
+        "<|end_message|>",
+        "<|message_model|>",
+        "<|content_text|>",
+        "The answer",
+        " is 126.",
+        "<|end_message|>",
+    ];
+
+    /// LFM3's call notation, which an Inkling answer may quote.
+    const LFM3_EXAMPLE: &str = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>";
+
+    /// The stop patterns a chat turn in `framing` runs with.
+    fn chat_stops(framing: OutputFraming) -> Vec<String> {
+        CHAT_STOP_PATTERNS
+            .iter()
+            .chain(framing.stop_patterns())
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    /// Stream `chunks` through `framing`'s decoder and filter, the way the
+    /// llama.cpp backend's streaming paths do, returning the emitted deltas
+    /// and the filter.
+    fn stream(
+        framing: OutputFraming,
+        suppress_tools: bool,
+        chunks: &[&str],
+    ) -> (Vec<String>, StreamingTextFilter) {
+        let mut filter = framing.streaming_filter(chat_stops(framing), false, suppress_tools);
+        let mut decoder = framing.decoder();
+        let mut emitted: Vec<String> = chunks
+            .iter()
+            .filter_map(|chunk| filter.push(&decoder.push(chunk)))
+            .collect();
+        emitted.extend(filter.push(&decoder.finish()));
+        (emitted, filter)
+    }
+
+    /// Finish a raw Inkling turn the way the backend does: cut it at its
+    /// stops, then split it by its blocks.
+    fn finish_inkling(raw: &str, truncated_by_budget: bool) -> (String, Option<String>) {
+        let mut text = raw.to_string();
+        truncate_at_first_stop(&mut text, &chat_stops(OutputFraming::Inkling));
+        OutputFraming::Inkling.split_reasoning(&text, false, truncated_by_budget)
+    }
+
+    #[test]
+    fn output_framing_is_read_off_the_prompt() {
+        let inkling = "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_user|><|content_text|>Hi<|end_message|>";
+        let chatml = "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n";
+
+        assert_eq!(OutputFraming::of_prompt(inkling), OutputFraming::Inkling);
+        assert!(!OutputFraming::Inkling.allows_think_priming());
+        assert_eq!(
+            OutputFraming::Inkling.stop_patterns(),
+            INKLING_TURN_END_MARKERS
+        );
+        assert_eq!(OutputFraming::of_prompt(chatml), OutputFraming::Plain);
+        assert!(OutputFraming::Plain.allows_think_priming());
+        assert!(OutputFraming::Plain.stop_patterns().is_empty());
+        assert_eq!(
+            OutputFraming::Plain.split_reasoning("<think>a</think>b", false, false),
+            ("b".to_string(), Some("a".to_string()))
+        );
+        assert_eq!(
+            OutputFraming::Plain
+                .output_tool_calls(LFM3_EXAMPLE, &[])
+                .map(|calls| calls.len()),
+            None,
+            "plain output is parsed by whoever reads its text"
+        );
+    }
+
+    /// Other families' output may quote Inkling's role markers as plain
+    /// text; only an Inkling turn stops on them.
+    #[test]
+    fn inkling_role_markers_stop_only_inkling_turns() {
+        for marker in INKLING_TURN_END_MARKERS {
+            assert!(!CHAT_STOP_PATTERNS.contains(marker), "{marker}");
+        }
+        let quoted = "The placeholder is <|message_user|> in this example.";
+
+        let (emitted, filter) = stream(OutputFraming::Plain, false, &[quoted]);
+        assert_eq!(emitted.concat(), quoted);
+        assert!(!filter.is_stopped());
+        let mut text = quoted.to_string();
+        assert!(!truncate_at_first_stop(&mut text, CHAT_STOP_PATTERNS));
+    }
+
+    #[test]
+    fn inkling_stream_hides_the_thought_and_emits_only_the_answer() {
+        let (emitted, filter) = stream(OutputFraming::Inkling, false, INKLING_TURN);
+
+        assert_eq!(emitted.concat(), "The answer is 126.");
+        assert!(!filter.is_stopped());
+        assert_eq!(
+            finish_inkling(&INKLING_TURN.concat(), false),
+            (
+                "The answer is 126.".to_string(),
+                Some("84 * 3 = 252, halved: 126.".to_string())
+            )
+        );
+    }
+
+    /// `<think>` and `</think>` inside Inkling blocks are payload: a literal
+    /// close in the thought does not leak it, and a literal opener in the
+    /// answer does not hide it.
+    #[test]
+    fn inkling_think_tags_are_payload_in_the_stream_and_the_final_text() {
+        let chunks = [
+            "<|message_model|>",
+            "<|content_thinking|>",
+            "Mention the ",
+            "</think>",
+            " tag, then more.",
+            "<|end_message|>",
+            "<|message_model|>",
+            "<|content_text|>",
+            "Print ",
+            "<think>",
+            " exactly.",
+            "<|end_message|>",
+        ];
+
+        let (emitted, _) = stream(OutputFraming::Inkling, false, &chunks);
+        assert_eq!(emitted.concat(), "Print <think> exactly.");
+        assert_eq!(
+            finish_inkling(&chunks.concat(), false),
+            (
+                "Print <think> exactly.".to_string(),
+                Some("Mention the </think> tag, then more.".to_string())
+            )
+        );
+    }
+
+    /// An Inkling answer that quotes another family's call notation is
+    /// answer text: not suppressed from the stream, and not a call.
+    #[test]
+    fn inkling_quoted_call_notation_is_answer_text_not_a_call() {
+        let chunks = [
+            "<|message_model|>",
+            "<|content_text|>",
+            "LFM3 writes ",
+            LFM3_EXAMPLE,
+            "<|end_message|>",
+        ];
+
+        let (emitted, filter) = stream(OutputFraming::Inkling, true, &chunks);
+        assert_eq!(emitted.concat(), format!("LFM3 writes {LFM3_EXAMPLE}"));
+        assert!(!filter.saw_tool_call_block());
+        let (answer, _) = finish_inkling(&chunks.concat(), false);
+        assert!(OutputFraming::Inkling
+            .parse_tool_calls(&answer, &[])
+            .is_empty());
+        assert_eq!(
+            OutputFraming::Inkling
+                .output_tool_calls(&answer, &[])
+                .map(|calls| calls.len()),
+            Some(0)
+        );
+        // The cross-family scan reads it as a call; Inkling's must not.
+        assert_eq!(OutputFraming::Plain.parse_tool_calls(&answer, &[]).len(), 1);
+    }
+
+    #[test]
+    fn inkling_stream_suppresses_its_own_tool_call_block() {
+        let chunks = [
+            "<|message_model|>",
+            "<|content_text|>",
+            "Let me check.",
+            "<|end_message|>",
+            "<|message_model|>",
+            "get",
+            "_weather",
+            "<|content_invoke_tool_json|>",
+            "{\"name\":\"get_weather\",",
+            "\"args\":{\"city\":\"Paris\"}}",
+            "<|end_message|>",
+        ];
+
+        let (emitted, filter) = stream(OutputFraming::Inkling, true, &chunks);
+
+        assert_eq!(emitted.concat(), "Let me check.");
+        assert!(filter.saw_tool_call_block());
+        let (answer, _) = finish_inkling(&chunks.concat(), false);
+        let calls = OutputFraming::Inkling.parse_tool_calls(&answer, &[]);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.arguments, r#"{"city":"Paris"}"#);
+    }
+
+    #[test]
+    fn inkling_turn_end_markers_stop_the_stream() {
+        let chunks = [
+            "<|message_model|>",
+            "<|content_text|>",
+            "Hi.",
+            "<|end_message|>",
+            "<|message_user|>",
+            "<|content_text|>",
+            "and another question",
+        ];
+
+        let (emitted, filter) = stream(OutputFraming::Inkling, false, &chunks);
+
+        assert_eq!(emitted.concat(), "Hi.");
+        assert!(filter.is_stopped());
+        assert_eq!(
+            finish_inkling(&chunks.concat(), false),
+            ("Hi.".to_string(), None)
+        );
+    }
+
+    /// Split raw Inkling output the way the native loop streams it: every
+    /// special token alone, text in three-char pieces.
+    fn inkling_chunks(raw: &str) -> Vec<String> {
+        const SPECIALS: &[&str] = &[
+            "<|message_model|>",
+            "<|content_thinking|>",
+            "<|content_text|>",
+            "<|content_invoke_tool_json|>",
+            "<|end_message|>",
+        ];
+        let mut chunks = Vec::new();
+        let mut rest = raw;
+        while !rest.is_empty() {
+            let next = SPECIALS
+                .iter()
+                .filter_map(|special| rest.find(special).map(|at| (at, *special)))
+                .min_by_key(|(at, _)| *at);
+            let text_end = next.map_or(rest.len(), |(at, _)| at);
+            let text: Vec<char> = rest[..text_end].chars().collect();
+            chunks.extend(text.chunks(3).map(|piece| piece.iter().collect::<String>()));
+            match next {
+                Some((at, special)) => {
+                    chunks.push(special.to_string());
+                    rest = &rest[at + special.len()..];
+                }
+                None => rest = "",
+            }
+        }
+        chunks
+    }
+
+    /// llama.cpp's own Inkling 2 parser cases (`tests/test-chat.cpp` at
+    /// master, 2026-11-23): a finished turn must split into the same answer,
+    /// reasoning and tool calls, and the stream must show the same answer.
+    /// llama.cpp keeps a call's argument text as written; xybrid re-encodes
+    /// it compactly, so arguments compare as JSON.
+    #[test]
+    fn inkling_output_splits_like_llama_cpp_parser() {
+        use crate::runtime_adapter::tool_call::strip_tool_calls;
+
+        const H: &str = "<|message_model|>";
+        const E: &str = "<|end_message|>";
+        let call = format!(
+            "special_function<|content_invoke_tool_json|>{{\"name\":\"special_function\",\"args\":{{\"arg1\":1}}}}{E}"
+        );
+        struct Case {
+            name: &'static str,
+            raw: String,
+            content: &'static str,
+            reasoning: Option<&'static str>,
+            calls: Vec<(&'static str, serde_json::Value)>,
+        }
+        let case = |name, raw, content, reasoning, calls| Case {
+            name,
+            raw,
+            content,
+            reasoning,
+            calls,
+        };
+        let special = |args: serde_json::Value| ("special_function", args);
+        let cases = vec![
+            case(
+                "content only",
+                format!("{H}<|content_text|>Hello, world!\nWhat's up?{E}"),
+                "Hello, world!\nWhat's up?",
+                None,
+                vec![],
+            ),
+            case(
+                "thinking, then content",
+                format!("{H}<|content_thinking|>I'm thinking{E}{H}<|content_text|>Hello, world!\nWhat's up?{E}"),
+                "Hello, world!\nWhat's up?",
+                Some("I'm thinking"),
+                vec![],
+            ),
+            case(
+                "cut off in thinking",
+                format!("{H}<|content_thinking|>I was still thinking"),
+                "",
+                Some("I was still thinking"),
+                vec![],
+            ),
+            case(
+                "cut off in content",
+                format!("{H}<|content_thinking|>I'm thinking{E}{H}<|content_text|>Hello, wor"),
+                "Hello, wor",
+                Some("I'm thinking"),
+                vec![],
+            ),
+            case(
+                "single tool call",
+                format!("{H}{call}"),
+                "",
+                None,
+                vec![special(serde_json::json!({"arg1": 1}))],
+            ),
+            case(
+                "thinking, content, then a tool call",
+                format!("{H}<|content_thinking|>I should call it{E}{H}<|content_text|>On it.{E}{H}{call}"),
+                "On it.",
+                Some("I should call it"),
+                vec![special(serde_json::json!({"arg1": 1}))],
+            ),
+            case(
+                "parallel tool calls",
+                format!(
+                    "{H}{call}{H}special_function_with_opt<|content_invoke_tool_json|>{{\"name\":\"special_function_with_opt\",\"args\":{{\"arg1\":1,\"arg2\":2}}}}{E}"
+                ),
+                "",
+                None,
+                vec![
+                    special(serde_json::json!({"arg1": 1})),
+                    ("special_function_with_opt", serde_json::json!({"arg1": 1, "arg2": 2})),
+                ],
+            ),
+            case(
+                "no name before the tool token",
+                format!(
+                    "{H}<|content_invoke_tool_json|>{{\"name\":\"special_function\",\"args\":{{\"arg1\":1}}}}{E}"
+                ),
+                "",
+                None,
+                vec![special(serde_json::json!({"arg1": 1}))],
+            ),
+            case(
+                "unknown tool, spaces in the JSON",
+                format!(
+                    "{H}unknown_tool<|content_invoke_tool_json|>{{\"name\": \"unknown_tool\", \"args\": {{\"arg1\": 1}}}}{E}"
+                ),
+                "",
+                None,
+                vec![("unknown_tool", serde_json::json!({"arg1": 1}))],
+            ),
+            case(
+                "the JSON names the tool, not the hint",
+                format!(
+                    "{H}special<|content_invoke_tool_json|>{{\"name\":\"special_function\",\"args\":{{\"arg1\":1}}}}{E}"
+                ),
+                "",
+                None,
+                vec![special(serde_json::json!({"arg1": 1}))],
+            ),
+            case(
+                "response format",
+                format!("{H}<|content_thinking|>I'm thinking{E}{H}<|content_text|>{{\"amount\": 123.45}}{E}"),
+                "{\"amount\": 123.45}",
+                Some("I'm thinking"),
+                vec![],
+            ),
+        ];
+
+        for Case {
+            name,
+            raw,
+            content,
+            reasoning,
+            calls,
+        } in cases
+        {
+            let (answer, captured) = finish_inkling(&raw, false);
+            assert_eq!(strip_tool_calls(&answer), content, "{name}: answer");
+            assert_eq!(captured.as_deref(), reasoning, "{name}: reasoning");
+            let parsed: Vec<(String, serde_json::Value)> = OutputFraming::Inkling
+                .parse_tool_calls(&answer, &[])
+                .into_iter()
+                .map(|call| {
+                    let arguments = serde_json::from_str(&call.function.arguments)
+                        .unwrap_or_else(|e| panic!("{name}: arguments: {e}"));
+                    (call.function.name, arguments)
+                })
+                .collect();
+            let expected: Vec<(String, serde_json::Value)> = calls
+                .into_iter()
+                .map(|(tool, arguments)| (tool.to_string(), arguments))
+                .collect();
+            assert_eq!(parsed, expected, "{name}: tool calls");
+
+            let chunks = inkling_chunks(&raw);
+            let chunks: Vec<&str> = chunks.iter().map(String::as_str).collect();
+            let (emitted, _) = stream(OutputFraming::Inkling, true, &chunks);
+            assert_eq!(emitted.concat(), content, "{name}: streamed answer");
+        }
+    }
+
+    /// A budget that runs out mid-thought leaves the reasoning and no answer.
+    #[test]
+    fn inkling_thought_cut_off_by_the_budget_is_reasoning() {
+        let chunks = [
+            "<|message_model|>",
+            "<|content_thinking|>",
+            "Let me work through",
+        ];
+
+        let (emitted, _) = stream(OutputFraming::Inkling, false, &chunks);
+
+        assert!(emitted.concat().is_empty());
+        assert_eq!(
+            finish_inkling(&chunks.concat(), true),
+            (String::new(), Some("Let me work through".to_string()))
+        );
+    }
+
+    /// The chat paths clean their final text with every pattern, the broken
+    /// variants included. `end_of_turn>` is one, so a partial match on its
+    /// `e` cut the last letter off any answer ending in `e`, even one the
+    /// model ended itself. The real markers' prefixes are still trimmed.
+    #[test]
+    fn trim_partial_stop_suffix_keeps_words_ending_in_broken_marker_prefixes() {
+        let mut patterns: Vec<&str> = CHAT_STOP_PATTERNS.to_vec();
+        patterns.extend_from_slice(CHAT_STOP_PATTERNS_BROKEN);
+        for answer in ["true", "The", "the end", "Ready to send", "| a | b |"] {
+            let mut text = answer.to_string();
+            assert!(
+                !trim_partial_stop_suffix(&mut text, &patterns),
+                "{answer:?} was trimmed to {text:?}"
+            );
+            assert_eq!(text, answer);
+        }
+
+        let mut text = String::from("done <|im_");
+        assert!(trim_partial_stop_suffix(&mut text, &patterns));
+        assert_eq!(text, "done ");
+    }
+
     /// Regression guard: `CHAT_STOP_PATTERNS_BROKEN` must NOT contain
     /// `turn|>`. The body starts with the common letter `t`, and
     /// `trim_partial_stop_suffix` would then trim any final answer
@@ -1259,5 +2031,46 @@ mod tests {
         assert_eq!(f.push("x"), None); // completes the stop
         assert!(f.is_stopped());
         assert_eq!(f.cumulative_emitted(), "hello ");
+    }
+
+    /// A chunk can carry text ahead of the stop it completes: the token "The"
+    /// completes the stop "he". That text is part of the answer, which the
+    /// final text keeps, so the stream emits it before it stops.
+    #[test]
+    fn streaming_filter_emits_the_text_before_a_stop_inside_a_chunk() {
+        let mut f = StreamingTextFilter::new(vec!["he".to_string()]);
+        assert_eq!(f.push("The"), Some("T".to_string()));
+        assert!(f.is_stopped());
+        assert_eq!(f.cumulative_emitted(), "T");
+
+        let mut f = StreamingTextFilter::new(vec!["<|im_end|>".to_string()]);
+        assert_eq!(f.push("Hello wor"), Some("Hello wor".to_string()));
+        assert_eq!(f.push("ld.<|im_end|>tail"), Some("ld.".to_string()));
+        assert_eq!(f.push(" more"), None);
+        assert_eq!(f.cumulative_emitted(), "Hello world.");
+    }
+
+    /// Two stops in one chunk: the stream cuts at the earlier one, wherever
+    /// it sits in the pattern list, as `truncate_at_first_stop` cuts the
+    /// final text.
+    #[test]
+    fn streaming_filter_cuts_at_the_earliest_stop_in_a_chunk() {
+        let mut f = StreamingTextFilter::new(vec!["B".to_string(), "A".to_string()]);
+        assert_eq!(f.push("xAyBz"), Some("x".to_string()));
+        assert_eq!(f.cumulative_emitted(), "x");
+    }
+
+    /// Text before the stop that could be the start of a stop stays held
+    /// back, as the final-text cleanup trims it.
+    #[test]
+    fn streaming_filter_holds_a_partial_stop_left_before_the_stop() {
+        let mut f = StreamingTextFilter::new(vec!["ab".to_string()]);
+        assert_eq!(f.push("xaab"), Some("x".to_string()));
+        assert_eq!(f.cumulative_emitted(), "x");
+
+        let mut text = String::from("xaab");
+        assert!(truncate_at_first_stop(&mut text, &["ab"]));
+        assert!(trim_partial_stop_suffix(&mut text, &["ab"]));
+        assert_eq!(text, "x");
     }
 }

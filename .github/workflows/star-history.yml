@@ -31,7 +31,7 @@ jobs:
       contents: write
     steps:
       - name: Check out master for the script
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -71,7 +71,13 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add stars.jsonl star-history.svg star-history-dark.svg
+          # Vercel builds the docs site from docs/ on every branch of this repo.
+          # This branch has no docs/, so each push failed ("Root Directory
+          # does not exist") and emailed the team. This file turns the
+          # branch's deployments off, and skips the build if one still starts.
+          mkdir -p docs
+          echo '{"git":{"deploymentEnabled":false},"ignoreCommand":"exit 0"}' > docs/vercel.json
+          git add stars.jsonl star-history.svg star-history-dark.svg docs/vercel.json
           if git diff --cached --quiet; then
             echo "No change today."
             exit 0

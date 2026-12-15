@@ -55,7 +55,7 @@ pub mod traits;
 // Always-available types for FFI/bindings (NOT feature-gated)
 pub mod types;
 
-// Always-compiled tool-call text protocols, LFM2- and gemma-4-family
+// Always-compiled tool-call text protocols, LFM2-, LFM3- and gemma-4-family
 // (parser + continuation composer).
 pub mod tool_call;
 
@@ -147,6 +147,11 @@ pub use llama_cpp::LlamaCppBackend;
 #[cfg(feature = "llm-llamacpp")]
 pub use llama_cpp::{llama_log_get_verbosity, llama_log_set_verbosity};
 
+#[cfg(feature = "asr-transcribecpp")]
+mod transcribe_cpp;
+#[cfg(feature = "asr-transcribecpp")]
+pub use transcribe_cpp::TranscribeCppRuntime;
+
 // whisper.cpp ASR export.
 #[cfg(feature = "asr-whispercpp")]
 pub use whisper_cpp::WhisperCppRuntime;
@@ -158,7 +163,7 @@ pub use traits::ModelRuntime;
 // Always-available streaming and chat types (NOT feature-gated)
 pub use types::{
     encode_stop_sequences, parse_stop_sequences, ChatMessage, GenerationConfig, LlmConfig,
-    PartialToken, StreamingCallback, StreamingError, STOP_SEQUENCES_METADATA_KEY,
+    PartialToken, ReasoningEffort, StreamingCallback, StreamingError, STOP_SEQUENCES_METADATA_KEY,
 };
 pub use types::{MultimodalChatMessage, MultimodalImagePart, MultimodalMessagePart};
 pub use vision::{VisionEmbeddings, VisionEncoder, VisionTokenId};
@@ -199,6 +204,9 @@ pub enum AdapterError {
     RuntimeError(String),
     #[error("Aborted for cloud fallback: {reason}")]
     AbortedForCloudFallback { reason: crate::abort::AbortReason },
+    /// Cooperative cancellation; no partial result is returned.
+    #[error("Execution cancelled")]
+    Cancelled,
 }
 
 impl AdapterError {
@@ -237,6 +245,7 @@ impl From<xybrid_llama::LlamaError> for AdapterError {
     fn from(err: xybrid_llama::LlamaError) -> Self {
         use xybrid_llama::LlamaError;
         match err {
+            LlamaError::DecisionCancelled => Self::Cancelled,
             LlamaError::InvalidInput(msg) => Self::InvalidInput(msg),
             LlamaError::LoadFailed(path) => {
                 Self::RuntimeError(format!("Failed to load model from {path}"))

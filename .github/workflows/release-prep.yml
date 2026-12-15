@@ -17,7 +17,8 @@ name: "Release: Prepare"
 #      package manifest (Cargo workspace, pubspec.yaml, package.json,
 #      build.gradle.kts, Package.swift sdkVersion).
 #   2. Builds every release artifact on the release branch (xcframework,
-#      android .so, Flutter precompiled binaries, CLI binaries, web npm package).
+#      android .so with Phonon/Kitten TTS 2 speech in arm64-v8a, Flutter
+#      native libraries with a signed manifest, CLI binaries, web npm package).
 #   3. Pulls the xcframework zip, computes its SHA-256, patches
 #      Package.swift's xybridFFIChecksum and the React Native package's
 #      pinned checksum on the release branch, commits and pushes that patch
@@ -36,6 +37,20 @@ name: "Release: Prepare"
 # release lingers until the next release-prep run replaces it.
 #
 # Once the PR merges, release-publish.yml takes over.
+#
+# Android speech: build-android links the private Phonon/Kitten TTS 2 engine
+# into the arm64-v8a slice and fails closed without it, so a release never
+# ships an Android SDK without speech; verify-android-gradle then replays
+# release-publish.yml's Gradle packaging and gate on the release zip, so a
+# packaging failure stops the draft instead of a half-published release. The
+# engine's read credentials live in the `zzz-release` environment (the
+# master-only `zzz-engine` environment stays CI's). Its deployment-branch rule
+# admits release/v* refs, and GitHub checks only the run's ref: any workflow
+# file on a release/v* branch, including an edited copy of this one, can bind
+# it. The real control is who can create or push release/v* branches, so a
+# repository ruleset must restrict those refs to maintainers and the release
+# automation (required reviewers on the environment add a second gate). A
+# non-dry-run dispatch from any other branch fails at build-android.
 
 on:
   push:
@@ -45,8 +60,8 @@ on:
   # release artifact names, and run the windows .exe smoke — WITHOUT any
   # publish. In dry_run mode ONLY the CLI jobs + a summary run; every job with
   # a publish side-effect (attestations, the draft release, the SBOM upload,
-  # the release PR, the checksum push, cargokit's release-asset uploads) is
-  # skipped wholesale. Dispatch from any branch; pass the version to rehearse.
+  # the release PR and the checksum push) is skipped. Dispatch from any
+  # branch and pass the version to rehearse.
   workflow_dispatch:
     inputs:
       version:
@@ -72,12 +87,12 @@ env:
   FRB_VERSION: "2.11.1"
 
 # Read-only by default. Write scopes are granted per-job only where needed:
-#   - contents: write   -> patch-spm-checksum, create-draft-release, and the
-#     precompile-flutter-{darwin,linux,windows} jobs (cargokit
-#     precompile-binaries creates/uploads release assets)
+#   - contents: write   -> patch-spm-checksum and create-draft-release
 #   - contents + pull-requests: write -> open-release-pr
 #   - id-token + attestations: write  -> build-xcframework, build-cli-macos,
 #     build-android, build-cli-windows, build-cli-linux (the jobs that call `attest-build-provenance`)
+# Secrets follow the same rule: only build-android binds the `zzz-release`
+# environment, and only its staging step sees the engine credentials.
 # Keeping these off the workflow level means the remaining jobs don't get
 # unnecessary OIDC-issuance, release-write, or attestation-write privileges.
 permissions: read-all
@@ -95,7 +110,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       dry_run: ${{ steps.meta.outputs.dry_run }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Parse branch / version
         id: meta
@@ -184,12 +199,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       - name: Use Bazelisk
-        uses: bazel-contrib/setup-bazel@4fd964a13a440a8aeb0be47350db2fc640f19ca8 # 0.15.0
+        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
 
@@ -199,17 +214,17 @@ jobs:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
       - name: Cache browser runtime build outputs
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .context/bazel-disk-cache
-          key: web-wasm-${{ runner.os }}-${{ hashFiles('Cargo.toml', '.bazelversion', 'MODULE.bazel', 'emsdk.patch', 'rules_rs.patch', 'BUILD.bazel', 'bindings/web/runtime/**', 'crates/xybrid-llama/**', 'crates/llama-cpp-sys/**') }}
+          key: web-wasm-${{ runner.os }}-${{ hashFiles('Cargo.toml', '.bazelversion', 'MODULE.bazel', 'emsdk.patch', 'rules_rust.patch', 'BUILD.bazel', 'bindings/web/runtime/**', 'crates/xybrid-llama/**', 'crates/llama-cpp-sys/**') }}
           restore-keys: web-wasm-${{ runner.os }}-
 
       - name: Bound the browser build cache
         run: echo 'build --experimental_disk_cache_gc_max_size=536870912' >> .context/local.bazelrc
 
       - name: Use Node.js
-        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
@@ -223,9 +238,25 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.2.2 --activate
 
+      - name: Install Observability SDK dependencies
+        working-directory: bindings/observability-js
+        run: pnpm install --frozen-lockfile
+
+      - name: Test and pack the Observability SDK
+        working-directory: bindings/observability-js
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm pack:release
+
       - name: Install Web SDK dependencies
         working-directory: bindings/web
         run: pnpm install --frozen-lockfile
+
+      - name: Test package verification from a clean checkout
+        working-directory: bindings/web
+        run: pnpm test:release
 
       - name: Build CPU and WebGPU Rust runtimes and Web SDK
         working-directory: bindings/web
@@ -233,10 +264,12 @@ jobs:
 
       - name: Pack and verify the Web SDK as an isolated npm consumer
         working-directory: bindings/web
+        env:
+          XYBRID_OBSERVABILITY_ARCHIVE: ${{ github.workspace }}/bindings/observability-js/test-results/npm/xybrid-observability-${{ needs.check-release-branch.outputs.version }}.tgz
         run: pnpm pack:release
 
       - name: Cache Web example model assets
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: bindings/web/example/public/model.gguf
           key: web-gguf-${{ hashFiles('bindings/web/example/model.ts') }}
@@ -267,17 +300,32 @@ jobs:
           VERSION: ${{ needs.check-release-branch.outputs.version }}
         run: sha256sum "xybrid-web-${VERSION}.tgz" > "xybrid-web-${VERSION}.tgz.sha256"
 
+      - name: Checksum the Observability npm release archive
+        working-directory: bindings/observability-js/test-results/npm
+        env:
+          VERSION: ${{ needs.check-release-branch.outputs.version }}
+        run: sha256sum "xybrid-observability-${VERSION}.tgz" > "xybrid-observability-${VERSION}.tgz.sha256"
+
+      - name: Upload Observability SDK release package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: observability-npm
+          path: |
+            bindings/observability-js/test-results/npm/*.tgz
+            bindings/observability-js/test-results/npm/*.tgz.sha256
+          if-no-files-found: error
+
       - name: Upload Web SDK release package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-npm
           path: |
-            bindings/web/test-results/npm/*.tgz
-            bindings/web/test-results/npm/*.tgz.sha256
+            bindings/web/test-results/npm/xybrid-web-*.tgz
+            bindings/web/test-results/npm/xybrid-web-*.tgz.sha256
           if-no-files-found: error
 
   # =========================================================================
-  # Apple builds split into three parallel macos-14 jobs.
+  # Apple builds split into three parallel macOS jobs.
   #
   # Previously these ran sequentially on one runner to amortize sccache /
   # toolchain setup. The bundled job was the critical-path long pole
@@ -295,13 +343,13 @@ jobs:
     # Skipped in a dry-run rehearsal (which validates only the CLI release path).
     if: needs.check-release-branch.outputs.dry_run != 'true'
     needs: [check-release-branch]
-    runs-on: macos-14
+    runs-on: macos-15
     permissions:
       contents: read       # actions/checkout
       id-token: write      # Sigstore OIDC for attest-build-provenance
       attestations: write  # GitHub attestations API
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -350,13 +398,26 @@ jobs:
           cp -L bazel-bin/bindings/apple/XybridFFI.xcframework.zip \
             "dist/XybridFFI-${TAG}.xcframework.zip"
 
+      # The bytes SPM and the React Native pod install, gated before they are
+      # attested and pinned (tools/scripts/verify_zzz_apple.py): both slices,
+      # no speech engine name, notice or runtime, and no external memcpy,
+      # strlen, expf, ... that would serve the customer's app instead of
+      # libSystem (with the libc canary as the scan's control). This release
+      # ships without speech; a speech-enabled XCFramework is gated --speech.
+      - name: Gate the XCFramework (speech-free, libc canary)
+        env:
+          TAG: ${{ needs.check-release-branch.outputs.tag }}
+        run: |
+          python3 tools/scripts/verify_zzz_apple.py xcframework \
+            "dist/XybridFFI-${TAG}.xcframework.zip" --nm nm --no-speech
+
       - name: Attest XCFramework provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/XybridFFI-${{ needs.check-release-branch.outputs.tag }}.xcframework.zip
 
       - name: Upload XCFramework artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xcframework
           path: dist/XybridFFI-*.xcframework.zip
@@ -365,20 +426,18 @@ jobs:
   # ----- Apple job 2/3: Flutter darwin precompile (parallel; not on SPM path)
   precompile-flutter-darwin:
     name: Precompile Flutter (darwin)
-    # cargokit uploads release assets — skip in a dry-run rehearsal.
+    # The CLI rehearsal does not build Flutter artifacts.
     if: needs.check-release-branch.outputs.dry_run != 'true'
-    permissions:
-      contents: write   # cargokit precompile-binaries uploads release assets
     needs: [check-release-branch]
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       # Flutter G2: the darwin/iOS/iOS-sim libraries are Bazel-built (the same
-      # //bindings/flutter/rust targets the advisory CI gates); cargokit keeps
-      # only its sign-and-upload role via --prebuilt-artifact. No Rust
+      # //bindings/flutter/rust targets the advisory CI gates); cargokit stages
+      # the libraries via --prebuilt-artifact. No Rust
       # toolchain on this runner — Bazel brings its own.
       - name: Ensure rfcc host tools
         run: |
@@ -422,6 +481,10 @@ jobs:
       # full shipped feature surface, and the iOS slices must be the right
       # platform (device vs simulator). Mach-O symbols carry a leading
       # underscore; LC_BUILD_VERSION platform: 1=macOS, 2=iOS, 7=iOS-sim.
+      # No object may need a newer OS than its podspec's s.platform, or an app
+      # at the declared minimum builds and then cannot load the library. The
+      # macOS floor is hermetic-llvm's default (no --macos_minimum_os), so an
+      # llvm bump can raise it; this is the check that notices.
       - name: Verify Flutter darwin payloads
         run: |
           set -euo pipefail
@@ -438,6 +501,10 @@ jobs:
             # 0 vs 158 on real slices. (`nm`, not `strings`, for the same
             # reason the sibling ggml_metal / mtmd gates use it.)
             test "$(nm "$lib" 2>/dev/null | grep -c '_whisper_')" -gt 0 || { echo "$1: MISSING whisper.cpp (ASR) symbols"; exit 1; }
+            # The podspecs do not link MetalPerformanceShaders (#807) and both
+            # force_load this archive, so one MPS symbol fails every app's link.
+            # The _ggml_metal check above is the control.
+            test "$(nm -u "$lib" 2>/dev/null | grep -cE '(^| )_(MPS|OBJC_(CLASS|METACLASS)_\$_MPS)')" -eq 0 || { echo "$1: references MetalPerformanceShaders, which the Flutter podspecs do not link"; exit 1; }
             local platform
             platform=$(otool -l "$lib" | awk '/LC_BUILD_VERSION/{f=1} f && /platform/ && !p {p=$2} END{print p}')
             test "$platform" = "$2" || { echo "$1: wrong platform $platform (want $2)"; exit 1; }
@@ -446,32 +513,43 @@ jobs:
           check_lib aarch64-apple-darwin 1
           check_lib aarch64-apple-ios 2
           check_lib aarch64-apple-ios-sim 7
+          python3 tools/scripts/verify_apple_min_os.py \
+            --podspec bindings/flutter/macos/xybrid_flutter.podspec \
+            prebuilt/aarch64-apple-darwin/libxybrid_flutter_ffi.a
+          python3 tools/scripts/verify_apple_min_os.py \
+            --podspec bindings/flutter/ios/xybrid_flutter.podspec \
+            prebuilt/aarch64-apple-ios/libxybrid_flutter_ffi.a \
+            prebuilt/aarch64-apple-ios-sim/libxybrid_flutter_ffi.a
 
-      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Install build tool dependencies
         working-directory: bindings/flutter/cargokit/build_tool
         run: dart pub get
 
-      # Explicit --target list = the exact set cargokit's empty-target
-      # fallback produces on a macOS host today (all darwin targets).
-      - name: Sign and upload Flutter darwin binaries (cargokit)
+      - name: Stage Flutter darwin binaries (cargokit)
         working-directory: bindings/flutter/cargokit/build_tool
         shell: bash
-        env:
-          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dart run bin/build_tool.dart precompile-binaries \
-            --repository ${{ github.repository }} \
-            --manifest-dir ${{ github.workspace }}/bindings/flutter/rust \
+          dart run bin/build_tool.dart stage-binaries \
+            --manifest-dir "$GITHUB_WORKSPACE/bindings/flutter/rust" \
+            --output-dir "$RUNNER_TEMP/flutter-natives" \
             --verbose \
             --target aarch64-apple-darwin \
             --target aarch64-apple-ios \
             --target aarch64-apple-ios-sim \
-            --prebuilt-artifact aarch64-apple-darwin=${{ github.workspace }}/prebuilt/aarch64-apple-darwin \
-            --prebuilt-artifact aarch64-apple-ios=${{ github.workspace }}/prebuilt/aarch64-apple-ios \
-            --prebuilt-artifact aarch64-apple-ios-sim=${{ github.workspace }}/prebuilt/aarch64-apple-ios-sim
+            --prebuilt-artifact "aarch64-apple-darwin=$GITHUB_WORKSPACE/prebuilt/aarch64-apple-darwin" \
+            --prebuilt-artifact "aarch64-apple-ios=$GITHUB_WORKSPACE/prebuilt/aarch64-apple-ios" \
+            --prebuilt-artifact "aarch64-apple-ios-sim=$GITHUB_WORKSPACE/prebuilt/aarch64-apple-ios-sim"
+
+      - name: Upload staged Flutter darwin assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-natives-darwin
+          path: ${{ runner.temp }}/flutter-natives/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
   # ----- Apple job 3/3: CLI macos-arm64 (parallel)
   build-cli-macos:
@@ -483,18 +561,18 @@ jobs:
     # anything ships; artifact name, attestation, and downstream unchanged.
     name: Build CLI (macos-arm64, Bazel)
     needs: [check-release-branch]
-    runs-on: macos-14
+    runs-on: macos-15
     permissions:
       contents: read       # actions/checkout
       id-token: write      # Sigstore OIDC for attest-build-provenance
       attestations: write  # GitHub attestations API
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       # build:macos-metal uses the host's preinstalled cmake/make/pkg-config
-      # for rfcc's exec tools (macos-14 images ship them; guard just in case).
+      # for rfcc's exec tools (the runner images ship them; guard just in case).
       - name: Ensure rfcc host tools
         run: |
           which cmake >/dev/null || brew install cmake
@@ -540,6 +618,7 @@ jobs:
           mkdir -p dist-cli
           BIN=$(tools/scripts/bazel-output.sh //crates/xybrid-cli:xybrid --config=remote --config=macos-metal -c opt)
           cp "$BIN" dist-cli/xybrid-${TAG}-macos-arm64
+          cp crates/llama-cpp-sys/NOTICE dist-cli/xybrid-${TAG}-macos-arm64.NOTICE
           chmod +w dist-cli/xybrid-${TAG}-macos-arm64   # bazel outputs are read-only
           strip dist-cli/xybrid-${TAG}-macos-arm64
           chmod +x dist-cli/xybrid-${TAG}-macos-arm64
@@ -547,18 +626,19 @@ jobs:
       - name: Attest macOS CLI provenance
         # No provenance for rehearsal artifacts (the binary won't ship).
         if: needs.check-release-branch.outputs.dry_run != 'true'
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist-cli/xybrid-${{ needs.check-release-branch.outputs.tag }}-macos-arm64
 
       - name: Upload CLI artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-macos-arm64
           path: dist-cli/*
 
   # =========================================================================
-  # Android .so files build (Linux with NDK).
+  # Android .so files build: the Kotlin AAR's natives, with Phonon/Kitten
+  # TTS 2 speech linked into arm64-v8a.
   # =========================================================================
   build-android:
     name: Build Android
@@ -566,21 +646,77 @@ jobs:
     if: needs.check-release-branch.outputs.dry_run != 'true'
     needs: [check-release-branch]
     runs-on: ubuntu-latest
+    # The speech engine is a private, pinned archive (crates/zzz-sys). Its
+    # read credentials live in this environment, whose deployment-branch rule
+    # admits release/v* refs. That rule checks only the run's ref, so any
+    # workflow on a release/v* branch can bind it: who may push release/v*
+    # (a repository ruleset) is what actually guards the credentials. The
+    # master-only `zzz-engine` environment stays CI's (test-zzz-engine.yml,
+    # test-zzz-android.yml, trusted-zzz-sdk.yml).
+    environment: zzz-release
     permissions:
       contents: read       # actions/checkout
       id-token: write      # Sigstore OIDC for attest-build-provenance
       attestations: write  # GitHub attestations API
+    # secrets cannot appear in `if:` expressions, so a presence flag rides the
+    # job env. It is a boolean, never the token: job env reaches every step,
+    # including Bazel, which runs this branch's build rules.
+    env:
+      ZZZ_RELEASE_ENABLED: ${{ secrets.ZZZ_GITHUB_TOKEN != '' && secrets.ZZZ_RELEASE_REPOSITORY != '' }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          persist-credentials: false
+
+      # The only step that sees the engine credentials, and it fails closed:
+      # an Android release must never ship without speech. Like
+      # test-zzz-engine.yml it runs straight after checkout, before any
+      # toolchain, cache restore or Bazel step, with the runner image's gh and
+      # python3. -I keeps tools/scripts/ off sys.path, so nothing beside the
+      # tool can shadow a stdlib module while the token is in the environment.
+      #
+      # zzz_pull.py prints a slice keyed by release/target/profile/checksum;
+      # it moves (same filesystem, modes and bytes unchanged) into a private
+      # 0700 root as <root>/<target>, the layout bazel/zzz/repositories.bzl
+      # resolves per target, as the trusted Apple producer stages
+      # engine-inputs/<target> (tools/scripts/zzz_sdk_stage.py). The archive
+      # cache and the emptied staging tree go right away.
+      - name: Stage the pinned speech engine (arm64-v8a)
+        env:
+          ZZZ_GITHUB_TOKEN: ${{ secrets.ZZZ_GITHUB_TOKEN }}
+          ZZZ_RELEASE_REPOSITORY: ${{ secrets.ZZZ_RELEASE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          if [ "$ZZZ_RELEASE_ENABLED" != "true" ]; then
+            echo "::error title=Speech engine unavailable::ZZZ_GITHUB_TOKEN/ZZZ_RELEASE_REPOSITORY are not set for this run. The Android SDK ships Phonon/Kitten TTS 2 speech in arm64-v8a, so the release stops here. Run release-prep from a release/v* branch with the zzz-release environment configured."
+            exit 1
+          fi
+          umask 077
+          inputs="$RUNNER_TEMP/zzz-inputs"
+          mkdir -m 0700 "$inputs"
+          for target in aarch64-linux-android; do
+            slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
+              --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
+            mv -T -- "$slice" "$inputs/$target"
+          done
+          rm -rf "$RUNNER_TEMP/zzz-cache" "$RUNNER_TEMP/zzz-staging"
+
+      # Re-verify the moved slice against the committed pin, without
+      # credentials, exactly as Bazel's repository rule will.
+      - name: Verify the staged engine inputs
+        env:
+          XYBRID_ZZZ_PREBUILT_DIR: ${{ runner.temp }}/zzz-inputs/aarch64-linux-android
+        run: |
+          set -euo pipefail
+          test "$(stat -c %a "$RUNNER_TEMP/zzz-inputs")" = 700
+          python3 -I tools/scripts/zzz_pull.py --target aarch64-linux-android --verify-only > /dev/null
 
       # Bazel builds the feature-complete 3-ABI AAR (text + candle voice +
-      # mtmd vision) on the shared BuildBuddy cache; the NDK is a pinned Bazel
-      # download (no local SDK/NDK/cargo/boltffi setup). We stage the AAR's
-      # jniLibs into bindings/kotlin/libs/ — the exact layout Gradle publishes
-      # from. Replaces build-android-bolt.sh (boltffi pack + clang-shim relink
-      # + patchelf).
+      # mtmd vision, plus speech in arm64-v8a) on the shared BuildBuddy cache;
+      # the NDK is a pinned Bazel download (no local SDK/NDK/cargo/boltffi
+      # setup). Replaces build-android-bolt.sh (boltffi pack + clang-shim
+      # relink + patchelf).
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
@@ -600,64 +736,162 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
-      - name: Build Android jniLibs (Bazel AAR on RBE)
+      # --//:tts_zzz=true selects the engine only for the AAR's arm64-v8a
+      # slice; armeabi-v7a and x86_64 build exactly as without it. The AAR
+      # also carries the engine's notices at assets/xybrid/zzz/. The repository
+      # rule verifies the staged slice again (zzz_pull.py --verify-only) with
+      # the runner's python3, which it needs at 3.11+. The engine is isolated
+      # as it is linked (//bazel/zzz:android_engine): only its zzz_embed_* API
+      # stays global, or that build action fails, so its bundled libc/libm
+      # cannot serve xybrid's own code. The gate below checks the result.
+      - name: Build the Android AAR with arm64-v8a speech (Bazel on RBE)
         run: |
-          bazelisk build --config=remote -c opt //bindings/kotlin:xybrid_kotlin_aar
-          rm -rf bindings/kotlin/libs && mkdir -p bindings/kotlin/libs /tmp/aar
-          unzip -o -q bazel-bin/bindings/kotlin/xybrid-kotlin.aar 'jni/*' -d /tmp/aar
-          cp -r /tmp/aar/jni/* bindings/kotlin/libs/
-          echo "staged jniLibs:" && ls -R bindings/kotlin/libs
+          set -euo pipefail
+          zzz=(--//:tts_zzz=true
+            "--repo_env=XYBRID_ZZZ_PREBUILT_DIR=$RUNNER_TEMP/zzz-inputs"
+            "--repo_env=XYBRID_ZZZ_PYTHON=$(command -v python3)")
+          bazelisk build --config=remote -c opt "${zzz[@]}" //bindings/kotlin:xybrid_kotlin_aar
+          aar=$(tools/scripts/bazel-output.sh //bindings/kotlin:xybrid_kotlin_aar --config=remote -c opt "${zzz[@]}")
+          mkdir -p "$RUNNER_TEMP/android"
+          cp -L "$aar" "$RUNNER_TEMP/android/xybrid-kotlin.aar"
 
+      # Nothing after this needs the private inputs; later steps run
+      # third-party actions. always(): a failed step must not leave them either.
+      - name: Delete the staged engine inputs
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/zzz-*
+
+      # The release gate (GNU readelf, preinstalled on ubuntu-latest): speech
+      # linked into arm64-v8a only, the 14 notices byte-exact, minSdk 29, API
+      # notes 29 (arm64-v8a) / 28 (armeabi-v7a, x86_64), the JNI exports, the
+      # libc canary (every libxybrid_bolt.so still imports memcpy, strlen,
+      # ... from bionic, so no engine copy serves them) and no staged engine
+      # file anywhere. See tools/scripts/verify_zzz_android.py.
+      - name: Gate the AAR (arm64-v8a speech, notices, API levels)
+        run: |
+          python3 tools/scripts/verify_zzz_android.py aar "$RUNNER_TEMP/android/xybrid-kotlin.aar" \
+            --readelf readelf --speech --min-sdk 29
+
+      # The release zip: the AAR's jni/<abi>/ directories at the root (the
+      # bindings/kotlin/libs/ layout publish-kotlin stages from) plus the
+      # notices (assets/xybrid/llama/NOTICE and assets/xybrid/zzz/), gated
+      # again as the exact bytes that ship.
       - name: Prepare artifact with version
         shell: bash
         env:
           TAG: ${{ needs.check-release-branch.outputs.tag }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          cd bindings/kotlin/libs
-          zip -r ../../../dist/xybrid-android-${TAG}.zip .
+          python3 tools/scripts/verify_zzz_android.py pack-dist \
+            "$RUNNER_TEMP/android/xybrid-kotlin.aar" "dist/xybrid-android-${TAG}.zip"
+          python3 tools/scripts/verify_zzz_android.py dist "dist/xybrid-android-${TAG}.zip" --readelf readelf
 
       - name: Attest Android artifact provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/xybrid-android-${{ needs.check-release-branch.outputs.tag }}.zip
 
+      # The zip links the engine. It becomes a public release asset once the
+      # release publishes; until then keep the Actions copy short-lived (an
+      # abandoned release must not leave it downloadable for 90 days). Three
+      # days still lets a failed create-draft-release be re-run.
       - name: Upload Android artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-libs
           path: dist/xybrid-android-*.zip
           if-no-files-found: error
+          retention-days: 3
+
+  # =========================================================================
+  # Replay release-publish.yml's publish-kotlin on the release zip before the
+  # draft exists: gate the zip, stage it for Gradle, ./gradlew
+  # bundleReleaseAar, gate the Gradle-built AAR. publish-kotlin runs the same
+  # steps again after publish-release has made the tag public; a failure there
+  # (an AGP-added AAR entry, a stripping change) would leave Maven Central and
+  # React Native behind an already public release. A separate job: Gradle runs
+  # third-party plugin code, so it gets no environment, no secrets and no
+  # id-token or attestation rights, and it handles only the gated zip, which
+  # becomes a public release asset anyway.
+  # =========================================================================
+  verify-android-gradle:
+    name: Verify Android Gradle packaging
+    if: needs.check-release-branch.outputs.dry_run != 'true'
+    needs: [check-release-branch, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # actions/checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the Android release zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-libs
+          path: artifacts
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      # The same commands as publish-kotlin, on the same bytes.
+      - name: Gate the release zip and stage it for Gradle
+        env:
+          TAG: ${{ needs.check-release-branch.outputs.tag }}
+        run: |
+          set -euo pipefail
+          command -v readelf >/dev/null
+          zip="artifacts/xybrid-android-${TAG}.zip"
+          python3 tools/scripts/verify_zzz_android.py dist "$zip" --readelf readelf
+          python3 tools/scripts/verify_zzz_android.py stage-gradle "$zip" --kotlin-dir bindings/kotlin
+
+      - name: Build the release AAR
+        working-directory: bindings/kotlin
+        run: ./gradlew bundleReleaseAar --console=plain
+
+      - name: Gate the Gradle-built AAR
+        run: |
+          python3 tools/scripts/verify_zzz_android.py aar \
+            bindings/kotlin/build/outputs/aar/xybrid-kotlin-release.aar \
+            --readelf readelf --speech --min-sdk 29
 
   # =========================================================================
   # Flutter precompiled binaries — Linux (waits for build-android sccache).
   # =========================================================================
   precompile-flutter-linux:
     name: Precompile Flutter (linux)
-    # cargokit uploads release assets — skip in a dry-run rehearsal.
+    # The CLI rehearsal does not build Flutter artifacts.
     if: needs.check-release-branch.outputs.dry_run != 'true'
-    permissions:
-      contents: write   # cargokit precompile-binaries uploads release assets
     needs: [check-release-branch, build-android]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
       # Flutter G2: linux + 3 of the 4 Android ABIs are Bazel-built on RBE
       # (the same //bindings/flutter/rust cdylib the advisory CI gates);
-      # cargokit keeps sign-and-upload via --prebuilt-artifact. The cargo
+      # cargokit stages them via --prebuilt-artifact. The cargo
       # toolchain below remains ONLY for i686-linux-android — the one ABI
       # with no Bazel triple in the workspace yet.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           targets: i686-linux-android
 
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Configure sccache environment
         shell: bash
@@ -668,20 +902,20 @@ jobs:
           echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $GITHUB_ENV
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           prefix-key: "v1-rust"
           shared-key: "flutter-linux"
           cache-all-crates: "true"
           save-if: "true"
 
-      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Install LLVM
         run: sudo apt-get update && sudo apt-get install -y llvm-dev libclang-dev clang
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platform-tools
 
@@ -691,7 +925,7 @@ jobs:
 
       - name: Cache Android NDK
         id: cache-ndk
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.NDK_DIR }}
           key: ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
@@ -742,7 +976,9 @@ jobs:
 
       # The payload gate (the cutover ritual): right ELF machine per ABI,
       # vision aboard, android .so carry the c++_shared DT_NEEDED + 16KB
-      # page alignment, linux keeps the hermetic glibc floor.
+      # page alignment and stay linked for Android 9 (API 28; only the Kotlin
+      # AAR's arm64 slice requires Android 10), linux keeps the hermetic glibc
+      # floor.
       - name: Verify Flutter payloads
         run: |
           set -euo pipefail
@@ -762,6 +998,8 @@ jobs:
             readelf -d "$so" | grep -q 'NEEDED.*libc++_shared' || { echo "$triple: MISSING libc++_shared DT_NEEDED"; exit 1; }
             readelf -lW "$so" | grep -Eq 'LOAD.*0x4000$' || { echo "$triple: MISSING 16KB page alignment"; exit 1; }
           done
+          python3 tools/scripts/verify_android_api_level.py --api 28 \
+            prebuilt/{aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android}/libxybrid_flutter_ffi.so
           MAX_GLIBC=$(strings prebuilt/x86_64-unknown-linux-gnu/libxybrid_flutter_ffi.so | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -1)
           echo "linux glibc floor: $MAX_GLIBC"
           [ "$(printf '%s\n' "$MAX_GLIBC" GLIBC_2.31 | sort -V | tail -1)" = "GLIBC_2.31" ] || { echo "glibc floor regressed above 2.31: $MAX_GLIBC"; exit 1; }
@@ -770,24 +1008,21 @@ jobs:
         working-directory: bindings/flutter/cargokit/build_tool
         run: dart pub get
 
-      # Explicit --target list = the exact set cargokit's fallback produces on
-      # a linux host today (host linux + all 4 android). i686 has no
+      # Stage Linux and all four Android ABIs. i686 has no
       # --prebuilt-artifact mapping, so cargokit cargo-builds it (the android
       # flags below are what that one build needs).
-      - name: Sign and upload Flutter linux/android binaries (cargokit)
+      - name: Stage Flutter linux/android binaries (cargokit)
         working-directory: bindings/flutter/cargokit/build_tool
         shell: bash
         env:
-          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Only i686 reaches Cargo; the other targets use the Bazel prebuilts.
           CARGO_PROFILE_RELEASE_LTO: fat
         run: |
-          dart run bin/build_tool.dart precompile-binaries \
-            --repository ${{ github.repository }} \
-            --manifest-dir ${{ github.workspace }}/bindings/flutter/rust \
+          dart run bin/build_tool.dart stage-binaries \
+            --manifest-dir "$GITHUB_WORKSPACE/bindings/flutter/rust" \
+            --output-dir "$RUNNER_TEMP/flutter-natives" \
             --verbose \
-            --android-sdk-location $ANDROID_HOME \
+            --android-sdk-location "$ANDROID_HOME" \
             --android-ndk-version ${{ env.NDK_VERSION }} \
             --android-min-sdk-version 28 \
             --target x86_64-unknown-linux-gnu \
@@ -795,29 +1030,34 @@ jobs:
             --target armv7-linux-androideabi \
             --target x86_64-linux-android \
             --target i686-linux-android \
-            --prebuilt-artifact x86_64-unknown-linux-gnu=${{ github.workspace }}/prebuilt/x86_64-unknown-linux-gnu \
-            --prebuilt-artifact aarch64-linux-android=${{ github.workspace }}/prebuilt/aarch64-linux-android \
-            --prebuilt-artifact armv7-linux-androideabi=${{ github.workspace }}/prebuilt/armv7-linux-androideabi \
-            --prebuilt-artifact x86_64-linux-android=${{ github.workspace }}/prebuilt/x86_64-linux-android
+            --prebuilt-artifact "x86_64-unknown-linux-gnu=$GITHUB_WORKSPACE/prebuilt/x86_64-unknown-linux-gnu" \
+            --prebuilt-artifact "aarch64-linux-android=$GITHUB_WORKSPACE/prebuilt/aarch64-linux-android" \
+            --prebuilt-artifact "armv7-linux-androideabi=$GITHUB_WORKSPACE/prebuilt/armv7-linux-androideabi" \
+            --prebuilt-artifact "x86_64-linux-android=$GITHUB_WORKSPACE/prebuilt/x86_64-linux-android"
+
+      - name: Upload staged Flutter linux assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-natives-linux
+          path: ${{ runner.temp }}/flutter-natives/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
   # =========================================================================
   # Flutter precompiled binaries — Windows.
   # =========================================================================
   precompile-flutter-windows:
     name: Precompile Flutter (windows)
-    # cargokit uploads release assets — skip in a dry-run rehearsal.
+    # The CLI rehearsal does not build Flutter artifacts.
     if: needs.check-release-branch.outputs.dry_run != 'true'
-    permissions:
-      contents: write   # cargokit precompile-binaries uploads release assets
     needs: [check-release-branch]
     # No Windows runner: the DLL is cross-compiled on Linux RBE workers by
     # //bazel/toolchains/windows_msvc (hermetic clang + lld-link over
-    # Microsoft's CRT and SDK). cargokit only signs and uploads, so this box
-    # needs Dart and nothing else — no Rust toolchain, no LLVM/NASM install,
-    # no `-MD` CRT coaxing.
+    # Microsoft's CRT and SDK). Cargokit stages the Bazel output with Dart.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -827,7 +1067,7 @@ jobs:
             /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force || true
 
-      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
 
       - name: Configure BuildBuddy remote config
         env:
@@ -876,10 +1116,14 @@ jobs:
           file "$DLL" | grep -q 'PE32+.*x86-64' || { echo "NOT a PE32+ x86-64 DLL"; exit 1; }
           python3 -m pip install --quiet --user pefile
           # MSVC ABI: a MinGW DLL imports neither of these, and Flutter could
-          # not link against it.
+          # not link against it. vcruntime140_1.dll (the x64 C++ exception
+          # handler, pulled in since llama.cpp v0.6.0) ships in the same VC++
+          # redistributable, and Flutter's Windows deployment docs already have
+          # apps bundle it. Allowed, not required.
           python3 tools/scripts/audit_windows_dll.py --dll "$DLL" \
             --require-import vcruntime140.dll \
-            --require-import msvcp140.dll
+            --require-import msvcp140.dll \
+            --allow-import vcruntime140_1.dll
           python3 - "$DLL" "$IMPLIB" <<'PYEOF'
           import sys
 
@@ -912,22 +1156,101 @@ jobs:
         working-directory: bindings/flutter/cargokit/build_tool
         run: dart pub get
 
-      # --prebuilt-artifact makes cargokit skip rustup/cargo entirely and only
-      # sign + upload. --target is explicit because cargokit would otherwise
-      # infer the host's (linux) target set.
-      - name: Sign and upload Flutter windows binaries (cargokit)
+      - name: Stage Flutter windows binaries (cargokit)
         working-directory: bindings/flutter/cargokit/build_tool
         shell: bash
-        env:
-          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dart run bin/build_tool.dart precompile-binaries \
-            --repository ${{ github.repository }} \
-            --manifest-dir ${{ github.workspace }}/bindings/flutter/rust \
+          dart run bin/build_tool.dart stage-binaries \
+            --manifest-dir "$GITHUB_WORKSPACE/bindings/flutter/rust" \
+            --output-dir "$RUNNER_TEMP/flutter-natives" \
             --verbose \
             --target x86_64-pc-windows-msvc \
-            --prebuilt-artifact x86_64-pc-windows-msvc=${{ github.workspace }}/prebuilt/x86_64-pc-windows-msvc
+            --prebuilt-artifact "x86_64-pc-windows-msvc=$GITHUB_WORKSPACE/prebuilt/x86_64-pc-windows-msvc"
+
+      - name: Upload staged Flutter windows assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-natives-windows
+          path: ${{ runner.temp }}/flutter-natives/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  sign-flutter-manifest:
+    name: Sign Flutter natives manifest
+    needs: [precompile-flutter-darwin, precompile-flutter-linux, precompile-flutter-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+
+      - name: Download the staged Flutter libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: flutter-natives-{darwin,linux,windows}
+          path: ${{ runner.temp }}/flutter-natives
+          merge-multiple: true
+
+      - name: Install build tool dependencies
+        working-directory: bindings/flutter/cargokit/build_tool
+        run: dart pub get
+
+      - name: Sign the manifest
+        working-directory: bindings/flutter/cargokit/build_tool
+        env:
+          PRIVATE_KEY: ${{ secrets.CARGOKIT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          DIGEST=$(python3 "$GITHUB_WORKSPACE/tools/scripts/flutter_native_inputs.py" HEAD)
+          dart run bin/build_tool.dart sign-manifest \
+            --manifest-dir ../../rust \
+            --staged-dir "$RUNNER_TEMP/flutter-natives" \
+            --output-dir "$RUNNER_TEMP/flutter-manifest" \
+            --commit "$(git rev-parse HEAD)" --native-inputs-digest "$DIGEST"
+
+      - name: Upload the signed manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flutter-natives-manifest
+          path: ${{ runner.temp }}/flutter-manifest/*
+          if-no-files-found: error
+          overwrite: true
+
+  verify-flutter-natives:
+    name: Verify staged Flutter natives and build a consumer
+    needs: [sign-flutter-manifest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Download the Flutter manifest and libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: flutter-natives-*
+          path: ${{ runner.temp }}/flutter-natives
+          merge-multiple: true
+
+      - name: Verify the staged files against this commit
+        working-directory: bindings/flutter/cargokit/build_tool
+        run: |
+          set -euo pipefail
+          dart pub get
+          DIGEST=$(python3 "$GITHUB_WORKSPACE/tools/scripts/flutter_native_inputs.py" HEAD)
+          dart run bin/build_tool.dart verify-binaries --manifest-dir ../../rust \
+            --dir "$RUNNER_TEMP/flutter-natives" --expect-native-inputs-digest "$DIGEST"
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+
+      - name: Build a packaged consumer against the signed release assets
+        run: tools/scripts/flutter-consumer-check.sh --assets "$RUNNER_TEMP/flutter-natives"
 
   # =========================================================================
   # CLI builds (Linux + Windows; macOS is built in build-apple-all).
@@ -950,7 +1273,7 @@ jobs:
       id-token: write      # Sigstore OIDC for attest-build-provenance
       attestations: write  # GitHub attestations API
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -1000,6 +1323,7 @@ jobs:
           ARTIFACT="dist/xybrid-${TAG}-linux-x86_64"
           BIN=$(tools/scripts/bazel-output.sh //crates/xybrid-cli:xybrid --config=remote -c opt)
           cp "$BIN" "$ARTIFACT"
+          cp crates/llama-cpp-sys/NOTICE "${ARTIFACT}.NOTICE"
           chmod +w "$ARTIFACT"   # bazel-bin outputs are read-only
           strip "$ARTIFACT"
           chmod +x "$ARTIFACT"
@@ -1008,12 +1332,12 @@ jobs:
       - name: Attest CLI provenance (linux-x86_64)
         # No provenance for rehearsal artifacts (the binary won't ship).
         if: needs.check-release-branch.outputs.dry_run != 'true'
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ steps.prepare.outputs.artifact_path }}
 
       - name: Upload artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-linux-x86_64
           path: dist/*
@@ -1038,7 +1362,7 @@ jobs:
       id-token: write      # Sigstore OIDC for attest-build-provenance
       attestations: write  # GitHub attestations API
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
@@ -1091,17 +1415,18 @@ jobs:
           ARTIFACT="dist/xybrid-${TAG}-windows-x86_64.exe"
           EXE=$(tools/scripts/bazel-output.sh //crates/xybrid-cli:xybrid --config=remote --config=windows -c opt)
           cp "$EXE" "$ARTIFACT"
+          cp crates/llama-cpp-sys/NOTICE "${ARTIFACT}.NOTICE"
           echo "artifact_path=$ARTIFACT" >> "$GITHUB_OUTPUT"
 
       - name: Attest CLI provenance (windows-x86_64)
         # No provenance for rehearsal artifacts (the binary won't ship).
         if: needs.check-release-branch.outputs.dry_run != 'true'
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ steps.prepare.outputs.artifact_path }}
 
       - name: Upload artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-windows-x86_64
           path: dist/*
@@ -1117,7 +1442,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Download windows CLI artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-windows-x86_64
           path: dist
@@ -1148,18 +1473,23 @@ jobs:
       contents: write   # commits the pinned SPM checksum and pushes the branch
     needs: [check-release-branch, build-xcframework]
     runs-on: ubuntu-latest
+    # open-release-pr reads this: a commit pushed with GITHUB_TOKEN starts no
+    # pull_request workflows, so an already-open release PR needs reopening.
+    outputs:
+      pushed: ${{ steps.patch.outputs.pushed }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download xcframework artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: xcframework
           path: dist
 
       - name: Patch and push the XybridFFI checksums
+        id: patch
         shell: bash
         env:
           TAG: ${{ needs.check-release-branch.outputs.tag }}
@@ -1174,6 +1504,7 @@ jobs:
           PINNED=(Package.swift bindings/react-native/package.json)
           if git diff --quiet -- "${PINNED[@]}"; then
             echo "::notice::Checksums already match the built zip — nothing to commit."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -1182,6 +1513,7 @@ jobs:
           git add -- "${PINNED[@]}"
           git commit -m "chore(release): pin XybridFFI checksum for ${TAG}"
           git push origin "HEAD:${BRANCH}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
 
   # =========================================================================
   # Create the DRAFT release with every artifact attached.
@@ -1203,20 +1535,23 @@ jobs:
       - build-cli-macos
       - precompile-flutter-darwin
       - build-android
+      - verify-android-gradle
       - build-cli-windows
       - smoke-cli-windows
       - build-cli-linux
       - build-web
       - precompile-flutter-linux
       - precompile-flutter-windows
+      - sign-flutter-manifest
+      - verify-flutter-natives
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Download all artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
@@ -1243,10 +1578,11 @@ jobs:
             echo "### Artifacts"
             echo
             echo "**Android**"
-            echo "- \`xybrid-android-${TAG}.zip\` — Native .so files for arm64-v8a, armeabi-v7a, and x86_64"
+            echo "- Maven Central: \`ai.xybrid:xybrid-kotlin:${TAG#v}\` (minSdk 29, Android 10); arm64-v8a includes Phonon/Kitten TTS 2 speech"
+            echo "- \`xybrid-android-${TAG}.zip\` — Native .so files for arm64-v8a (with Phonon/Kitten TTS 2 speech), armeabi-v7a and x86_64 (without speech), plus the third-party notices under \`assets/xybrid/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Copy only the ABI directories into \`jniLibs\`, ship all of \`assets/xybrid/\` with your app's assets, and set minSdk 29 (Android 10)"
             echo
             echo "**Flutter**"
-            echo "- Precompiled native libraries auto-downloaded by cargokit"
+            echo "- Ten gzip libraries and a signed manifest (\`xybrid-flutter-${TAG}.manifest.json\` with its detached signature). The Flutter build downloads and verifies its target libraries automatically."
             echo
             echo "**Unity**"
             echo "- Install via OpenUPM (\`openupm add ai.xybrid.sdk\`); native libraries are published as \`xybrid-unity-native-<platform>-${TAG}.zip\` bundles + manifest (uploaded post-release by Build Unity) and fetched at import by the SDK"
@@ -1257,10 +1593,13 @@ jobs:
             echo
             echo "**CLI**"
             echo "- Cross-platform binaries for macOS (arm64), Linux (x86_64), and Windows (x86_64)"
+            echo "- Each CLI binary has a matching .NOTICE asset containing its llama.cpp/Jinja and JSON dependency licenses; retain it when redistributing the binary"
             echo
             echo "**Web (GGUF preview)**"
             echo "- \`xybrid-web-${TAG#v}.tgz\` — ESM, TypeScript declarations, worker, CPU/WASM SIMD and experimental WebGPU runtimes"
-            echo "- Matching \`.tgz.sha256\` checksum; install the tarball directly or use \`@xybrid/web\` after npm approval"
+            echo "- Matching \`.tgz.sha256\` checksum; use \`@xybrid/web\` after npm approval"
+            echo "- \`xybrid-observability-${TAG#v}.tgz\` and matching checksum — the validated \`@xybrid/observability\` dependency; approve it on npm before web"
+            echo "- Before npm approval, verify both checksums and install together: \`npm install ./xybrid-observability-${TAG#v}.tgz ./xybrid-web-${TAG#v}.tgz @opentelemetry/api\`"
             echo
             echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${TAG}"
           } > CHANGELOG_RELEASE.md
@@ -1272,6 +1611,24 @@ jobs:
           BRANCH: ${{ needs.check-release-branch.outputs.branch }}
         run: |
           set -euo pipefail
+          # android-libs is kept for three days only (it links the speech
+          # engine). A re-run after it expired would otherwise create a draft
+          # without the zip that publish-kotlin needs once the tag is public.
+          if [ ! -f "artifacts/xybrid-android-${TAG}.zip" ]; then
+            echo "::error::artifacts/xybrid-android-${TAG}.zip is missing (the android-libs artifact expires after three days). Re-run all jobs of this workflow."
+            exit 1
+          fi
+
+          shopt -s nullglob
+          flutter_assets=(artifacts/xybrid-flutter-"${TAG}"*)
+          flutter_libraries=(artifacts/xybrid-flutter-"${TAG}"-*.gz)
+          if [[ "${#flutter_assets[@]}" -ne 12 || "${#flutter_libraries[@]}" -ne 10 ||
+                ! -f "artifacts/xybrid-flutter-${TAG}.manifest.json" ||
+                ! -f "artifacts/xybrid-flutter-${TAG}.manifest.json.sig" ]]; then
+            echo "::error::Expected 12 Flutter assets for ${TAG}. Re-run all jobs of this workflow."
+            exit 1
+          fi
+
           # If a release already exists for this tag, clean it up *only* if
           # it's still a draft (e.g. a previous release-prep run that never
           # got merged). Refuse to touch published releases — a fixup push
@@ -1326,10 +1683,10 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
 
@@ -1366,10 +1723,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: write   # gh pr create for the release PR
-    needs: [check-release-branch, create-draft-release]
+    needs: [check-release-branch, patch-spm-checksum, create-draft-release]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Open PR (if not already open)
         env:
@@ -1383,6 +1740,8 @@ jobs:
           # GITHUB_TOKEN when RELEASE_PAT is unset (PR opens, but `CI Success`
           # stays pending — merge then needs a manual CI run or admin bypass).
           GH_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          HAS_PAT: ${{ secrets.RELEASE_PAT != '' }}
+          CHECKSUM_PUSHED: ${{ needs.patch-spm-checksum.outputs.pushed }}
           TAG: ${{ needs.check-release-branch.outputs.tag }}
           BRANCH: ${{ needs.check-release-branch.outputs.branch }}
         run: |
@@ -1390,6 +1749,29 @@ jobs:
           EXISTING=$(gh pr list --head "$BRANCH" --base master --state open --json number -q '.[0].number' 2>/dev/null || echo "")
           if [ -n "$EXISTING" ]; then
             echo "::notice::PR #${EXISTING} already open for ${BRANCH}."
+            # A rerun (any later push to the release branch) leaves the PR head
+            # on this run's checksum commit, pushed with GITHUB_TOKEN, so no
+            # pull_request workflow runs there and the required checks never
+            # report. Reopening the PR with the PAT starts them. Closing is
+            # safe: every release-publish job needs a merged release PR.
+            if [ "$CHECKSUM_PUSHED" = "true" ]; then
+              if [ "$HAS_PAT" != "true" ]; then
+                echo "::warning::PR #${EXISTING} has no CI on its new checksum commit. Close and reopen it by hand: a reopen with GITHUB_TOKEN starts no workflows either."
+                exit 0
+              fi
+              gh pr close "$EXISTING"
+              # A PR left closed reads as an aborted release, so never exit
+              # without reopening it or failing loudly.
+              for attempt in 1 2 3; do
+                gh pr reopen "$EXISTING" && break
+                if [ "$attempt" = 3 ]; then
+                  echo "::error::PR #${EXISTING} was closed to restart CI but did not reopen. Reopen it by hand."
+                  exit 1
+                fi
+                sleep 10
+              done
+              gh pr comment "$EXISTING" --body "Reopened to run CI on the checksum commit this release-prep run pushed with GITHUB_TOKEN, which starts no pull_request workflows."
+            fi
             exit 0
           fi
 
@@ -1436,7 +1818,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download CLI artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: cli
           pattern: cli-*

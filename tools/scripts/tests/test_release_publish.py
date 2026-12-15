@@ -1,17 +1,106 @@
-"""Check that release publication covers the Cargo dependency graph in order."""
+"""Check release checksums, package publication order and retries."""
 
 import re
+import subprocess
+import tempfile
+import textwrap
 import tomllib
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
+WORKFLOW = ROOT / ".github/workflows/release-publish.yml"
+
+# The post-publish check every package publish waits for.
+GATE = "verify-spm-checksum"
+FLUTTER_GATE = "verify-flutter-natives"
+# Jobs after publish-release that may run without GATE, and why.
+UNGATED = {
+    "dispatch-unity-natives": "builds Unity natives from the tag; never reads the XybridFFI zip",
+}
+# Parser guard: these publish packages, so the split below must find them.
+PUBLISHERS = {
+    "publish-crates", "publish-flutter", "publish-kotlin", "publish-npm",
+    "publish-web-npm", "publish-observability-npm", "publish-swift-branch",
+}
+# Status functions in a job's `if:` replace the implicit success() check,
+# so any of them (even `success() || ...`) can run a job after a need failed.
+BYPASS = re.compile(r"\b(?:always|cancelled|failure|success)\(\)")
+# Turns a failed step or job into a success for everything after it.
+IGNORE_FAILURE = re.compile(r"(?m)^\s*continue-on-error:")
+
+
+def code(text):
+    """Drop comment lines, so prose about a command never counts as one."""
+    return "".join(line for line in text.splitlines(True) if not line.lstrip().startswith("#"))
+
+
+def workflow_jobs():
+    """Split the `jobs:` mapping into {job id: body} (CI's python has no YAML)."""
+    body = WORKFLOW.read_text().split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
+    return {job: code(text) for job, text in zip(parts[1::2], parts[2::2])}
+
+
+def needs(job):
+    match = re.search(r"^    needs:[ \t]*(.*)\n((?:      - .*\n)*)", job, re.MULTILINE)
+    if not match:
+        return set()
+    if match.group(1).strip():
+        return {name.strip() for name in match.group(1).strip("[] ").split(",")}
+    return set(re.findall(r"^      - ([a-z0-9-]+)", match.group(2), re.MULTILINE))
+
+
+def steps(job):
+    return re.split(r"^      - ", job.split("\n    steps:\n", 1)[1], flags=re.MULTILINE)[1:]
+
+
+def step_if(step):
+    match = re.search(r"^        if: (.+)$", step, re.MULTILINE)
+    return match and match.group(1).strip()
 
 
 class PublishDependencyOrderTests(unittest.TestCase):
+    def test_react_native_stages_after_kotlin_is_public(self):
+        job = workflow_jobs()["publish-npm"]
+        self.assertIn("publish-kotlin", needs(job))
+        publish_steps = steps(job)
+        wait = next(i for i, step in enumerate(publish_steps) if "Wait for the Kotlin SDK" in step)
+        stage = next(i for i, step in enumerate(publish_steps) if "npm stage publish" in step)
+        self.assertLess(wait, stage)
+        self.assertIn('xybrid-kotlin-${VERSION}.pom', publish_steps[wait])
+        self.assertIn('exit 1', publish_steps[wait])
+
+    def test_kotlin_publish_only_submits_a_missing_version(self):
+        publish = next(step for step in steps(workflow_jobs()["publish-kotlin"])
+                       if step.startswith("name: Publish to Maven Central\n"))
+        script = textwrap.dedent(publish.split("        run: |\n", 1)[1])
+        # Exercise the actual workflow shell without contacting a registry.
+        probe = 'curl() { printf "%s" "$HTTP_CODE"; return "$CURL_EXIT"; }\n'
+        with tempfile.TemporaryDirectory() as directory:
+            gradle = Path(directory) / "gradlew"
+            gradle.write_text('#!/bin/sh\necho "gradle $*"\n')
+            gradle.chmod(0o755)
+            for http, curl_exit, ok, uploads in [
+                ("200", "0", True, False),
+                ("404", "0", True, True),
+                ("429", "0", False, False),
+                ("000", "7", False, False),
+            ]:
+                with self.subTest(http=http):
+                    result = subprocess.run(
+                        ["bash", "-c", probe + script], cwd=directory, capture_output=True, text=True,
+                        env={"VERSION": "1.0.0", "KOTLIN_MAVEN_BASE": "https://example.invalid",
+                             "HTTP_CODE": http, "CURL_EXIT": curl_exit},
+                    )
+                    self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+                    commands = [line for line in result.stdout.splitlines() if line.startswith("gradle ")]
+                    expected = ["gradle publishAndReleaseToMavenCentral --no-configuration-cache"] if uploads else []
+                    self.assertEqual(commands, expected)
+
     def test_local_dependencies_publish_before_their_consumers(self):
-        workflow = (ROOT / ".github/workflows/release-publish.yml").read_text()
+        workflow = WORKFLOW.read_text()
         order = re.findall(r"^\s+publish_crate ([a-z0-9-]+)\s*$", workflow, re.MULTILINE)
         self.assertTrue(order, "release workflow has no crate publication steps")
         self.assertEqual(len(order), len(set(order)), "duplicate crate publication")
@@ -38,6 +127,204 @@ class PublishDependencyOrderTests(unittest.TestCase):
                         with self.subTest(consumer=consumer, dependency=name):
                             self.assertIn(name, order, f"publish {name} before {consumer}")
                             self.assertLess(order.index(name), order.index(consumer))
+
+
+class ChecksumGateTests(unittest.TestCase):
+    def setUp(self):
+        self.jobs = workflow_jobs()
+
+    def test_every_publisher_needs_the_checksum_gate(self):
+        downstream = {job for job, body in self.jobs.items() if "publish-release" in needs(body)}
+        self.assertLessEqual(PUBLISHERS | set(UNGATED), downstream)
+        for job in sorted(downstream - {GATE, FLUTTER_GATE} - set(UNGATED)):
+            with self.subTest(job=job):
+                self.assertIn(GATE, needs(self.jobs[job]), f"{job} must need {GATE}")
+                preamble = self.jobs[job].split("\n    steps:\n", 1)[0]
+                self.assertNotRegex(preamble, BYPASS, f"{job} would run after {GATE} failed")
+                self.assertNotRegex(preamble, IGNORE_FAILURE, f"{job} would hide its own failure")
+
+    def test_the_gate_runs_on_every_path_a_publisher_does(self):
+        # A skipped need skips the job that needs it, and publish-flutter runs
+        # on the flutter_only re-dispatch that every other publisher skips.
+        self.assertNotRegex(self.jobs[GATE], r"(?m)^    if:")
+
+    def test_no_failure_in_the_checks_is_ignored(self):
+        for job in (GATE, FLUTTER_GATE, "publish-release"):
+            with self.subTest(job=job):
+                self.assertNotRegex(self.jobs[job], IGNORE_FAILURE)
+
+    def test_publish_release_checks_the_draft_zip_before_publishing(self):
+        job = steps(self.jobs["publish-release"])
+        publish = [i for i, step in enumerate(job) if re.search(r"gh release edit .*--draft=false", step)]
+        check = [i for i, step in enumerate(job) if "sync-spm-checksum.sh --check" in step]
+        self.assertEqual(len(publish), 1, "one step publishes the draft")
+        self.assertEqual(len(check), 1, "one step checks the draft's zip")
+        self.assertLess(check[0], publish[0], "check the zip before --draft=false")
+
+        step = job[check[0]]
+        self.assertIn(step_if(step), {None, step_if(job[publish[0]])},
+                      "the check may only be skipped when the publish is")
+        self.assertIn("XybridFFI-${TAG}.xcframework.zip", step)
+        self.assertIn("pin-ios-checksum.sh --check", step)
+        self.assertIn("gh release download", step)
+        first_check = min(step.index("sync-spm-checksum.sh --check"),
+                          step.index("pin-ios-checksum.sh --check"))
+        # The draft's zip, judged by the pins the tag will carry (not master's).
+        self.assertLess(step.index("gh release download"), first_check)
+        merge = re.search(r"git checkout .*\"\$MERGE_SHA\"", step)
+        self.assertIsNotNone(merge, "check out the merge commit before the --check scripts")
+        self.assertLess(merge.start(), first_check)
+        self.assertEqual(len(re.findall(r"\bgit (?:checkout|switch|reset|restore)\b", step)), 1,
+                         "nothing may move the tree off the merge commit")
+        # Both scripts run so both report; a failure in either must still fail.
+        self.assertEqual(re.findall(r"\bok=true\b", step), ["ok=true"], "only the initial ok=true")
+        self.assertLess(step.index("ok=true"), first_check)
+
+    def test_each_recovery_path_says_how_to_resume_this_run(self):
+        step = next(step for step in steps(self.jobs["publish-release"]) if "id: draft-xcframework" in step)
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        # Run the workflow's own lines up to where it records the message.
+        script, recorded, _ = script.partition('echo "next=${NEXT}" >> "$GITHUB_OUTPUT"')
+        self.assertTrue(recorded, "the Flutter check reads this step's `next` output")
+        # A re-run checks the draft against MERGE_SHA, so a re-cut must
+        # rebuild it from MERGE_SHA, not from wherever master has moved since.
+        recut = "git push origin abc123:refs/heads/release/v1.2.3"
+        for branch_exists in (True, False):
+            with self.subTest(branch_exists=branch_exists):
+                # Stands in for `git ls-remote --exit-code`: 2 is "no such branch".
+                probe = f"git() {{ return {0 if branch_exists else 2}; }}\n"
+                result = subprocess.run(
+                    ["bash", "-c", probe + script + 'printf "%s" "$NEXT"\n'],
+                    capture_output=True, text=True,
+                    env={"TAG": "v1.2.3", "GITHUB_RUN_ID": "42", "MERGE_SHA": "abc123"},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(recut in result.stdout, not branch_exists)
+                self.assertNotIn("origin/master:", result.stdout)
+                # A re-cut that rebuilds the zip MERGE_SHA already pins pushes
+                # no commit and opens no release PR: only a re-run resumes it.
+                self.assertIn("gh run rerun 42 --failed", result.stdout)
+                if not branch_exists:
+                    self.assertIn("merge the Release v1.2.3 PR it opens instead", result.stdout)
+                    # Updating that PR with master runs release-prep again; a
+                    # merge before it recreates the draft publishes the old one.
+                    self.assertIn("merge only after that run has recreated the draft", result.stdout)
+
+    def test_publish_release_checks_the_flutter_assets_before_publishing(self):
+        job = steps(self.jobs["publish-release"])
+        xcframework = next(i for i, step in enumerate(job) if "sync-spm-checksum.sh --check" in step)
+        flutter = next(i for i, step in enumerate(job)
+                       if "verify-binaries" in step and '--dir "$DRAFT"' in step)
+        publish = next(i for i, step in enumerate(job) if re.search(r"gh release edit .*--draft=false", step))
+        self.assertLess(xcframework, flutter)
+        self.assertLess(flutter, publish)
+        step = job[flutter]
+        self.assertIn(step_if(step), {None, step_if(job[publish])})
+        self.assertIn('gh release download "$TAG"', step)
+        self.assertIn('--pattern "xybrid-flutter-${TAG}*"', step)
+        checkout = step.index('git checkout --quiet --detach "$MERGE_SHA"')
+        digest = step.index('flutter_native_inputs.py "$MERGE_SHA"')
+        verify = step.index("verify-binaries")
+        self.assertLess(checkout, digest)
+        self.assertLess(digest, verify)
+        self.assertIn('--expect-native-inputs-digest "$DIGEST"', step)
+        self.assertIn("exit 1", step[verify:])
+
+    def test_release_metadata_accepts_only_commits_on_master(self):
+        job = steps(self.jobs["publish-release"])
+        self.assertIn("ref: master", job[0])
+        self.assertIn("fetch-depth: 0", job[0])
+        meta = next(step for step in job if "id: meta" in step)
+        tag = meta.index('git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"')
+        ancestor = meta.index('git merge-base --is-ancestor "$MERGE_SHA" HEAD')
+        outputs = meta.index('echo "merge_sha=${MERGE_SHA}"')
+        self.assertLess(tag, ancestor)
+        self.assertLess(ancestor, outputs)
+        self.assertIn("exit 1", meta[ancestor:outputs])
+
+    def test_flutter_publisher_waits_for_anonymous_verification_on_the_tag(self):
+        gate = self.jobs[FLUTTER_GATE]
+        self.assertEqual(needs(gate), {"publish-release"})
+        self.assertNotRegex(gate, r"(?m)^    if:")
+        self.assertIn("ref: ${{ github.workflow_sha }}", gate)
+        self.assertIn("persist-credentials: false", gate)
+        self.assertNotIn("ref: ${{ needs.publish-release.outputs.tag }}", gate)
+        self.assertNotRegex(gate, r"\bgit (?:checkout|switch|reset|restore)\b")
+        self.assertIn('git rev-parse --verify --end-of-options "refs/tags/${TAG}^{commit}"', gate)
+        self.assertIn('archive "$MERGE_SHA" bindings/flutter/rust', gate)
+        self.assertIn('flutter_native_inputs.py" "$MERGE_SHA"', gate)
+        self.assertIn('verify-binaries --manifest-dir "$SNAPSHOT/bindings/flutter/rust"', gate)
+        self.assertIn("--expect-native-inputs-digest", gate)
+        self.assertNotIn("--dir", gate)
+        self.assertNotIn("--target", gate)
+        self.assertNotIn("GH_TOKEN", gate)
+        self.assertNotIn("secrets.", gate)
+        self.assertIn(FLUTTER_GATE, needs(self.jobs["publish-flutter"]))
+        self.assertIn(FLUTTER_GATE, needs(self.jobs["dispatch-flutter-publish"]))
+
+
+class ObservabilityReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.jobs = workflow_jobs()
+        self.prep = (ROOT / ".github/workflows/release-prep.yml").read_text()
+
+    def test_routine_pr_ci_runs_package_regressions_before_wasm_build(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        web = workflow.split("  web:\n", 1)[1].split("\n  # All checks passed", 1)[0]
+        self.assertIn("run: pnpm test:release", web)
+        self.assertLess(web.index("run: pnpm test:release"), web.index("run: pnpm build"))
+        observability = workflow.split("  observability:\n", 1)[1].split("\n  web:\n", 1)[0]
+        self.assertIn("pnpm pack:release", observability)
+        self.assertNotRegex(observability, r"(?m)^\s+pnpm build$")
+
+    def test_observability_crate_readme_is_packaged(self):
+        directory = ROOT / "crates/xybrid-observability"
+        manifest = tomllib.loads((directory / "Cargo.toml").read_text())
+        self.assertTrue((directory / manifest["package"]["readme"]).is_file())
+        self.assertIn("README.md", manifest["package"]["include"])
+
+    def test_prep_gates_draft_on_both_validated_checksummed_archives(self):
+        build = self.prep.split("  build-web:\n", 1)[1].split("\n  # ====", 1)[0]
+        self.assertIn("working-directory: bindings/observability-js", build)
+        self.assertIn("pnpm pack:release", build)
+        self.assertIn("XYBRID_OBSERVABILITY_ARCHIVE:", build)
+        self.assertIn("name: observability-npm", build)
+        self.assertIn('sha256sum "xybrid-observability-${VERSION}.tgz"', build)
+        self.assertIn('sha256sum "xybrid-web-${VERSION}.tgz"', build)
+        self.assertLess(build.index("Test and pack the Observability SDK"),
+                        build.index("Pack and verify the Web SDK"))
+        draft = self.prep.split("  create-draft-release:\n", 1)[1].split("\n  # ====", 1)[0]
+        self.assertIn("build-web", needs(draft))
+        self.assertIn("artifacts/*", draft)
+
+    def test_publishers_validate_then_stage_original_release_archives(self):
+        for name in ("observability", "web"):
+            job = self.jobs[f"publish-{name}-npm"]
+            with self.subTest(package=name):
+                archive = f'xybrid-{name}-${{VERSION}}.tgz'
+                self.assertIn("gh release download", job)
+                self.assertIn(f'sha256sum --check "{archive}.sha256"', job)
+                self.assertIn("node scripts/check-pack.mjs", job)
+                stage = re.search(r"npm stage publish ([^\n]+)\n([^\n]+)", job)
+                self.assertIsNotNone(stage)
+                self.assertIn(archive, stage.group(1))
+                self.assertIn("--ignore-scripts --provenance --access public", stage.group(2))
+                self.assertLess(job.index("sha256sum --check"), job.index("node scripts/check-pack.mjs"))
+                self.assertLess(job.index("node scripts/check-pack.mjs"), stage.start())
+                self.assertIn(f'npm view "@xybrid/{name}@${{VERSION}}"', job)
+                self.assertNotIn("pnpm build", job)
+                self.assertIn('case "$VERSION" in *-*) DIST_TAG=next ;; esac', job)
+
+    def test_web_staging_waits_for_public_observability(self):
+        dependency = self.jobs["publish-observability-npm"]
+        web = self.jobs["publish-web-npm"]
+        self.assertIn("vars.NPM_WEB_PUBLISH_ENABLED == 'true'", dependency)
+        self.assertIn("publish-observability-npm", needs(web))
+        self.assertIn('npm view "@xybrid/observability@${VERSION}" version', web)
+        self.assertIn('if [ "$dependency_ready" != true ]; then', web)
+        self.assertLess(web.index('if [ "$dependency_ready" != true ]; then'),
+                        web.index("npm stage publish"))
+        self.assertIn('xybrid-observability-${VERSION}.tgz"', web)
 
 
 if __name__ == "__main__":

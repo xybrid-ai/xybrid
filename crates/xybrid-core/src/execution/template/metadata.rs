@@ -3,6 +3,7 @@
 //! This module contains the core types that define how models are executed.
 
 use super::choice::ChoiceScorerSpec;
+use super::decision::DecisionTemplate;
 use super::steps::{ImageNormalizePreset, ImageResizeMode, ImageTensorLayout, InterpolationMethod};
 use super::steps::{PostprocessingStep, PreprocessingStep};
 use super::voice::{VoiceConfig, VoiceInfo};
@@ -147,6 +148,12 @@ pub enum ExecutionTemplate {
         translate: bool,
     },
 
+    /// GGUF speech recognition with the transcribe.cpp batch runtime.
+    TranscribeCpp {
+        /// Path to the speech model GGUF relative to the bundle root.
+        model_file: String,
+    },
+
     /// Vision-language model execution for image+text LLM inputs.
     VisionLanguage {
         /// Path to the language model file (usually GGUF) relative to bundle root.
@@ -261,6 +268,9 @@ pub enum ExecutionTemplate {
         /// candidate logits.
         scorer: ChoiceScorerSpec,
     },
+
+    /// Local typed decisions without generated text.
+    Decision(DecisionTemplate),
 }
 
 /// Sampling parameters for GGUF generation. All fields optional so metadata
@@ -442,6 +452,12 @@ pub struct VisionEncoderConfig {
     /// Optional patch size for patch-count/capability planning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch_size: Option<usize>,
+    /// Optional cap on how many tokens one image may become. The encoder
+    /// scales larger images down to fit; without a cap its own limit
+    /// applies, and native-resolution encoders (LFM3-VL) turn one photo into
+    /// thousands of tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_image_tokens: Option<usize>,
 }
 
 impl VisionEncoderConfig {
@@ -678,6 +694,10 @@ impl ModelMetadata {
             if vision_encoder.image_size == 0 {
                 return Err("vision_encoder image_size must be greater than 0".to_string());
             }
+
+            if vision_encoder.max_image_tokens == Some(0) {
+                return Err("vision_encoder max_image_tokens must be greater than 0".to_string());
+            }
         }
 
         Ok(())
@@ -769,6 +789,7 @@ pub fn backend_label_from_template(
     hint: Option<&str>,
 ) -> Option<&'static str> {
     match template {
+        ExecutionTemplate::Decision(_) => Some("llamacpp"),
         ExecutionTemplate::Onnx { .. } => Some("ort"),
         // SafeTensors is Candle's native format. Unknown or deferred
         // backend hints fall back to Candle so telemetry reflects the
@@ -790,6 +811,7 @@ pub fn backend_label_from_template(
         // engine to hint at — so this is reported unconditionally rather than
         // deferring to the hint like the GGUF arms above.
         ExecutionTemplate::GgmlWhisper { .. } => Some("whispercpp"),
+        ExecutionTemplate::TranscribeCpp { .. } => Some("transcribecpp"),
         // The template fixes the runtime to the pinned zzz engine slice; no
         // hint participates.
         ExecutionTemplate::ZzzEmbed { .. } | ExecutionTemplate::ZzzPhonon { .. } => Some("zzz"),
@@ -863,7 +885,9 @@ pub fn quantization_label_from_metadata(metadata: &ModelMetadata) -> Option<Stri
         return Some(normalize_quantization_label(declared));
     }
     let model_file = match &metadata.execution_template {
-        ExecutionTemplate::Gguf { model_file, .. } => Some(model_file),
+        ExecutionTemplate::Decision(spec) => Some(&spec.model_file),
+        ExecutionTemplate::Gguf { model_file, .. }
+        | ExecutionTemplate::TranscribeCpp { model_file } => Some(model_file),
         ExecutionTemplate::VisionLanguage { model_file, .. } => Some(model_file),
         ExecutionTemplate::LiteRtLm { model_file, .. } => Some(model_file),
         // Only GGUF-style file names encode a quantization; a scorer declares
@@ -964,8 +988,9 @@ pub fn span_kind_from_template(template: &ExecutionTemplate) -> &'static str {
             // remains excluded), so the swim-lane colour is fixed.
             "cpu"
         }
+        ExecutionTemplate::TranscribeCpp { .. } => "cpu",
         // ONNX Runtime on its CPU provider, like the plain ONNX arm.
-        ExecutionTemplate::ChoiceScorer { .. } => "cpu",
+        ExecutionTemplate::ChoiceScorer { .. } | ExecutionTemplate::Decision(_) => "cpu",
         ExecutionTemplate::Onnx { .. }
         | ExecutionTemplate::TfLite { .. }
         | ExecutionTemplate::LiteRtLm { .. }

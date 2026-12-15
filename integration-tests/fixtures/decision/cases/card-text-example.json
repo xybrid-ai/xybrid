@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "id": "card-text-example",
+  "profile": "lfm3-d1/text/v1",
+  "title": "The model card's text request: noul, choice and score over one text state",
+  "covers": ["state-string", "multi-question", "noul-no-criteria", "choice-order"],
+  "artifact": "d1-2b-q4km",
+  "settings": "cpu-t4-fa-off",
+  "request_text": "{\"state\": \"I was charged twice this month, please refund one of them.\", \"questions\": {\"refund\": {\"type\": \"noul\", \"instructions\": \"Is the customer asking for a refund?\"}, \"team\": {\"type\": \"choice\", \"instructions\": \"Which team should handle this?\", \"criteria\": {\"billing\": \"Charges, refunds, invoices\", \"technical\": \"App or site faults\", \"fraud\": \"Suspected unauthorised use\"}}, \"urgency\": {\"type\": \"score\", \"instructions\": \"How urgent is this?\", \"criteria\": [\"Can wait\", \"Today\", \"Blocking the customer now\"]}}}",
+  "upstream": {
+    "parse": {
+      "questions": [
+        {
+          "id": "refund",
+          "type": "noul",
+          "keys": ["true", "false"]
+        },
+        {
+          "id": "team",
+          "type": "choice",
+          "keys": ["billing", "technical", "fraud"]
+        },
+        {
+          "id": "urgency",
+          "type": "score",
+          "keys": ["0", "1", "2"]
+        }
+      ]
+    },
+    "prepare": {
+      "passes": [
+        {
+          "questions": ["refund", "team", "urgency"],
+          "texts": ["<|startoftext|><|im_start|>user\nI was charged twice this month, please refund one of them.\n\n\nQUESTION:\nIs the customer asking for a refund?\n\nReply with yes or no only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nWhich team should handle this?\n\nOptions:\nA Charges, refunds, invoices\nB App or site faults\nC Suspected unauthorised use\n\nReply with the option code only.<|im_end|>\n<|im_start|>assistant\n<think></think>", "QUESTION:\nHow urgent is this?\n\n0 Can wait\n1 Today\n2 Blocking the customer now\n\nReply with a single digit 0-2 only.<|im_end|>\n<|im_start|>assistant\n<think></think>"],
+          "token_ids": [124894, 124899, 5922, 207, 49, 452, 14917, 10625, 532, 5304, 20, 8193, 52966, 734, 302, 876, 64673, 63509, 833, 4439, 278, 13107, 13564, 374, 267, 52966, 64929, 57922, 415, 18171, 432, 794, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 28327, 2909, 1252, 9435, 532, 64929, 13314, 833, 41, 120315, 20, 52966, 91, 20, 60326, 1363, 207, 42, 4634, 432, 2974, 49521, 207, 43, 11130, 7436, 58505, 2350, 1016, 8, 57922, 415, 278, 7331, 4713, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902, 63509, 833, 3522, 30648, 355, 532, 64929, 24, 2076, 6997, 207, 25, 10767, 207, 26, 18077, 299, 278, 13107, 1665, 8, 57922, 415, 267, 2936, 19763, 229, 24, 21, 26, 1049, 22, 124900, 207, 124899, 63514, 207, 124901, 124902],
+          "token_groups": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
+          "select": [11683, 12447, 2243, 4547, 19598, 41, 334, 42, 378, 43, 340, 24, 25, 26]
+        }
+      ],
+      "answers": [
+        {
+          "question": "refund",
+          "type": "noul",
+          "pass": 0,
+          "output_index": 40,
+          "groups": [
+            {
+              "key": "true",
+              "code": "true",
+              "range": [0, 2]
+            },
+            {
+              "key": "false",
+              "code": "false",
+              "range": [2, 5]
+            }
+          ],
+          "temperature": "1.337398",
+          "temperature_f32": "0x3fab2fdc"
+        },
+        {
+          "question": "team",
+          "type": "choice",
+          "pass": 0,
+          "output_index": 86,
+          "groups": [
+            {
+              "key": "billing",
+              "code": "A",
+              "range": [5, 7]
+            },
+            {
+              "key": "technical",
+              "code": "B",
+              "range": [7, 9]
+            },
+            {
+              "key": "fraud",
+              "code": "C",
+              "range": [9, 11]
+            }
+          ],
+          "temperature": "1.337398",
+          "temperature_f32": "0x3fab2fdc"
+        },
+        {
+          "question": "urgency",
+          "type": "score",
+          "pass": 0,
+          "output_index": 125,
+          "groups": [
+            {
+              "key": "0",
+              "code": "0",
+              "range": [11, 12]
+            },
+            {
+              "key": "1",
+              "code": "1",
+              "range": [12, 13]
+            },
+            {
+              "key": "2",
+              "code": "2",
+              "range": [13, 14]
+            }
+          ],
+          "temperature": "1.337398",
+          "temperature_f32": "0x3fab2fdc"
+        }
+      ]
+    },
+    "evaluate": {
+      "source": "model",
+      "raw_scores": [
+        ["0x4129b18a", "0x41736236", "0x403e7342", "0x40e40bf3", "0x3faec202", "0x415bd091", "0x4109760f", "0x40f0b17c", "0x40015fa1", "0x40fab614", "0x402b87e6", "0x4146a14c", "0x4118cf0a", "0x40c2fc29"]
+      ],
+      "scores": [
+        ["0x41736236", "0x40e40bf3", "0x415bd091", "0x40f0b17c", "0x40fab614", "0x4146a14c", "0x4118cf0a", "0x40c2fc29"]
+      ]
+    },
+    "finalize": {
+      "answers": {
+        "refund": {
+          "type": "noul",
+          "noul": 0.99763671014390154
+        },
+        "team": {
+          "type": "choice",
+          "choice": "billing",
+          "probabilities": {
+            "billing": 0.97878020800688981,
+            "technical": 0.0093737427303505969,
+            "fraud": 0.011846049262759568
+          },
+          "confidence": 0.97878020800688981
+        },
+        "urgency": {
+          "type": "score",
+          "score": 0.0,
+          "legend": {
+            "0": "Can wait",
+            "1": "Today",
+            "2": "Blocking the customer now"
+          },
+          "probabilities": {
+            "0": 0.88781978421807506,
+            "1": 0.10431575441784506,
+            "2": 0.0078644613640798458
+          },
+          "confidence": 0.88781978421807506
+        }
+      },
+      "usage": {
+        "input_tokens": 126,
+        "output_tokens": 0
+      }
+    },
+    "server": {
+      "status": 200,
+      "agrees": true
+    }
+  },
+  "xybrid": {
+    "parse": "match",
+    "prepare": "match",
+    "evaluate": "reference",
+    "finalize": "match"
+  }
+}

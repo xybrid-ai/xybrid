@@ -39,7 +39,7 @@
 [![Swift Package Manager][spm-shield]][spm-url]
 <br>
 [![Ask DeepWiki][deepwiki-shield]][deepwiki-url]
-[![Stars][stars-shield]][stars-url]
+[![Greptile: The War on Bugs][greptile-shield]][greptile-url]
 [![Visitors][visitors-shield]][visitors-url]
 
 </p>
@@ -75,10 +75,12 @@
 [spm-url]: https://github.com/xybrid-ai/xybrid
 
 <!-- Community — flat-square -->
-[deepwiki-shield]: https://deepwiki.com/badge.svg
+<!-- DeepWiki's own badge.svg sits behind a bot checkpoint that GitHub's image
+     proxy can't pass; this is the same badge rendered by shields.io. -->
+[deepwiki-shield]: https://img.shields.io/badge/Ask_DeepWiki-007EC6?labelColor=black&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAsVBMVEVHcEwmWMYZy38Akt0gwZoSaFIbYssUmr4gwJkBlN4WbNE4acofwZkBj9k4aMkBk94WgM0bsIM4aMkewJc2ZMM3Z8cbvIwYpHsewJYAftgBkt0fvpgBkt0cv44cv5wzYckAjtsCk90pasUboXsgwJkfwpYfwJg4aMoct44yXswAkd0BkN84Z8cBktwduZIjcO85lM4hwZo5acoBleA6a88iyaABmOQ8b9QhxZ0CnOoizaOW4DOvAAAAMHRSTlMAKCfW%2FAgWA%2F7%2FDfvMc9j7MU%2Frj3XBcRW%2FJMbe7kUxjI%2FlUzzz6tPQkJ%2BjVmW1oeulmmslAAAByUlEQVQ4y32Tia6jIBSGUVFcqliXtlq73rm3d50ERNC%2B%2F4PNQetoptMeE0PgC%2F9%2FFhCaBSH9Hz2J%2BONgPDl2DolSUWY%2FPL8oEQRCfPxHpFc3Ah5wHoiI6I05NXgjAOgQF3Jn1Dlo4XMPDDes09UE2d%2BREvl3lijBg4CrHNmrbcM2u9u5nwsRcAFfFHFY5sZ607Yua3GqpQiKE6G9cZHZThblZ4T2mLnMxde3ATASMUj72o0Pbs1fADDcLHqAjEDugJ3lC%2BztMGYTADcoLaFyH%2B02DP9%2BWS4ahrXE4laALFKcq8vZfscNY8312mxfr27bLJZjnsYhSDIHmUxLu9h9N%2Fep%2B7pazwoZQw%2B1Nwi33epu7c2p8RooeqCdAHMGoOJIq3CUwIMEniRIaHVe3ZVnO2Vgsh1MstEkQUXVUc%2BjXfk3zbemxS6%2BpQmlPtUeALJ8VKj4JHvAelBqFFdSS3h1SPzQKr%2F%2BaRa0%2B0cCIWtJLauG5U%2FfbgyG01uiNqQhyzA8ddKj1OvK28AsZyN3DKE4X6AEWrU1jJx9N7RFpdPxpHU%2FtMOQG9SjfTp3Yz8KgRVKpfx88Dqhpseq606h%2F%2Bzxfh6LJ8eEDKWbxx9XEDwqzP1SVgAAAABJRU5ErkJggg%3D%3D
 [deepwiki-url]: https://deepwiki.com/xybrid-ai/xybrid
-[stars-shield]: https://img.shields.io/github/stars/xybrid-ai/xybrid?style=flat-square
-[stars-url]: https://github.com/xybrid-ai/xybrid/stargazers
+[greptile-shield]: https://www.greptile.com/badge.svg
+[greptile-url]: https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source
 [twitter-shield]: https://img.shields.io/badge/Follow-%40xybrid__ai-000000?style=for-the-badge&logo=x&logoColor=white
 [twitter-url]: https://x.com/xybrid_ai
 [visitors-shield]: https://visitor-badge.laobi.icu/badge?page_id=xybrid-ai.xybrid
@@ -137,7 +139,7 @@ xybrid run --model kokoro-82m --input-text "Hello world" -o output.wav
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.6.0
+  xybrid_flutter: ^0.23.0
 ```
 
 **モデルを実行:**
@@ -154,17 +156,29 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.6.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
 }
 ```
 
-**モデルを実行:**
+0.16.0 以降は Android 10（API 29）が必要です。アプリの `defaultConfig` で `minSdk` を 29 以上に設定してください。設定しないとマニフェストのマージでビルドが失敗します。
+
+レジストリからモデルをダウンロードするにはネットワークアクセスが必要ですが、SDK は権限を宣言しません。アプリの `AndroidManifest.xml` に `<uses-permission android:name="android.permission.INTERNET" />` を追加してください。
+
+`Application.onCreate()` で `Xybrid.init(context)` を一度呼び出し、
+`arm64-v8a` デバイスでコルーチンから Phonon を実行します。
 
 ```kotlin
-val model = Xybrid.model("kokoro-82m").load()
-val result = model.runAsync(Envelope.text("Hello world"))
-// result → 24kHz WAVオーディオ
+import ai.xybrid.Envelope
+import ai.xybrid.Xybrid
+import ai.xybrid.audioBytes
+import ai.xybrid.runAsync
+
+val phonon = Xybrid.model("phonon-31m-en").load()
+val result = phonon.runAsync(Envelope.text("Hello from Phonon.", voiceId = "easton"))
+val pcm = result.audioBytes // 24 kHz モノラル PCM16、リトルエンディアン
 ```
+
+[Kotlin の音声合成サンプル](bindings/kotlin/README.md#speech-phonon--kitten-tts-2)
 
 ### Swift
 
@@ -172,7 +186,7 @@ val result = model.runAsync(Envelope.text("Hello world"))
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.6.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.23.0")
 ]
 ```
 
@@ -221,7 +235,7 @@ var result = model.Run(Envelope.Text("Hello world"));
 
 ```toml
 [dependencies]
-xybrid = "0.6.0"
+xybrid = "0.23.0"
 ```
 
 **モデルを実行:**
@@ -243,8 +257,9 @@ let result = model.run(&Envelope::text("Hello world"))?;
 # voice-assistant.yaml
 name: voice-assistant
 stages:
-  - model: whisper-tiny-ggml  # 音声 → テキスト
-  - model: qwen2.5-0.5b       # LLMで処理
+  - id: asr
+    model: whisper-tiny-ggml  # 音声 → テキスト
+  - model: qwen3.5-0.8b       # LLMで処理
   - model: kokoro-82m         # テキスト → 音声
 ```
 
@@ -261,17 +276,23 @@ final result = await pipeline.run(XybridEnvelope.audio(bytes: audioBytes, sample
 
 **Kotlin:**
 ```kotlin
-// マルチモデルパイプライン（MMP）サポートは近日対応予定 — 現在は単一モデルの読み込みを使用してください
+val pipeline = XybridPipeline.fromYamlAsync(yamlString)
+val result = pipeline.runAsync(inputEnvelope)
+val transcript = result.stage("asr")?.text  // 最後のステージだけでなく、すべてのステージの出力
 ```
 
 **Swift:**
 ```swift
-// マルチモデルパイプライン（MMP）サポートは近日対応予定 — 現在は単一モデルの読み込みを使用してください
+let pipeline = try await XybridPipeline.fromYamlAsync(yamlString)
+let result = try await pipeline.runAsync(envelope: inputEnvelope)
+let transcript = result.stage("asr")?.text  // 最後のステージだけでなく、すべてのステージの出力
 ```
 
 **Unity (C#):**
 ```csharp
-// マルチモデルパイプライン（MMP）サポートは近日対応予定 — 現在は単一モデルの読み込みを使用してください
+using var pipeline = Pipeline.FromYaml(yamlString);
+PipelineResult result = pipeline.Run(inputEnvelope);
+string transcript = result.Stage("asr")?.Text;  // 最後のステージだけでなく、すべてのステージの出力
 ```
 
 **Rust:**
@@ -285,73 +306,93 @@ let result = pipeline.run(&Envelope::audio(audio_bytes))?;
 
 ---
 
-## 対応モデル
+## 注目のモデルファミリー
 
-すべてのモデルは完全にオンデバイスで実行されます。クラウド不要、APIキー不要です。
-全カタログは **[xybrid.ai/models](https://www.xybrid.ai/models)** で閲覧できます
-（`xybrid models list` でも一覧できます）。
+[モデルレジストリ](https://www.xybrid.ai/models)の主要モデルです。いずれも ID を指定するだけで読み込めます。
+レジストリにはほかのモデルもあり（`xybrid models list`）、各バックエンドはレジストリ外のモデルも実行できます。
 
-### 音声認識（Speech-to-Text）
+### 言語モデル
 
-| モデル | パラメータ | 説明 |
-|--------|-----------|------|
-| [Whisper Tiny](https://www.xybrid.ai/models/whisper-tiny-ggml) | 39M | whisper.cpp による多言語文字起こし——すべてのプラットフォームプリセットに同梱 |
-| [Wav2Vec2 Base](https://www.xybrid.ai/models/wav2vec2-base-960h) | 95M | CTC デコードによる英語 ASR |
+| ファミリー | レジストリ ID | 特長 |
+|------------|---------------|------|
+| **Qwen 3.5** · Alibaba | [`qwen3.5-0.8b`](https://www.xybrid.ai/models/qwen3.5-0.8b) · [`qwen3.5-2b`](https://www.xybrid.ai/models/qwen3.5-2b) | 201 言語、[思考モード](https://docs.xybrid.dev/en/docs/guides/reasoning) |
+| **Gemma 4** · Google | [`gemma-4-e2b`](https://www.xybrid.ai/models/gemma-4-e2b) · [`gemma-4-e4b`](https://www.xybrid.ai/models/gemma-4-e4b) | [ツール呼び出し](https://docs.xybrid.dev/en/docs/guides/tool-calling)、実効パラメータ数 2.3B と 4.5B |
+| **LFM3** · Liquid AI | [`lfm3-1.7b`](https://www.xybrid.ai/models/lfm3-1.7b) | 推論、ツール呼び出し、16 言語 |
+| **LFM2.5** · Liquid AI | [`lfm2.5-230m`](https://www.xybrid.ai/models/lfm2.5-230m) · [`lfm2.5-350m`](https://www.xybrid.ai/models/lfm2.5-350m) | 230M と 350M のパラメータ数でツール呼び出しに対応 |
+| **Bonsai 27B** · PrismML | [`bonsai-27b`](https://www.xybrid.ai/models/bonsai-27b) | 1 ビット重み、27B パラメータ、テキストと画像の入力、Apple Silicon 搭載の macOS のみ |
 
-### テキスト読み上げ（Text-to-Speech）
+**さらに、ほぼすべての GGUF モデルも動かせます。** llama.cpp が読み込めるモデルなら、レジストリへの登録もメタデータの記述も不要です。
+Llama、Mistral、Phi、DeepSeek、独自にファインチューニングしたモデルも使えます。
 
-| モデル | パラメータ | 説明 |
-|--------|-----------|------|
-| [Kokoro 82M](https://www.xybrid.ai/models/kokoro-82m) | 82M | 高品質、24種類の自然な音声 |
-| [KittenTTS Nano](https://www.xybrid.ai/models/kitten-tts-nano-0.8) | 15M | 超軽量、8種類の音声 |
-| [NeuTTS Nano](https://www.xybrid.ai/models/neutts-nano-q4) | 120M | コーデック TTS、音声クローン対応 |
+```sh
+xybrid run --huggingface "unsloth/Qwen3.5-4B-GGUF:Q4_K_M" --input-text "Hello"  # Hugging Face から
+xybrid run --model-file ./my-model.gguf --input-text "Hello"                     # ローカルファイルから
+```
 
-### LLM
+アプリでは、Flutter、Swift、Kotlin、React Native の `fromModelFile` で同じファイルを読み込めます。
+Unity では `FromModelFile`、Python では `from_model_file` を使います。
 
-| モデル | パラメータ | 説明 |
-|--------|-----------|------|
-| [LFM2.5 230M](https://www.xybrid.ai/models/lfm2.5-230m) | 230M | Liquid AI 最小のハイブリッド conv+attention LLM——9言語、ツール呼び出し対応 |
-| [LFM2.5 350M](https://www.xybrid.ai/models/lfm2.5-350m) | 354M | 同じアーキテクチャでより余裕のある構成——9言語、ツール呼び出し対応 |
-| [LFM2.5 1.2B Instruct](https://www.xybrid.ai/models/lfm2.5-1.2b-instruct) | 1.2B | エージェント的タスクとデータ抽出向け |
-| [LFM2.5 1.2B Thinking](https://www.xybrid.ai/models/lfm2.5-1.2b-thinking) | 1.2B | 推論モデル——`reasoningContent` で思考過程を出力（[ガイド](https://docs.xybrid.dev/en/docs/guides/reasoning)） |
-| [SmolLM2 360M](https://www.xybrid.ai/models/smollm2-360m) | 360M | 最良の小型 LLM、品質とサイズのバランスに優れる |
-| [FunctionGemma 270M](https://www.xybrid.ai/models/functiongemma-270m-it) | 270M | 関数呼び出しに特化 |
-| [Gemma 3 1B](https://www.xybrid.ai/models/gemma-3-1b) | 1B | Google のモバイル最適化 LLM、32K コンテキスト |
-| [Gemma 4 E2B](https://www.xybrid.ai/models/gemma-4-e2b) | 5.1B | Google のコンパクトなマルチモーダル LLM、実効パラメータ 2.3B |
-| [Gemma 4 E4B](https://www.xybrid.ai/models/gemma-4-e4b) | 8B | Google のミドルレンジ マルチモーダル LLM、実効パラメータ 4.5B |
-| [Llama 3.2 1B](https://www.xybrid.ai/models/llama-3.2-1b) | 1B | Meta の汎用モデル、128K コンテキスト |
-| [Qwen 3.5 0.8B](https://www.xybrid.ai/models/qwen3.5-0.8b) | 800M | 推論（thinking モード）対応、201言語 |
-| [Qwen 3.5 2B](https://www.xybrid.ai/models/qwen3.5-2b) | 2B | より大きな Qwen 3.5、推論能力を強化 |
-| [Bonsai 27B](https://www.xybrid.ai/models/bonsai-27b) | 27B | PrismML の 1-bit マルチモーダル LLM（テキスト + 画像）、ハイブリッドアテンション |
+### 視覚言語モデル
 
-### 視覚言語モデル（VLM）
+| モデル | レジストリ ID | 特長 |
+|--------|---------------|------|
+| **LFM3-VL 2B** · Liquid AI | [`lfm3-vl-2b`](https://www.xybrid.ai/models/lfm3-vl-2b) | 文書、グラフ、アプリ画面、物体のグラウンディング、ツール呼び出し |
+| **LFM2-VL 450M** · Liquid AI | [`lfm2-vl-450m`](https://www.xybrid.ai/models/lfm2-vl-450m) | プロジェクター込みで約 308 MB |
+| **Bonsai 27B** · PrismML | [`bonsai-27b`](https://www.xybrid.ai/models/bonsai-27b) | 1 ビット重みの 27B パラメータ、Apple Silicon 搭載の macOS のみ |
 
-| モデル | パラメータ | 説明 |
-|--------|-----------|------|
-| [LFM2-VL 450M](https://www.xybrid.ai/models/lfm2-vl-450m) | 450M | Liquid AI のコンパクトな VLM（SigLIP2 ビジョンエンコーダ） |
-| [LFM2.5-VL 3B](https://www.xybrid.ai/models/lfm2.5-vl-3b) | 3B | より大きな Liquid VLM、ローカル推論向け |
+**さらに**、`mmproj` プロジェクターと組み合わせた llama.cpp の視覚 GGUF も動かせます。たとえば Gemma 4 です（レジストリ ID ではテキストのみ読み込みます）。
+詳しくは[視覚モデルの設定ガイド](https://docs.xybrid.dev/en/docs/guides/vision-models)を参照してください。
 
-**ツール呼び出し:**
-[ツール呼び出しガイド](https://docs.xybrid.dev/en/docs/guides/tool-calling)を参照してください。
+### 音声認識
+
+| モデル | レジストリ ID | 特長 |
+|--------|---------------|------|
+| **Whisper Tiny / Base** · OpenAI | [`whisper-tiny-ggml`](https://www.xybrid.ai/models/whisper-tiny-ggml) · [`whisper-base-ggml`](https://www.xybrid.ai/models/whisper-base-ggml) · [`whisper-tiny-en-ggml`](https://www.xybrid.ai/models/whisper-tiny-en-ggml) · [`whisper-base-en-ggml`](https://www.xybrid.ai/models/whisper-base-en-ggml) | 39M と 74M パラメータ、`-en` 付きの ID は英語専用、iOS では Core ML エンコーダーを使用 |
+| **Whisper Small / Medium** · OpenAI | [`whisper-small-ggml`](https://www.xybrid.ai/models/whisper-small-ggml) · [`whisper-medium-ggml`](https://www.xybrid.ai/models/whisper-medium-ggml) | 244M と 769M パラメータ |
+| **Whisper Large v3 Turbo** · OpenAI | [`whisper-large-v3-turbo-ggml`](https://www.xybrid.ai/models/whisper-large-v3-turbo-ggml) | 809M パラメータ、最高精度 |
+
+**さらに NVIDIA Parakeet** も、ユーザーが用意した GGUF で動かせます。transcribe.cpp によるバッチ文字起こしで、セグメント、単語、トークン単位のタイムスタンプを返します。
+現在は Rust のみで、オプションの `asr-transcribecpp` フィーチャーが必要です（[`TranscribeCpp` テンプレート](docs/sdk/MODEL_METADATA.md#transcribecpp)）。
+
+### テキスト読み上げ
+
+| モデル | レジストリ ID | 特長 |
+|--------|---------------|------|
+| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英語、ストリーミング、38 音声、Kotlin と React Native SDK の Android arm64 版 |
+| **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | アメリカ英語とイギリス英語の 24 音声、全プラットフォーム |
+| **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M と約 500M パラメータ、英語のプリセット音声がそれぞれ 6 種類と 2 種類 |
+
+Xybrid は Gradium と協力し、Phonon の音声合成を Android に対応させました。Android 10 以降の arm64 デバイスでは、Kotlin と React Native のアプリで `phonon-31m-en` をオンデバイスで実行できます。
+音声の選択、ストリーミング、macOS と Linux 向けのカスタムビルドは [Phonon ガイド](docs/sdk/PHONON.md)で説明しています。
+
+### 独自モデルの使用
+
+レジストリ外のモデルで必要なものは、形式によって決まります。
+
+- **GGUF**（llama.cpp）：何も不要です。Xybrid が GGUF ヘッダーから設定を読み取ります。
+- **ONNX**（ONNX Runtime）：モデルの入力、前処理、出力を記述した `model_metadata.json` が必要です。
+- **SafeTensors**（Candle）：Xybrid が実装したアーキテクチャに限られ、現在は Whisper です。
+
+[カスタムモデルガイド](docs/guides/custom-models.md)
 
 <details>
-<summary><h3>独自モデルの使用（実験的機能）</h3></summary>
+<summary>モデルの設定</summary>
 
 > **注意**: BYMサポートは実験的な機能です。`model_metadata.json`のスキーマは安定していますが、AI支援ツール（`/xybrid-init`）は現在活発に開発中であり、すべてのモデルタイプに対応しているとは限りません。
-
-Xybridは**任意の**ONNX、GGUF、またはSafeTensorsモデルで動作します。必要なのは、xybridにモデルの実行方法を伝える`model_metadata.json`だけです。
 
 **AIアシスタントを使用する場合**（Claude Code、Codexなど）:
 
 ```sh
 # プロジェクトにxybridスキルをインストール
-curl -sSL https://raw.githubusercontent.com/xybrid-ai/xybrid/master/tools/scripts/install-skills.sh | sh
+curl -sSL https://raw.githubusercontent.com/xybrid-ai/xybrid/master/tools/scripts/install-skills.sh | bash
 
 # HuggingFaceモデルからmodel_metadata.jsonを生成
-claude /xybrid-init hexgrad/Kokoro-82M-v1.0-ONNX
+claude /xybrid-init onnx-community/Kokoro-82M-v1.0-ONNX
 ```
 
 スキルはエージェント非依存で、[`agents/skills/`](agents/skills/)に配置されます。インストーラーはClaude Code（`.claude/skills`）とCodex（`.codex/skills`）にシンボリックリンクを作成します。
+
+インストーラーは`/xybrid-connect`も追加します。サインアップなしでプロジェクトをXybridコンソールに接続するスキルです。`xybrid connect`（CLI 0.18.0以降）を実行して仮のワークスペースを作成し、制限付きキーをgitignore済みのファイルに保存し、GitHubでワークスペースをクレーム（引き継ぎ）するための非公開リンクを渡します。クレームしない場合、キーは7日後に停止し、ワークスペースは14日後に削除されます。詳しくは[APIキー](https://docs.xybrid.dev/en/docs/concepts/api-keys#provisional-workspaces)を参照してください。
 
 **手動の場合** — モデルディレクトリに`model_metadata.json`を作成:
 
@@ -367,7 +408,7 @@ claude /xybrid-init hexgrad/Kokoro-82M-v1.0-ONNX
 }
 ```
 
-完全なスキーマについては[モデルメタデータドキュメント](docs/sdk/API_REFERENCE.md)を参照するか、[`integration-tests/fixtures/models/`](integration-tests/fixtures/models/)の既存の例をご覧ください。
+完全なスキーマについては[モデルメタデータドキュメント](docs/sdk/MODEL_METADATA.md)を参照するか、[`integration-tests/fixtures/models/`](integration-tests/fixtures/models/)の既存の例をご覧ください。
 
 </details>
 
@@ -385,9 +426,9 @@ claude /xybrid-init hexgrad/Kokoro-82M-v1.0-ONNX
 | 埋め込み | 🔜 | 🔜 | 🔜 | 🔜 | 🔜 |
 | マルチモデルパイプライン（MMP） | ✅ | ✅ | ✅ | ✅ | ✅ |
 | モデルのダウンロードとキャッシュ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| ハードウェアアクセラレーション | Metal, ANE | CPU | Metal, ANE | CPU、オプトインのVulkan | CPU |
+| ハードウェアアクセラレーション | 実機は Metal（llama.cpp）、シミュレータは CPU | CPU | Metal | CPU、オプトインのVulkan | CPU |
 
-**SDK MMP サポート:** Flutter ✅ · Rust ✅ · Kotlin 🔜 · Swift 🔜 · Unity 🔜
+**SDK MMP サポート:** Flutter ✅ · Rust ✅ · Kotlin ✅ · Swift ✅ · React Native ✅ · Unity ✅
 
 **ツール呼び出し:** ローカルモデルが自分で定義した関数を呼び出せます。ツールは単なる
 データで、ループを回すのは自分のコードです。詳しくは
@@ -404,13 +445,13 @@ claude /xybrid-init hexgrad/Kokoro-82M-v1.0-ONNX
 
 - **プライベート / オフライン** — 推論はオンデバイスで実行され、初回のモデルダウンロード後はネットワークなしでも動作します。
 - **1つのAPIで5プラットフォーム** — iOS、Android、macOS、Linux、Windows。
-- **複数バックエンドを1つのAPIで** — ONNX Runtime、llama.cpp（GGUF）、whisper.cpp、Candle、CoreML。
+- **複数バックエンドを1つのAPIで** — ONNX Runtime、llama.cpp（GGUF）、whisper.cpp、Candle、CoreML、zzz 音声エンジン、transcribe.cpp。
 - **マルチモデルパイプライン** — ASR → LLM → TTS を1回の呼び出しで連鎖。
 - **ツール呼び出し** — ローカルモデルが自分で定義した関数を呼び出せます。すべてのSDKで利用可能。
 - **アプリを再リリースせずにモデルを差し替え** — モデルは実行時にレジストリから解決され、デバイス上にキャッシュされます。
 - **クラウドフォールバック** — 実行ごとにオプトイン（[ドキュメント](https://docs.xybrid.dev/en/docs/concepts/hybrid-execution)）。
 - **制御できるテレメトリ** — APIキーによるオプトイン（[ドキュメント](docs/telemetry/registry.md)）。
-- **ハードウェアアクセラレーション** — Apple では Metal と Apple Neural Engine、Linux ではオプトインの Vulkan。Android と Windows は現時点では CPU（[ドキュメント](docs/INSTALLATION.md#platform-features)）。
+- **ハードウェアアクセラレーション** — Apple では Metal、Linux ではオプトインの Vulkan。Android と Windows は現時点では CPU（[ドキュメント](docs/INSTALLATION.md#platform-features)）。
 
 ### 比較
 

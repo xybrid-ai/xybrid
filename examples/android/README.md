@@ -17,7 +17,7 @@ This is a native Android example app demonstrating how to integrate the Xybrid S
 |------|------------------|-------|
 | Android Studio | Hedgehog (2023.1.1) or later | [Download](https://developer.android.com/studio) |
 | JDK | 11+ | Included with Android Studio |
-| Android SDK | API 28+ (Android 9.0) | Via SDK Manager |
+| Android SDK | API 29+ (Android 10) | Via SDK Manager |
 | Rust toolchain | With Android targets | For building native libraries |
 | Android NDK | r26+ | For cross-compilation |
 
@@ -55,33 +55,43 @@ Or build from the command line:
 
 ### 3. Set your API key (optional)
 
-The app reads `XYBRID_API_KEY` (and optionally `XYBRID_PLATFORM_URL`, the
-telemetry ingest endpoint) through `BuildConfig`, wired in
-`app/build.gradle.kts` from one of three sources (first one wins) — so neither
-lands in the repo:
+The app reads its Xybrid API key (and optionally a trace endpoint, a full OTLP
+trace URL) **at run time** from its own private storage. Nothing is compiled
+into the APK, so building the app never puts a key inside it, whatever your
+environment, `local.properties` or Gradle properties hold. (Earlier versions
+built `XYBRID_API_KEY` into `BuildConfig`. That shipped the key to everyone
+who installed the APK. The build now ignores those settings and prints a
+warning.)
 
-| Source | Best for | How |
-|--------|----------|-----|
-| `local.properties` | Android Studio (just press Run) | `xybrid.apiKey=sk_test_...` / `xybrid.platformUrl=https://...` |
-| Gradle property | one-liner / CI | `-PXYBRID_API_KEY=sk_test_...` / `-PXYBRID_PLATFORM_URL=https://...` |
-| Env variable | shells / CI | `export XYBRID_API_KEY=sk_test_...` / `export XYBRID_PLATFORM_URL=https://...` |
+**In the app.** Open the **Xybrid API key** card, tap **Set key**, paste
+your key (and a trace endpoint if you want one), and tap **Save & restart**.
+The SDK reads its configuration once per process, so the app restarts to apply
+it. **Remove key & restart** goes back to anonymous.
 
-The Gradle-property form is the Android analog of Flutter's
-`flutter run --dart-define=...`:
+**With adb (debug builds).** Copy
+[`xybrid.properties.example`](xybrid.properties.example) to
+`xybrid.properties` (gitignored), fill in your key, and push it into the app's
+private storage:
 
 ```bash
-./gradlew installDebug \
-  -PXYBRID_API_KEY=sk_test_... \
-  -PXYBRID_PLATFORM_URL=https://your-platform.example.com
+adb shell "run-as ai.xybrid.example sh -c 'mkdir -p no_backup && cat > no_backup/xybrid.properties'" < xybrid.properties
+adb shell am force-stop ai.xybrid.example   # applies on the next start
 ```
 
-For Android Studio, copy
-[`local.properties.example`](local.properties.example) to `local.properties`
-(already gitignored) and fill in your values. Both are optional: without a key
-the app runs anonymously (on-device inference, telemetry disabled); without a
-platform URL it uses the default Xybrid endpoint (`XYBRID_PLATFORM_URL` is
-handy for pointing a debug build at a self-hosted or tunneled platform). Get a
-free key at [dashboard.xybrid.dev](https://dashboard.xybrid.dev).
+`run-as` only works on debuggable builds, which is what Android Studio
+installs. To remove the key:
+`adb shell run-as ai.xybrid.example rm no_backup/xybrid.properties`, then
+`adb shell am force-stop ai.xybrid.example` (a running app keeps the key it
+started with).
+
+The key stays in the app's `no_backup` directory: other apps can't read it,
+and it is left out of device backups. Both values are optional: without a key
+the app runs anonymously (on-device inference, no trace export). With a key,
+`MainActivity` passes it to `Xybrid.init` and also starts trace export with
+`Xybrid.Observability.xybrid(apiKey).start()`. The SDK never exports on the
+key alone. A trace endpoint points those traces at a self-hosted or tunneled
+endpoint instead of Xybrid. Get a key at
+[console.xybrid.dev](https://console.xybrid.dev).
 
 ### 4. Obtain Model Files
 
@@ -124,7 +134,7 @@ The app defaults to `<app-files-dir>/models/kokoro-82m` — you can edit the pat
 
 ### 5. Run the App
 
-1. Select a device or emulator (API 28+)
+1. Select a device or emulator (API 29+)
 2. Click **Run** (Shift+F10)
 3. Tap **Initialize SDK**
 4. Enter the model bundle path (or use the default)
@@ -218,8 +228,9 @@ android/
 ├── app/
 │   ├── src/main/
 │   │   ├── java/ai/xybrid/example/
-│   │   │   ├── MainActivity.kt         # Activity entry point
+│   │   │   ├── MainActivity.kt         # Activity entry point (reads the key at run time)
 │   │   │   ├── XybridExampleApp.kt      # Main Compose UI with real SDK calls
+│   │   │   ├── settings/                # The run-time API key store
 │   │   │   └── ui/theme/                # Material 3 theme
 │   │   ├── res/                         # Android resources
 │   │   └── AndroidManifest.xml
@@ -227,6 +238,7 @@ android/
 ├── build.gradle.kts                     # Root build config
 ├── settings.gradle.kts                  # Module includes (Xybrid SDK enabled)
 ├── gradle.properties                    # Gradle settings
+├── xybrid.properties.example            # API key file to push with adb
 └── README.md                            # This file
 ```
 
@@ -266,7 +278,7 @@ adb shell ls -la /data/local/tmp/models/kokoro-82m/
 
 | Requirement | Value |
 |-------------|-------|
-| Minimum SDK | API 28 (Android 9.0) |
+| Minimum SDK | API 29 (Android 10) |
 | Target SDK | API 34 (Android 14) |
 | Kotlin | 1.8.22 |
 | Compose BOM | 2023.06.01 |
@@ -276,7 +288,7 @@ adb shell ls -la /data/local/tmp/models/kokoro-82m/
 
 - **[SDK API Reference](../../docs/sdk/API_REFERENCE.md)** - Complete API specification
 - **[Kotlin SDK Docs](../../docs/sdk/kotlin.md)** - Kotlin-specific documentation
-- **[Online Documentation](https://docs.xybrid.dev/sdk/kotlin)** - Full guides and tutorials
+- **[Online Documentation](https://docs.xybrid.dev/docs/sdks/android)** - Full guides and tutorials
 
 ## Related
 

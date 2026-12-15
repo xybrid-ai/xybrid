@@ -4,6 +4,10 @@ name: "Community: Welcome contributors"
 on:
   issues:
     types: [opened]
+  # GitHub blocks pull_request_target in public repositories unless an Actions
+  # event policy allows it (enforced 2026-12-02); without one every PR run ends
+  # in startup_failure. See "pull_request_target needs an Actions policy" in
+  # README.md. Never check out or run the pull request's code here.
   pull_request_target:
     types: [opened]
 
