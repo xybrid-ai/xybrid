@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Godot 4.5+ desktop binding.** Build the [GDExtension](bindings/godot/README.md)
+  from source to load and run models from GDScript. The included starter uses
+  async tasks to keep the scene responsive during inference. Thanks to
+  [@dsh0416](https://github.com/dsh0416) for the original binding in
+  [#306](https://github.com/xybrid-ai/xybrid/pull/306).
+
 ## [0.23.0] - 2026-12-14
 
 ### Added
@@ -108,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Speech playback.** Batch synthesis with `TTSAudioEncode` now reports
+  `format`, `sample_rate` and `channels` in the output metadata. Players can
+  interpret the PCM bytes even when the model supplies no phoneme timings.
 - **Android, React Native and Expo: the SDK loads in apps that shrink with R8.**
   The Kotlin AAR shipped no keep rules, so a minified release build (Expo 58's
   default among them) removed the Java names `libxybrid_bolt.so` looks up

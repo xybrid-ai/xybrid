@@ -60,6 +60,7 @@ on:
       - "integration-tests/**"
       - "xtask/**"
       - "bindings/flutter/rust/**"
+      - "bindings/godot/rust/Cargo.toml"
       - "tools/windows-smoke/**"
       - "bindings/unity/Runtime/Bolt/XybridBolt.cs"
       - "bindings/web/test/fixtures/rust-metadata-*.json"

@@ -1,0 +1,42 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.5
+reloadable = false
+
+[libraries]
+linux.debug.x86_64 = "bin/linux/debug/libxybrid_godot.so"
+linux.release.x86_64 = "bin/linux/release/libxybrid_godot.so"
+windows.debug.x86_64 = "bin/windows/debug/xybrid_godot.dll"
+windows.release.x86_64 = "bin/windows/release/xybrid_godot.dll"
+macos.debug = "bin/macos/debug/Xybrid Godot.framework"
+macos.release = "bin/macos/release/Xybrid Godot.framework"
+
+[dependencies]
+linux.debug.x86_64 = {
+  "bin/linux/debug/libonnxruntime.so" : "",
+  "bin/linux/debug/onnxruntime-NOTICE.txt" : "licenses/xybrid",
+  "bin/NOTICE" : "licenses/xybrid",
+  "bin/xybrid-NOTICE.txt" : "licenses/xybrid",
+  "bin/MPL-2.0-NOTICE.txt" : "licenses/xybrid"
+}
+linux.release.x86_64 = {
+  "bin/linux/release/libonnxruntime.so" : "",
+  "bin/linux/release/onnxruntime-NOTICE.txt" : "licenses/xybrid",
+  "bin/NOTICE" : "licenses/xybrid",
+  "bin/xybrid-NOTICE.txt" : "licenses/xybrid",
+  "bin/MPL-2.0-NOTICE.txt" : "licenses/xybrid"
+}
+windows.debug.x86_64 = {
+  "bin/windows/debug/onnxruntime.dll" : "",
+  "bin/windows/debug/onnxruntime-NOTICE.txt" : "licenses/xybrid",
+  "bin/NOTICE" : "licenses/xybrid",
+  "bin/xybrid-NOTICE.txt" : "licenses/xybrid",
+  "bin/MPL-2.0-NOTICE.txt" : "licenses/xybrid"
+}
+windows.release.x86_64 = {
+  "bin/windows/release/onnxruntime.dll" : "",
+  "bin/windows/release/onnxruntime-NOTICE.txt" : "licenses/xybrid",
+  "bin/NOTICE" : "licenses/xybrid",
+  "bin/xybrid-NOTICE.txt" : "licenses/xybrid",
+  "bin/MPL-2.0-NOTICE.txt" : "licenses/xybrid"
+}

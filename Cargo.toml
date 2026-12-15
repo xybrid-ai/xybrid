@@ -15,6 +15,7 @@ members = [
     "crates/xybrid-llama",
     "crates/xybrid-whisper",
     "bindings/flutter/rust",
+    "bindings/godot/rust",
     "bindings/web/runtime",
     "macros",
     "xtask",
