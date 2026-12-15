@@ -1,0 +1,47 @@
+bindings/godot/README.md
+  s_dd14e511f19f5a::t_6ecdad37b62a7d 25-26,34-36,138
+  s_dd14e511f19f5a::t_7fd678e2b9288f 27-33
+tools/scripts/build-godot.sh
+  s_dd14e511f19f5a::t_e13d10ec9be3e0 5-6,56,73-76,139,192,208
+docs/content/docs/(integration)/sdks/godot.mdx
+  s_cfe342f2d6b89a::t_132cf6ca33b2fa 28-29,37-39
+  s_dd14e511f19f5a::t_d4d323a229d4c4 30-36
+bindings/godot/addons/xybrid/xybrid.gdextension
+  s_dd14e511f19f5a::t_e13d10ec9be3e0 18-20,25-27,32-34,39-41
+tools/scripts/tests/test_build_godot.py
+  s_dd14e511f19f5a::t_d9e8ea35849b62 11,18,51-54,58,84-89,93-95,97-99,106,122-123,159,219,226
+  s_dd14e511f19f5a::t_6ecdad37b62a7d 90-92,96,100-105
+  s_dd14e511f19f5a::t_01053d89eb9406 157-158
+bindings/godot/MPL-2.0-NOTICE.txt
+  s_dd14e511f19f5a::t_a9bffa14ecf0df 82
+  s_dd14e511f19f5a::t_e13d10ec9be3e0 1-81,83-417
+CONTRIBUTING.md
+  s_dd14e511f19f5a::t_6ecdad37b62a7d 206-209
+docs/content/docs/(integration)/sdks/godot.zh.mdx
+  s_cfe342f2d6b89a::t_132cf6ca33b2fa 28-29,37-39
+  s_dd14e511f19f5a::t_bcc7cc2e6cc3ba 30-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "24386d95057fb013e1b50a6f3e4d42674a6097f3",
+  "prompts": {},
+  "sessions": {
+    "s_cfe342f2d6b89a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a277b5-bf04-7391-ba8e-754b1b1eadca",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_dd14e511f19f5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277b5-bf04-7391-ba8e-754b1b1eadca",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
