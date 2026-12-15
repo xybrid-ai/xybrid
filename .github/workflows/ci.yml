@@ -617,25 +617,25 @@ jobs:
           model: whisper-tiny-ggml
           sha256: 818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7
           file: ggml-tiny-q5_1.bin
+      # One cargo invocation, then require every named test to have passed: a
+      # filter that matches nothing still passes (cargo test exits 0 on an
+      # empty set). With a separate `--list` call first, the second call
+      # rebuilt xybrid-llama-sys, 48 s of this runner.
       - name: Test Whisper end to end on Metal
+        shell: bash
         env:
           XYBRID_REQUIRE_MODELS: 1
         run: |
-          # Enumerate and assert the required tests: a filter that matches
-          # nothing still passes (cargo test exits 0 on an empty set).
-          LIST="$(cargo test -p integration-tests --features asr-whispercpp --test whispercpp_integration -- --list)"
-          printf '%s\n' "$LIST"
           TESTS=(
             transcribes_full_clip_within_wer_budget
             translate_task_returns_english_for_french_audio
             transcribes_exactly_thirty_seconds
           )
-          for test in "${TESTS[@]}"; do
-            printf '%s\n' "$LIST" | grep -qE "^${test}: test$" \
-              || { echo "missing required test: ${test}" >&2; exit 1; }
-          done
           cargo test -p integration-tests --features asr-whispercpp \
-            --test whispercpp_integration -- --exact "${TESTS[@]}" --nocapture
+            --test whispercpp_integration -- --exact "${TESTS[@]}" --nocapture 2>&1 \
+            | tee "$RUNNER_TEMP/whisper-metal.log"
+          grep -qE "^test result: ok\. ${#TESTS[@]} passed; 0 failed" "$RUNNER_TEMP/whisper-metal.log" \
+            || { echo "expected all ${#TESTS[@]} to pass: ${TESTS[*]}" >&2; exit 1; }
 
   # The whole whisper.cpp suite on the CPU path, which every target but macOS
   # arm64 takes. Same flag and weights as test-whispercpp-integration, and the
