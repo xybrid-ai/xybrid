@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   preparation now gates the zip with `tools/scripts/verify_zzz_apple.py
   --speech`; pull-request builds of `//bindings/apple:XybridFFI` stay
   speech-free. Flutter and Unity are unchanged and ship no speech. See
-  `docs/sdk/PHONON.md` (#921).
+  `docs/sdk/PHONON.md` (#921, #922).
 
 ## [0.23.0] - 2026-12-14
 
