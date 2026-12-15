@@ -570,6 +570,11 @@ class WorkflowHygieneTests(unittest.TestCase):
             self.assertNotIn(absent, on)
         self.assertIn("  push:\n    branches: [master]\n", on)
         self.assertIn("\n  workflow_dispatch:", on)
+        # A dispatch may run on release-prep.yml's macos-15; a push on macos-26.
+        dispatch = on.split("\n  workflow_dispatch:\n", 1)[1]
+        for line in ("    inputs:", "      runner:", "        type: choice",
+                     "        options: [macos-26, macos-15]", "        default: macos-26"):
+            self.assertIn(line + "\n", dispatch)
         for path in ("crates/zzz-sys/**", "bazel/zzz/**", "BUILD.bazel", "MODULE.bazel", ".bazelrc",
                      "Cargo.lock", "Package.swift", "bindings/apple/**", "crates/xybrid-bolt/**",
                      "crates/xybrid-core/src/runtime_adapter/zzz/**", "crates/xybrid-core/BUILD.bazel",
@@ -586,8 +591,8 @@ class WorkflowHygieneTests(unittest.TestCase):
             self.assertTrue((ROOT / path.removesuffix("/**")).exists(), path)
         paths = re.findall(r"^      - '([^']+)'$", on, re.MULTILINE)
         self.assertEqual("!**.md", paths[-1], "the markdown exclusion must come last")
-        self.assertIn("\nconcurrency:\n  group: test-zzz-apple-${{ github.ref }}\n  cancel-in-progress: true\n",
-                      self.text)
+        self.assertIn("\nconcurrency:\n  group: test-zzz-apple-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}\n"
+                      "  cancel-in-progress: true\n", self.text)
         self.assertIn("\npermissions: read-all\n", self.text)
 
     def test_one_master_only_job_in_the_engine_environment(self):
@@ -596,7 +601,8 @@ class WorkflowHygieneTests(unittest.TestCase):
         head = job_header(self.job)
         for line in ("    name: Speech XCFramework (build, gate, SPM simulator test)",
                      "    if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'",
-                     "    environment: zzz-engine", "    runs-on: macos-26", "    timeout-minutes: 120",
+                     "    environment: zzz-engine", "    runs-on: ${{ inputs.runner || 'macos-26' }}",
+                     "    timeout-minutes: 120",
                      "      staged: ${{ steps.stage.outputs.staged }}"):
             self.assertIn(line + "\n", head + "\n")
         self.assertEqual(1, self.text.count("environment:"))
@@ -789,6 +795,142 @@ class WorkflowHygieneTests(unittest.TestCase):
         # Not called from ci.yml, so no pull request starts its macOS job.
         self.assertFalse([job for job in index.macos_jobs(WORKFLOWS) if job.startswith("test-zzz-apple.yml")])
         self.assertNotIn("test-zzz-apple.yml", workflow_text("ci.yml"))
+
+
+
+class ReleasePrepXcframeworkTests(unittest.TestCase):
+    """release-prep.yml's build-xcframework: the shipped XCFramework links speech.
+
+    The same security model as the proof lane above and release-prep's
+    build-android (test_verify_zzz_android.py): one secret-bearing step straight
+    after checkout that fails closed, no Homebrew or third-party action while
+    the staged inputs exist, deletion before the gate, attestation and upload.
+    """
+
+    def setUp(self):
+        self.text = workflow_text("release-prep.yml")
+        self.job = workflow_job(self.text, "build-xcframework")
+        self.head = job_header(self.job)
+        self.blocks = job_steps(self.job)
+        self.delete = first_step(self.blocks, DELETE)
+
+    def test_header_binds_the_release_environment_on_the_release_toolchain(self):
+        for line in ("    name: Build XCFramework", "    if: needs.check-release-branch.outputs.dry_run != 'true'",
+                     "    needs: [check-release-branch]", "    runs-on: macos-15",
+                     "    environment: zzz-release",
+                     "      ZZZ_RELEASE_ENABLED: ${{ secrets.ZZZ_GITHUB_TOKEN != '' && "
+                     "secrets.ZZZ_RELEASE_REPOSITORY != '' }}"):
+            self.assertIn(line + "\n", self.head + "\n")
+        for line in ("      id-token: write ", "      attestations: write "):
+            self.assertIn(line, self.head)
+        # The job env only compares the secrets with ''.
+        comparisons = re.findall(r"secrets\.ZZZ_\w+( != '')?", self.head)
+        self.assertEqual([" != ''", " != ''"], comparisons)
+        self.assertNotIn("zzz-engine", without_comments(self.job))
+
+    def test_one_secret_bearing_step_straight_after_checkout_that_fails_closed(self):
+        blocks = self.blocks
+        self.assertIn(f"uses: {CHECKOUT}", blocks[0])
+        self.assertIn("persist-credentials: false", blocks[0])
+        self.assertIn("submodules: true", blocks[0])
+        with_secrets = [i for i, block in enumerate(blocks) if "secrets." in block]
+        self.assertEqual([1], with_secrets, "only the staging step, straight after checkout, sees secrets")
+        stage = blocks[1]
+        self.assertEqual(1, stage.count("${{ secrets.ZZZ_GITHUB_TOKEN }}"))
+        self.assertEqual(1, stage.count("${{ secrets.ZZZ_RELEASE_REPOSITORY }}"))
+        self.assertEqual(2, stage.count("secrets."))
+        # Fails closed: no `if:`, an ::error:: and exit when the flag is off.
+        self.assertNotIn("        if:", stage)
+        guard = stage.index('if [ "$ZZZ_RELEASE_ENABLED" != "true" ]; then')
+        self.assertLess(guard, stage.index("::error title=Speech engine unavailable::"))
+        self.assertLess(guard, stage.index("zzz_pull.py"))
+        for needle in ("set -euo pipefail", "umask 077", 'inputs="$RUNNER_TEMP/zzz-inputs"',
+                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(IOS_TARGETS)}; do",
+                       'python3 -I tools/scripts/zzz_pull.py --target "$target"',
+                       '--cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging"',
+                       'if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then',
+                       'mv -- "$slice" "$inputs/$target"',
+                       'rm -rf "$RUNNER_TEMP/zzz-cache" "$RUNNER_TEMP/zzz-staging"'):
+            self.assertIn(needle, stage)
+        self.assertEqual(1, stage.count("zzz_pull.py"))
+        self.assertNotIn("mv -T", stage)
+        for forbidden in ("uses:", "bazelisk", "bazel-repo-cache", "brew", "xcodebuild", "XYBRID_ZZZ_PREBUILT_DIR",
+                          "actions/cache"):
+            self.assertNotIn(forbidden, stage)
+        self.assertEqual(2, self.job.count("secrets.ZZZ_GITHUB_TOKEN"))
+        self.assertNotIn("set -x", self.job)
+
+    def test_the_two_ios_slices_verified_without_credentials(self):
+        named = set(re.findall(r"\b(?:aarch64|x86_64|armv7|i686)-[a-z0-9_-]+", without_comments(self.job)))
+        self.assertEqual(set(IOS_TARGETS), named)
+        verify = first_step(self.blocks, "--verify-only")
+        self.assertEqual(2, verify, "verification follows the staging step")
+        block = self.blocks[verify]
+        self.assertIn('test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700', block)
+        self.assertIn(f"for target in {' '.join(IOS_TARGETS)}; do", block)
+        self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', block)
+        self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', block)
+
+    def test_host_tools_are_required_never_installed(self):
+        tools = first_step(self.blocks, 'command -v "$tool"')
+        self.assertIn("for tool in cmake pkg-config xz; do", self.blocks[tools])
+        self.assertIn("exit 1", self.blocks[tools])
+        self.assertLess(first_step(self.blocks, "--verify-only"), tools)
+        self.assertLess(tools, first_step(self.blocks, "bazelisk build"))
+        for index, step in enumerate(self.blocks):
+            self.assertNotRegex(step, r"\bbrew\b", f"step {index} runs Homebrew")
+
+    def test_builds_the_speech_xcframework_under_the_release_asset_name(self):
+        build = self.blocks[first_step(self.blocks, "bazelisk build")]
+        for needle in ("--//:tts_zzz=true", '"--repo_env=XYBRID_ZZZ_PREBUILT_DIR=$RUNNER_TEMP/zzz-inputs"',
+                       '"--repo_env=XYBRID_ZZZ_PYTHON=$(command -v python3)"',
+                       'bazelisk build --config=ios --config=rust-lto "${zzz[@]}" //bindings/apple:XybridFFI_zzz\n',
+                       'tools/scripts/bazel-output.sh //bindings/apple:XybridFFI_zzz --config=ios --config=rust-lto '
+                       '"${zzz[@]}")',
+                       'cp -L "$zip" "dist/XybridFFI-${TAG}.xcframework.zip"'):
+            self.assertIn(needle, build)
+        self.assertEqual(1, build.count("bazelisk build"))
+        # bazel-bin follows the last build; and --config=ios is Mac-local, never RBE.
+        code = without_comments(self.job)
+        self.assertNotIn("bazel-bin", code)
+        self.assertNotIn("--config=remote", code)
+        self.assertNotIn("buildbuddy", code.lower())
+        # The default target is not what ships any more.
+        self.assertIsNone(re.search(r"//bindings/apple:XybridFFI\b(?!_zzz)", without_comments(self.job)))
+
+    def test_only_bazel_runs_while_the_inputs_exist(self):
+        blocks, delete = self.blocks, self.delete
+        self.assertIn("if: always()", blocks[delete])
+        self.assertEqual(delete, first_step(blocks, "bazelisk build") + 1,
+                         "the build is the last use of the inputs")
+        for block in blocks[1:delete]:
+            for used in re.findall(r"uses: (\S+)", block):
+                self.assertEqual("./.github/actions/bazel-repo-cache", used, block)
+            for needle in AFTER_DELETION + ("verify_zzz_apple.py", "attest-build-provenance"):
+                self.assertNotIn(needle, block)
+        self.assertFalse(any("zzz-inputs" in block for block in blocks[delete + 1:]))
+        cache = blocks[first_step(blocks, "bazel-repo-cache")]
+        self.assertIn("macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}", cache)
+
+    def test_gated_with_speech_then_attested_and_uploaded_briefly(self):
+        blocks = self.blocks
+        order = [first_step(blocks, needle) for needle in (
+            DELETE, "verify_zzz_apple.py xcframework", "attest-build-provenance", "upload-artifact@")]
+        self.assertEqual(sorted(set(order)), order)
+        gate = blocks[order[1]]
+        self.assertIn('python3 tools/scripts/verify_zzz_apple.py xcframework \\\n'
+                      '            "dist/XybridFFI-${TAG}.xcframework.zip" --nm nm --speech', gate)
+        self.assertNotIn("--no-speech", self.text)
+        self.assertIn("subject-path: dist/XybridFFI-${{ needs.check-release-branch.outputs.tag }}.xcframework.zip",
+                      blocks[order[2]])
+        upload = blocks[order[3]]
+        self.assertIn(f"uses: {UPLOAD}", upload)
+        for needle in ("name: xcframework", "path: dist/XybridFFI-*.xcframework.zip",
+                       "if-no-files-found: error", "retention-days: 3"):
+            self.assertIn(needle, upload)
+        # The checksum job pins exactly this artifact.
+        patch = job_steps(workflow_job(self.text, "patch-spm-checksum"))
+        self.assertIn("name: xcframework", patch[first_step(patch, "actions/download-artifact@")])
 
 
 if __name__ == "__main__":
