@@ -23,8 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `phonon-31m-en` from the registry and Kitten TTS 2 from a local bundle. The
   zip carries the engine's fourteen notices under
   `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
-  `XybridFFI.xcframework/Notices/llama/NOTICE`. Nothing copies them into an
-  app: an app that ships the framework must include them itself. Release
+  `XybridFFI.xcframework/Notices/llama/NOTICE`. An app that ships the
+  framework must include them: the React Native pod now copies them into the
+  app as `XybridNotices.bundle`, and the Swift README gives a Run Script build
+  phase that copies them into a Swift package app as `XybridNotices/`. Release
   preparation now gates the zip with `tools/scripts/verify_zzz_apple.py
   --speech`; pull-request builds of `//bindings/apple:XybridFFI` stay
   speech-free. Flutter and Unity are unchanged and ship no speech. See

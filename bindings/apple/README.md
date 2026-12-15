@@ -163,10 +163,52 @@ release zip, `XybridFFI-v<version>.xcframework.zip`, under
 `Notices/zzz/RUNTIME_TERMS.md`, `Notices/zzz/THIRD_PARTY_NOTICES.md` and
 `Notices/zzz/LICENSES/Zig-MIT.txt`. llama.cpp's notice is beside them, at
 `XybridFFI.xcframework/Notices/llama/NOTICE`. An app that ships the framework
-must ship these notices too, for example beside its other open-source notices.
-The package does not add them to your app; include them yourself. The
-Apache-2.0 license covers xybrid's own sources; the engine linked into both
-slices comes under those runtime terms and licenses instead.
+must ship these notices too, for example beside its other open-source notices;
+[Third-party notices](#third-party-notices) shows how. The Apache-2.0 license
+covers xybrid's own sources; the engine linked into both slices comes under
+those runtime terms and licenses instead.
+
+### Third-party notices
+
+The XCFramework carries the notices of the native code it links in a
+`Notices/` folder beside its slices: llama.cpp's at `Notices/llama/NOTICE`
+and, from 0.24.0, the speech engine's fourteen under `Notices/zzz/`. Swift
+Package Manager links the slices but copies nothing else from a binary target,
+so the notices reach your app only if you copy them. (The React Native pod
+does it for you, in a `XybridNotices.bundle`.)
+
+Add a Run Script build phase to the app target (Build Phases, +, New Run Script
+Phase), untick "Based on dependency analysis" so it runs on every build, and
+paste:
+
+<!-- spm-notices-script: tools/scripts/tests/test_spm_notices_script.py runs this block -->
+```bash
+set -euo pipefail
+# Xcode resolves the package's binary target under SourcePackages/artifacts,
+# beside Build/ in this project's derived data.
+artifacts="${BUILD_DIR%/Build/*}/SourcePackages/artifacts/xybrid"
+framework=$(find "$artifacts" -maxdepth 3 -type d -name XybridFFI.xcframework -print -quit 2>/dev/null || true)
+if [ -z "$framework" ] || [ ! -f "$framework/Notices/llama/NOTICE" ]; then
+  echo "error: Xybrid's notices were not found under $artifacts" >&2
+  exit 1
+fi
+destination="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/XybridNotices"
+rm -rf "$destination"
+mkdir -p "$destination"
+cp -R "$framework/Notices/." "$destination/"
+```
+
+The app then holds `XybridNotices/llama/NOTICE` and `XybridNotices/zzz/...`
+(`Bundle.main.url(forResource: "XybridNotices", withExtension: nil)`), and the
+build fails if they are missing. The script reads the package's download
+folder, so turn off User Script Sandboxing for the app target
+(`ENABLE_USER_SCRIPT_SANDBOXING = NO`, on by default for targets created in
+Xcode 15 or later). If you resolve packages into a folder of your own
+(`xcodebuild -clonedSourcePackagesDirPath <dir>`), set `artifacts` to
+`<dir>/artifacts/xybrid`. Instead of a script, you can also unzip the release
+asset `XybridFFI-v<version>.xcframework.zip` and add its
+`XybridFFI.xcframework/Notices` folder to the app target as a folder reference;
+take it again on every Xybrid update.
 
 ### Reasoning (thinking models)
 
@@ -460,7 +502,7 @@ Exit zero means the expected ZIP layout, CRCs and all fourteen notice hashes
 passed. This check does not prove native symbols, runtime behavior, provenance
 or installed application notice retention. An app that ships the framework
 must ship these notices itself (see
-[Speech](#speech-phonon--kitten-tts-2)).
+[Third-party notices](#third-party-notices)).
 
 ### Speech runtime tests (Phonon, Kitten TTS 2)
 

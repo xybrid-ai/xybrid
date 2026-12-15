@@ -446,6 +446,10 @@ then gates the zip with `tools/scripts/verify_zzz_apple.py --speech` before it
 is attested and uploaded (kept three days). The zip carries the engine's
 fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
 `Notices/llama/NOTICE`; an app that ships the framework must include them.
+The React Native pod copies them into the app as `XybridNotices.bundle`, and
+`build-react-native.yml`'s iOS job fails unless the example app holds the
+framework's `Notices/` tree byte for byte. A Swift package app copies them with
+the Run Script phase in `bindings/apple/README.md`.
 Pull requests have no engine: `build-apple.yml` gates the speech-free
 `:XybridFFI` with `--no-speech` and proves the isolation on a fake engine.
 `test-zzz-apple.yml` is the proof lane on `master`, with the master-only

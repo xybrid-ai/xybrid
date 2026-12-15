@@ -15,9 +15,11 @@ simulator). Of the standard prebuilt SDK artifacts, two enable it:
   [Swift README](../../bindings/apple/README.md#speech-phonon--kitten-tts-2).
   0.23.0 and earlier ship no iOS speech. The zip carries the engine's
   fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside
-  llama.cpp's `XybridFFI.xcframework/Notices/llama/NOTICE`. Nothing copies
-  them into your app: an app that ships the framework must include them
-  itself.
+  llama.cpp's `XybridFFI.xcframework/Notices/llama/NOTICE`. An app that
+  ships the framework must include them. The React Native pod copies them into
+  your app as `XybridNotices.bundle`; with Swift Package Manager, add the Run
+  Script phase in the
+  [Swift README](../../bindings/apple/README.md#third-party-notices).
 
 The Flutter SDK (on every platform) and the Unity SDK ship without the
 engine. Elsewhere, build a custom native SDK with the verified engine archive
