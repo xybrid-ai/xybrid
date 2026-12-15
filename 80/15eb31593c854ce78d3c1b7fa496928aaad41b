@@ -1,0 +1,21 @@
+.github/actions/install-boltffi/action.yml
+  s_cfe342f2d6b89a::t_a0ae7821617db1 26-27,33
+tools/scripts/tests/test_ci_actions.py
+  s_cfe342f2d6b89a::t_bd6835604550f9 112-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "8015eb31593c854ce78d3c1b7fa496928aaad41b",
+  "prompts": {},
+  "sessions": {
+    "s_cfe342f2d6b89a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a277b5-bf04-7391-ba8e-754b1b1eadca",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
