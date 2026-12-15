@@ -15,6 +15,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [@dsh0416](https://github.com/dsh0416) for the original binding in
   [#306](https://github.com/xybrid-ai/xybrid/pull/306).
 
+- **iOS speech: Phonon and Kitten TTS 2 in the release XCFramework.** The
+  `XybridFFI-v<version>.xcframework.zip` that Swift Package Manager and the
+  React Native pod install now links the zzz speech engine into both slices:
+  `ios-arm64` (devices) and `ios-arm64-simulator` (the arm64 simulator on
+  Apple Silicon Macs). Swift and React Native apps on iOS load
+  `phonon-31m-en` from the registry and Kitten TTS 2 from a local bundle. The
+  zip carries the engine's fourteen notices under
+  `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
+  `XybridFFI.xcframework/Notices/llama/NOTICE`. Nothing copies them into an
+  app: an app that ships the framework must include them itself. Release
+  preparation now gates the zip with `tools/scripts/verify_zzz_apple.py
+  --speech`; pull-request builds of `//bindings/apple:XybridFFI` stay
+  speech-free. Flutter and Unity are unchanged and ship no speech. See
+  `docs/sdk/PHONON.md`.
+
 ## [0.23.0] - 2026-12-14
 
 ### Added

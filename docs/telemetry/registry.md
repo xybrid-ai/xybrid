@@ -173,7 +173,7 @@ Source: `xybrid_sdk::current_platform()` (`crates/xybrid-sdk/src/platform.rs`). 
 | `ort-cuda` | `ort-cuda` | ONNX Runtime with CUDA execution provider |
 | `ort-download` | `ort-download` | ONNX Runtime resolved via prebuilt downloads |
 | `ort-dynamic` | `ort-dynamic` | ONNX Runtime loaded dynamically at runtime (Android) |
-| `tts-zzz` | `tts-zzz` | Kitten TTS 2 and Phonon through the pinned zzz CPU engine (macOS ARM64, Linux x86-64-v3, Android ARM64). Opt-in only — no `platform-*` preset enables it |
+| `tts-zzz` | `tts-zzz` | Kitten TTS 2 and Phonon through the pinned zzz CPU engine (macOS ARM64, Linux x86-64-v3, Android ARM64, iOS ARM64 device and simulator). Opt-in only — no `platform-*` preset enables it |
 | `vision` | _(none — always on)_ | Vision envelopes + preprocessing pipeline; compiled in unconditionally, so this value appears on every build |
 | `zzz-phonon-31m` | `tts-zzz` | The build's pinned zzz engine loads Gradium's `phonon-31m-en` ([Phonon speech](../sdk/PHONON.md)). 0.12.0 builds report `tts-zzz` too, but their engine rejects that model, so the registry serves `phonon-31m-en` only to clients that list `zzz-phonon-31m`, and `resolve` also sends it in its query (see [When the header is sent](#when-the-header-is-sent)) |
 
@@ -312,9 +312,10 @@ and required floor without relying on a new generated binding error variant.
 The deployed [platform compatibility update](https://github.com/xybrid-ai/xybrid-platform/pull/308)
 adds `ios-arm64` resolution of the existing Phonon GGUF with
 `requires_backends: ["zzz-phonon-31m"]` and `min_os: ["ios-16.0"]`.
-Native Swift/Flutter speech linkage remains unqualified. Of the standard
-prebuilt SDK artifacts, only the Android AAR's arm64-v8a library ships the
-speech engine; see [Phonon speech](../sdk/PHONON.md).
+Of the standard prebuilt SDK artifacts, the Android AAR's arm64-v8a library
+ships the speech engine, and so, from 0.24.0, do both slices of
+the iOS XCFramework that Swift Package Manager and React Native on iOS install.
+Flutter builds ship without it; see [Phonon speech](../sdk/PHONON.md).
 
 ## Setting `binding` from a custom client
 

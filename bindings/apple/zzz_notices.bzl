@@ -1,4 +1,4 @@
-"""Explicit final-package wrapper; standard Apple release target is unchanged."""
+"""Final-package wrapper: the release XCFramework, :XybridFFI plus both slices' engine notices."""
 
 # Path-only projection of the immutable contract in packaged zzz_pull.py. The
 # action independently checks its hashes; analysis rejects accidental extra,

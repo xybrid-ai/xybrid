@@ -102,7 +102,9 @@ requires a new receipt schema. All six current archives were independently
 compared with their published counterparts and inspected, staged and reverified
 through the packaged helper. Pin adoption alone does not enable speech in
 standard SDK binaries or qualify installed SDK applications. Only the Android
-SDK's arm64-v8a library opts in; see [Android SDK](#android-sdk).
+SDK's arm64-v8a library and, from 0.24.0, both slices of the iOS
+XCFramework opt in; see [Android SDK](#android-sdk) and
+[iOS XCFramework](#ios-xcframework).
 
 ### Additional static platforms
 
@@ -133,8 +135,9 @@ verification, and any attempted new target row (including a malformed or
 duplicate pin) takes the verifier path. A selected target cannot silently omit
 the engine.
 
-Outside the Android SDK's arm64-v8a library, native SDK Cargo/Bazel linking
-and installed SDK runtime qualification remain required. Pin adoption does not
+Outside the Android SDK's arm64-v8a library and the release iOS XCFramework,
+native SDK Cargo/Bazel linking and installed SDK runtime qualification remain
+required. Pin adoption does not
 change defaults, activate standard binaries, or qualify minimum iOS/glibc
 execution. Offline tests use synthetic archives and notices; actual published
 archive staging was verified separately.
@@ -148,11 +151,12 @@ unchanged until all session/cancellation handles are gone.
 ## Android SDK
 
 The Android SDK (the `ai.xybrid:xybrid-kotlin` AAR, which React Native also
-uses) is the only standard SDK binary that links the engine. Its release build
+uses) links the engine, as does the iOS XCFramework (see
+[iOS XCFramework](#ios-xcframework)). The AAR's release build
 passes `--//:tts_zzz=true` and stages only the pinned `aarch64-linux-android`
 slice, which is linked statically into the AAR's arm64-v8a
-`libxybrid_bolt.so` (Android 10, API 29, the AAR's floor). Swift, Flutter,
-Unity, Python and the CLI still ship without it.
+`libxybrid_bolt.so` (Android 10, API 29, the AAR's floor). Flutter, Unity,
+Python and the CLI still ship without it.
 
 - armeabi-v7a and x86_64 have no pinned slice. Under the flag they build
   without speech through `//bazel/zzz:android_without_slice`, so one flag-on
@@ -215,3 +219,24 @@ Unity, Python and the CLI still ship without it.
   Linux ARM64 arms of `BUILD.bazel`, and every Cargo build (`build.rs` links
   `static=zzz_embed`). Their bundled runtime can interpose on the host's libc
   in the same way; isolating them is a follow-up.
+
+## iOS XCFramework
+
+From 0.24.0, releases link the engine into the XCFramework that Swift Package
+Manager and React Native on iOS install (`XybridFFI-<tag>.xcframework.zip`).
+release-prep's Build XCFramework job stages the pinned `aarch64-apple-ios` and
+`aarch64-apple-ios-sim` slices and builds `//bindings/apple:XybridFFI_zzz` with
+`--//:tts_zzz=true`, so the `ios-arm64` (device) and `ios-arm64-simulator`
+(arm64 simulator) slices both link it, isolated as described above. The job
+takes the engine credentials from the `zzz-release` environment, which only it
+and the Build Android job bind, and fails without them. Pull requests build the
+speech-free `//bindings/apple:XybridFFI`. The Swift package has iOS slices
+only, so it brings no speech to macOS.
+
+- The fourteen notices travel in the zip at
+  `XybridFFI.xcframework/Notices/zzz/<path>`, beside llama.cpp's
+  `Notices/llama/NOTICE` (`bindings/apple/zzz_notices.bzl`). Nothing copies
+  them into an app: an app that ships the framework must include them.
+- `tools/scripts/verify_zzz_apple.py --speech` gates the zip in release-prep.
+  `test-zzz-apple.yml` builds and gates the same target on `master`, then runs
+  `SpeechRuntimeTests` through the Swift package on an arm64 iOS Simulator.

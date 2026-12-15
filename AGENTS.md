@@ -163,11 +163,16 @@ the AAR's arm64 libraries and 28 for its other slices, and
 `verify_unity_android_natives.py` and release-prep's Flutter payload check
 require 28.
 
-**Speech ships only in the AAR's arm64 slice.** The Kotlin AAR (so Kotlin and
-React Native) is the only standard binary built with `--//:tts_zzz=true`: its
-arm64-v8a `libxybrid_bolt.so` links the private zzz engine (Phonon, Kitten TTS
-2) statically, and armeabi-v7a / x86_64 build without it through
-`//bazel/zzz:android_without_slice`. Every crate that forwards `tts-zzz`
+**Speech ships in the AAR's arm64 slice and both iOS slices.** Two standard
+binaries are built with `--//:tts_zzz=true`. In the Kotlin AAR (so Kotlin and
+React Native on Android), the arm64-v8a `libxybrid_bolt.so` links the private
+zzz engine (Phonon, Kitten TTS 2) statically, and armeabi-v7a / x86_64 build
+without it through `//bazel/zzz:android_without_slice`. For the release
+XCFramework (Swift Package Manager and React Native on iOS), release-prep's
+Build XCFramework job builds `//bindings/apple:XybridFFI_zzz`, which links the
+engine into the device and simulator slices; pull requests build and gate the
+speech-free `:XybridFFI`. v0.23.0 and earlier ship no iOS speech.
+Every crate that forwards `tts-zzz`
 (xybrid-core's features and zzz-sys dep, xybrid-sdk, both xybrid-bolt
 libraries, integration-tests' `tts_abort`) uses the identical select
 `{"//bazel/zzz:android_without_slice": [], "//:tts_zzz_enabled": [...],
@@ -178,12 +183,16 @@ that group, or every flag-on AAR build fails as incompatible. The flag is
 `scope = "target"` so build tools in the exec configuration never resolve the
 build host's slice; keep it. The engine's fourteen notices ride in the AAR at
 `assets/xybrid/zzz/<path>` (`//bazel/zzz:notices.bzl`) and are never committed.
-release-prep's Build Android job takes the engine secrets from the
-`zzz-release` environment and fails without them; `zzz-engine` stays
+In the XCFramework zip they sit at `XybridFFI.xcframework/Notices/zzz/<path>`,
+beside llama.cpp's `Notices/llama/NOTICE`; nothing copies them into an app, so
+an app that ships the framework must include them itself.
+release-prep's Build Android and Build XCFramework jobs take the engine secrets
+from the `zzz-release` environment and fail without them; `zzz-engine` stays
 master-only for test-zzz-engine.yml, trusted-zzz-sdk.yml and the
-test-zzz-android.yml proof lane. `zzz-release`'s branch rule admits `release/v*`
-refs and GitHub checks only the run's ref, so any workflow on a `release/v*`
-branch can bind it: never bind it outside Build Android, and treat push access
+test-zzz-android.yml and test-zzz-apple.yml proof lanes. `zzz-release`'s branch
+rule admits `release/v*` refs and GitHub checks only the run's ref, so any
+workflow on a `release/v*` branch can bind it: never bind it outside Build
+Android and Build XCFramework, and treat push access
 to `release/v*` as what guards the credentials (a repository ruleset should
 limit it to maintainers and the release automation). `tools/scripts/verify_zzz_android.py` gates the
 AAR, the `xybrid-android-<tag>.zip` and the Gradle-built AAR (speech in
@@ -222,7 +231,9 @@ symbol is left. `tools/scripts/verify_zzz_apple.py` gates the XCFramework zip
 `--no-speech`: no engine name anywhere; both: no external memcpy, strlen,
 expf, ... and the libc canary still referenced). build-apple.yml runs the
 `--no-speech` gate and a Mach-O selftest on a fake engine
-(`//bazel/zzz/selftest:apple_selftest`) on every PR. The macOS, Linux and
+(`//bazel/zzz/selftest:apple_selftest`) on every PR. The release XCFramework
+links the real engine, and release-prep's Build XCFramework job gates it with
+`--speech`. The macOS, Linux and
 Linux ARM64 slices and every Cargo build still link the archive as is (a
 follow-up; see `crates/zzz-sys/README.md`).
 
