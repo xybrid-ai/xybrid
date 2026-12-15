@@ -14,6 +14,17 @@ updates:
         update-types:
           - minor
           - patch
+    # Upgrades that need changes Dependabot cannot make. Lift an entry in the
+    # PR that makes them.
+    ignore:
+      # Each ort release candidate moves the ONNX Runtime it targets (rc.11:
+      # 1.23.2, rc.15: 1.31.0), which is pinned outside Cargo as well:
+      # bazel/ort_ios_sim.bzl, vendor/ort-*, the Flutter builds,
+      # tools/scripts/stage_unity_desktop_ort.py (Unity and Godot desktop) and
+      # the conformance requirements and goldens. Dependabot also rewrites
+      # only one of xybrid-core's two `ort` tables, so no grouped bump that
+      # carried ort ever resolved, and each one held back the whole group.
+      - dependency-name: "ort"
 
   # GitHub Actions. "/" covers .github/workflows/ only; each composite action
   # under .github/actions/ is its own directory (test_ci_actions.py checks
