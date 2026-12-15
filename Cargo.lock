@@ -6622,7 +6622,7 @@ dependencies = [
 
 [[package]]
 name = "xybrid-godot"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "godot",
  "ort",
