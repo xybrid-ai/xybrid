@@ -31,7 +31,8 @@ cargo test  --workspace --features ort-download         # CI: test (matrix)
 `--features ort-download` locally so feature-gated paths don't surprise you.
 
 CI gates: two required checks protect `master`, `CI Success` (`ci.yml`) and
-`Bazel graph + RBE targets` (`bazel.yml`). `ci.yml` runs `Repo checks` (the
+`Bazel graph + RBE targets` (`bazel.yml`), on the pull request and again on
+its merge-queue group (both workflows declare `merge_group`; only they may). `ci.yml` runs `Repo checks` (the
 workflow index, version sync and every `tools/scripts/tests` test, on every
 change), the three commands above (`test` on Linux only), the feature checks
 (`check-*`, `clippy-llm`, `test-llm`), `api-contract`, observability, the Web
@@ -47,6 +48,45 @@ but the conformance lanes, which keep their own nightlies; a failed nightly
 holds the llama.cpp release (its checks land on HEAD) until a re-run passes
 or the next push.
 `.github/workflows/README.md` maps every workflow.
+
+### Landing pull requests: one coordinator, the merge queue
+
+`master` lands through GitHub's **merge queue**. The queue tests master plus
+every pull request queued up to and including yours on a temporary
+`gh-readonly-queue/...` branch, and both required checks run there too
+(`merge_group`; see "Merge queue" in `.github/workflows/README.md`). A branch
+therefore never needs updating just because master moved. Each group selects
+only its own PR's jobs, which is sound only while a PR lands on its own
+group's result: the queue lives in a repository ruleset with **Only merge
+non-failing pull requests** on, and every group fails otherwise
+(`ci_gate.py queue-strategy`).
+
+- **Implementing agents own their change and getting its checks green.** When
+  a PR is approved and green, report it ready to the coordinator and move on.
+- **One coordinator owns merging.** It queues ready PRs
+  (`gh pr merge <n> --squash`; with the queue required, gh queues it at the
+  back instead of merging), watches the queue, and decides the order. Agents
+  do not queue or merge their own PRs unless they are that coordinator. A
+  human maintainer merges the `Release v<version>` PR.
+- **The coordinator holds the queue for a release.** Before master is merged
+  into a `release/v*` branch, stop queueing and let the queue drain; queue
+  nothing else until the release PR is queued, or it lands on a tree
+  release-prep did not build from (see § Releases).
+- **Queueing a PR runs its code with the repository's secrets**, as merging
+  does: a group runs on a branch of this repository, from the queued commit's
+  workflow files. Queue a fork's PR only after reviewing every file CI
+  executes.
+- **Never update a branch only because master moved.** No "Update branch",
+  no merging or rebasing master in, for freshness alone: the queue tests the
+  combination, and every refresh reruns the whole selected CI for nothing.
+  Update a branch only for a real conflict, a failed queue group that needs a
+  fix, or when the coordinator asks. The one exception is a release branch
+  (see § Releases).
+- **A failed queue group goes back to the PR's owner.** GitHub removes the PR
+  from the queue and says why. Fix a real integration failure on the branch;
+  a known flake is re-queued by the coordinator, not "fixed" by a refresh.
+- Before starting work, check open PRs for the same fix (`gh pr list --search
+  <area>`): two branches fixing one flake is the costliest merge conflict.
 
 Crate-wide lint opt-outs go in `lib.rs` at the crate root (see e.g.
 `crates/xybrid-core/src/lib.rs`). Don't sprinkle `#[allow(...)]` at call sites —
@@ -678,9 +718,20 @@ the draft is created. Before tagging, release publication checks the signed
 manifest against the merge commit's Flutter crate hash and native inputs
 digest. Those checks and the XCFramework checksum are the only ones: the
 draft's Android zip and web and observability archives are not compared with
-the merge commit. So after any push to a release branch, including the update
-master's up-to-date rule forces, merge the release PR only once that push's
-release-prep run has recreated the draft. When the Flutter check, or the
+the merge commit. So after any push to a release branch, including merging
+master into it, queue the release PR only once that push's release-prep run
+has recreated the draft. The merge queue never updates a branch, so the
+release PR's queue group must test exactly its branch's tree: master merged
+in, no pull request queued ahead of it (`ci_gate.py release-guard` fails the
+group otherwise). The coordinator holds the queue: stop queueing and let it
+drain, merge master in and push, wait for prep, queue the release PR, then
+resume (`.github/workflows/README.md`, "A release PR in the queue"). Before
+queueing it, confirm that the latest push-triggered prep run succeeded on the
+branch head (or on the head's parent, when the head is prep's own checksum
+commit, which starts no run) and that the draft exists: a dry-run dispatch
+cancels a push run without recreating the draft (`gh run rerun <run-id>
+--failed` recovers it), and a branch that already holds master has nothing to
+push and starts no prep run. When the Flutter check, or the
 draft's XCFramework checksum, fails and the merge deleted
 `release/v<version>`, cut the release again at the merge commit, not at
 master: the publish job checks the new draft against that commit, and master
@@ -693,7 +744,7 @@ holds nothing master lacks, so GitHub can open no PR and prep's
 `Open release PR` job fails once the draft is recreated: re-run the failed
 publish job (`gh run rerun <run-id> --failed`). If it pushes one, merge the
 `Release v<version>` PR it opens instead, with the same wait if master has
-moved and the PR needs an update. The failed publish job prints these steps
+moved and the branch needs master merged in. The failed publish job prints these steps
 with the merge commit filled in. The digest leaves out the build settings
 `release-prep.yml` holds itself (`NDK_VERSION` and LTO for the i686 slice, the
 Bazel `--config` flags per target). A change to one reaches a release only

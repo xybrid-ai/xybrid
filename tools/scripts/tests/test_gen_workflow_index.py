@@ -302,6 +302,20 @@ class AllowlistTests(unittest.TestCase):
         found = gen.problems(workflows, {"ci.yml", "lane.yml"}, {"ci.yml", "gone.yml"})
         self.assertIn("WORKFLOW_FILES does not allow", "\n".join(found))
 
+    def test_only_and_every_required_check_workflow_runs_in_the_merge_queue(self):
+        ci = make("ci.yml", "CI: Workspace", events=("pull_request", "merge_group"))
+        bazel = make("bazel.yml", "CI: Bazel", events=("pull_request",))
+        other = make("other.yml", "CI: Other", events=("push", "merge_group"))
+        found = gen.problems([ci, bazel, other], {"ci.yml", "bazel.yml", "other.yml"},
+                             {"ci.yml", "bazel.yml"}, {"ci.yml", "bazel.yml"})
+        self.assertEqual(len(found), 2, found)
+        self.assertIn("bazel.yml: runs a required check, so it declares merge_group", found[0])
+        self.assertIn("other.yml: declares merge_group, but only the required-check workflows", found[1])
+
+    def test_the_real_required_check_workflows_are_ci_and_bazel(self):
+        self.assertEqual(gen.MERGE_GROUP_FILES, {"ci.yml", "bazel.yml"})
+        self.assertLessEqual(gen.MERGE_GROUP_FILES, gen.PULL_REQUEST_FILES)
+
     def test_a_lane_file_is_called_and_declares_no_push_or_pull_request(self):
         caller = make("ci.yml", "CI: Workspace", events=("pull_request",), calls=("lane.yml",))
         good = make("lane.yml", "SDK: Lane", events=("workflow_call", "schedule", "workflow_dispatch"))

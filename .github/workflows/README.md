@@ -9,7 +9,7 @@ write, and which ones depend on each other.
 ## Conventions
 
 [`tools/scripts/gen_workflow_index.py`](../../tools/scripts/gen_workflow_index.py)
-`--check` (in CI job `Repo checks`) enforces the first three, and the first two
+`--check` (in CI job `Repo checks`) enforces the first four, and the first two
 rules under [Adding CI](#adding-ci). The last two are decisions to keep.
 
 - **Display name** is `"Group: Subject"`, quoted, with a group from the
@@ -22,6 +22,9 @@ rules under [Adding CI](#adding-ci). The last two are decisions to keep.
   workflows, or the bare stem when every run must queue behind the last. Never
   `${{ github.workflow }}`: the display name can then change without changing
   the group.
+- **The required-check workflows run in the merge queue.** `ci.yml` and
+  `bazel.yml` declare `merge_group` (`MERGE_GROUP_FILES` in
+  `gen_workflow_index.py`), and no other file does. See "Merge queue" below.
 - **Rename files rarely.** GitHub ties run history and code-scanning
   configurations to the file path (CodeQL is
   `.github/workflows/codeql.yml:analyze`, Scorecard is
@@ -160,10 +163,10 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 
 | File | Name | Triggers | Writes | Purpose |
 | --- | --- | --- | --- | --- |
-| [`bazel.yml`](bazel.yml) | CI: Bazel | push to `master`, pull_request to `master`, workflow_dispatch | none | Bazel graph analysis and remote-execution targets; a required check that skips when no Bazel input changed. |
+| [`bazel.yml`](bazel.yml) | CI: Bazel | push to `master`, pull_request to `master`, merge_group (checks_requested), workflow_dispatch | none | Bazel graph analysis and remote-execution targets; a required check, on pull requests and the merge queue, that skips when no Bazel input changed. |
 | [`test-choice-conformance.yml`](test-choice-conformance.yml) | CI: Choice conformance | called by `ci.yml`, schedule (`23 5 * * *`), workflow_dispatch | none | Regenerate and verify choice-scoring conformance artifacts against pinned sha256s, then score FORMS through core, the Rust SDK and the CLI; daily cold rebuild. |
 | [`test-decision-conformance.yml`](test-decision-conformance.yml) | CI: Decision conformance | called by `ci.yml`, schedule (`41 5 * * *`), workflow_dispatch | none | Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights. |
-| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges, and runs nightly on master. |
+| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, merge_group (checks_requested), schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master. |
 | [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator. |
 | [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Build the speech XCFramework on master with the pinned engine, gate it, then synthesize Phonon speech through the Swift package on an arm64 iOS Simulator. |
 | [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests. |
@@ -308,7 +311,80 @@ actions save, which a lane that has not run for a week would otherwise lose.
 **Bazel.** `bazel.yml` runs on every pull request so its required job can
 report; its `changes` job skips the build unless a path in `BAZEL_PATHS`
 (`ci_gate.py bazel`) changed. Its push trigger lists the same paths, and
-`test_ci_gate.py` keeps the two equal.
+`test_ci_gate.py` keeps the two equal. Its master-only lanes (macOS Metal,
+windows-MSVC) run on a push or a dispatch, never on a pull request or a merge
+group.
+
+**Merge queue.** A pull request lands through GitHub's merge queue: once its
+own checks pass and it is approved, it is queued, and GitHub tests master plus
+every pull request queued up to and including it on a temporary
+`gh-readonly-queue/master/pr-<n>-<sha>` branch. Both required workflows run
+there (`merge_group`), so `CI Success` and `Bazel graph + RBE targets` report
+on the commit that actually lands; a branch no longer has to be updated each
+time master moves. A group is gated like a push: `ci_gate.py changes
+merge_group` and `ci_gate.py bazel merge_group` read the group's diff against
+its parent, which is master for the first queued pull request and the group
+ahead of it otherwise. Each group therefore runs what its own pull request
+needs, and a docs-only one still skips the matrix. That is sound only because
+every group must pass on its own: the queue's **Only merge non-failing pull
+requests** setting must stay on, or a failed group could land under a later
+one that never ran its jobs. `Detect CI-relevant changes` enforces it
+(`ci_gate.py queue-strategy`): every group fails unless the queue's rule on
+master has that setting (`grouping_strategy` `ALLGREEN`). `GITHUB_TOKEN` can
+read a ruleset but not classic branch protection, so **configure the merge
+queue in a repository ruleset that targets master**, and only there; a queue
+set in classic branch protection fails every group. Merge limits batch
+merges, never builds: each queued pull request still gets its own group and,
+with the setting on, lands only if that group passed. Each group's runs share
+a concurrency group keyed on its head commit, never on its ref, which repeats
+when a pull request is re-queued onto the same base. `setup-rust`, `install-boltffi` and
+`fetch-model` save from master only; the other caches listed under Caches
+still save from a group on a miss, into its temporary ref's scope, which only a
+re-queue onto the same base can read, and they count against the 10 GB.
+
+**Queueing runs the code with the repository's secrets.** A group runs on a
+branch of this repository, from the workflow files in the queued commit, so it
+gets the secrets a fork's `pull_request` run never sees (BuildBuddy, the Unity
+licence) and `id-token: write` where a job grants it, exactly as the push run
+after a merge does. A workflow cannot withhold them from a fork's code, because
+that code can edit the workflow. Queue a fork's pull request only after
+reviewing every file CI executes (workflows, actions, scripts, build files and
+tests), and keep the branch settings **Dismiss stale pull request approvals
+when new commits are pushed** and **Require approval of the most recent
+reviewable push** on, so the reviewed code is the code that is queued.
+
+**A release PR in the queue.** Its group must test exactly the tree of its
+release branch (`ci_gate.py release-guard`, in `Detect CI-relevant changes`):
+release-prep built the draft's artifacts from the branch, and the queue,
+unlike the old up-to-date rule, never updates it. The guard compares trees
+only; that the push's release-prep run recreated the draft is still checked by
+hand. Master moves only through the queue, so the coordinator holds it for a
+release: (1) stop queueing and let the queue drain, (2) merge master into
+`release/v<version>` and push, (3) wait for that push's release-prep run to
+recreate the draft, (4) queue the release PR, which is now alone at the front,
+(5) resume queueing; pull requests queued behind it are fine. If the branch
+already holds master, step 2 pushes nothing and starts no run. Either way,
+before step 4 confirm that the latest push-triggered run succeeded on the
+branch head (`gh run list --workflow release-prep.yml --branch
+release/v<version> --event push --limit 1 --json
+databaseId,conclusion,headSha`; its `headSha` is the head, or the head's
+parent when the head is release-prep's own checksum commit, which starts no
+run) and that the draft exists (`gh release view v<version> --json isDraft`).
+An earlier success is not enough: a later attempt deletes the draft before
+recreating it, and a dry-run dispatch, which shares the branch's concurrency
+group, cancels a push-triggered run without recreating the draft. Re-run a
+cancelled run with `gh run rerun <run-id> --failed`: a full re-run starts
+again from the run's original commit, and its checksum push is rejected once
+the branch holds the checksum commit. A dispatch with `dry_run` off (rare
+and deliberate) also deletes and recreates the draft but is no push run: if
+one ran after the latest push run, check that dispatch the same way instead
+(`--event workflow_dispatch`). With **Only merge non-failing pull requests**
+on (see Merge queue), the release PR lands exactly its own group's commit even
+when merge limits merge it together with the pull requests behind it, so the
+guard on that group covers it.
+`gh pr merge` always queues at the back; to put a pull request at the front of
+a non-empty queue, use the UI's jump option (GraphQL `enqueuePullRequest` with
+`jump: true`), which rebuilds every group behind it.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
 target and feature set and pushes them to `ghcr.io/xybrid-ai/llama-natives`. It

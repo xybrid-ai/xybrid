@@ -20,6 +20,20 @@ A new backend or real-model suite is one ci.yml job gated on its flag
 its OPTIONAL_JOBS entry, its line in tooling-changes' outputs, and an entry in
 CI Success's needs. test_ci_gate.py fails until they agree. BAZEL_PATHS is
 bazel.yml's gate, read with `ci_gate.py bazel`.
+
+Merge queue: ci.yml and bazel.yml also run on `merge_group`, the commit
+GitHub's merge queue tests before it lands on master. A merge group is read
+like a push: its changed files are the comparison of the group's parent
+(`merge_group.base_sha`) with its head. The queue stacks one group per queued
+pull request, so the parent is master for the first and the group ahead of it
+otherwise, and each group selects for its own pull request, as each master
+push selects for its own commits. That is sound only while every group must
+pass on its own: the queue's "Only merge non-failing pull requests" setting
+stays on, or a failed group could land under a later one that never ran its
+jobs. `queue-strategy` enforces it, failing every group unless the queue's
+ruleset says so. `release-guard` keeps a release PR's tested tree equal to its
+release branch's tree, the tree release-prep builds the draft from (that the
+push's release-prep run finished is still checked by hand).
 """
 
 import argparse
@@ -560,8 +574,10 @@ def changed_paths(event: str, payload: object) -> Tuple[List[str], bool]:
             raise ValueError("Expected pull-request file pages")
         files = [entry for page in payload for entry in page]
         limit = 3000
-    elif event == "push":
-        # The compare endpoint returns at most 300 changed files.
+    elif event in ("push", "merge_group"):
+        # The compare endpoint returns at most 300 changed files. A merge
+        # group compares its parent (master, or the group queued ahead of it)
+        # with its head, so the list holds its own pull request's changes.
         if not isinstance(payload, dict) or not isinstance(payload.get("files"), list):
             raise ValueError("Expected a commit comparison with files")
         files = payload["files"]
@@ -652,6 +668,94 @@ def nightly() -> Dict[str, str]:
     return {key: str(value).lower() for key, value in selected.items()}
 
 
+_QUEUE_REF = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]{40}$")
+
+
+def queued_pr(head_ref: str) -> int:
+    """The pull request a merge group was created for, from its head ref.
+
+    GitHub names the group's branch `gh-readonly-queue/<base>/pr-<number>-<base sha>`;
+    the named pull request is the last one in the group.
+    """
+    match = _QUEUE_REF.match(head_ref)
+    if match is None:
+        raise ValueError(f"Not a merge-queue ref: {head_ref!r}")
+    return int(match[1])
+
+
+def release_guard(pr_branch: str, pr_tree: str, group_tree: str) -> str:
+    """Refuse a merge group that would land a release PR on a tree other than its branch's.
+
+    release-prep builds the draft's artifacts (the Android zip, the web and
+    observability archives) from the release branch, and release-publish
+    compares only the Flutter manifest and the XCFramework checksum with the
+    merge commit. Before the merge queue, the up-to-date rule made the squash
+    commit's tree the release branch's tree. The queue does not update the
+    branch, so the release PR's own group must hold exactly that tree: master
+    already merged into the branch and no pull request queued ahead of it.
+    Only the trees are compared: whether the push's release-prep run has
+    recreated the draft is not visible here and is still checked by hand.
+    """
+    if not pr_branch.startswith("release/v"):
+        return f"{pr_branch} is not a release branch; nothing to check."
+    if pr_tree != group_tree:
+        raise ValueError(
+            f"{pr_branch} would land a tree other than its own: master has moved past the branch, or "
+            "another pull request is queued ahead of it, and release-prep built the draft from the "
+            "branch. Hold the queue: stop queueing and let it drain, merge master into "
+            f"{pr_branch} and push, wait for that push's release-prep run to recreate the draft (if the "
+            "branch already held master, nothing is pushed: confirm that its latest push-triggered "
+            "release-prep run succeeded on its head, or on the head's parent when the head is release-prep's "
+            "checksum commit, and that the draft exists), then queue the release PR "
+            "with no pull request queued ahead of it (.github/workflows/README.md, "
+            "\"A release PR in the queue\")."
+        )
+    return (
+        f"{pr_branch}'s tree is the tree that lands; release-prep must have recreated the draft "
+        "from it (not checked here)."
+    )
+
+
+def queue_strategy(branch: str, rules: object) -> str:
+    """Refuse a merge group unless the branch's merge queue lands only groups that passed.
+
+    `rules` is `GET /repos/{owner}/{repo}/rules/branches/{branch}`: the active
+    ruleset rules on the branch, which any token that can read the repository
+    may read. Per-group job selection and release_guard both assume that a
+    queued pull request lands only when its own group passed: the queue's
+    "Only merge non-failing pull requests" setting, `grouping_strategy`
+    ALLGREEN. Under HEADGREEN a failed group lands with a later group that
+    passed, so a release PR whose guard failed, or a pull request whose group
+    skipped the jobs it needed, would still merge. Merge limits batch merges,
+    never builds: every queued pull request still gets its own group, so
+    ALLGREEN is all that is needed. GITHUB_TOKEN cannot read classic branch
+    protection, so a queue configured there is refused too: its setting cannot
+    be checked.
+    """
+    if not isinstance(rules, list):
+        raise ValueError(f"Expected the list of rules on {branch}, got {type(rules).__name__}")
+    queues = [rule for rule in rules if isinstance(rule, dict) and rule.get("type") == "merge_queue"]
+    if not queues:
+        raise ValueError(
+            f"No ruleset requires a merge queue on {branch}, so this group cannot check that a failed group "
+            "never lands under a passing one. Configure the merge queue in a repository ruleset that "
+            f"targets {branch} (Settings > Rules > Rulesets), with \"Only merge non-failing pull requests\" "
+            "on, not in classic branch protection, whose settings GITHUB_TOKEN cannot read "
+            "(.github/workflows/README.md, \"Merge queue\")."
+        )
+    for rule in queues:
+        parameters = rule.get("parameters")
+        strategy = parameters.get("grouping_strategy") if isinstance(parameters, dict) else None
+        if strategy != "ALLGREEN":
+            source = f"{rule.get('ruleset_source', '?')} ruleset {rule.get('ruleset_id', '?')}"
+            raise ValueError(
+                f"The merge queue on {branch} ({source}) has grouping strategy {strategy!r}: a failed group "
+                "can land with a later one that passed, which per-group job selection and the release guard "
+                "do not allow. Turn on \"Only merge non-failing pull requests\" (ALLGREEN) in that ruleset."
+            )
+    return f"{branch}'s merge queue lands a pull request only when its own group passed (ALLGREEN)."
+
+
 def check_jobs(needs: dict) -> None:
     detector = needs.get("tooling-changes", {})
     if detector.get("result") != "success":
@@ -674,16 +778,26 @@ def check_jobs(needs: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    changes = commands.add_parser("changes", help="classify a push or pull request's changed files")
-    changes.add_argument("event", choices=("push", "pull_request"))
+    changes = commands.add_parser("changes", help="classify a push, pull request or merge group's changed files")
+    changes.add_argument("event", choices=("push", "pull_request", "merge_group"))
     changes.add_argument("files", type=Path)
-    gate = commands.add_parser("bazel", help="whether a push or pull request changed a Bazel input")
-    gate.add_argument("event", choices=("push", "pull_request"))
+    gate = commands.add_parser("bazel", help="whether a push, pull request or merge group changed a Bazel input")
+    gate.add_argument("event", choices=("push", "pull_request", "merge_group"))
     gate.add_argument("files", type=Path)
     manual = commands.add_parser("dispatch", help="select jobs for a workflow_dispatch run")
     manual.add_argument("lanes", nargs="?", default="", help="comma-separated lanes; empty selects every lane")
     manual.add_argument("--ref", default="", help="the run's github.ref")
     commands.add_parser("nightly", help="select jobs for the scheduled run on master")
+    queue = commands.add_parser("queued-pr", help="print the pull request a merge group's head ref names")
+    queue.add_argument("head_ref")
+    strategy = commands.add_parser(
+        "queue-strategy", help="refuse a merge queue that can land failed groups (the branch's rules on stdin)"
+    )
+    strategy.add_argument("branch", help="the merge queue's base branch")
+    guard = commands.add_parser("release-guard", help="refuse a merge group that changes a release PR's tree")
+    guard.add_argument("pr_branch", help="the queued pull request's head branch")
+    guard.add_argument("pr_tree", help="tree SHA of the pull request's head commit")
+    guard.add_argument("group_tree", help="tree SHA of the merge group's head commit")
     commands.add_parser("check", help="verify CI Success's needs (JSON on stdin)")
     args = parser.parse_args()
     try:
@@ -695,6 +809,15 @@ def main() -> int:
             outputs = dispatch(args.lanes, args.ref)
         elif args.command == "nightly":
             outputs = nightly()
+        elif args.command == "queued-pr":
+            print(queued_pr(args.head_ref))
+            return 0
+        elif args.command == "queue-strategy":
+            print(queue_strategy(args.branch, json.load(sys.stdin)))
+            return 0
+        elif args.command == "release-guard":
+            print(release_guard(args.pr_branch, args.pr_tree, args.group_tree))
+            return 0
         else:
             check_jobs(json.load(sys.stdin))
             print("All required CI jobs passed or were correctly skipped.")

@@ -1,4 +1,4 @@
-# Purpose: The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges, and runs nightly on master.
+# Purpose: The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master.
 name: "CI: Workspace"
 
 # The one workflow that validates pull requests (with bazel.yml). New coverage
@@ -8,6 +8,14 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # The merge queue's test of master plus the pull requests queued up to and
+  # including this one. CI Success is required here as on the pull request:
+  # without this trigger a queued PR waits for a check that never reports.
+  # The group is gated like a push, on its diff against its parent: master for
+  # the first queued PR, the group ahead of it otherwise
+  # (ci_gate.py changes merge_group).
+  merge_group:
+    types: [checks_requested]
   # A manual run executes every job; `lanes` narrows the lanes, except on
   # master, where ci_gate.py ignores it and runs every lane.
   workflow_dispatch:
@@ -33,9 +41,12 @@ on:
 # does (its group is its commit): each push selects lanes from its own diff, so
 # a later push would not run the earlier one's lanes again, and only master
 # runs save the shared caches. The nightly has a group of its own, so neither
-# kind cancels it.
+# kind cancels it. A merge group keys on its head commit, never its ref: the
+# ref (gh-readonly-queue/master/pr-<n>-<base sha>) repeats when a PR is
+# re-queued onto the same base, and a re-run of the old group's run would then
+# cancel the live group's, which ejects the PR from the queue.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.event_name == 'schedule' && 'nightly' || github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha) || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions: read-all
@@ -73,6 +84,41 @@ jobs:
       decision: ${{ steps.filter.outputs.decision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Per-group job selection and the release guard below hold only while a
+      # queued pull request lands on its own group's result ("Only merge
+      # non-failing pull requests"). GITHUB_TOKEN reads that setting from the
+      # queue's ruleset; a queue in classic branch protection is unreadable, so
+      # it fails too (ci_gate.py queue_strategy says why).
+      - name: Check the merge queue lands a pull request only on its own group's result
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          BRANCH="${BASE_REF#refs/heads/}"
+          gh api "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100" \
+            | python3 tools/scripts/ci_gate.py queue-strategy "$BRANCH"
+      # The queue does not update a release branch the way the up-to-date rule
+      # did, so a release PR's group must test exactly the tree release-prep
+      # built the draft from (ci_gate.py release_guard says why).
+      - name: Check a queued release PR lands its release branch's exact tree
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          PR="$(python3 tools/scripts/ci_gate.py queued-pr "$QUEUE_REF")"
+          PR_JSON="$(gh api "repos/$REPOSITORY/pulls/$PR")"
+          PR_BRANCH="$(jq -r .head.ref <<<"$PR_JSON")"
+          PR_SHA="$(jq -r .head.sha <<<"$PR_JSON")"
+          PR_TREE="$(gh api "repos/$REPOSITORY/commits/$PR_SHA" --jq .commit.tree.sha)"
+          GROUP_TREE="$(gh api "repos/$REPOSITORY/commits/$GROUP_SHA" --jq .commit.tree.sha)"
+          python3 tools/scripts/ci_gate.py release-guard "$PR_BRANCH" "$PR_TREE" "$GROUP_TREE"
       - name: Check changed paths
         id: filter
         # pipefail: a ci_gate.py error must fail the step, not vanish into tee.
@@ -81,7 +127,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BEFORE_SHA: ${{ github.event.before }}
+          # A push compares the pushed range. A merge group compares its parent
+          # (master, or the group queued ahead of it) with its head, so it
+          # selects for its own PR; each group ahead selected for its own.
+          BEFORE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
           LANES: ${{ inputs.lanes }}

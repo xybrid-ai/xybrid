@@ -28,6 +28,9 @@ from ci_gate import (
     glob_regex,
     nightly,
     path_selected,
+    queue_strategy,
+    queued_pr,
+    release_guard,
 )
 
 REPO = Path(__file__).resolve().parents[3]
@@ -161,6 +164,19 @@ class ChangeSelectionTests(unittest.TestCase):
     def test_push_uses_the_same_docs_rule(self):
         self.assertEqual(classify("push", {"files": pr_files("README.md")[0]})["full_ci"], "false")
         self.assertEqual(classify("push", {"files": pr_files("Cargo.lock")[0]})["full_ci"], "true")
+
+    def test_a_merge_group_is_read_like_a_push(self):
+        # The group's diff against its parent (master, or the group queued
+        # ahead), the comparison a push to master gets.
+        for paths, full in ((("README.md",), "false"), (("README.md", "Cargo.lock"), "true")):
+            with self.subTest(paths=paths):
+                payload = {"files": pr_files(*paths)[0]}
+                self.assertEqual(classify("merge_group", payload), classify("push", payload))
+                self.assertEqual(classify("merge_group", payload)["full_ci"], full)
+        capped = {"files": pr_files(*(["README.md"] * 300))[0]}
+        self.assertTrue(all(value == "true" for value in classify("merge_group", capped).values()))
+        with self.assertRaises(ValueError):
+            classify("merge_group", pr_files("Cargo.lock"))
 
     def test_js_release_surfaces_run_full_ci(self):
         for path in (
@@ -688,6 +704,21 @@ class BazelGateTests(unittest.TestCase):
         self.assertTrue(self.relevant())
         self.assertEqual(bazel("push", {"files": []})["relevant"], "true")
 
+    def test_a_merge_group_reads_its_diff_against_master(self):
+        self.assertEqual(bazel("merge_group", {"files": pr_files("crates/xybrid-core/src/lib.rs")[0]})["relevant"], "true")
+        self.assertEqual(bazel("merge_group", {"files": pr_files("README.md")[0]})["relevant"], "false")
+        self.assertEqual(bazel("merge_group", {"files": []})["relevant"], "true")
+
+    def test_the_master_only_lanes_skip_pull_requests_and_the_merge_queue(self):
+        # A queued group holding a macOS runner, or fetching the MSVC payload,
+        # would run once per queued PR.
+        jobs = gen_workflow_index.read_jobs(WORKFLOWS / "bazel.yml")
+        for job in ("bazel-macos-metal", "bazel-windows-msvc"):
+            with self.subTest(job=job):
+                self.assertEqual(
+                    jobs[job].condition, "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"
+                )
+
     def test_the_push_trigger_lists_the_same_paths(self):
         # Pushes to master filter at the trigger; pull requests filter in the
         # `changes` job through this registry. Both must select the same runs.
@@ -706,9 +737,110 @@ class BazelGateTests(unittest.TestCase):
 
     def test_the_changes_job_reads_the_registry(self):
         changes = job_text("bazel.yml", "changes")
-        self.assertIn("python3 tools/scripts/ci_gate.py bazel pull_request", changes)
+        self.assertIn('python3 tools/scripts/ci_gate.py bazel "$EVENT_NAME"', changes)
+        self.assertIn('compare/$QUEUE_BASE_SHA...$QUEUE_HEAD_SHA', changes)
         self.assertIn("sparse-checkout: tools/scripts/ci_gate.py", changes)
         self.assertIn("shell: bash", changes)
+
+
+class MergeQueueTests(unittest.TestCase):
+    """Both required workflows report in the merge queue, gated on what lands."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def test_both_required_workflows_run_on_merge_groups(self):
+        for workflow in ("ci.yml", "bazel.yml"):
+            with self.subTest(workflow=workflow):
+                text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+                self.assertRegex(text, r"\n  merge_group:\n    types: \[checks_requested\]\n")
+
+    def test_ci_compares_a_merge_group_with_its_base(self):
+        step = job_text("ci.yml", "tooling-changes")
+        self.assertIn(
+            "BEFORE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha "
+            "|| github.event.before }}",
+            step,
+        )
+        self.assertIn('compare/$BEFORE_SHA...$CURRENT_SHA', step)
+
+    def test_a_merge_group_never_cancels_another_groups_run(self):
+        # The queue ref repeats when a PR is re-queued onto the same base; a
+        # group keyed on it lets the old group's re-run cancel the live one.
+        expected = {
+            "ci.yml": "github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha)",
+            "bazel.yml": "github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha)",
+        }
+        for workflow, key in expected.items():
+            with self.subTest(workflow=workflow):
+                text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+                group = re.search(r"^concurrency:\n  group: (.*)$", text, re.M)[1]
+                self.assertIn(key, group)
+
+    @staticmethod
+    def own_step(job, command):
+        """The text of the step that runs `command`, from its `- name:` line."""
+        end = job.index(command)
+        return job[job.rindex("- name:", 0, end):end]
+
+    def test_ci_guards_a_queued_release_pr_before_selecting_jobs(self):
+        step = job_text("ci.yml", "tooling-changes")
+        guard = step.index("ci_gate.py release-guard")
+        self.assertLess(guard, step.index("ci_gate.py changes"))
+        self.assertIn("if: github.event_name == 'merge_group'", self.own_step(step, "ci_gate.py release-guard"))
+
+    def test_ci_checks_the_queue_strategy_before_anything_reads_a_group(self):
+        job = job_text("ci.yml", "tooling-changes")
+        check = job.index("ci_gate.py queue-strategy")
+        self.assertLess(check, job.index("ci_gate.py release-guard"))
+        self.assertLess(check, job.index("ci_gate.py changes"))
+        step = self.own_step(job, "ci_gate.py queue-strategy")
+        self.assertIn("if: github.event_name == 'merge_group'", step)
+        self.assertIn('gh api "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100"', step)
+        self.assertIn("shell: bash", step, "pipefail: a refused strategy must fail the step")
+
+    @staticmethod
+    def queue_rule(strategy, ruleset_id=7):
+        return {
+            "type": "merge_queue",
+            "ruleset_source": "xybrid-ai/xybrid",
+            "ruleset_id": ruleset_id,
+            "parameters": {"grouping_strategy": strategy, "max_entries_to_merge": 5, "merge_method": "SQUASH"},
+        }
+
+    def test_a_queue_that_lands_only_passing_groups_is_accepted(self):
+        rules = [{"type": "deletion"}, self.queue_rule("ALLGREEN")]
+        self.assertIn("ALLGREEN", queue_strategy("master", rules))
+
+    def test_a_queue_that_lands_failed_groups_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "ruleset 9.*'HEADGREEN'.*Only merge non-failing pull requests"):
+            queue_strategy("master", [self.queue_rule("ALLGREEN"), self.queue_rule("HEADGREEN", ruleset_id=9)])
+
+    def test_a_queue_whose_strategy_cannot_be_read_is_refused(self):
+        # Classic branch protection is unreadable to GITHUB_TOKEN: no rule shows.
+        for rules in ([], [{"type": "required_status_checks"}], [{"type": "merge_queue"}]):
+            with self.subTest(rules=rules), self.assertRaises(ValueError):
+                queue_strategy("master", rules)
+        with self.assertRaisesRegex(ValueError, "repository ruleset that targets master"):
+            queue_strategy("master", [])
+        with self.assertRaises(ValueError):
+            queue_strategy("master", {"message": "Not Found"})
+
+    def test_the_queued_pull_request_comes_from_the_group_ref(self):
+        self.assertEqual(queued_pr(f"refs/heads/gh-readonly-queue/master/pr-911-{self.SHA}"), 911)
+        self.assertEqual(queued_pr(f"gh-readonly-queue/master/pr-7-{self.SHA}"), 7)
+        for ref in ("refs/heads/master", f"refs/heads/gh-readonly-queue/master/pr-x-{self.SHA}", "refs/pull/9/merge"):
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                queued_pr(ref)
+
+    def test_a_release_pr_must_land_the_tree_release_prep_built(self):
+        self.assertIn("is the tree that lands", release_guard("release/v0.24.0", "aaa", "aaa"))
+        with self.assertRaisesRegex(ValueError, "Hold the queue.*merge master into release/v0.24.0"):
+            release_guard("release/v0.24.0", "aaa", "bbb")
+
+    def test_other_pull_requests_may_land_on_any_tree(self):
+        for branch in ("theGlenn/feature", "dependabot/cargo/serde-1.0", "release-notes"):
+            with self.subTest(branch=branch):
+                self.assertIn("not a release branch", release_guard(branch, "aaa", "bbb"))
 
 
 class PipelineShapeTests(unittest.TestCase):
