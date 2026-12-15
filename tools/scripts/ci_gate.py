@@ -496,6 +496,7 @@ OPTIONAL_JOBS = {
     "observability": "observability",
     "test-candle": "candle",
     "test-whispercpp-integration": "whispercpp",
+    "test-whispercpp-cpu": "whispercpp",
     "test-transcribecpp-batch": "transcribecpp",
     "test-policy-routing": "policy_routing",
     "llamacpp-validate": "llamacpp",
