@@ -66,19 +66,10 @@ jobs:
         timeout-minutes: 5
         run: bazelisk info release
 
-      # A fresh simulator's first boot spends one to four minutes in data
-      # migration, which the Swift unit tests used to wait out after the
-      # build. Starting it here overlaps that with Bazel. Left booted, it can
-      # hold memory through the build's fat-LTO link of xybrid_bolt_staticlib,
-      # which then swaps. In runs on 2026-12-12 that link took 922 and 1197 s
-      # with the simulator up, and 278 to 658 s with it shut down after its
-      # first boot or started after the build; a runner whose CoreSimulator
-      # hung before any simulator existed took 1280 s too, so it is not the
-      # only cause. So a detached watcher shuts the simulator down once the
-      # first boot completes, and "Boot the test simulator again" boots it
-      # after the build, without the migration. Best effort: when this fails
-      # or runs out of time, SIM_ID stays unset and the test step creates and
-      # boots one itself.
+      # A fresh simulator spends about two minutes in data migration, which
+      # the Swift unit tests used to wait out after the build. Starting it here
+      # overlaps that with Bazel. Best effort: when this fails or runs out of
+      # time, SIM_ID stays unset and the test step creates and boots one itself.
       - name: Start the test simulator
         continue-on-error: true
         timeout-minutes: 1
@@ -86,12 +77,6 @@ jobs:
           set -euo pipefail
           SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh --start-only)"
           echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
-          # The watcher and "Boot the test simulator again" race to create the
-          # claim directory, which mkdir does atomically: the watcher shuts the
-          # simulator down only if it claims first, then marks the shutdown
-          # done, even a failed one, for that step to wait on.
-          nohup bash -c 'xcrun simctl bootstatus "$1" && mkdir "$2" && { xcrun simctl shutdown "$1"; touch "$2/done"; }' \
-            _ "$SIM_ID" "$RUNNER_TEMP/test-simulator-claim" > "$RUNNER_TEMP/test-simulator-watcher.log" 2>&1 &
 
       # Same --config=rust-lto as release-prep.yml: the steps below compile
       # the Swift wrapper and run its unit tests against this archive, so they
@@ -111,36 +96,6 @@ jobs:
       # when the upload fails too.
       - name: Build XCFramework (Bazel)
         run: tools/scripts/bazel-remote-fallback.sh build --config=ios --config=rust-lto //bindings/apple:XybridFFI
-
-      # The watcher has usually shut the migrated simulator down by now. Its
-      # second boot takes about a minute and settles while the XCFramework is
-      # staged and verified and the wrapper compiles, three minutes or so, so
-      # the unit tests start at once: that step took 50 to 145 s, against
-      # 245 s when it booted the simulator itself (runs of 2026-12-12 and 13).
-      # A build that ends near the first boot's end (a fully cached one) races
-      # the watcher for the claim directory. If this step claims it first, the
-      # watcher leaves the simulator booted. If the watcher did, this step
-      # waits for its shutdown, which took 15 to 81 s in those runs, and then
-      # boots; a simulator still shutting down after that is the test step's
-      # to boot.
-      - name: Boot the test simulator again
-        if: env.SIM_ID != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          claim="$RUNNER_TEMP/test-simulator-claim"
-          if ! mkdir "$claim" 2>/dev/null; then
-            for _ in $(seq 100); do
-              [ -e "$claim/done" ] && break
-              sleep 1
-            done
-          fi
-          current="$(xcrun simctl list devices --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"].values(); print(next((d["state"] for ds in devices for d in ds if d["udid"] == sys.argv[1]), ""))' "$SIM_ID")"
-          echo "Test simulator $SIM_ID: $current"
-          if [ "$current" = "Shutdown" ]; then
-            xcrun simctl boot "$SIM_ID"
-          fi
 
       - name: Stage XCFramework
         # Unzip the Bazel output to the path Package.swift's local-natives mode +
@@ -255,8 +210,7 @@ jobs:
 
       - name: Run Swift unit tests (iOS Simulator)
         # The generic build above can't execute tests (no bootable device).
-        # This waits for the pre-started simulator "Boot the test simulator
-        # again" left booting.
+        # This waits for the simulator "Start the test simulator" began booting.
         # Without one, or when it does not finish booting in time,
         # boot-ci-simulator.sh creates an iPhone on the newest available iOS
         # runtime and boots it, rather than naming a pre-created device (see
@@ -265,13 +219,10 @@ jobs:
         timeout-minutes: 12
         run: |
           set -euo pipefail
-          # The pre-started simulator began its second boot, about a minute
-          # long, before staging, verification and the wrapper compile, three
-          # minutes or so; still on its first boot after a fully cached build,
-          # it has been booting longer. A fresh boot takes two and a half to
-          # four minutes. One still booting after three more has stalled:
-          # replace it while this step still has time for a fresh boot and the
-          # tests.
+          # The pre-started simulator has been booting for the whole build, at
+          # least eight minutes, and a fresh boot takes about two and a half.
+          # One still booting after three more has stalled: replace it while
+          # this step still has time for a fresh boot and the tests.
           PRESTARTED_BOOT_WAIT=180
           # Succeeds when simulator $1 finishes booting within $2 seconds.
           booted_within() {
