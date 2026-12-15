@@ -1684,13 +1684,17 @@ jobs:
           BRANCH: ${{ needs.check-release-branch.outputs.branch }}
         run: |
           set -euo pipefail
-          # android-libs is kept for three days only (it links the speech
-          # engine). A re-run after it expired would otherwise create a draft
-          # without the zip that publish-kotlin needs once the tag is public.
-          if [ ! -f "artifacts/xybrid-android-${TAG}.zip" ]; then
-            echo "::error::artifacts/xybrid-android-${TAG}.zip is missing (the android-libs artifact expires after three days). Re-run all jobs of this workflow."
-            exit 1
-          fi
+          # android-libs and xcframework are kept for three days only (both
+          # link the speech engine), and the download above skips an expired
+          # artifact without failing. A re-run after one expired would
+          # otherwise create a draft without the zip that publish-kotlin, or
+          # Package.swift and the React Native pod, need once the tag is public.
+          for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do
+            if [ ! -f "artifacts/$zip" ]; then
+              echo "::error::artifacts/$zip is missing (its artifact expires after three days). Re-run all jobs of this workflow."
+              exit 1
+            fi
+          done
 
           shopt -s nullglob
           flutter_assets=(artifacts/xybrid-flutter-"${TAG}"*)

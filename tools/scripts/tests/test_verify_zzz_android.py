@@ -933,6 +933,11 @@ class WorkflowHygieneTests(unittest.TestCase):
         comparisons = re.findall(r"secrets\.ZZZ_\w+( != '')?", header(job_text))
         self.assertTrue(comparisons)
         self.assertTrue(all(comparisons), "job env may only compare the secrets with ''")
+        # No other secret in the job env (every step would see it), and none
+        # read by index or as a whole.
+        self.assertEqual(header(job_text).count("secrets."), len(comparisons))
+        for spelling in ("secrets[", "toJSON(secrets"):
+            self.assertNotIn(spelling, job_text)
         self.assertIn(f"      {flag}: ${{{{ secrets.ZZZ_GITHUB_TOKEN != ''", header(job_text))
         total = text.count("secrets.ZZZ_") - sum(job(text, other).count("secrets.ZZZ_") for other in shared_with)
         self.assertEqual(total, stage.count("secrets.ZZZ_") + header(job_text).count("secrets.ZZZ_"))
@@ -1043,7 +1048,9 @@ class WorkflowHygieneTests(unittest.TestCase):
         draft = job(text, "create-draft-release")
         self.assertIn("      - verify-android-gradle\n", header(draft))
         create = steps(draft)[first(steps(draft), "gh release create")]
-        check = create.index('if [ ! -f "artifacts/xybrid-android-${TAG}.zip" ]; then')
+        check = create.index('for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do\n'
+                             '            if [ ! -f "artifacts/$zip" ]; then\n')
+        self.assertLess(check, create.index("exit 1"))
         self.assertLess(check, create.index("gh release delete"))
         self.assertLess(check, create.index("gh release create"))
 

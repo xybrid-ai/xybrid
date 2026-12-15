@@ -823,10 +823,19 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
             self.assertIn(line + "\n", self.head + "\n")
         for line in ("      id-token: write ", "      attestations: write "):
             self.assertIn(line, self.head)
-        # The job env only compares the secrets with ''.
+        # The job env only compares the secrets with '', and holds no other
+        # secret: every step, Bazel included, would see it. The job reads them
+        # four times in all (two comparisons, the staging step's two), never
+        # by index or as a whole.
         comparisons = re.findall(r"secrets\.ZZZ_\w+( != '')?", self.head)
         self.assertEqual([" != ''", " != ''"], comparisons)
+        self.assertEqual(2, self.head.count("secrets."))
+        self.assertEqual(4, without_comments(self.job).count("secrets."))
+        for spelling in ("secrets[", "toJSON(secrets"):
+            self.assertNotIn(spelling, self.job)
         self.assertNotIn("zzz-engine", without_comments(self.job))
+        # Every step blocks: a failed gate must not reach attestation.
+        self.assertNotIn("continue-on-error", self.job)
 
     def test_one_secret_bearing_step_straight_after_checkout_that_fails_closed(self):
         blocks = self.blocks
@@ -923,6 +932,9 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         self.assertNotIn("--no-speech", self.text)
         self.assertIn("subject-path: dist/XybridFFI-${{ needs.check-release-branch.outputs.tag }}.xcframework.zip",
                       blocks[order[2]])
+        # One upload: the gated zip. The Bazel disk cache holds the isolated
+        # engine archive and must never leave the runner.
+        self.assertEqual([order[3]], [i for i, block in enumerate(blocks) if "upload-artifact@" in block])
         upload = blocks[order[3]]
         self.assertIn(f"uses: {UPLOAD}", upload)
         for needle in ("name: xcframework", "path: dist/XybridFFI-*.xcframework.zip",
@@ -931,6 +943,47 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         # The checksum job pins exactly this artifact.
         patch = job_steps(workflow_job(self.text, "patch-spm-checksum"))
         self.assertIn("name: xcframework", patch[first_step(patch, "actions/download-artifact@")])
+
+    def test_the_draft_refuses_to_exist_without_the_short_lived_zip(self):
+        # The artifact expires after three days and the draft's download skips
+        # an expired one without failing.
+        draft = workflow_job(self.text, "create-draft-release")
+        create = job_steps(draft)[first_step(job_steps(draft), "gh release create")]
+        check = create.index('for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do\n'
+                             '            if [ ! -f "artifacts/$zip" ]; then\n')
+        self.assertLess(check, create.index("exit 1"))
+        self.assertLess(check, create.index("gh release create"))
+
+
+class BazelRepoCacheActionTests(unittest.TestCase):
+    """The one repository action that runs beside the staged engine inputs.
+
+    release-prep's build-xcframework and build-android and the proof lanes run
+    .github/actions/bazel-repo-cache while the private slices sit on the runner.
+    Other lanes share it, so an edit made for them changes what runs there.
+    """
+
+    def setUp(self):
+        self.text = (ROOT / ".github/actions/bazel-repo-cache/action.yml").read_text(encoding="utf-8")
+        self.code = without_comments(self.text)
+
+    def test_only_the_pinned_cache_action_runs_inside_it(self):
+        used = set(re.findall(r"uses: (\S+)", self.code))
+        self.assertEqual({"actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"}, used)
+
+    def test_it_installs_nothing_and_reads_no_secret(self):
+        self.assertNotRegex(self.code, r"\bbrew\b")
+        # A downloaded script piped into a shell (`| shasum` is fine).
+        self.assertNotRegex(self.code, r"\|\s*(?:sudo\s+)?(?:ba|z)?sh\b")
+        for needle in ("secrets", "pip install", "npm install", "gem install"):
+            self.assertNotIn(needle, self.code)
+
+    def test_it_caches_no_engine_path(self):
+        cached = re.findall(r"^\s+path: (.+)$", self.code, re.M)
+        self.assertTrue(cached)
+        for path in cached:
+            for needle in ("zzz", "RUNNER_TEMP", "bazel-disk-cache", "bazel-out"):
+                self.assertNotIn(needle, path)
 
 
 if __name__ == "__main__":
