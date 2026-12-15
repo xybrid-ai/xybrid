@@ -25,6 +25,18 @@ cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
 
 Windows 电脑还需要安装 [x64 Visual C++ 可再发行程序包](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。如需指定其他 ONNX Runtime 库，请在启动 Godot 或游戏前将 `ORT_DYLIB_PATH` 设为该库的完整路径。
 
+## 再分发
+
+分发插件或导出的游戏时，请保留许可声明。插件的 `bin/` 目录包含以下文件。
+
+- `xybrid-NOTICE.txt` 包含 Xybrid 的声明和 Apache-2.0 许可全文。
+- `NOTICE` 包含 llama.cpp 的许可声明。
+- `MPL-2.0-NOTICE.txt` 包含 MPL-2.0 许可全文，以及 godot-rust 和 `option-ext` 对应版本的源码下载链接。
+
+Linux 和 Windows 导出包将这些文件和 ONNX Runtime 的许可声明一起放在 `licenses/xybrid` 下。macOS 导出包将这些文件放在 `Xybrid Godot.framework/Resources` 下。
+
+源码链接指向 `Cargo.lock` 中锁定的未经修改的 crate。如果修改了 MPL 覆盖的文件，请按照 [MPL-2.0](https://www.mozilla.org/en-US/MPL/2.0/#responsibilities) 向接收者提供包含修改的对应源码，并在构建前更新许可声明中的源码获取方式。
+
 ## 加载和运行
 
 将以下脚本挂到一个 Node 上。第一次从注册表加载时会下载模型。要离线使用本地模型，可以将 `model_from_registry` 换成 `model_from_directory(path)`，传入含有 `model_metadata.json` 的目录，也可以用 `model_from_bundle(path)` 加载模型包。这些接口需要文件系统路径。访问 `user://` 下的文件时，可用 `ProjectSettings.globalize_path()` 转换路径。

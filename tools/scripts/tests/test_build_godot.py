@@ -8,12 +8,14 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "build-godot.sh"
 ADDON = Path("bindings/godot/addons/xybrid")
+MPL_NOTICE = Path("bindings/godot/MPL-2.0-NOTICE.txt")
 LINUX_LIB = "libxybrid_godot.so"
 
 
@@ -46,10 +48,14 @@ raise SystemExit(stager.main())
         notice = self.root / "crates/llama-cpp-sys/NOTICE"
         notice.parent.mkdir(parents=True)
         notice.write_text("notice")
+        (self.root / "NOTICE").write_text("project notice\n")
+        (self.root / "LICENSE").write_text("project license\n")
+        (self.root / MPL_NOTICE).parent.mkdir(parents=True)
+        shutil.copy(SCRIPT.parents[2] / MPL_NOTICE, self.root / MPL_NOTICE)
         self.stub("uname", "echo Linux")
         self.stub("cargo", r"""
 case "$*" in
-  build*"--message-format=json-render-diagnostics"*) ;;
+  "build --locked "*"--message-format=json-render-diagnostics"*) ;;
   *) exit 2 ;;
 esac
 echo '{"reason":"build-script-executed"}'
@@ -75,6 +81,29 @@ exit "$BUILD_STATUS"
             ["bash", str(self.script), profile], env=env, capture_output=True, text=True
         )
 
+    def test_mpl_sources_match_locked_crates(self):
+        lock = tomllib.loads((SCRIPT.parents[2] / "Cargo.lock").read_text())
+        expected = set()
+        for package in lock["package"]:
+            name = package["name"]
+            if name in {"godot", "gdextension-api", "option-ext"} or name.startswith("godot-"):
+                self.assertEqual(
+                    package["source"], "registry+https://github.com/rust-lang/crates.io-index"
+                )
+                expected.add(f"https://static.crates.io/crates/{name}/{name}-{package['version']}.crate")
+        notice = (self.root / MPL_NOTICE).read_text()
+        self.assertIn("Mozilla Public License Version 2.0", notice)
+        self.assertEqual({line for line in notice.splitlines() if line.startswith("https://")}, expected)
+
+    def assert_notices(self, directory):
+        self.assertEqual((directory / "NOTICE").read_text(), "notice")
+        self.assertEqual(
+            (directory / "xybrid-NOTICE.txt").read_text(), "project notice\nproject license\n"
+        )
+        self.assertEqual(
+            (directory / MPL_NOTICE.name).read_bytes(), (self.root / MPL_NOTICE).read_bytes()
+        )
+
     def test_macos_exports_the_framework_once_with_its_own_metadata(self):
         self.stub("uname", "echo Darwin")
         self.stub("install_name_tool", "exit 0")
@@ -90,7 +119,8 @@ exit "$BUILD_STATUS"
         resources = self.root / ADDON / framework / "Resources"
         plist = plistlib.loads((resources / "Info.plist").read_bytes())
         self.assertEqual(plist["CFBundleSupportedPlatforms"], ["MacOSX"])
-        self.assertEqual((resources / "NOTICE").read_text(), "notice")
+        self.assert_notices(resources)
+        self.assert_notices(self.root / ADDON / "bin")
         descriptor = (SCRIPT.parents[2] / ADDON / "xybrid.gdextension").read_text()
         # Listing the same framework as a dependency duplicates its symlinks.
         self.assertIn(f'macos.debug = "{framework}"', descriptor)
@@ -124,6 +154,9 @@ exit "$BUILD_STATUS"
                     exports = json.loads(block + "}")
                     self.assertEqual(exports[f"{folder}/{runtime}"], "")
                     self.assertEqual(exports[f"{folder}/onnxruntime-NOTICE.txt"], "licenses/xybrid")
+                    for name in ("NOTICE", "xybrid-NOTICE.txt", MPL_NOTICE.name):
+                        self.assertEqual(exports[f"bin/{name}"], "licenses/xybrid")
+                    self.assert_notices(self.root / ADDON / "bin")
                     for path in exports:
                         self.assertTrue((self.root / ADDON / path).is_file(), path)
                     # A second profile must work offline using the same package.
@@ -183,11 +216,11 @@ echo converted/debug/xybrid_godot.dll
                 result = self.build(*paths)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(LINUX_LIB, result.stderr)
-                self.assertFalse((self.root / "bindings").exists())
+                self.assertFalse((self.root / ADDON).exists())
 
     def test_failed_build_cannot_stage_a_reported_library(self):
         library = self.root / LINUX_LIB
         library.write_bytes(b"fixture")
         result = self.build(library, status=1)
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.root / "bindings").exists())
+        self.assertFalse((self.root / ADDON).exists())

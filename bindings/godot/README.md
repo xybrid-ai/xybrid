@@ -22,6 +22,18 @@ On Linux and Windows x86-64, the build downloads ONNX Runtime 1.23.2 from Micros
 
 Windows machines also need the [x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). To use a different ONNX Runtime library, set `ORT_DYLIB_PATH` to its full path before starting Godot or the game.
 
+## Redistribution
+
+Keep the notices with the addon and exported games. The addon’s `bin/` directory includes these files.
+
+- `xybrid-NOTICE.txt` contains Xybrid’s notice and Apache-2.0 license.
+- `NOTICE` contains the llama.cpp notices.
+- [`MPL-2.0-NOTICE.txt`](MPL-2.0-NOTICE.txt) contains the MPL-2.0 license and versioned source links for godot-rust and `option-ext`.
+
+Linux and Windows exports include these files alongside the ONNX Runtime notices in `licenses/xybrid`. On macOS, look in `Xybrid Godot.framework/Resources`.
+
+The source links refer to the unmodified crates in `Cargo.lock`. If you change MPL-covered files, make the corresponding source, including your changes, available to recipients under [MPL-2.0](https://www.mozilla.org/en-US/MPL/2.0/#responsibilities). Update the notice before building so recipients can find that source.
+
 ## Load and run
 
 Attach this script to a Node. The first registry load downloads the model. To run offline with a local model, replace `model_from_registry` with `model_from_directory(path)` for a directory containing `model_metadata.json`, or `model_from_bundle(path)`. Pass a filesystem path, using `ProjectSettings.globalize_path()` for files on disk under `user://`.
@@ -123,7 +135,7 @@ Run the headless smoke test from the repository root. It builds the debug addon,
 tools/scripts/godot-smoke.sh
 ```
 
-The build script stages the library under `bindings/godot/addons/xybrid/bin/<platform>/<profile>/` and puts the llama.cpp notice in `bin/NOTICE`. Keep that notice when distributing the addon. The macOS framework lives under `bin/macos/<profile>/`.
+The build script stages the library under `bindings/godot/addons/xybrid/bin/<platform>/<profile>/`. The macOS framework lives under `bin/macos/<profile>/`.
 
 | Build variable | Effect |
 | --- | --- |

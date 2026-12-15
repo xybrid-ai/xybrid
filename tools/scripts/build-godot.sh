@@ -2,8 +2,8 @@
 # build-godot.sh
 #
 # Build the xybrid-godot GDExtension for the host and stage it in the addon at
-# `bindings/godot/addons/xybrid/bin/<platform>/<profile>/`, with llama.cpp's
-# third-party NOTICE and the dynamic ONNX Runtime on Linux and Windows.
+# `bindings/godot/addons/xybrid/bin/<platform>/<profile>/`, with third-party
+# notices and the dynamic ONNX Runtime on Linux and Windows.
 #
 # This is the contributor build: cargo on purpose, like Flutter's dev path.
 # The binding has no Bazel target or release artifact yet.
@@ -53,7 +53,7 @@ cd "$ROOT"
 # Only stage the cdylib reported by this invocation, even on a cache hit.
 # `${arr[@]+...}` keeps an empty array safe under `set -u` on macOS's Bash 3.2.
 build_library() {
-  cargo build -p xybrid-godot ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"} \
+  cargo build --locked -p xybrid-godot ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"} \
     --features "$FEATURES" "$@" --message-format=json-render-diagnostics | python3 -c '
 import json, ntpath, sys
 
@@ -70,10 +70,10 @@ sys.stdout.buffer.write(paths[0].encode("utf-8"))
 ' "$LIB_NAME"
 }
 
-# The library links llama.cpp, so its notice ships with the addon.
-stage_notice() {
-  mkdir -p "$ADDON_BIN"
-  cp crates/llama-cpp-sys/NOTICE "$ADDON_BIN/NOTICE"
+# Keep the MPL source links in sync with Cargo.lock (test_build_godot.py).
+stage_notices() {
+  cat NOTICE LICENSE > "$1/xybrid-NOTICE.txt"
+  cp crates/llama-cpp-sys/NOTICE bindings/godot/MPL-2.0-NOTICE.txt "$1/"
 }
 
 write_macos_info_plist() {
@@ -136,7 +136,7 @@ create_macos_framework() {
   fi
   write_macos_info_plist "$resources_dir"
   # Godot exports the framework itself, without the surrounding bin directory.
-  cp crates/llama-cpp-sys/NOTICE "$resources_dir/NOTICE"
+  stage_notices "$resources_dir"
 
   install_name_tool -id "@rpath/$FRAMEWORK_NAME/Versions/A/$FRAMEWORK_EXECUTABLE" "$binary_path"
 
@@ -189,7 +189,7 @@ fi
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   package_macos_framework
-  stage_notice
+  stage_notices "$ADDON_BIN"
   exit 0
 fi
 
@@ -205,6 +205,6 @@ TARGET_DIR="$(dirname "$(dirname "$LIBRARY")")"
 python3 tools/scripts/stage_unity_desktop_ort.py "$PLATFORM" "$DEST" \
   --godot --cache-dir "$TARGET_DIR/xybrid-godot"
 cp "$LIBRARY" "$DEST/$LIB_NAME"
-stage_notice
+stage_notices "$ADDON_BIN"
 
 echo "packaged $DEST/$LIB_NAME"
