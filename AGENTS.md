@@ -55,7 +55,11 @@ or the next push.
 every pull request queued up to and including yours on a temporary
 `gh-readonly-queue/...` branch, and both required checks run there too
 (`merge_group`; see "Merge queue" in `.github/workflows/README.md`). A branch
-therefore never needs updating just because master moved.
+therefore never needs updating just because master moved. Each group selects
+only its own PR's jobs, which is sound only while a PR lands on its own
+group's result: the queue lives in a repository ruleset with **Only merge
+non-failing pull requests** on, and every group fails otherwise
+(`ci_gate.py queue-strategy`).
 
 - **Implementing agents own their change and getting its checks green.** When
   a PR is approved and green, report it ready to the coordinator and move on.
@@ -721,9 +725,13 @@ release PR's queue group must test exactly its branch's tree: master merged
 in, no pull request queued ahead of it (`ci_gate.py release-guard` fails the
 group otherwise). The coordinator holds the queue: stop queueing and let it
 drain, merge master in and push, wait for prep, queue the release PR, then
-resume (`.github/workflows/README.md`, "A release PR in the queue"). A branch
-that already holds master has nothing to push and starts no prep run: confirm
-that the latest prep run on its head succeeded and that the draft exists. When the Flutter check, or the
+resume (`.github/workflows/README.md`, "A release PR in the queue"). Before
+queueing it, confirm that the latest push-triggered prep run succeeded on the
+branch head (or on the head's parent, when the head is prep's own checksum
+commit, which starts no run) and that the draft exists: a dry-run dispatch
+cancels a push run without recreating the draft (`gh run rerun <run-id>
+--failed` recovers it), and a branch that already holds master has nothing to
+push and starts no prep run. When the Flutter check, or the
 draft's XCFramework checksum, fails and the merge deleted
 `release/v<version>`, cut the release again at the merge commit, not at
 master: the publish job checks the new draft against that commit, and master

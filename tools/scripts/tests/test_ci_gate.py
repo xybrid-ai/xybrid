@@ -28,6 +28,7 @@ from ci_gate import (
     glob_regex,
     nightly,
     path_selected,
+    queue_strategy,
     queued_pr,
     release_guard,
 )
@@ -775,11 +776,54 @@ class MergeQueueTests(unittest.TestCase):
                 group = re.search(r"^concurrency:\n  group: (.*)$", text, re.M)[1]
                 self.assertIn(key, group)
 
+    @staticmethod
+    def own_step(job, command):
+        """The text of the step that runs `command`, from its `- name:` line."""
+        end = job.index(command)
+        return job[job.rindex("- name:", 0, end):end]
+
     def test_ci_guards_a_queued_release_pr_before_selecting_jobs(self):
         step = job_text("ci.yml", "tooling-changes")
         guard = step.index("ci_gate.py release-guard")
         self.assertLess(guard, step.index("ci_gate.py changes"))
-        self.assertIn("if: github.event_name == 'merge_group'", step[:guard])
+        self.assertIn("if: github.event_name == 'merge_group'", self.own_step(step, "ci_gate.py release-guard"))
+
+    def test_ci_checks_the_queue_strategy_before_anything_reads_a_group(self):
+        job = job_text("ci.yml", "tooling-changes")
+        check = job.index("ci_gate.py queue-strategy")
+        self.assertLess(check, job.index("ci_gate.py release-guard"))
+        self.assertLess(check, job.index("ci_gate.py changes"))
+        step = self.own_step(job, "ci_gate.py queue-strategy")
+        self.assertIn("if: github.event_name == 'merge_group'", step)
+        self.assertIn('gh api "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100"', step)
+        self.assertIn("shell: bash", step, "pipefail: a refused strategy must fail the step")
+
+    @staticmethod
+    def queue_rule(strategy, ruleset_id=7):
+        return {
+            "type": "merge_queue",
+            "ruleset_source": "xybrid-ai/xybrid",
+            "ruleset_id": ruleset_id,
+            "parameters": {"grouping_strategy": strategy, "max_entries_to_merge": 5, "merge_method": "SQUASH"},
+        }
+
+    def test_a_queue_that_lands_only_passing_groups_is_accepted(self):
+        rules = [{"type": "deletion"}, self.queue_rule("ALLGREEN")]
+        self.assertIn("ALLGREEN", queue_strategy("master", rules))
+
+    def test_a_queue_that_lands_failed_groups_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "ruleset 9.*'HEADGREEN'.*Only merge non-failing pull requests"):
+            queue_strategy("master", [self.queue_rule("ALLGREEN"), self.queue_rule("HEADGREEN", ruleset_id=9)])
+
+    def test_a_queue_whose_strategy_cannot_be_read_is_refused(self):
+        # Classic branch protection is unreadable to GITHUB_TOKEN: no rule shows.
+        for rules in ([], [{"type": "required_status_checks"}], [{"type": "merge_queue"}]):
+            with self.subTest(rules=rules), self.assertRaises(ValueError):
+                queue_strategy("master", rules)
+        with self.assertRaisesRegex(ValueError, "repository ruleset that targets master"):
+            queue_strategy("master", [])
+        with self.assertRaises(ValueError):
+            queue_strategy("master", {"message": "Not Found"})
 
     def test_the_queued_pull_request_comes_from_the_group_ref(self):
         self.assertEqual(queued_pr(f"refs/heads/gh-readonly-queue/master/pr-911-{self.SHA}"), 911)

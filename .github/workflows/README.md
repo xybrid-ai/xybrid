@@ -326,11 +326,18 @@ merge_group` and `ci_gate.py bazel merge_group` read the group's diff against
 its parent, which is master for the first queued pull request and the group
 ahead of it otherwise. Each group therefore runs what its own pull request
 needs, and a docs-only one still skips the matrix. That is sound only because
-every group must pass on its own: keep the queue's **Only merge non-failing
-pull requests** setting on, or a failed group could land under a later one
-that never ran its jobs. Each group's runs share a concurrency group keyed on
-its head commit, never on its ref, which repeats when a pull request is
-re-queued onto the same base. `setup-rust`, `install-boltffi` and
+every group must pass on its own: the queue's **Only merge non-failing pull
+requests** setting must stay on, or a failed group could land under a later
+one that never ran its jobs. `Detect CI-relevant changes` enforces it
+(`ci_gate.py queue-strategy`): every group fails unless the queue's rule on
+master has that setting (`grouping_strategy` `ALLGREEN`). `GITHUB_TOKEN` can
+read a ruleset but not classic branch protection, so **configure the merge
+queue in a repository ruleset that targets master**, and only there; a queue
+set in classic branch protection fails every group. Merge limits batch
+merges, never builds: each queued pull request still gets its own group and,
+with the setting on, lands only if that group passed. Each group's runs share
+a concurrency group keyed on its head commit, never on its ref, which repeats
+when a pull request is re-queued onto the same base. `setup-rust`, `install-boltffi` and
 `fetch-model` save from master only; the other caches listed under Caches
 still save from a group on a miss, into its temporary ref's scope, which only a
 re-queue onto the same base can read, and they count against the 10 GB.
@@ -356,14 +363,27 @@ release: (1) stop queueing and let the queue drain, (2) merge master into
 `release/v<version>` and push, (3) wait for that push's release-prep run to
 recreate the draft, (4) queue the release PR, which is now alone at the front,
 (5) resume queueing; pull requests queued behind it are fine. If the branch
-already holds master, step 2 pushes nothing and starts no run. An earlier
-success is not enough there, because a later attempt deletes the draft before
-recreating it: confirm that the latest release-prep run on the branch head
-succeeded (`gh run list --workflow release-prep.yml --branch
-release/v<version> --limit 1`) and that the draft exists (`gh release view
-v<version> --json isDraft`), then go to step 4. `gh pr merge`
-always queues at the back; to put a pull request at the front of a non-empty
-queue, use the UI's jump option (GraphQL `enqueuePullRequest` with
+already holds master, step 2 pushes nothing and starts no run. Either way,
+before step 4 confirm that the latest push-triggered run succeeded on the
+branch head (`gh run list --workflow release-prep.yml --branch
+release/v<version> --event push --limit 1 --json
+databaseId,conclusion,headSha`; its `headSha` is the head, or the head's
+parent when the head is release-prep's own checksum commit, which starts no
+run) and that the draft exists (`gh release view v<version> --json isDraft`).
+An earlier success is not enough: a later attempt deletes the draft before
+recreating it, and a dry-run dispatch, which shares the branch's concurrency
+group, cancels a push-triggered run without recreating the draft. Re-run a
+cancelled run with `gh run rerun <run-id> --failed`: a full re-run starts
+again from the run's original commit, and its checksum push is rejected once
+the branch holds the checksum commit. A dispatch with `dry_run` off (rare
+and deliberate) also deletes and recreates the draft but is no push run: if
+one ran after the latest push run, check that dispatch the same way instead
+(`--event workflow_dispatch`). With **Only merge non-failing pull requests**
+on (see Merge queue), the release PR lands exactly its own group's commit even
+when merge limits merge it together with the pull requests behind it, so the
+guard on that group covers it.
+`gh pr merge` always queues at the back; to put a pull request at the front of
+a non-empty queue, use the UI's jump option (GraphQL `enqueuePullRequest` with
 `jump: true`), which rebuilds every group behind it.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
