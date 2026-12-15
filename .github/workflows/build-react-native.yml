@@ -167,7 +167,9 @@ jobs:
       # The XCFramework's license notices sit beside its slices, where no
       # build phase copies them; the podspec's XybridNotices resource bundle
       # is what carries them into an app. Fail unless the built app holds the
-      # framework's Notices tree byte for byte, llama.cpp's NOTICE included.
+      # framework's Notices tree byte for byte. This job builds the speech-free
+      # framework, so the tree is llama.cpp's NOTICE alone; the release
+      # framework adds the speech engine's zzz/ beside it.
       - name: The example app carries the XCFramework's notices
         working-directory: bindings/react-native/example/ios
         run: |

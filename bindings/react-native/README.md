@@ -285,8 +285,10 @@ the native libraries:
   beside llama.cpp's `Notices/llama/NOTICE`. The pod copies that `Notices`
   folder into your app in a resource bundle, `XybridNotices.bundle`
   (`XybridNotices.bundle/Notices/llama/NOTICE`,
-  `XybridNotices.bundle/Notices/zzz/...`); do not exclude it. Releases
-  before 0.24.0 do not add it.
+  `XybridNotices.bundle/Notices/zzz/...`); do not exclude it. The bundle sits
+  at the app's root, or inside `react_native_xybrid.framework` when the
+  Podfile uses dynamic `use_frameworks!`. Releases before 0.24.0 do not add
+  it.
 
 Voices and options are in [Phonon speech](../../docs/sdk/PHONON.md). The
 Kitten bundle's files, checksums and `model_metadata.json` are in the

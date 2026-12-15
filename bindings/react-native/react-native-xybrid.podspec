@@ -36,7 +36,8 @@ Pod::Spec.new do |s|
   # directory, which Xcode copies whole, so the bundle keeps the tree
   # (XybridNotices.bundle/Notices/llama/NOTICE).
   # build-react-native.yml's iOS job fails unless the example app carries
-  # them byte for byte.
+  # them byte for byte (it builds the speech-free framework, so llama.cpp's
+  # NOTICE alone).
   s.resource_bundles = { "XybridNotices" => ["ios/Frameworks/XybridFFI.xcframework/Notices"] }
 
   # System frameworks the Rust core links against (mirrors Package.swift;

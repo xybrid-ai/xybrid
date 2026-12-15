@@ -107,6 +107,20 @@ class ReactNativeNoticesTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(path_selected(LANE_PATHS["react_native"], path))
 
+    def test_the_framework_packs_the_notice_the_check_compares(self):
+        # The iOS job's cmp is the only check that the built framework's
+        # llama/NOTICE is crates/llama-cpp-sys/NOTICE. Pin the Bazel wiring
+        # here instead of running that macOS lane on every edit of
+        # crates/llama-cpp-sys/BUILD.bazel.
+        apple = (ROOT / "bindings/apple/BUILD.bazel").read_text(encoding="utf-8")
+        framework = re.search(r'native_notices_xcframework\(\s*name = "XybridFFI",(.*?)\n\)', apple, re.S)
+        self.assertIsNotNone(framework)
+        self.assertIn('notice = "//crates/llama-cpp-sys:decision_notices",', framework.group(1))
+        llama = (ROOT / "crates/llama-cpp-sys/BUILD.bazel").read_text(encoding="utf-8")
+        group = re.search(r'filegroup\(\s*name = "decision_notices",(.*?)\n\)', llama, re.S)
+        self.assertIsNotNone(group)
+        self.assertIn('srcs = ["NOTICE"],', group.group(1))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1662,7 +1662,7 @@ jobs:
             echo
             echo "**Swift (iOS 16+)**"
             echo "- SPM: \`.package(url: \"https://github.com/${{ github.repository }}\", from: \"${TAG#v}\")\`"
-            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech, plus the third-party notices under \`XybridFFI.xcframework/Notices/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Ship them with your app: the React Native pod copies them in as \`XybridNotices.bundle\`; for Swift Package Manager, see Third-party notices in bindings/apple/README.md"
+            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech, plus the third-party notices under \`XybridFFI.xcframework/Notices/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Ship them with your app: the React Native pod copies them in as \`XybridNotices.bundle/Notices/\`; for Swift Package Manager, see Third-party notices in bindings/apple/README.md"
             echo
             echo "**CLI**"
             echo "- Cross-platform binaries for macOS (arm64), Linux (x86_64), and Windows (x86_64)"

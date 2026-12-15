@@ -175,7 +175,7 @@ The XCFramework carries the notices of the native code it links in a
 and, from 0.24.0, the speech engine's fourteen under `Notices/zzz/`. Swift
 Package Manager links the slices but copies nothing else from a binary target,
 so the notices reach your app only if you copy them. (The React Native pod
-does it for you, in a `XybridNotices.bundle`.)
+does it for you, in `XybridNotices.bundle/Notices/`.)
 
 Add a Run Script build phase to the app target (Build Phases, +, New Run Script
 Phase), untick "Based on dependency analysis" so it runs on every build, and

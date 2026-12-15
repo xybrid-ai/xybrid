@@ -128,7 +128,7 @@ hello.audioBytesBase64; // raw PCM16 little-endian, 24 kHz mono, base64
 The engine's runtime terms and upstream licenses (fourteen files) ship with the native libraries:
 
 - **Android**: in the AAR under `assets/xybrid/zzz/`. Android merges them into every APK that includes the package; do not exclude them.
-- **iOS**: in the XCFramework under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's `Notices/llama/NOTICE`. The pod copies that `Notices` folder into your app in a resource bundle, `XybridNotices.bundle` (`XybridNotices.bundle/Notices/llama/NOTICE`, `XybridNotices.bundle/Notices/zzz/...`); do not exclude it. Releases before 0.24.0 do not add it.
+- **iOS**: in the XCFramework under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's `Notices/llama/NOTICE`. The pod copies that `Notices` folder into your app in a resource bundle, `XybridNotices.bundle` (`XybridNotices.bundle/Notices/llama/NOTICE`, `XybridNotices.bundle/Notices/zzz/...`); do not exclude it. The bundle sits at the app's root, or inside `react_native_xybrid.framework` when the Podfile uses dynamic `use_frameworks!`. Releases before 0.24.0 do not add it.
 
 Voices and options are in [Phonon speech](https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/PHONON.md).
 
