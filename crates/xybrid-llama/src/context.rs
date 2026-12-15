@@ -88,7 +88,7 @@ impl LlamaContext {
         n_batch: usize,
         flash_attn: bool,
     ) -> LlamaResult<Self> {
-        if model.decision_cpu {
+        if model.decision.is_some() {
             return Err(LlamaError::InvalidInput(
                 "decision models require the dedicated whole-prompt context".into(),
             ));

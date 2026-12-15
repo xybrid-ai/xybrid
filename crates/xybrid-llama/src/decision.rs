@@ -1,8 +1,13 @@
-//! Whole-prompt, CPU-only evaluation and pinned Jinja rendering for decisions.
+//! Whole-prompt evaluation and pinned Jinja rendering for decisions.
 //!
 //! These handles deliberately do not use the causal generation context or its
 //! chunked prefill. A renderer owns one immutable AST and creates fresh mutable
 //! interpreter state per call. A context exclusively owns each native pass.
+//!
+//! A model runs on one [`DecisionDevice`]. The CPU is the reference
+//! configuration, compared bit for bit with upstream llama.cpp. Metal is a
+//! separate configuration whose logits differ from the CPU's: nothing has
+//! qualified its answers yet, and no SDK profile selects it.
 
 use std::ffi::{c_char, c_void, CString};
 use std::ptr::NonNull;
@@ -25,6 +30,16 @@ pub const DECISION_RENDER_BYTES: usize = 8 * 1024 * 1024;
 const DECISION_OUTPUTS: usize = 16;
 const METADATA_BYTES: usize = 1024 * 1024;
 const METADATA_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+
+/// Where a decision model's layers and its whole-prompt pass run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DecisionDevice {
+    /// No offload device: the reference configuration.
+    Cpu,
+    /// Every layer on the Metal device, and no other accelerator.
+    Metal,
+}
 
 fn invalid(message: &'static str) -> LlamaError {
     LlamaError::InvalidInput(message.into())
@@ -131,21 +146,44 @@ impl LlamaModel {
 
     /// Load weights with an explicit empty offload-device list.
     ///
-    /// This is the only loader admitted by [`DecisionContext::new`]. Protocol
-    /// architecture, calibration and template admission remain caller checks.
+    /// [`DecisionContext::new`] admits only this loader and
+    /// [`Self::load_decision_metal`]. Protocol architecture, calibration and
+    /// template admission remain caller checks.
     pub fn load_decision_cpu(path: &str) -> LlamaResult<Self> {
-        Self::load_decision_inner(path, false)
+        Self::load_decision_inner(path, Some(DecisionDevice::Cpu))
     }
 
-    fn load_decision_inner(path: &str, vocab_only: bool) -> LlamaResult<Self> {
+    /// Load weights with every layer on the Metal device and no other.
+    ///
+    /// Logits differ from [`Self::load_decision_cpu`]'s, so an answer close
+    /// to a tie can differ too. The caller decides where that is acceptable:
+    /// this configuration has no conformance reference, and Metal on the iOS
+    /// Simulator is known to compute wrong values for llama.cpp.
+    ///
+    /// # Errors
+    ///
+    /// Fails where the build has no Metal backend, the machine has no Metal
+    /// device, or the model does not load onto it. There is no CPU fallback.
+    pub fn load_decision_metal(path: &str) -> LlamaResult<Self> {
+        Self::load_decision_inner(path, Some(DecisionDevice::Metal))
+    }
+
+    /// `None` loads the vocabulary only, which can create no context.
+    fn load_decision_inner(path: &str, device: Option<DecisionDevice>) -> LlamaResult<Self> {
         crate::backend_init();
         let path = crate::ffi::cstring(path, "model path")?;
         // SAFETY: path is NUL terminated and live for this synchronous call.
-        let ptr = unsafe { sys::llama_load_decision_model_c(path.as_ptr(), vocab_only) };
+        let ptr = unsafe {
+            sys::llama_load_decision_model_c(
+                path.as_ptr(),
+                device.is_none(),
+                device == Some(DecisionDevice::Metal),
+            )
+        };
         if ptr.is_null() {
             return Err(invalid("decision model load failed"));
         }
-        Ok(Self::from_decision_ptr(ptr, !vocab_only))
+        Ok(Self::from_decision_ptr(ptr, device))
     }
 
     /// Read a metadata value with upstream formatting, without an f32 round trip.
@@ -235,7 +273,7 @@ impl VocabularyModel {
     /// Load a metadata-only GGUF without allocating model weights.
     pub fn load(path: &str) -> LlamaResult<Self> {
         Ok(Self {
-            model: LlamaModel::load_decision_inner(path, true)?,
+            model: LlamaModel::load_decision_inner(path, None)?,
         })
     }
     /// Read upstream-formatted metadata.
@@ -411,32 +449,41 @@ pub struct DecisionContext {
     ptr: Option<NonNull<c_void>>,
     model: Arc<ModelHandle>,
     n_vocab: usize,
+    device: DecisionDevice,
 }
 
 impl std::fmt::Debug for DecisionContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DecisionContext")
             .field("n_ctx", &DECISION_CONTEXT_TOKENS)
+            .field("device", &self.device)
             .finish_non_exhaustive()
     }
 }
 
 impl DecisionContext {
-    /// Create the fixed 4096-token, four-thread CPU reference configuration.
+    /// Create the fixed 4096-token, four-thread configuration on the
+    /// model's device.
     ///
     /// Rejects causal/memory-bearing models and every effective batch/context
     /// mismatch instead of forcing chat models into full-attention execution.
     pub fn new(model: &LlamaModel) -> LlamaResult<Self> {
-        if !model.decision_cpu {
+        let Some(device) = model.decision else {
             return Err(invalid(
-                "decision context requires an explicit CPU-only model",
+                "decision context requires a model from a decision loader",
             ));
-        }
+        };
         Ok(Self {
             ptr: Some(Self::create(model.handle())?),
             model: Arc::clone(model.handle()),
             n_vocab: model.n_vocab(),
+            device,
         })
+    }
+
+    /// The device this context's passes run on.
+    pub fn device(&self) -> DecisionDevice {
+        self.device
     }
 
     fn create(model: &ModelHandle) -> LlamaResult<NonNull<c_void>> {
@@ -478,7 +525,9 @@ impl DecisionContext {
     /// the last token and at every label position.
     ///
     /// Cancellation checks run before compute and in llama.cpp's CPU abort
-    /// callback. Native failure/abort replaces context state before reuse.
+    /// callback. llama.cpp cannot interrupt a pass on Metal: a cancellation
+    /// during it is reported when the pass ends, and its result is dropped.
+    /// Native failure/abort replaces context state before reuse.
     ///
     /// # Errors
     ///

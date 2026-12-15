@@ -1525,6 +1525,7 @@ int llama_generate_streaming_c(
 // include path. Declared here with the header's C++ linkage instead; a
 // parameter change upstream fails the link.
 LLAMA_API int32_t llama_model_n_devices(const struct llama_model * model);
+LLAMA_API ggml_backend_dev_t llama_model_get_device(const struct llama_model * model, int i);
 LLAMA_API bool llama_batch_ext_set_attn_scope(struct llama_batch_ext * batch, int32_t idx, int32_t scope);
 
 namespace {
@@ -1561,21 +1562,43 @@ struct decision_abort_scope {
         llama_set_abort_callback(ctx, nullptr, nullptr);
     }
 };
+
+// The Metal backend registers as "MTL". Null where the build has no Metal
+// backend or the machine has no Metal device.
+ggml_backend_dev_t decision_metal_device() {
+    auto reg = ggml_backend_reg_by_name("MTL");
+    return reg && ggml_backend_reg_dev_count(reg) ? ggml_backend_reg_dev_get(reg, 0) : nullptr;
+}
+
+// Decision models run on no offload device, or on the Metal device alone.
+bool decision_model_devices_valid(const llama_model* model) {
+    const int32_t n_devices = llama_model_n_devices(model);
+    if (n_devices == 0) return true;
+    return n_devices == 1 && llama_model_get_device(model, 0) == decision_metal_device();
+}
 }
 
 extern "C" {
-llama_model* llama_load_decision_model_c(const char* path_model, bool vocab_only) {
-    if (!path_model) return nullptr;
+llama_model* llama_load_decision_model_c(const char* path_model, bool vocab_only, bool metal) {
+    if (!path_model || (metal && vocab_only)) return nullptr;
     private_native_scope silence;
     try {
-        // Explicit empty devices list matches the oracle's --device none;
-        // n_gpu_layers=0 by itself still permits offload devices.
-        ggml_backend_dev_t no_devices[] = {nullptr};
+        // The device list is always explicit. Empty matches the oracle's
+        // --device none (n_gpu_layers=0 by itself still permits offload
+        // devices); the Metal profile names its one device, so no other
+        // accelerator joins it.
+        ggml_backend_dev_t devices[] = {metal ? decision_metal_device() : nullptr, nullptr};
+        if (metal && !devices[0]) return nullptr;
         llama_model_params params = llama_model_default_params();
-        params.devices = no_devices;
-        params.n_gpu_layers = 0;
+        params.devices = devices;
+        params.n_gpu_layers = metal ? -1 : 0;
         params.vocab_only = vocab_only;
-        return llama_model_load_from_file(path_model, params);
+        llama_model* model = llama_model_load_from_file(path_model, params);
+        if (model && llama_model_n_devices(model) != (metal ? 1 : 0)) {
+            llama_model_free(model);
+            return nullptr;
+        }
+        return model;
     } catch (...) { return nullptr; }
 }
 
@@ -1638,7 +1661,7 @@ bool llama_decision_context_valid_c(const llama_context* ctx) {
             llama_n_ubatch(ctx) == decision_context_size &&
             llama_n_seq_max(ctx) == 1 && !llama_get_causal_attn(ctx) &&
             llama_get_memory(ctx) == nullptr &&
-            llama_model_n_devices(llama_get_model(ctx)) == 0 &&
+            decision_model_devices_valid(llama_get_model(ctx)) &&
             llama_n_threads(const_cast<llama_context*>(ctx)) == 4 &&
             llama_n_threads_batch(const_cast<llama_context*>(ctx)) == 4;
     } catch (...) { return false; }
@@ -1647,7 +1670,9 @@ llama_context* llama_decision_context_new_c(llama_model* model) {
     private_native_scope silence;
     if (!model) return nullptr;
     try {
-        if (llama_model_n_devices(model) != 0) return nullptr;
+        if (!decision_model_devices_valid(model)) return nullptr;
+        // Graph operations follow the weights: all on the CPU, or all offloaded.
+        const bool offload = llama_model_n_devices(model) != 0;
         auto params = llama_context_default_params();
         params.n_ctx = decision_context_size;
         params.n_batch = decision_context_size;
@@ -1658,8 +1683,8 @@ llama_context* llama_decision_context_new_c(llama_model* model) {
         params.n_threads = 4;
         params.n_threads_batch = 4;
         params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
-        params.offload_kqv = false;
-        params.op_offload = false;
+        params.offload_kqv = offload;
+        params.op_offload = offload;
         auto* ctx = llama_init_from_model(model, params);
         if (!llama_decision_context_valid_c(ctx)) {
             llama_free(ctx);
@@ -1710,6 +1735,8 @@ int llama_decision_evaluate_c(llama_context* ctx, const int32_t* tokens, const i
             // scope (scope 0, the state, is the default and is seen by all).
             if (groups && groups[i] != 0 && !llama_batch_ext_set_attn_scope(batch.get(), idx, groups[i])) return -1;
         }
+        // llama.cpp gives the callback to the CPU backend only: a pass on an
+        // offload device is not interrupted, and its abort is seen below.
         llama_set_abort_callback(ctx, abort_callback, abort_data);
         decision_abort_scope clear_callback{ctx};
         // One process call, no chunks and no reserved next-token slot.

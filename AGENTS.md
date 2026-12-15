@@ -258,6 +258,16 @@ an `EnvelopeKind::DecisionRequest` on the ordinary `run` / `run_async` /
   `LlamaModel::load`, which scans every key after loading and refuses.
   `xybrid_llama` keeps its own copy of the rules. Change both together: core
   tests compare them.
+- **The SDK runs decisions on the CPU only. Metal exists below it, unqualified.**
+  `xybrid_llama::LlamaModel::load_decision_metal` puts every layer on the Metal
+  device (no CPU fallback), but `DecisionRuntime` loads with
+  `load_decision_cpu` and `DecisionTemplate` refuses any device field. Metal
+  logits differ from the CPU's, so the bit-exact reference cannot cover it:
+  `metal_passes_are_measured_against_the_cpu` (macOS, `--ignored`) reports the
+  differences and asserts no bound. Metal reaches the template only as a
+  separate profile, with its own settings id in `artifacts.json`, its own
+  reference and agreed answer bounds. llama.cpp gives the abort callback to the
+  CPU backend only, so a Metal pass is not interrupted.
 - **`Decision conformance / Decision CPU conformance` gates llama.cpp releases.**
   `ci.yml` calls `test-decision-conformance.yml` when one of its inputs changes
   (`LANE_PATHS["decision"]` in `tools/scripts/ci_gate.py`; a new input of the

@@ -21,7 +21,10 @@ use crate::utf8::Utf8Decoder;
 /// the native model stays loaded until the last of them is dropped.
 pub struct LlamaModel {
     handle: Arc<ModelHandle>,
-    pub(crate) decision_cpu: bool,
+    /// Set by the decision loaders for a model that may create a
+    /// [`DecisionContext`](crate::DecisionContext); `None` for a chat model
+    /// and for a vocabulary-only load.
+    pub(crate) decision: Option<crate::DecisionDevice>,
 }
 
 /// The native `llama_model*`, freed when its last owner drops.
@@ -52,10 +55,13 @@ impl Drop for ModelHandle {
 }
 
 impl LlamaModel {
-    pub(crate) fn from_decision_ptr(ptr: *mut c_void, decision_cpu: bool) -> Self {
+    pub(crate) fn from_decision_ptr(
+        ptr: *mut c_void,
+        decision: Option<crate::DecisionDevice>,
+    ) -> Self {
         Self {
             handle: Arc::new(ModelHandle { ptr }),
-            decision_cpu,
+            decision,
         }
     }
 
@@ -63,8 +69,8 @@ impl LlamaModel {
     ///
     /// `n_gpu_layers` is forwarded verbatim to llama.cpp's loader (a
     /// negative value means "all layers on the GPU"; zero keeps model layers
-    /// on the CPU). For an explicit no-offload decision configuration, use
-    /// [`Self::load_decision_cpu`] instead.
+    /// on the CPU). For a decision configuration, use
+    /// [`Self::load_decision_cpu`] or [`Self::load_decision_metal`] instead.
     pub fn load(path: &str, n_gpu_layers: i32) -> LlamaResult<Self> {
         let c_path = ffi::cstring(path, "model path")?;
         // SAFETY: `c_path` outlives the call; `n_gpu_layers` is plain
@@ -75,7 +81,7 @@ impl LlamaModel {
         }
         let model = Self {
             handle: Arc::new(ModelHandle { ptr }),
-            decision_cpu: false,
+            decision: None,
         };
         // A decision artifact must never silently enter causal generation,
         // including when old explicit GGUF metadata bypasses SDK detection.
@@ -114,7 +120,7 @@ impl LlamaModel {
             handle: Arc::new(ModelHandle {
                 ptr: std::ptr::null_mut(),
             }),
-            decision_cpu: false,
+            decision: None,
         }
     }
 

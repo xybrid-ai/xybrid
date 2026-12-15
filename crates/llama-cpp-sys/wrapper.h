@@ -116,8 +116,10 @@ bool llama_model_is_recurrent_c(const XYBRID_LLAMA_MODEL* model);
 bool llama_model_has_recurrent_state_c(const XYBRID_LLAMA_MODEL* model);
 
 /* Decision-only primitives. All failures are content-free; C++ exceptions
- * never cross these entry points. Vocab-only models must not create contexts. */
-XYBRID_LLAMA_MODEL* llama_load_decision_model_c(const char* path_model, bool vocab_only);
+ * never cross these entry points. Vocab-only models must not create contexts.
+ * A model loads with no offload device, or with metal on the Metal device
+ * alone (every layer offloaded; NULL where there is none, or with vocab_only). */
+XYBRID_LLAMA_MODEL* llama_load_decision_model_c(const char* path_model, bool vocab_only, bool metal);
 int llama_model_metadata_c(const XYBRID_LLAMA_MODEL* model, const char* key, char* out, size_t capacity);
 int llama_model_metadata_count_c(const XYBRID_LLAMA_MODEL* model);
 int llama_model_metadata_key_c(const XYBRID_LLAMA_MODEL* model, int index, char* out, size_t capacity);

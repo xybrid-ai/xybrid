@@ -1183,6 +1183,7 @@ unsafe extern "C" {
     pub fn llama_load_decision_model_c(
         path_model: *const ::std::os::raw::c_char,
         vocab_only: bool,
+        metal: bool,
     ) -> *mut ::std::os::raw::c_void;
 }
 unsafe extern "C" {

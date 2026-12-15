@@ -817,6 +817,151 @@ mod native {
         );
     }
 
+    /// A build with no Metal backend must refuse the Metal configuration:
+    /// loading on the CPU instead would answer under the wrong name.
+    #[cfg(not(target_vendor = "apple"))]
+    #[test]
+    fn the_metal_loader_never_falls_back_to_the_cpu() {
+        let _guard = NATIVE.lock().unwrap();
+        let Some(path) = model() else {
+            return;
+        };
+        assert!(LlamaModel::load_decision_metal(path.to_str().unwrap()).is_err());
+    }
+
+    /// Measures the Metal configuration against the CPU on this machine.
+    ///
+    /// Not a gate: Metal has no upstream reference and no agreed bound. This
+    /// fails only when the corpus did not run whole on both devices or one
+    /// device refuses scores the other accepts. Everything else is reported:
+    /// the largest selected-logit and probability differences, the answers
+    /// that changed, and the time each device took.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "measurement, not a gate: run on a Metal machine with --ignored"]
+    fn metal_passes_are_measured_against_the_cpu() {
+        use std::time::Instant;
+        use xybrid_llama::DecisionDevice;
+
+        let _guard = NATIVE.lock().unwrap();
+        let Some(path) = model() else {
+            return;
+        };
+        let path = path.to_str().unwrap();
+        let cpu_model = LlamaModel::load_decision_cpu(path).unwrap();
+        let mut cpu = DecisionContext::new(&cpu_model).unwrap();
+        let metal_model = LlamaModel::load_decision_metal(path).unwrap();
+        let mut metal = DecisionContext::new(&metal_model).unwrap();
+        assert_eq!(cpu.device(), DecisionDevice::Cpu);
+        assert_eq!(metal.device(), DecisionDevice::Metal);
+        assert_eq!(cpu.settings().unwrap().n_devices, 0);
+        assert_eq!(metal.settings().unwrap().n_devices, 1);
+
+        let corpus: Vec<Value> = cases()
+            .into_iter()
+            .filter(|case| case["xybrid"]["evaluate"] == "reference")
+            .collect();
+        assert_eq!(corpus.len(), 63, "a narrowed model corpus must fail");
+        // The first Metal pass also compiles its pipelines: keep it out of the times.
+        let warmup = pass(&corpus[0]["upstream"]["prepare"], 0);
+        evaluate(&mut cpu, &warmup, None).unwrap();
+        evaluate(&mut metal, &warmup, None).unwrap();
+
+        let mut rows = Vec::new();
+        let (mut cpu_seconds, mut metal_seconds, mut tokens) = (0.0_f64, 0.0_f64, 0usize);
+        let (mut max_logit, mut max_probability, mut max_noul) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let (mut questions, mut changed) = (0usize, Vec::new());
+        for case in &corpus {
+            let id = case["id"].as_str().unwrap();
+            let prepare = &case["upstream"]["prepare"];
+            assert_eq!(prepare["passes"].as_array().unwrap().len(), 1, "{id}");
+            let prepared = pass(prepare, 0);
+            let started = Instant::now();
+            let on_cpu = evaluate(&mut cpu, &prepared, None).unwrap();
+            let cpu_time = started.elapsed().as_secs_f64();
+            let started = Instant::now();
+            let on_metal = evaluate(&mut metal, &prepared, None).unwrap();
+            let metal_time = started.elapsed().as_secs_f64();
+            cpu_seconds += cpu_time;
+            metal_seconds += metal_time;
+            tokens += prepared.tokens.len();
+
+            // Equal values, infinities included, differ by zero.
+            let case_logit = on_cpu
+                .iter()
+                .zip(&on_metal)
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| (f64::from(*a) - f64::from(*b)).abs())
+                .fold(0.0, f64::max);
+            max_logit = max_logit.max(case_logit);
+            for answer in prepare["answers"].as_array().unwrap() {
+                let (span, asked) = question(&prepare["passes"][0], answer);
+                let name = format!("{id}/{}", asked.plan.question);
+                let reference = math::finalize(&asked, &on_cpu[span.clone()]);
+                let measured = math::finalize(&asked, &on_metal[span]);
+                questions += 1;
+                let (Ok(reference), Ok(measured)) = (&reference, &measured) else {
+                    assert_eq!(
+                        reference.as_ref().err(),
+                        measured.as_ref().err(),
+                        "{name}: one device refuses scores the other accepts"
+                    );
+                    continue;
+                };
+                max_probability = reference
+                    .distribution()
+                    .iter()
+                    .zip(measured.distribution())
+                    .map(|(a, b)| (a.probability() - b.probability()).abs())
+                    .fold(max_probability, f64::max);
+                if let (Some(a), Some(b)) =
+                    (reference.value().as_yes_no(), measured.value().as_yes_no())
+                {
+                    max_noul = max_noul.max((a - b).abs());
+                    // An application reads yes/no against a threshold of its
+                    // own; one half is the only one this can check.
+                    if (a >= 0.5) != (b >= 0.5) {
+                        changed.push(name);
+                    }
+                } else if reference.value() != measured.value() {
+                    changed.push(name);
+                }
+            }
+            rows.push(serde_json::json!({
+                "id": id, "tokens": prepared.tokens.len(),
+                "cpu_seconds": cpu_time, "metal_seconds": metal_time,
+                "max_abs_selected_logit_difference": case_logit,
+            }));
+        }
+        let report = serde_json::json!({
+            "schema_version": 1, "status": "measured", "gate": false,
+            "profile": "lfm3-d1/text/v1",
+            "model_sha256": "adca5789ad30ae6027e8e936749bb9f19673097492ab26fa1c5b69643ca50b4b",
+            "model_cases_executed": rows.len(), "questions": questions, "tokens": tokens,
+            "cpu_seconds": cpu_seconds, "metal_seconds": metal_seconds,
+            "max_abs_selected_logit_difference": max_logit,
+            "max_abs_probability_difference": max_probability,
+            "max_abs_noul_difference": max_noul,
+            "changed_answers": changed, "cases": rows,
+            "scope": "this machine only; no upstream Metal reference, no promotion bound"
+        });
+        eprintln!(
+            "Metal against CPU: {} cases, {questions} questions, {tokens} tokens; \
+             CPU {cpu_seconds:.2}s, Metal {metal_seconds:.2}s; max |logit| {max_logit:e}, \
+             max |probability| {max_probability:e}, max |noul| {max_noul:e}; changed answers: {:?}",
+            rows.len(),
+            report["changed_answers"]
+        );
+        if let Some(output) = std::env::var_os("XYBRID_DECISION_REPORT_DIR").map(PathBuf::from) {
+            std::fs::create_dir_all(&output).unwrap();
+            std::fs::write(
+                output.join("metal.json"),
+                serde_json::to_vec_pretty(&report).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
     #[test]
     fn sdk_sync_async_returns_ordered_decisions_and_usage() {
         let _guard = NATIVE.lock().unwrap();
