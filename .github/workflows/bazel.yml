@@ -20,8 +20,9 @@ on:
     branches: [master]
   # The merge queue's test of master plus the queued PRs: the required check
   # must report here too, or a queued PR waits forever. Like a pull request it
-  # takes no path filter; the `changes` job reads the group's diff against
-  # master instead. The master-only lanes (macOS Metal, windows-MSVC) skip it.
+  # takes no path filter; the `changes` job reads the group's diff against its
+  # parent (master, or the group queued ahead) instead. The master-only lanes
+  # (macOS Metal, windows-MSVC) skip it.
   merge_group:
     types: [checks_requested]
   # Path-filtered: a master merge touching any Bazel input re-warms the shared
@@ -82,8 +83,10 @@ on:
 permissions:
   contents: read
 
+# A merge group keys on its head commit: its ref repeats when a PR is re-queued
+# onto the same base, and the old group's run would cancel the live one's.
 concurrency:
-  group: bazel-${{ github.ref }}
+  group: bazel-${{ github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha) || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -117,7 +120,7 @@ jobs:
             pull_request)
               gh api --paginate --slurp \
                 "repos/$REPOSITORY/pulls/$PR_NUMBER/files" > "$RUNNER_TEMP/bazel-files.json" ;;
-            # The group's diff against master: every PR queued ahead included.
+            # The group's diff against its parent: master, or the group ahead.
             merge_group)
               gh api "repos/$REPOSITORY/compare/$QUEUE_BASE_SHA...$QUEUE_HEAD_SHA" \
                 > "$RUNNER_TEMP/bazel-files.json" ;;

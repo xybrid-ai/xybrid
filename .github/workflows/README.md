@@ -323,9 +323,15 @@ there (`merge_group`), so `CI Success` and `Bazel graph + RBE targets` report
 on the commit that actually lands; a branch no longer has to be updated each
 time master moves. A group is gated like a push: `ci_gate.py changes
 merge_group` and `ci_gate.py bazel merge_group` read the group's diff against
-master, so a docs-only group still skips the matrix, and a group carrying a
-code change ahead of a docs change runs what the code change needs. A group
-saves no shared cache (the shared actions save from master only). A release PR
+its parent, which is master for the first queued pull request and the group
+ahead of it otherwise. Each group therefore runs what its own pull request
+needs, and a docs-only one still skips the matrix. That is sound only because
+every group must pass on its own: keep the queue's **Only merge non-failing
+pull requests** setting on, or a failed group could land under a later one
+that never ran its jobs. Each group's runs share a concurrency group keyed on
+its head commit, never on its ref, which repeats when a pull request is
+re-queued onto the same base. A group saves no shared cache (the shared
+actions save from master only). A release PR
 is held to one more rule: its group must test exactly the tree of its release
 branch (`ci_gate.py release-guard`, in `Detect CI-relevant changes`), because
 release-prep built the draft's artifacts from that tree and the queue, unlike

@@ -23,10 +23,15 @@ bazel.yml's gate, read with `ci_gate.py bazel`.
 
 Merge queue: ci.yml and bazel.yml also run on `merge_group`, the commit
 GitHub's merge queue tests before it lands on master. A merge group is read
-like a push: its changed files are the comparison of the group's base (master)
-with its head, every pull request queued ahead included, so the selection
-covers what actually lands. `release-guard` keeps a release PR's tested tree
-equal to the tree release-prep built its artifacts from.
+like a push: its changed files are the comparison of the group's parent
+(`merge_group.base_sha`) with its head. The queue stacks one group per queued
+pull request, so the parent is master for the first and the group ahead of it
+otherwise, and each group selects for its own pull request, as each master
+push selects for its own commits. That is sound only while every group must
+pass on its own: the queue's "Only merge non-failing pull requests" setting
+stays on, or a failed group could land under a later one that never ran its
+jobs. `release-guard` keeps a release PR's tested tree equal to the tree
+release-prep built its artifacts from.
 """
 
 import argparse
@@ -569,8 +574,8 @@ def changed_paths(event: str, payload: object) -> Tuple[List[str], bool]:
         limit = 3000
     elif event in ("push", "merge_group"):
         # The compare endpoint returns at most 300 changed files. A merge
-        # group compares its base (master) with its head, so the list holds
-        # every pull request queued ahead of this one too.
+        # group compares its parent (master, or the group queued ahead of it)
+        # with its head, so the list holds its own pull request's changes.
         if not isinstance(payload, dict) or not isinstance(payload.get("files"), list):
             raise ValueError("Expected a commit comparison with files")
         files = payload["files"]

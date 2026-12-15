@@ -165,8 +165,8 @@ class ChangeSelectionTests(unittest.TestCase):
         self.assertEqual(classify("push", {"files": pr_files("Cargo.lock")[0]})["full_ci"], "true")
 
     def test_a_merge_group_is_read_like_a_push(self):
-        # The group's diff against master: what actually lands, every PR
-        # queued ahead included.
+        # The group's diff against its parent (master, or the group queued
+        # ahead), the comparison a push to master gets.
         for paths, full in ((("README.md",), "false"), (("README.md", "Cargo.lock"), "true")):
             with self.subTest(paths=paths):
                 payload = {"files": pr_files(*paths)[0]}
@@ -761,6 +761,19 @@ class MergeQueueTests(unittest.TestCase):
             step,
         )
         self.assertIn('compare/$BEFORE_SHA...$CURRENT_SHA', step)
+
+    def test_a_merge_group_never_cancels_another_groups_run(self):
+        # The queue ref repeats when a PR is re-queued onto the same base; a
+        # group keyed on it lets the old group's re-run cancel the live one.
+        expected = {
+            "ci.yml": "github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha)",
+            "bazel.yml": "github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha)",
+        }
+        for workflow, key in expected.items():
+            with self.subTest(workflow=workflow):
+                text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+                group = re.search(r"^concurrency:\n  group: (.*)$", text, re.M)[1]
+                self.assertIn(key, group)
 
     def test_ci_guards_a_queued_release_pr_before_selecting_jobs(self):
         step = job_text("ci.yml", "tooling-changes")

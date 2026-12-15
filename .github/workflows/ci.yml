@@ -11,7 +11,8 @@ on:
   # The merge queue's test of master plus the pull requests queued up to and
   # including this one. CI Success is required here as on the pull request:
   # without this trigger a queued PR waits for a check that never reports.
-  # The group is gated like a push, on its diff against master
+  # The group is gated like a push, on its diff against its parent: master for
+  # the first queued PR, the group ahead of it otherwise
   # (ci_gate.py changes merge_group).
   merge_group:
     types: [checks_requested]
@@ -40,11 +41,12 @@ on:
 # does (its group is its commit): each push selects lanes from its own diff, so
 # a later push would not run the earlier one's lanes again, and only master
 # runs save the shared caches. The nightly has a group of its own, so neither
-# kind cancels it. A merge group's ref is unique to it
-# (gh-readonly-queue/master/pr-<n>-<sha>), so groups never cancel each other;
-# the queue itself discards a group it no longer needs.
+# kind cancels it. A merge group keys on its head commit, never its ref: the
+# ref (gh-readonly-queue/master/pr-<n>-<base sha>) repeats when a PR is
+# re-queued onto the same base, and a re-run of the old group's run would then
+# cancel the live group's, which ejects the PR from the queue.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.event_name == 'schedule' && 'nightly' || github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha) || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions: read-all
@@ -109,8 +111,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          # A push compares the pushed range; a merge group compares master
-          # (its base) with its head, every PR queued ahead of it included.
+          # A push compares the pushed range. A merge group compares its parent
+          # (master, or the group queued ahead of it) with its head, so it
+          # selects for its own PR; each group ahead selected for its own.
           BEFORE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
