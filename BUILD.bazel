@@ -131,6 +131,20 @@ cc_library(
     ],
     implementation_deps = [":llama_decision_jinja_private_headers"],
     includes = ["vendor/llama-cpp/common"],
+    # llama.cpp's nlohmann/json counts each thread's copy and comparison depth
+    # in a one-byte thread_local (nesting_depth in vendor/nlohmann/json.hpp),
+    # and common/json.cpp is the only source here that includes it. At API 29
+    # (the AAR's arm64 slice) clang compiles a thread_local as native ELF TLS,
+    # which gave the default libxybrid_bolt.so the PT_TLS segment that
+    # tools/scripts/verify_zzz_android.py reads as the speech engine linked in.
+    # Without the counter every copy takes nlohmann's iterative path: the same
+    # values, a little slower, and decision prompts are small. Cargo builds
+    # (build.rs) keep it: they never build the AAR, and editing build.rs drops
+    # every prebuilt natives row until CI republishes.
+    local_defines = select({
+        "@platforms//os:android": ["JSON_NO_THREAD_LOCAL"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
 )
 

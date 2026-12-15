@@ -188,6 +188,13 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/verify_android_jni.py",
         "tools/scripts/verify_android_r8.py",
         "tools/scripts/verify_android_api_level.py",
+        # The speech-free AAR gate, the helper it loads that the lines above
+        # miss, and zzz_pull.py's notice contract it reads; the AAR's speech
+        # selects name //bazel/zzz.
+        "tools/scripts/verify_zzz_android.py",
+        "tools/scripts/verify_unity_android_natives.py",
+        "crates/zzz-sys/**",
+        "bazel/zzz/**",
         # Writes the BuildBuddy config the AAR build reads.
         "tools/scripts/write-buildbuddy-rc.sh",
         # The shared observability scenario's receiver and checker.

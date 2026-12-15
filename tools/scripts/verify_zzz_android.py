@@ -93,6 +93,14 @@ Only the first two tell a speech build from a default (tts-off) one, which has
 neither; the last two hold for both. armeabi-v7a and x86_64 must have no
 marker, no PT_TLS and no zzz_embed_* symbol at all.
 
+PT_TLS is a speech signal only while nothing else in the library uses
+thread-local storage. At API 29 clang compiles a C/C++ thread_local as native
+ELF TLS (below 29 as emutls, which adds no PT_TLS segment), so any new one in
+the arm64 slice fails --no-speech. llama.cpp's nlohmann/json had one, a
+one-byte nesting counter that //:llama_decision_jinja now compiles out on
+Android (JSON_NO_THREAD_LOCAL). build-android.yml runs --no-speech on every
+pull request that can change the AAR.
+
 Static TLS: bionic resolves initial-exec TLS only for libraries loaded at
 startup, and System.loadLibrary dlopens libxybrid_bolt.so, so a TPREL/TPOFF
 dynamic relocation there fails every app's library load ("TLS symbol ... in
@@ -702,7 +710,8 @@ def check_library(abi: str, name: str, path: Path, shipped: FrozenSet[str], spee
         if engine:
             problems.append(f"references {len(engine)} engine symbol(s)")
         if tls:
-            problems.append("has a PT_TLS segment")
+            problems.append("has a PT_TLS segment (thread-local storage: the engine's, or a C/C++ "
+                            "thread_local linked beside it; see the module docstring)")
         if problems:
             report.fail(f"{where}: must ship without speech, but it " + "; ".join(problems))
     if len(report.failures) == before:
