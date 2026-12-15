@@ -271,8 +271,10 @@ contract check still runs on every change that is not docs-only.
 
 **Lanes.** A lane validates one area (a backend, a binding) and runs only when
 that area's paths change. The backend lanes are `ci.yml` jobs: `test-candle`,
-`test-whispercpp-integration`, `test-transcribecpp-batch`, `test-policy-routing` and
-`llamacpp-validate`.
+`test-whispercpp-integration`, `test-whispercpp-cpu`, `test-transcribecpp-batch`,
+`test-policy-routing` and `llamacpp-validate`. The whisper.cpp lane is two jobs
+on one flag: the whole suite on Linux, on the CPU, and three of its tests on
+macOS, where whisper.cpp runs on Metal over the runner's virtual GPU, slowly.
 The SDK lanes are files `ci.yml` calls (`workflow_call`): `build-android.yml`,
 `build-apple.yml`, `build-flutter.yml`, `build-react-native.yml` and
 `unity-editor.yml`, whose checks read `Android / Build Android .so (all ABIs)`

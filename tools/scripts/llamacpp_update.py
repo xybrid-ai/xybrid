@@ -42,7 +42,9 @@ REQUIRED_CHECKS = {
     "CI Success",
     "Bazel graph + RBE targets",
     "llama.cpp stable validation",
+    # whisper.cpp on Metal runs three of the suite's tests; the CPU job runs it all.
     "Test whisper.cpp (integration, real model)",
+    "Test whisper.cpp on CPU (integration, real model)",
     "Test policy routing (real local model, fake DeepSeek)",
     # Jobs of lane files ci.yml calls: GitHub prefixes the caller job's name.
     "Choice conformance / Provenance and fixture digests",
@@ -67,11 +69,11 @@ AUTOMATION_CHECKS = {"Discover llama.cpp stable", "Prepare llama.cpp release"}
 # reads. HEAD's push skips one when nothing it reads changed, so the newest run
 # on HEAD's first-parent history decides instead, if the gate selects nothing
 # changed since (covering_runs). The other gated checks (Bazel, llama.cpp
-# validation, whisper.cpp, policy routing, choice provenance) run on lists of
-# trigger paths that miss some of what their jobs compile, so they still need
-# a run on HEAD; the generated manifest's merge runs them all, and a later
-# merge that skips them keeps the release waiting. A check joins this map only
-# once its ci.yml gate covers everything its job reads.
+# validation, both whisper.cpp checks, policy routing, choice provenance) run
+# on lists of trigger paths that miss some of what their jobs compile, so they
+# still need a run on HEAD; the generated manifest's merge runs them all, and a
+# later merge that skips them keeps the release waiting. A check joins this map
+# only once its ci.yml gate covers everything its job reads.
 # test_ci_gate.py checks each gate against the workflows.
 GATED_CHECKS = {"Decision conformance / Decision CPU conformance": "decision"}
 # How many of master's commits covering_runs() reads: one page of history.

@@ -534,7 +534,7 @@ jobs:
   # changes (any edit to this file, .github/actions/ or ci_gate.py runs them
   # all), with real weights fetched by .github/actions/fetch-model. CI Success
   # requires each one the change selected.
-  # tools/scripts/llamacpp_update.py waits on three of these job names before
+  # tools/scripts/llamacpp_update.py waits on four of these job names before
   # it cuts a llama.cpp release: never rename them.
   # ---------------------------------------------------------------------------
 
@@ -586,6 +586,12 @@ jobs:
   # Real multilingual weights exercise behavior that compile-only lanes cannot:
   # translation, per-request language selection, long-window handling, and the
   # suppression of bracketed non-speech tokens in user-facing transcripts.
+  # test-whispercpp-cpu runs that whole suite on Linux, on the CPU. This job is
+  # the Metal check: whisper.cpp uses the GPU on macOS arm64 only
+  # (DEFAULT_USE_GPU in crates/xybrid-whisper/src/model.rs), and this runner's
+  # GPU is a virtual Apple Paravirtual device, so every test is slow here. It
+  # runs three tests that cover a full clip's error rate, translation and a full
+  # 30-second window, which the whole suite took 13 minutes of a macOS slot to do.
   test-whispercpp-integration:
     name: Test whisper.cpp (integration, real model)
     needs: tooling-changes
@@ -611,7 +617,52 @@ jobs:
           model: whisper-tiny-ggml
           sha256: 818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7
           file: ggml-tiny-q5_1.bin
-      - name: Test Whisper end to end
+      # One cargo invocation, then require every named test to have passed: a
+      # filter that matches nothing still passes (cargo test exits 0 on an
+      # empty set). With a separate `--list` call first, the second call
+      # rebuilt xybrid-llama-sys, 48 s of this runner.
+      - name: Test Whisper end to end on Metal
+        shell: bash
+        env:
+          XYBRID_REQUIRE_MODELS: 1
+        run: |
+          TESTS=(
+            transcribes_full_clip_within_wer_budget
+            translate_task_returns_english_for_french_audio
+            transcribes_exactly_thirty_seconds
+          )
+          cargo test -p integration-tests --features asr-whispercpp \
+            --test whispercpp_integration -- --exact "${TESTS[@]}" --nocapture 2>&1 \
+            | tee "$RUNNER_TEMP/whisper-metal.log"
+          grep -qE "^test result: ok\. ${#TESTS[@]} passed; 0 failed" "$RUNNER_TEMP/whisper-metal.log" \
+            || { echo "expected all ${#TESTS[@]} to pass: ${TESTS[*]}" >&2; exit 1; }
+
+  # The whole whisper.cpp suite on the CPU path, which every target but macOS
+  # arm64 takes. Same flag and weights as test-whispercpp-integration, and the
+  # llama.cpp release waits on both.
+  test-whispercpp-cpu:
+    name: Test whisper.cpp on CPU (integration, real model)
+    needs: tooling-changes
+    if: needs.tooling-changes.outputs.whispercpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # id-token: fetch-model labels the registry request with a GitHub OIDC
+    # token (.github/actions/registry-traffic-token). A job-level block
+    # replaces the workflow's read-all, so contents: read is restated.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: whispercpp-cpu
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: whisper-tiny-ggml
+          sha256: 818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7
+          file: ggml-tiny-q5_1.bin
+      - name: Test Whisper end to end on the CPU
         env:
           XYBRID_REQUIRE_MODELS: 1
         run: |
@@ -1085,6 +1136,7 @@ jobs:
       - web
       - test-candle
       - test-whispercpp-integration
+      - test-whispercpp-cpu
       - test-transcribecpp-batch
       - test-policy-routing
       - llamacpp-validate

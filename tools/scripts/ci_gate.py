@@ -129,6 +129,15 @@ LANE_PATHS: Dict[str, List[str]] = {
         "Cargo.lock",
         "!**.md",
     ],
+    # Both whisper.cpp jobs run integration-tests' whispercpp_integration.rs,
+    # so of that crate the row lists what that test binary builds from and
+    # reads: the manifest, the library (the fixture helpers), a build script
+    # should the crate gain one, the test file, its two clips, and what
+    # fetch-model resolves the weights with. The crate's other suites are not
+    # its inputs. whisper.cpp compiles against the ggml xybrid-llama-sys
+    # builds, hence the llama.cpp paths; crates/llama-cpp-sys/** also makes
+    # the natives manifest's merge run every check the llama.cpp release
+    # waits on.
     "whispercpp": [
         "crates/whisper-cpp-sys/**",
         "crates/xybrid-whisper/**",
@@ -138,7 +147,15 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-core/src/audio/**",
         "crates/xybrid-core/src/execution/**",
         "crates/xybrid-core/Cargo.toml",
-        "integration-tests/**",
+        "integration-tests/Cargo.toml",
+        "integration-tests/build.rs",
+        "integration-tests/src/**",
+        "integration-tests/tests/whispercpp_integration.rs",
+        "integration-tests/download.sh",
+        "integration-tests/fixtures/input/jfk.wav",
+        "integration-tests/fixtures/input/mls-fr-1-8s.wav",
+        "integration-tests/fixtures/models/models.json",
+        "integration-tests/fixtures/models/whisper-tiny-ggml/**",
         "vendor/llama-cpp",
         "vendor/whisper-cpp",
         "Cargo.lock",
@@ -496,6 +513,7 @@ OPTIONAL_JOBS = {
     "observability": "observability",
     "test-candle": "candle",
     "test-whispercpp-integration": "whispercpp",
+    "test-whispercpp-cpu": "whispercpp",
     "test-transcribecpp-batch": "transcribecpp",
     "test-policy-routing": "policy_routing",
     "llamacpp-validate": "llamacpp",
