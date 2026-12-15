@@ -109,6 +109,12 @@ class SharedActionTests(unittest.TestCase):
         self.assertIsNotNone(crate, "Cargo.lock no longer resolves the boltffi crate")
         self.assertEqual(crate[1], version, "the boltffi CLI must match the runtime crate")
 
+    def test_install_boltffi_replaces_a_binary_from_the_rust_cache(self):
+        action = (ACTIONS / "install-boltffi" / "action.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            'run: cargo install boltffi_cli --version "$BOLTFFI_VERSION" --locked --force', action
+        )
+
     def test_setup_rust_saves_the_cache_only_on_master(self):
         action = (ACTIONS / "setup-rust" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/master' }}", action)
