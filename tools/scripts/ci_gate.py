@@ -703,7 +703,8 @@ def release_guard(pr_branch: str, pr_tree: str, group_tree: str) -> str:
             "another pull request is queued ahead of it, and release-prep built the draft from the "
             "branch. Hold the queue: stop queueing and let it drain, merge master into "
             f"{pr_branch} and push, wait for that push's release-prep run to recreate the draft (if the "
-            "branch already held master, nothing is pushed and its last successful run stands), then "
+            "branch already held master, nothing is pushed: confirm its latest run succeeded and the draft "
+            "exists), then "
             "queue the release PR with no pull request queued ahead of it (.github/workflows/README.md, "
             "\"A release PR in the queue\")."
         )

@@ -356,8 +356,12 @@ release: (1) stop queueing and let the queue drain, (2) merge master into
 `release/v<version>` and push, (3) wait for that push's release-prep run to
 recreate the draft, (4) queue the release PR, which is now alone at the front,
 (5) resume queueing; pull requests queued behind it are fine. If the branch
-already holds master, step 2 pushes nothing and starts no run: the draft from
-the branch head's last successful release-prep run stands, so go to step 4. `gh pr merge`
+already holds master, step 2 pushes nothing and starts no run. An earlier
+success is not enough there, because a later attempt deletes the draft before
+recreating it: confirm that the latest release-prep run on the branch head
+succeeded (`gh run list --workflow release-prep.yml --branch
+release/v<version> --limit 1`) and that the draft exists (`gh release view
+v<version> --json isDraft`), then go to step 4. `gh pr merge`
 always queues at the back; to put a pull request at the front of a non-empty
 queue, use the UI's jump option (GraphQL `enqueuePullRequest` with
 `jump: true`), which rebuilds every group behind it.

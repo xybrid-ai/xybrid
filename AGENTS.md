@@ -722,8 +722,8 @@ in, no pull request queued ahead of it (`ci_gate.py release-guard` fails the
 group otherwise). The coordinator holds the queue: stop queueing and let it
 drain, merge master in and push, wait for prep, queue the release PR, then
 resume (`.github/workflows/README.md`, "A release PR in the queue"). A branch
-that already holds master has nothing to push and starts no prep run; its head's
-last successful prep run stands. When the Flutter check, or the
+that already holds master has nothing to push and starts no prep run: confirm
+that the latest prep run on its head succeeded and that the draft exists. When the Flutter check, or the
 draft's XCFramework checksum, fails and the merge deleted
 `release/v<version>`, cut the release again at the merge commit, not at
 master: the publish job checks the new draft against that commit, and master
