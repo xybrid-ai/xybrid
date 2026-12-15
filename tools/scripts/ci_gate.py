@@ -30,8 +30,9 @@ otherwise, and each group selects for its own pull request, as each master
 push selects for its own commits. That is sound only while every group must
 pass on its own: the queue's "Only merge non-failing pull requests" setting
 stays on, or a failed group could land under a later one that never ran its
-jobs. `release-guard` keeps a release PR's tested tree equal to the tree
-release-prep built its artifacts from.
+jobs. `release-guard` keeps a release PR's tested tree equal to its release
+branch's tree, the tree release-prep builds the draft from (that the push's
+release-prep run finished is still checked by hand).
 """
 
 import argparse
@@ -682,7 +683,7 @@ def queued_pr(head_ref: str) -> int:
 
 
 def release_guard(pr_branch: str, pr_tree: str, group_tree: str) -> str:
-    """Refuse a merge group that would land a release PR on a tree release-prep did not build.
+    """Refuse a merge group that would land a release PR on a tree other than its branch's.
 
     release-prep builds the draft's artifacts (the Android zip, the web and
     observability archives) from the release branch, and release-publish
@@ -691,17 +692,24 @@ def release_guard(pr_branch: str, pr_tree: str, group_tree: str) -> str:
     commit's tree the release branch's tree. The queue does not update the
     branch, so the release PR's own group must hold exactly that tree: master
     already merged into the branch and no pull request queued ahead of it.
+    Only the trees are compared: whether the push's release-prep run has
+    recreated the draft is not visible here and is still checked by hand.
     """
     if not pr_branch.startswith("release/v"):
         return f"{pr_branch} is not a release branch; nothing to check."
     if pr_tree != group_tree:
         raise ValueError(
-            f"{pr_branch} would land on a tree release-prep did not build its artifacts from: master has "
-            "moved past the branch, or another pull request is queued ahead of it. Merge master into "
-            f"{pr_branch}, push, wait for that push's release-prep run to recreate the draft, then queue "
-            "the release PR again (alone at the front of the queue)."
+            f"{pr_branch} would land a tree other than its own: master has moved past the branch, or "
+            "another pull request is queued ahead of it, and release-prep built the draft from the "
+            "branch. Hold the queue: stop queueing and let it drain, merge master into "
+            f"{pr_branch} and push, wait for that push's release-prep run to recreate the draft, then "
+            "queue the release PR with no pull request queued ahead of it (.github/workflows/README.md, "
+            "\"A release PR in the queue\")."
         )
-    return f"{pr_branch} lands the tree release-prep built from."
+    return (
+        f"{pr_branch}'s tree is the tree that lands; release-prep must have recreated the draft "
+        "from it (not checked here)."
+    )
 
 
 def check_jobs(needs: dict) -> None:

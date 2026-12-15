@@ -60,10 +60,18 @@ therefore never needs updating just because master moved.
 - **Implementing agents own their change and getting its checks green.** When
   a PR is approved and green, report it ready to the coordinator and move on.
 - **One coordinator owns merging.** It queues ready PRs
-  (`gh pr merge <n> --squash`; with the queue required, gh queues it instead
-  of merging), watches the queue, and decides the order. Agents do not queue
-  or merge their own PRs unless they are that coordinator. A human maintainer
-  merges the `Release v<version>` PR.
+  (`gh pr merge <n> --squash`; with the queue required, gh queues it at the
+  back instead of merging), watches the queue, and decides the order. Agents
+  do not queue or merge their own PRs unless they are that coordinator. A
+  human maintainer merges the `Release v<version>` PR.
+- **The coordinator holds the queue for a release.** Before master is merged
+  into a `release/v*` branch, stop queueing and let the queue drain; queue
+  nothing else until the release PR is queued, or it lands on a tree
+  release-prep did not build from (see § Releases).
+- **Queueing a PR runs its code with the repository's secrets**, as merging
+  does: a group runs on a branch of this repository, from the queued commit's
+  workflow files. Queue a fork's PR only after reviewing every file CI
+  executes.
 - **Never update a branch only because master moved.** No "Update branch",
   no merging or rebasing master in, for freshness alone: the queue tests the
   combination, and every refresh reruns the whole selected CI for nothing.
@@ -711,7 +719,9 @@ master into it, queue the release PR only once that push's release-prep run
 has recreated the draft. The merge queue never updates a branch, so the
 release PR's queue group must test exactly its branch's tree: master merged
 in, no pull request queued ahead of it (`ci_gate.py release-guard` fails the
-group otherwise; merge master in, wait for prep, and queue it again). When the Flutter check, or the
+group otherwise). The coordinator holds the queue: stop queueing and let it
+drain, merge master in and push, wait for prep, queue the release PR, then
+resume (`.github/workflows/README.md`, "A release PR in the queue"). When the Flutter check, or the
 draft's XCFramework checksum, fails and the merge deleted
 `release/v<version>`, cut the release again at the merge commit, not at
 master: the publish job checks the new draft against that commit, and master

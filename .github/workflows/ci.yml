@@ -87,7 +87,7 @@ jobs:
       # The queue does not update a release branch the way the up-to-date rule
       # did, so a release PR's group must test exactly the tree release-prep
       # built the draft from (ci_gate.py release_guard says why).
-      - name: Check a queued release PR lands the tree release-prep built
+      - name: Check a queued release PR lands its release branch's exact tree
         if: github.event_name == 'merge_group'
         shell: bash
         env:

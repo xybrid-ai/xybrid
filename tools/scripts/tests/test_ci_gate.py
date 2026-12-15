@@ -789,8 +789,8 @@ class MergeQueueTests(unittest.TestCase):
                 queued_pr(ref)
 
     def test_a_release_pr_must_land_the_tree_release_prep_built(self):
-        self.assertIn("lands the tree", release_guard("release/v0.24.0", "aaa", "aaa"))
-        with self.assertRaisesRegex(ValueError, "Merge master into release/v0.24.0"):
+        self.assertIn("is the tree that lands", release_guard("release/v0.24.0", "aaa", "aaa"))
+        with self.assertRaisesRegex(ValueError, "Hold the queue.*merge master into release/v0.24.0"):
             release_guard("release/v0.24.0", "aaa", "bbb")
 
     def test_other_pull_requests_may_land_on_any_tree(self):

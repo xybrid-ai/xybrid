@@ -9,7 +9,7 @@ write, and which ones depend on each other.
 ## Conventions
 
 [`tools/scripts/gen_workflow_index.py`](../../tools/scripts/gen_workflow_index.py)
-`--check` (in CI job `Repo checks`) enforces the first three, and the first two
+`--check` (in CI job `Repo checks`) enforces the first four, and the first two
 rules under [Adding CI](#adding-ci). The last two are decisions to keep.
 
 - **Display name** is `"Group: Subject"`, quoted, with a group from the
@@ -22,6 +22,9 @@ rules under [Adding CI](#adding-ci). The last two are decisions to keep.
   workflows, or the bare stem when every run must queue behind the last. Never
   `${{ github.workflow }}`: the display name can then change without changing
   the group.
+- **The required-check workflows run in the merge queue.** `ci.yml` and
+  `bazel.yml` declare `merge_group` (`MERGE_GROUP_FILES` in
+  `gen_workflow_index.py`), and no other file does. See "Merge queue" below.
 - **Rename files rarely.** GitHub ties run history and code-scanning
   configurations to the file path (CodeQL is
   `.github/workflows/codeql.yml:analyze`, Scorecard is
@@ -37,9 +40,6 @@ rules under [Adding CI](#adding-ci). The last two are decisions to keep.
   freely; those job names cannot. A lane file's checks are named
   `<caller job name> / <job name>`, so the caller job's `name:` in `ci.yml` is
   part of every check below it.
-- **The required-check workflows run in the merge queue.** `ci.yml` and
-  `bazel.yml` declare `merge_group` (`MERGE_GROUP_FILES` in
-  `gen_workflow_index.py`), and no other file does. See "Merge queue" below.
 
 ## Adding CI
 
@@ -330,14 +330,35 @@ every group must pass on its own: keep the queue's **Only merge non-failing
 pull requests** setting on, or a failed group could land under a later one
 that never ran its jobs. Each group's runs share a concurrency group keyed on
 its head commit, never on its ref, which repeats when a pull request is
-re-queued onto the same base. A group saves no shared cache (the shared
-actions save from master only). A release PR
-is held to one more rule: its group must test exactly the tree of its release
-branch (`ci_gate.py release-guard`, in `Detect CI-relevant changes`), because
-release-prep built the draft's artifacts from that tree and the queue, unlike
-the old up-to-date rule, never updates the branch. If master moved, merge it
-into the release branch, wait for that push's release-prep run to recreate the
-draft, and queue the release PR again at the front of the queue.
+re-queued onto the same base. `setup-rust`, `install-boltffi` and
+`fetch-model` save from master only; the other caches listed under Caches
+still save from a group on a miss, into its temporary ref's scope, which only a
+re-queue onto the same base can read, and they count against the 10 GB.
+
+**Queueing runs the code with the repository's secrets.** A group runs on a
+branch of this repository, from the workflow files in the queued commit, so it
+gets the secrets a fork's `pull_request` run never sees (BuildBuddy, the Unity
+licence) and `id-token: write` where a job grants it, exactly as the push run
+after a merge does. A workflow cannot withhold them from a fork's code, because
+that code can edit the workflow. Queue a fork's pull request only after
+reviewing every file CI executes (workflows, actions, scripts, build files and
+tests), and keep the branch settings **Dismiss stale pull request approvals
+when new commits are pushed** and **Require approval of the most recent
+reviewable push** on, so the reviewed code is the code that is queued.
+
+**A release PR in the queue.** Its group must test exactly the tree of its
+release branch (`ci_gate.py release-guard`, in `Detect CI-relevant changes`):
+release-prep built the draft's artifacts from the branch, and the queue,
+unlike the old up-to-date rule, never updates it. The guard compares trees
+only; that the push's release-prep run recreated the draft is still checked by
+hand. Master moves only through the queue, so the coordinator holds it for a
+release: (1) stop queueing and let the queue drain, (2) merge master into
+`release/v<version>` and push, (3) wait for that push's release-prep run to
+recreate the draft, (4) queue the release PR, which is now alone at the front,
+(5) resume queueing; pull requests queued behind it are fine. `gh pr merge`
+always queues at the back; to put a pull request at the front of a non-empty
+queue, use the UI's jump option (GraphQL `enqueuePullRequest` with
+`jump: true`), which rebuilds every group behind it.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
 target and feature set and pushes them to `ghcr.io/xybrid-ai/llama-natives`. It
