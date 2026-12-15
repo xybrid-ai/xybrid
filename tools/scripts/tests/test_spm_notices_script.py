@@ -4,7 +4,9 @@ Swift Package Manager copies nothing but the slices from the XCFramework, so
 the README tells app developers to copy its Notices/ folder with a Run Script
 build phase. No CI job builds a Swift package consumer app, so this runs the
 README's script itself against fake derived-data trees laid out the way Xcode
-lays them out for a build and for an archive.
+lays them out for a build and for an archive. The temporary folder has a Build/
+component above the derived data, as a project folder called Build would, so
+the script must strip only the last one.
 """
 
 import os
@@ -42,22 +44,30 @@ class SwiftPackageNoticesScriptTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.derived = Path(temporary.name) / "DerivedData" / "Example-abc"
+        self.root = Path(temporary.name) / "Build"
+        self.derived = self.root / "DerivedData" / "Example-abc"
         self.script = Path(temporary.name) / "notices.sh"
         self.script.write_text(readme_script(), encoding="utf-8")
 
-    def stage(self, *parts):
-        framework = self.derived.joinpath("SourcePackages", "artifacts", "xybrid", *parts, "XybridFFI.xcframework")
-        for name, data in NOTICES.items():
+    def stage(self, *parts, packages=None, notices=NOTICES):
+        packages = packages or self.derived / "SourcePackages"
+        framework = packages.joinpath("artifacts", "xybrid", *parts, "XybridFFI.xcframework")
+        for name, data in notices.items():
             path = framework / "Notices" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        (framework / "ios-arm64").mkdir()
+        (framework / "ios-arm64").mkdir(parents=True)
         return framework
 
-    def run_script(self, build_dir, target_build_dir):
-        env = dict(os.environ, BUILD_DIR=str(build_dir), TARGET_BUILD_DIR=str(target_build_dir),
+    def run_script(self, build_dir, target_build_dir, **settings):
+        env = {key: value for key, value in os.environ.items() if key != "XYBRID_SOURCE_PACKAGES"}
+        env.update(BUILD_DIR=str(build_dir), TARGET_BUILD_DIR=str(target_build_dir),
                    UNLOCALIZED_RESOURCES_FOLDER_PATH="Example.app")
+        for key, value in settings.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = str(value)
         return subprocess.run(["bash", str(self.script)], env=env, capture_output=True, text=True)
 
     def test_a_build_copies_the_notices_tree_into_the_app(self):
@@ -83,6 +93,25 @@ class SwiftPackageNoticesScriptTests(unittest.TestCase):
         self.assertEqual(0, self.run_script(products, products).returncode)
         self.assertEqual(NOTICES, tree(products / "Example.app/XybridNotices"))
 
+    def test_a_leftover_layout_beside_the_current_one_still_copies_one_tree(self):
+        # Derived data kept across an Xcode update can hold both layouts.
+        self.stage()
+        self.stage("XybridFFI")
+        products = self.derived / "Build/Products/Debug-iphoneos"
+        result = self.run_script(products, products)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(NOTICES, tree(products / "Example.app/XybridNotices"))
+
+    def test_xybrid_source_packages_names_packages_outside_derived_data(self):
+        # xcodebuild -clonedSourcePackagesDirPath, a SYMROOT override or a
+        # custom build location.
+        packages = self.root / "PackageCache"
+        self.stage("XybridFFI", packages=packages)
+        products = self.root / "Example/build/Release-iphoneos"
+        result = self.run_script(products, products, XYBRID_SOURCE_PACKAGES=packages)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(NOTICES, tree(products / "Example.app/XybridNotices"))
+
     def test_a_rebuild_drops_notices_the_framework_no_longer_has(self):
         self.stage("XybridFFI")
         products = self.derived / "Build/Products/Debug-iphoneos"
@@ -99,6 +128,25 @@ class SwiftPackageNoticesScriptTests(unittest.TestCase):
         self.assertIn("error: Xybrid's notices were not found under", result.stderr)
         self.assertIn(str(self.derived / "SourcePackages/artifacts/xybrid"), result.stderr)
         self.assertFalse((products / "Example.app/XybridNotices").exists())
+
+    def test_a_framework_without_the_llama_notice_fails_the_build(self):
+        # A release before 0.18.0 carries no Notices/ folder at all.
+        self.stage("XybridFFI", notices={})
+        products = self.derived / "Build/Products/Debug-iphoneos"
+        result = self.run_script(products, products)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("error: Xybrid's notices were not found under", result.stderr)
+        self.assertFalse((products / "Example.app/XybridNotices").exists())
+
+    def test_an_unset_build_setting_stops_the_script_before_it_deletes(self):
+        self.stage("XybridFFI")
+        products = self.derived / "Build/Products/Debug-iphoneos"
+        kept = products / "XybridNotices/kept"
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(b"kept\n")
+        result = self.run_script(products, products, UNLOCALIZED_RESOURCES_FOLDER_PATH=None)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual({"kept": b"kept\n"}, tree(products / "XybridNotices"))
 
     def test_the_docs_point_swift_users_at_the_script(self):
         for page in ("docs/content/docs/(integration)/sdks/ios.mdx",

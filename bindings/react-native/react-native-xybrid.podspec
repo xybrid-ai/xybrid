@@ -32,8 +32,9 @@ Pod::Spec.new do |s|
   # The XCFramework's license notices (Notices/llama/NOTICE, and from v0.24.0
   # the speech engine's under Notices/zzz/) sit beside its slices, where
   # nothing copies them into an app. Ship them in XybridNotices.bundle: naming
-  # the folder, not its files, adds it as a folder reference, so the bundle
-  # keeps the tree (XybridNotices.bundle/Notices/llama/NOTICE).
+  # the folder, not its files, gives the bundle target one reference to the
+  # directory, which Xcode copies whole, so the bundle keeps the tree
+  # (XybridNotices.bundle/Notices/llama/NOTICE).
   # build-react-native.yml's iOS job fails unless the example app carries
   # them byte for byte.
   s.resource_bundles = { "XybridNotices" => ["ios/Frameworks/XybridFFI.xcframework/Notices"] }

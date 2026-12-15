@@ -55,8 +55,9 @@ class ReactNativeNoticesTests(unittest.TestCase):
     def test_the_pod_bundles_the_staged_frameworks_notices_folder(self):
         bundles = re.findall(r"^\s*s\.resource_bundles\s*=\s*(.+)$", self.podspec, re.M)
         self.assertEqual(bundles, ['{ "XybridNotices" => ["%s"] }' % NOTICES])
-        # Naming the folder (no glob) adds it as a folder reference, so the
-        # bundle keeps Notices/llama/NOTICE instead of flattening the tree.
+        # Naming the folder (no glob) adds one reference to the directory,
+        # so the bundle keeps Notices/llama/NOTICE instead of flattening the
+        # tree.
         self.assertNotIn("*", bundles[0])
         # The folder sits inside the framework prepare! stages and vendors.
         natives = NATIVES.read_text(encoding="utf-8")

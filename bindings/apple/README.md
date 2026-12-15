@@ -185,8 +185,9 @@ paste:
 ```bash
 set -euo pipefail
 # Xcode resolves the package's binary target under SourcePackages/artifacts,
-# beside Build/ in this project's derived data.
-artifacts="${BUILD_DIR%/Build/*}/SourcePackages/artifacts/xybrid"
+# beside Build/ in this project's derived data. XYBRID_SOURCE_PACKAGES names
+# another SourcePackages folder.
+artifacts="${XYBRID_SOURCE_PACKAGES:-${BUILD_DIR%/Build/*}/SourcePackages}/artifacts/xybrid"
 framework=$(find "$artifacts" -maxdepth 3 -type d -name XybridFFI.xcframework -print -quit 2>/dev/null || true)
 if [ -z "$framework" ] || [ ! -f "$framework/Notices/llama/NOTICE" ]; then
   echo "error: Xybrid's notices were not found under $artifacts" >&2
@@ -203,12 +204,21 @@ The app then holds `XybridNotices/llama/NOTICE` and `XybridNotices/zzz/...`
 build fails if they are missing. The script reads the package's download
 folder, so turn off User Script Sandboxing for the app target
 (`ENABLE_USER_SCRIPT_SANDBOXING = NO`, on by default for targets created in
-Xcode 15 or later). If you resolve packages into a folder of your own
-(`xcodebuild -clonedSourcePackagesDirPath <dir>`), set `artifacts` to
-`<dir>/artifacts/xybrid`. Instead of a script, you can also unzip the release
-asset `XybridFFI-v<version>.xcframework.zip` and add its
-`XybridFFI.xcframework/Notices` folder to the app target as a folder reference;
-take it again on every Xybrid update.
+Xcode 15 or later). When packages are not resolved under
+`<derived data>/SourcePackages` (`xcodebuild -clonedSourcePackagesDirPath
+<dir>`, a `SYMROOT` override, or a Legacy, Shared or Custom build location in
+the workspace settings), pass the folder as `XYBRID_SOURCE_PACKAGES=<dir>`, on
+the `xcodebuild` command line or as a build setting; the script stays the same
+for every build.
+
+Instead of a script, you can unzip the release asset
+`XybridFFI-v<version>.xcframework.zip` and add its
+`XybridFFI.xcframework/Notices` folder to the app target. In Xcode 16 or later,
+add it with "Create folders", select it, and set Build Rules to "Apply Once to
+Folder" in the File inspector; otherwise Xcode copies its files loose into the
+app. In earlier Xcode, choose "Create folder references". The app then holds
+`Notices/llama/NOTICE` and `Notices/zzz/...`. Take the folder again on every
+Xybrid update.
 
 ### Reasoning (thinking models)
 
