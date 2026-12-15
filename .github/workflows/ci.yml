@@ -1,4 +1,4 @@
-# Purpose: The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges, and runs nightly on master.
+# Purpose: The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master.
 name: "CI: Workspace"
 
 # The one workflow that validates pull requests (with bazel.yml). New coverage
@@ -8,6 +8,13 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # The merge queue's test of master plus the pull requests queued up to and
+  # including this one. CI Success is required here as on the pull request:
+  # without this trigger a queued PR waits for a check that never reports.
+  # The group is gated like a push, on its diff against master
+  # (ci_gate.py changes merge_group).
+  merge_group:
+    types: [checks_requested]
   # A manual run executes every job; `lanes` narrows the lanes, except on
   # master, where ci_gate.py ignores it and runs every lane.
   workflow_dispatch:
@@ -33,7 +40,9 @@ on:
 # does (its group is its commit): each push selects lanes from its own diff, so
 # a later push would not run the earlier one's lanes again, and only master
 # runs save the shared caches. The nightly has a group of its own, so neither
-# kind cancels it.
+# kind cancels it. A merge group's ref is unique to it
+# (gh-readonly-queue/master/pr-<n>-<sha>), so groups never cancel each other;
+# the queue itself discards a group it no longer needs.
 concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
@@ -73,6 +82,25 @@ jobs:
       decision: ${{ steps.filter.outputs.decision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The queue does not update a release branch the way the up-to-date rule
+      # did, so a release PR's group must test exactly the tree release-prep
+      # built the draft from (ci_gate.py release_guard says why).
+      - name: Check a queued release PR lands the tree release-prep built
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          PR="$(python3 tools/scripts/ci_gate.py queued-pr "$QUEUE_REF")"
+          PR_JSON="$(gh api "repos/$REPOSITORY/pulls/$PR")"
+          PR_BRANCH="$(jq -r .head.ref <<<"$PR_JSON")"
+          PR_SHA="$(jq -r .head.sha <<<"$PR_JSON")"
+          PR_TREE="$(gh api "repos/$REPOSITORY/commits/$PR_SHA" --jq .commit.tree.sha)"
+          GROUP_TREE="$(gh api "repos/$REPOSITORY/commits/$GROUP_SHA" --jq .commit.tree.sha)"
+          python3 tools/scripts/ci_gate.py release-guard "$PR_BRANCH" "$PR_TREE" "$GROUP_TREE"
       - name: Check changed paths
         id: filter
         # pipefail: a ci_gate.py error must fail the step, not vanish into tee.
@@ -81,7 +109,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BEFORE_SHA: ${{ github.event.before }}
+          # A push compares the pushed range; a merge group compares master
+          # (its base) with its head, every PR queued ahead of it included.
+          BEFORE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
           CURRENT_SHA: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
           LANES: ${{ inputs.lanes }}

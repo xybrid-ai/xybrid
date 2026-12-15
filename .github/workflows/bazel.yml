@@ -1,6 +1,7 @@
-# Bazel — REQUIRED-READY. Runs on every PR to master so it can be marked a
-# required status check in branch protection (the "make Bazel the build of
-# record" toggle — that switch is a repo setting, not this file).
+# Bazel — REQUIRED-READY. Runs on every PR to master, and on every merge-queue
+# group, so it can be marked a required status check in branch protection (the
+# "make Bazel the build of record" toggle — that switch is a repo setting, not
+# this file).
 #
 # To avoid blocking unrelated PRs, the cheap `changes` job decides whether the
 # PR touches any Bazel input; if not, the heavy `bazel` job is skipped, and a
@@ -8,7 +9,7 @@
 #
 # Fork-safe: PRs from forks have no secrets, so the RBE steps skip and only the
 # analyze phase runs (no remote, no network beyond repo fetches).
-# Purpose: Bazel graph analysis and remote-execution targets; a required check that skips when no Bazel input changed.
+# Purpose: Bazel graph analysis and remote-execution targets; a required check, on pull requests and the merge queue, that skips when no Bazel input changed.
 name: "CI: Bazel"
 
 on:
@@ -17,6 +18,12 @@ on:
   # `changes` job is the path filter instead.
   pull_request:
     branches: [master]
+  # The merge queue's test of master plus the queued PRs: the required check
+  # must report here too, or a queued PR waits forever. Like a pull request it
+  # takes no path filter; the `changes` job reads the group's diff against
+  # master instead. The master-only lanes (macOS Metal, windows-MSVC) skip it.
+  merge_group:
+    types: [checks_requested]
   # Path-filtered: a master merge touching any Bazel input re-warms the shared
   # cache so the next PR starts warm. The same list is BAZEL_PATHS in
   # tools/scripts/ci_gate.py, which gates pull requests (the `changes` job);
@@ -102,16 +109,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          # push / dispatch already path-filter at the trigger → always relevant.
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          gh api --paginate --slurp \
-            "repos/$REPOSITORY/pulls/$PR_NUMBER/files" > "$RUNNER_TEMP/bazel-files.json"
-          python3 tools/scripts/ci_gate.py bazel pull_request "$RUNNER_TEMP/bazel-files.json" \
+          case "$EVENT_NAME" in
+            pull_request)
+              gh api --paginate --slurp \
+                "repos/$REPOSITORY/pulls/$PR_NUMBER/files" > "$RUNNER_TEMP/bazel-files.json" ;;
+            # The group's diff against master: every PR queued ahead included.
+            merge_group)
+              gh api "repos/$REPOSITORY/compare/$QUEUE_BASE_SHA...$QUEUE_HEAD_SHA" \
+                > "$RUNNER_TEMP/bazel-files.json" ;;
+            # push / dispatch already path-filter at the trigger → always relevant.
+            *)
+              echo "relevant=true" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+          esac
+          python3 tools/scripts/ci_gate.py bazel "$EVENT_NAME" "$RUNNER_TEMP/bazel-files.json" \
             | tee -a "$GITHUB_OUTPUT"
 
   bazel:
@@ -523,7 +538,8 @@ jobs:
           done
           echo "APK payload complete: 3-ABI jniLibs + classes.dex ✅"
 
-  # The macOS Metal lane (Flip 2), on a real Mac. NOT on pull_request: macOS
+  # The macOS Metal lane (Flip 2), on a real Mac. NOT on pull_request or the
+  # merge queue (each queued group would hold a macOS runner): macOS
   # minutes bill at 10x linux and PR-level coverage of the shared Rust graph
   # already comes from the desktop-lanes step above (the macOS-CPU cross
   # compiles the identical rlib set on linux workers). This job validates the
@@ -531,7 +547,7 @@ jobs:
   # master merge and keeps its action cached for the release job.
   bazel-macos-metal:
     name: Bazel macOS Metal lane (mixed execution)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -728,7 +744,8 @@ jobs:
   # Windows job builds the Unity DLL with this toolchain. The job name keeps
   # "non-shipping" because job names are matched as checks.
   #
-  # Master-merge / dispatch only (same shape as bazel-macos-metal), because
+  # Master-merge / dispatch only (same shape as bazel-macos-metal; never a PR or
+  # a merge-queue group), because
   # @msvc_runtime + @windows_sdk are ~1.3 GB of Microsoft payload fetched
   # CLIENT-side, and this workflow keeps no repository cache. A PR that changes
   # the native build therefore gets no MSVC signal: dispatch this workflow on
@@ -736,7 +753,7 @@ jobs:
   # The llama.cpp v0.6.0 update (#629) broke this lane with every PR check green.
   bazel-windows-msvc:
     name: Bazel windows-MSVC lane (non-shipping)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

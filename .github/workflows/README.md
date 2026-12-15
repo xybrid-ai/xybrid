@@ -37,6 +37,9 @@ rules under [Adding CI](#adding-ci). The last two are decisions to keep.
   freely; those job names cannot. A lane file's checks are named
   `<caller job name> / <job name>`, so the caller job's `name:` in `ci.yml` is
   part of every check below it.
+- **The required-check workflows run in the merge queue.** `ci.yml` and
+  `bazel.yml` declare `merge_group` (`MERGE_GROUP_FILES` in
+  `gen_workflow_index.py`), and no other file does. See "Merge queue" below.
 
 ## Adding CI
 
@@ -160,10 +163,10 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 
 | File | Name | Triggers | Writes | Purpose |
 | --- | --- | --- | --- | --- |
-| [`bazel.yml`](bazel.yml) | CI: Bazel | push to `master`, pull_request to `master`, workflow_dispatch | none | Bazel graph analysis and remote-execution targets; a required check that skips when no Bazel input changed. |
+| [`bazel.yml`](bazel.yml) | CI: Bazel | push to `master`, pull_request to `master`, merge_group (checks_requested), workflow_dispatch | none | Bazel graph analysis and remote-execution targets; a required check, on pull requests and the merge queue, that skips when no Bazel input changed. |
 | [`test-choice-conformance.yml`](test-choice-conformance.yml) | CI: Choice conformance | called by `ci.yml`, schedule (`23 5 * * *`), workflow_dispatch | none | Regenerate and verify choice-scoring conformance artifacts against pinned sha256s, then score FORMS through core, the Rust SDK and the CLI; daily cold rebuild. |
 | [`test-decision-conformance.yml`](test-decision-conformance.yml) | CI: Decision conformance | called by `ci.yml`, schedule (`41 5 * * *`), workflow_dispatch | none | Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights. |
-| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges, and runs nightly on master. |
+| [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, merge_group (checks_requested), schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master. |
 | [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator. |
 | [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Build the speech XCFramework on master with the pinned engine, gate it, then synthesize Phonon speech through the Swift package on an arm64 iOS Simulator. |
 | [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests. |
@@ -308,7 +311,27 @@ actions save, which a lane that has not run for a week would otherwise lose.
 **Bazel.** `bazel.yml` runs on every pull request so its required job can
 report; its `changes` job skips the build unless a path in `BAZEL_PATHS`
 (`ci_gate.py bazel`) changed. Its push trigger lists the same paths, and
-`test_ci_gate.py` keeps the two equal.
+`test_ci_gate.py` keeps the two equal. Its master-only lanes (macOS Metal,
+windows-MSVC) run on a push or a dispatch, never on a pull request or a merge
+group.
+
+**Merge queue.** A pull request lands through GitHub's merge queue: once its
+own checks pass and it is approved, it is queued, and GitHub tests master plus
+every pull request queued up to and including it on a temporary
+`gh-readonly-queue/master/pr-<n>-<sha>` branch. Both required workflows run
+there (`merge_group`), so `CI Success` and `Bazel graph + RBE targets` report
+on the commit that actually lands; a branch no longer has to be updated each
+time master moves. A group is gated like a push: `ci_gate.py changes
+merge_group` and `ci_gate.py bazel merge_group` read the group's diff against
+master, so a docs-only group still skips the matrix, and a group carrying a
+code change ahead of a docs change runs what the code change needs. A group
+saves no shared cache (the shared actions save from master only). A release PR
+is held to one more rule: its group must test exactly the tree of its release
+branch (`ci_gate.py release-guard`, in `Detect CI-relevant changes`), because
+release-prep built the draft's artifacts from that tree and the queue, unlike
+the old up-to-date rule, never updates the branch. If master moved, merge it
+into the release branch, wait for that push's release-prep run to recreate the
+draft, and queue the release PR again at the front of the queue.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
 target and feature set and pushes them to `ghcr.io/xybrid-ai/llama-natives`. It

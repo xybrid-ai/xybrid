@@ -15,6 +15,8 @@ describes, because a table can only be built from files that follow them:
     pull_request_target. A lane file declares workflow_call (plus
     workflow_dispatch, plus schedule for a nightly), is called by a workflow,
     and never declares push or a pull-request event.
+  * The files in MERGE_GROUP_FILES, and only they, declare merge_group: a
+    required check must report in the merge queue or a queued PR never lands.
   * ci.yml and the lane files it calls hold exactly MACOS_JOB_BUDGET macOS jobs.
 
 Standard library only: this runs on a bare CI runner and on a laptop without a
@@ -113,6 +115,12 @@ PULL_REQUEST_FILES = frozenset(
     }
 )
 
+# The files whose jobs are required checks on master (CI Success, Bazel graph +
+# RBE targets). Each declares merge_group, because the merge queue waits for
+# the required checks on the commit it tests; no other file declares it, so a
+# queued group starts no work that cannot block it.
+MERGE_GROUP_FILES = frozenset({"bazel.yml", "ci.yml"})
+
 # macOS runners are shared: the organization's plan runs 5 macOS jobs at once,
 # across every repository, so each one a pull request starts can queue behind
 # another pull request's. The pull-request pipeline (ci.yml and the lane files
@@ -153,6 +161,7 @@ _EVENT_ORDER = (
     "push",
     "pull_request",
     "pull_request_target",
+    "merge_group",
     "workflow_call",
     "issues",
     "release",
@@ -625,8 +634,15 @@ def problems(
     workflows: Sequence[Workflow],
     files: Optional[AbstractSet[str]] = None,
     pull_request_files: Optional[AbstractSet[str]] = None,
+    merge_group_files: Optional[AbstractSet[str]] = None,
 ) -> List[str]:
-    """Rule violations; `files` and `pull_request_files` default to the allowlists above."""
+    """Rule violations; `files` and `pull_request_files` default to the allowlists above.
+
+    `merge_group_files` defaults to MERGE_GROUP_FILES when `files` does too, and
+    to none when a caller passes its own `files`.
+    """
+    if merge_group_files is None:
+        merge_group_files = MERGE_GROUP_FILES if files is None else frozenset()
     files = WORKFLOW_FILES if files is None else files
     pull_request_files = PULL_REQUEST_FILES if pull_request_files is None else pull_request_files
     found: List[str] = []
@@ -646,6 +662,16 @@ def problems(
                     f"{workflow.file}: declares {event}, but only ci.yml and bazel.yml validate pull "
                     "requests. Run it from ci.yml: a job, or a lane file that declares workflow_call"
                 )
+        if "merge_group" in workflow.events and workflow.file not in merge_group_files:
+            found.append(
+                f"{workflow.file}: declares merge_group, but only the required-check workflows "
+                f"({', '.join(sorted(merge_group_files)) or 'none'}) run in the merge queue"
+            )
+        if workflow.file in merge_group_files and "merge_group" not in workflow.events:
+            found.append(
+                f"{workflow.file}: runs a required check, so it declares merge_group "
+                "(types: [checks_requested]); without it a queued pull request waits for a check that never reports"
+            )
         if "workflow_call" in workflow.events:
             extra = [event for event in workflow.events if event not in _LANE_EVENTS]
             if extra:
