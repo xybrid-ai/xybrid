@@ -85,10 +85,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Per-group job selection and the release guard below hold only while a
-      # queued pull request lands on its own group's result ("Only merge
-      # non-failing pull requests"). GITHUB_TOKEN reads that setting from the
-      # queue's ruleset; a queue in classic branch protection is unreadable, so
-      # it fails too (ci_gate.py queue_strategy says why).
+      # queued pull request lands on its own group's result (the ruleset's
+      # "Require all queue entries to pass required checks"). GITHUB_TOKEN
+      # reads that setting from the queue's ruleset; a queue in classic branch
+      # protection is unreadable, so it fails too (ci_gate.py queue_strategy
+      # says why). --slurp and jq join every page into one list of rules.
       - name: Check the merge queue lands a pull request only on its own group's result
         if: github.event_name == 'merge_group'
         shell: bash
@@ -98,7 +99,8 @@ jobs:
           BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           BRANCH="${BASE_REF#refs/heads/}"
-          gh api "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100" \
+          gh api --paginate --slurp "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100" \
+            | jq 'add // []' \
             | python3 tools/scripts/ci_gate.py queue-strategy "$BRANCH"
       # The queue does not update a release branch the way the up-to-date rule
       # did, so a release PR's group must test exactly the tree release-prep

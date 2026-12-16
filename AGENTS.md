@@ -57,8 +57,8 @@ every pull request queued up to and including yours on a temporary
 (`merge_group`; see "Merge queue" in `.github/workflows/README.md`). A branch
 therefore never needs updating just because master moved. Each group selects
 only its own PR's jobs, which is sound only while a PR lands on its own
-group's result: the queue lives in a repository ruleset with **Only merge
-non-failing pull requests** on, and every group fails otherwise
+group's result: the queue lives in a repository ruleset with **Require all
+queue entries to pass required checks** on, and every group fails otherwise
 (`ci_gate.py queue-strategy`).
 
 - **Implementing agents own their change and getting its checks green.** When
@@ -737,19 +737,22 @@ manifest against the merge commit's Flutter crate hash and native inputs
 digest. Those checks and the XCFramework checksum are the only ones: the
 draft's Android zip and web and observability archives are not compared with
 the merge commit. So after any push to a release branch, including merging
-master into it, queue the release PR only once that push's release-prep run
-has recreated the draft. The merge queue never updates a branch, so the
+master into it, queue the release PR only once
+`tools/scripts/release_draft_check.py <version>` passes: no prep run is still
+going, the last `Create draft release` job to run succeeded on the branch
+head (or on its parent, when the head is prep's own checksum commit), and the
+one draft with the tag targets the branch with no asset older than that job
+and at least one from while it ran. Queue right after it passes, and re-run
+nothing on the branch in between. On a failure it names the run to recover
+and how. The
+merge queue never updates a branch, so the
 release PR's queue group must test exactly its branch's tree: master merged
 in, no pull request queued ahead of it (`ci_gate.py release-guard` fails the
 group otherwise). The coordinator holds the queue: stop queueing and let it
-drain, merge master in and push, wait for prep, queue the release PR, then
-resume (`.github/workflows/README.md`, "A release PR in the queue"). Before
-queueing it, confirm that the latest push-triggered prep run succeeded on the
-branch head (or on the head's parent, when the head is prep's own checksum
-commit, which starts no run) and that the draft exists: a dry-run dispatch
-cancels a push run without recreating the draft (`gh run rerun <run-id>
---failed` recovers it), and a branch that already holds master has nothing to
-push and starts no prep run. When the Flutter check, or the
+drain, merge master in and push (a branch that already holds master has
+nothing to push), wait until the draft check passes, queue the release PR,
+then resume (`.github/workflows/README.md`, "A release PR in the queue").
+When the Flutter check, or the
 draft's XCFramework checksum, fails and the merge deleted
 `release/v<version>`, cut the release again at the merge commit, not at
 master: the publish job checks the new draft against that commit, and master

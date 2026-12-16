@@ -1691,7 +1691,7 @@ jobs:
           # Package.swift and the React Native pod, need once the tag is public.
           for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do
             if [ ! -f "artifacts/$zip" ]; then
-              echo "::error::artifacts/$zip is missing (its artifact expires after three days). Re-run all jobs of this workflow."
+              echo "::error::artifacts/$zip is missing (its artifact expires after three days). Push a new commit to ${BRANCH} (an empty one is enough) to start a fresh run: re-running all jobs starts again from this run's commit, and its checksum push is rejected once the branch holds the checksum commit."
               exit 1
             fi
           done
@@ -1702,7 +1702,7 @@ jobs:
           if [[ "${#flutter_assets[@]}" -ne 12 || "${#flutter_libraries[@]}" -ne 10 ||
                 ! -f "artifacts/xybrid-flutter-${TAG}.manifest.json" ||
                 ! -f "artifacts/xybrid-flutter-${TAG}.manifest.json.sig" ]]; then
-            echo "::error::Expected 12 Flutter assets for ${TAG}. Re-run all jobs of this workflow."
+            echo "::error::Expected 12 Flutter assets for ${TAG}. Push a new commit to ${BRANCH} (an empty one is enough) to rebuild them: re-running all jobs starts again from this run's commit, and its checksum push is rejected once the branch holds the checksum commit."
             exit 1
           fi
 
