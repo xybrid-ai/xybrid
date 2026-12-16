@@ -282,10 +282,13 @@ the native libraries:
 - **Android**: in the AAR under `assets/xybrid/zzz/`. Android merges them into
   every APK that includes the package; do not exclude them.
 - **iOS**: in the XCFramework under `XybridFFI.xcframework/Notices/zzz/`,
-  beside llama.cpp's `Notices/llama/NOTICE`. After `pod install`, they are in
-  `node_modules/@xybrid/react-native/ios/Frameworks/XybridFFI.xcframework/Notices/`.
-  The pod does not add them to your app: an app that ships the framework must
-  include them itself, for example with its other open-source notices.
+  beside llama.cpp's `Notices/llama/NOTICE`. The pod copies that `Notices`
+  folder into your app in a resource bundle, `XybridNotices.bundle`
+  (`XybridNotices.bundle/Notices/llama/NOTICE`,
+  `XybridNotices.bundle/Notices/zzz/...`); do not exclude it. The bundle sits
+  at the app's root, or inside `react_native_xybrid.framework` when the
+  Podfile uses dynamic `use_frameworks!`. Releases before 0.24.0 do not add
+  it.
 
 Voices and options are in [Phonon speech](../../docs/sdk/PHONON.md). The
 Kitten bundle's files, checksums and `model_metadata.json` are in the

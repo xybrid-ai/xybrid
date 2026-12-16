@@ -224,8 +224,15 @@ that group, or every flag-on AAR build fails as incompatible. The flag is
 build host's slice; keep it. The engine's fourteen notices ride in the AAR at
 `assets/xybrid/zzz/<path>` (`//bazel/zzz:notices.bzl`) and are never committed.
 In the XCFramework zip they sit at `XybridFFI.xcframework/Notices/zzz/<path>`,
-beside llama.cpp's `Notices/llama/NOTICE`; nothing copies them into an app, so
-an app that ships the framework must include them itself.
+beside llama.cpp's `Notices/llama/NOTICE`. The React Native pod copies that
+folder into the app as `XybridNotices.bundle/Notices/` (its podspec's resource
+bundle). build-react-native.yml's iOS job fails unless the example app holds
+the folder byte for byte, but it builds the speech-free framework, whose folder
+holds llama.cpp's NOTICE alone: no job checks the `zzz/` tree in an app yet.
+Swift Package Manager copies nothing but the slices, so a Swift package app
+adds the Run Script phase in `bindings/apple/README.md` (Third-party notices),
+which copies the folder's contents to `XybridNotices/`;
+`test_spm_notices_script.py` runs its shell logic.
 release-prep's Build Android and Build XCFramework jobs take the engine secrets
 from the `zzz-release` environment and fail without them; `zzz-engine` stays
 master-only for test-zzz-engine.yml, trusted-zzz-sdk.yml and the

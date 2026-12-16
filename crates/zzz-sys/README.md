@@ -235,8 +235,11 @@ only, so it brings no speech to macOS.
 
 - The fourteen notices travel in the zip at
   `XybridFFI.xcframework/Notices/zzz/<path>`, beside llama.cpp's
-  `Notices/llama/NOTICE` (`bindings/apple/zzz_notices.bzl`). Nothing copies
-  them into an app: an app that ships the framework must include them.
+  `Notices/llama/NOTICE` (`bindings/apple/zzz_notices.bzl`). An app that
+  ships the framework must include them: the React Native pod copies the
+  folder in as `XybridNotices.bundle/Notices/`, and a Swift package app copies
+  its contents to `XybridNotices/` with the Run Script phase in
+  `bindings/apple/README.md`.
 - `tools/scripts/verify_zzz_apple.py --speech` gates the zip in release-prep.
   `test-zzz-apple.yml` builds and gates the same target on `master`, then runs
   `SpeechRuntimeTests` through the Swift package on an arm64 iOS Simulator.
