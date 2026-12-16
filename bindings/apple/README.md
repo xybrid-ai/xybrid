@@ -105,6 +105,7 @@ the registry does not serve `phonon-31m-en` and a Kitten bundle fails to load
 Both models return raw PCM16 little-endian audio, 24 kHz mono:
 
 ```swift
+import Foundation
 import Xybrid
 
 // Phonon: phonon-31m-en from the registry; `voice` picks one of its voices.

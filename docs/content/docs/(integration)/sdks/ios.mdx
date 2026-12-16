@@ -362,6 +362,8 @@ let phonon = try await Xybrid.model("phonon-31m-en").load()
 let pcm = try await phonon.runAsync(envelope: .text("Hello from Phonon.", voice: "easton")).audioBytes
 
 // Kitten TTS 2 from a local directory with a ZzzEmbed model_metadata.json.
+let kittenDir = URL.applicationSupportDirectory
+    .appendingPathComponent("kitten-tts-2", isDirectory: true)
 let kitten = try await Xybrid.model(.directory(kittenDir)).load()
 let speech = try await kitten.runAsync(envelope: .text("Hello from Kitten."))
 ```
