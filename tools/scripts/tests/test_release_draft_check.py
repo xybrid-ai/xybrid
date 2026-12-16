@@ -33,8 +33,15 @@ def run(run_id, sha=PUSH, event="push", status="completed", conclusion="success"
     return {"id": run_id, "event": event, "status": status, "conclusion": conclusion, "head_sha": sha, "run_started_at": started}
 
 
-def job(started, conclusion="success", steps=8, attempt=1):
-    return {"name": DRAFT_JOB, "conclusion": conclusion, "started_at": started, "steps": [{}] * steps, "run_attempt": attempt}
+def job(started, conclusion="success", steps=8, attempt=1, runner=None):
+    # As the API reports them: a job that ran had a runner, and one skipped or
+    # cancelled before it started had none.
+    if runner is None and steps:
+        runner = "GitHub Actions 1000093442"
+    return {
+        "name": DRAFT_JOB, "conclusion": conclusion, "started_at": started, "steps": [{}] * steps,
+        "run_attempt": attempt, "runner_name": runner, "runner_id": 1000093442 if runner else None,
+    }
 
 
 def draft(*uploaded, tag=f"v{VERSION}", is_draft=True, target=BRANCH):
@@ -77,7 +84,21 @@ class DraftCheckTests(unittest.TestCase):
         jobs = {1: [job("2026-12-14T17:00:59Z", "skipped", 0, 1), job("2026-12-14T17:04:21Z", attempt=2)]}
         self.assertEqual(self.check(checksum_head(), [run(1)], jobs), [])
 
+    def test_a_job_the_api_lists_without_steps_still_ran(self):
+        # Real runs 27092886188 and 31024316495: a successful draft job with
+        # a runner but no steps in the API.
+        stepless = job("2026-12-14T17:04:21Z", steps=0, runner="GitHub Actions 1000015566")
+        self.assertEqual(self.check(commit(PUSH), [run(1)], {1: [stepless]}), [])
+
     # Which commit the draft must come from
+
+    def test_a_stepless_job_that_rebuilt_the_draft_from_another_commit_fails(self):
+        # Ignoring it would leave the head's older job as the last one, and the
+        # newer draft's assets would all postdate it.
+        runs = [run(2), run(1, sha=OLD)]
+        rebuilt = job("2026-12-14T19:00:00Z", steps=0, attempt=2, runner="GitHub Actions 1000035530")
+        problems = self.check(commit(PUSH), runs, {2: [GOOD_JOB], 1: [rebuilt]}, [draft("2026-12-14T19:00:30Z")])
+        self.assertOneProblem(problems, f"built from {OLD[:12]}", "Run 1, on another commit, recreated the draft")
 
     def test_only_release_preps_own_checksum_commit_points_at_its_parent(self):
         subject = f"{CHECKSUM_SUBJECT} for v{VERSION}"
@@ -143,6 +164,21 @@ class DraftCheckTests(unittest.TestCase):
         jobs = {1: [GOOD_JOB], 2: [job("2026-12-14T17:20:00Z", "cancelled", 0)], 3: [job("2026-12-14T17:40:00Z", "skipped", 0)]}
         problems = self.check(commit(PUSH), runs, jobs)
         self.assertOneProblem(problems, "Run 2 on the head ended 'cancelled'", "gh run rerun 2 --failed")
+
+    def test_a_head_run_that_failed_after_its_draft_job_is_not_offered_for_a_re_run(self):
+        # Its Open release PR job failed (a re-cut with no checksum commit),
+        # then a re-run on an older commit replaced the draft. --failed would
+        # repeat only Open release PR, never the draft job.
+        runs = [run(2, conclusion="failure"), run(1, sha=OLD)]
+        jobs = {2: [GOOD_JOB], 1: [job("2026-12-14T19:00:00Z", attempt=2)]}
+        problems = self.check(commit(PUSH), runs, jobs, [draft("2026-12-14T19:00:30Z")])
+        self.assertOneProblem(problems, "Run 1, on another commit, recreated the draft", "push a new commit")
+        self.assertNotIn("gh run rerun 2", problems[0])
+
+    def test_a_head_push_run_with_no_draft_job_is_not_called_a_dispatch(self):
+        problems = self.check(commit(PUSH), [run(1, sha=OLD), run(2)], {1: [GOOD_JOB], 2: []})
+        self.assertOneProblem(problems, "Push run 2 on the head shows no 'Create draft release' job that ran")
+        self.assertNotIn("Only dispatches", problems[0])
 
     def test_a_head_run_whose_builds_failed_is_named(self):
         problems = self.check(checksum_head(), [run(1, conclusion="failure")], {1: [job("2026-12-14T17:00:59Z", "skipped", 0)]}, [])

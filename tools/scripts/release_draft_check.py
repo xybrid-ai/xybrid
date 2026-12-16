@@ -84,9 +84,24 @@ def built_heads(head: Dict[str, Any], runs: List[Dict[str, Any]]) -> List[str]:
 
 
 def _ran(job: Dict[str, Any]) -> bool:
-    # A skipped job (a dry run, or a run whose builds failed) and a job
-    # cancelled before its first step never touched the draft.
-    return job.get("conclusion") != "skipped" and bool(job.get("steps")) and bool(job.get("started_at"))
+    """Whether a `Create draft release` job ran, and so may have touched the draft.
+
+    A skipped job (a dry run, or a run whose builds failed) and a job
+    cancelled before it started got no runner and completed no later than it
+    started. Steps alone do not tell: the API returns none for some jobs that
+    ran and succeeded (release-prep runs from June to August 2026).
+    """
+    if job.get("conclusion") == "skipped" or not job.get("started_at"):
+        return False
+    if job.get("steps") or job.get("runner_id") or job.get("runner_name"):
+        return True
+    completed = job.get("completed_at")
+    return bool(completed) and _time(completed) > _time(job["started_at"])
+
+
+def _built(run: Dict[str, Any], draft_jobs: Dict[int, List[Dict[str, Any]]]) -> bool:
+    """Whether one of the run's `Create draft release` jobs ran and succeeded."""
+    return any(_ran(job) and job.get("conclusion") == "success" for job in draft_jobs.get(run["id"], []))
 
 
 def draft_problems(
@@ -139,17 +154,26 @@ def draft_problems(
         # Only a push run is offered for a re-run: a dispatch carries no
         # dry_run flag in the API, and re-running a dry run never makes a draft.
         pushes = [run for run in head_runs if run.get("event") == "push"]
-        failed = [run for run in pushes if run.get("conclusion") != "success"]
-        if failed:
-            run = failed[-1]
-            message += (
-                f" Run {run['id']} on the head ended {run.get('conclusion')!r} before its {DRAFT_JOB!r} job "
-                "ran. " + RECOVERY.format(run_id=run["id"])
-            )
-        elif pushes and latest:
+        # A re-run with --failed repeats only jobs that did not succeed, so it
+        # cannot rebuild a draft once the head run's own draft job succeeded.
+        failed = [
+            run for run in pushes if run.get("conclusion") != "success" and not _built(run, draft_jobs)
+        ]
+        if latest and any(_built(run, draft_jobs) for run in pushes):
             message += (
                 f" Run {latest[1]['id']}, on another commit, recreated the draft after the head's run: push a "
                 "new commit to the branch (an empty one is enough) to rebuild it from the head."
+            )
+        elif failed:
+            run = failed[-1]
+            message += (
+                f" Run {run['id']} on the head ended {run.get('conclusion')!r} without a successful "
+                f"{DRAFT_JOB!r} job. " + RECOVERY.format(run_id=run["id"])
+            )
+        elif pushes:
+            message += (
+                f" Push run {pushes[-1]['id']} on the head shows no {DRAFT_JOB!r} job that ran: push a new "
+                "commit to the branch (an empty one is enough) to start a fresh run."
             )
         elif head_runs:
             message += (
