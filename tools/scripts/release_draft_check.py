@@ -42,7 +42,7 @@ CHECKSUM_SUBJECT = "chore(release): pin XybridFFI checksum"
 CHECKSUM_AUTHOR = "github-actions[bot]"
 RECOVERY = (
     "Re-run its failed jobs with `gh run rerun {run_id} --failed` while its build artifacts last (the "
-    "Android zip expires three days after it was built). If that cannot work (the artifacts expired, or "
+    "Android zip and the XCFramework expire three days after they were built). If that cannot work (the artifacts expired, or "
     "its `Patch SPM checksum` job failed: a re-run pushes from the run's original commit), push a new "
     "commit to the branch (an empty one is enough) to start a fresh run."
 )

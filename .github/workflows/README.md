@@ -372,7 +372,7 @@ before that job started. A dry-run dispatch never touches the draft, but it
 shares the branch's concurrency group and can cancel the run that would. When
 the head's own run failed or was cancelled, the script names it and how to
 recover: `gh run rerun <run-id> --failed` while the run's artifacts last (the
-Android zip expires after three days), and otherwise a new commit on the
+Android zip and the XCFramework expire after three days), and otherwise a new commit on the
 branch (an empty one is enough), because a full re-run starts again from the
 run's original commit and its checksum push is then rejected.
 
