@@ -361,7 +361,7 @@ Unity では `FromModelFile`、Python では `from_model_file` を使います�
 | **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英語、ストリーミング、38 音声、Kotlin と React Native SDK の Android arm64 版、0.24.0 以降は Swift と React Native SDK の iOS 版 |
 | **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | アメリカ英語とイギリス英語の 24 音声、全プラットフォーム |
 | **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M と約 500M パラメータ、英語のプリセット音声がそれぞれ 6 種類と 2 種類 |
-| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](https://huggingface.co/gradium/phonon-13.3m-en) · [`phonon-6.8m-en`](https://huggingface.co/gradium/phonon-6.8m-en) · [`phonon-4.5m-en-9voices`](https://huggingface.co/gradium/phonon-4.5m-en-9voices) | **非商用利用のみ**（CC BY-NC 4.0）、英語、ストリーミング、38 音声（4.5M は内蔵の 9 音声）、[レジストリには未登録](docs/sdk/PHONON.md#the-non-commercial-checkpoints) |
+| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-6.8m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-4.5m-en-9voices`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) | **非商用利用のみ**（CC BY-NC 4.0）、英語、ストリーミング、38 音声（4.5M は内蔵の 9 音声）、Kotlin と React Native SDK の Android arm64 版、レジストリには未登録 |
 
 Xybrid は Gradium と協力し、Phonon の音声合成を Android に対応させました。Android 10 以降の arm64 デバイスでは、Kotlin と React Native のアプリで `phonon-31m-en` をオンデバイスで実行できます。0.24.0 以降は、Swift と React Native のアプリでも iOS デバイスと arm64 の iOS シミュレーターで実行できます。
 音声の選択、ストリーミング、iOS アプリに同梱が必要なエンジンのライセンス表記、macOS と Linux 向けのカスタムビルドは [Phonon ガイド](docs/sdk/PHONON.md)で説明しています。

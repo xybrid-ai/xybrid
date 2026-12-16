@@ -144,8 +144,10 @@ them.
   ```
 
 - **Bring your own converted bundle**, with a `model_metadata.json` like the
-  one above (set `model_id`, `model_file` and `files`). The reference
-  conversions are:
+  one above (set `model_id`, `model_file` and `files`). This needs a bundle
+  you already have: the zzz engine's Phonon converter is not public and no
+  converted bundle is published, so the bundles will come through the
+  registry. The registry will serve these conversions:
 
   | File | Bytes | SHA-256 |
   |---|---:|---|
@@ -153,16 +155,14 @@ them.
   | `Phonon-6.8m-en.gguf` | 24,514,560 | `730b12976bf86efd433103c8977f9269e8e6d88396cc8ddc9ec4ac19a2a9e0b2` |
   | `Phonon-4.5m-en-9voices.gguf` | 11,643,136 | `9967db72588c7dca7dd6b15791d44b38fe48653343daa823235f2a081d26a429` |
 
-  The zzz engine's Phonon converter (`scripts/convert_phonon_to_gguf.py`)
-  builds them from the revisions above. It recognizes each checkpoint by its
-  pinned `config.json` and writes the bundle profile in the first table. The
-  6.8M and 13.3M bundles read `config.json`, `model.q8.gguf`,
-  `tokenizer.json` and `default-voice.safetensors`, and add the 37 English
-  voices of `gradium/phonon-voices` at revision
-  `da6c9ec0d47be8df5c87c730a3aa97187f3229c3` (`--catalog-language en
-  --voice-catalog <dir>`), as for `phonon-31m-en`. The 4.5M bundle reads
-  `config.json`, `model.q8.gguf` and `tokenizer.json` and always holds its
-  nine voices; the converter refuses voice and catalog options for it.
+  Each is converted from the revision above and carries the bundle profile
+  in the first table. The 6.8M and 13.3M bundles are built from
+  `config.json`, `model.q8.gguf`, `tokenizer.json` and
+  `default-voice.safetensors`, plus the 37 English voices of
+  `gradium/phonon-voices` at revision
+  `da6c9ec0d47be8df5c87c730a3aa97187f3229c3`, as for `phonon-31m-en`. The
+  4.5M bundle is built from `config.json`, `model.q8.gguf` and
+  `tokenizer.json` and always holds its nine voices.
 
 ### Registry compatibility
 
@@ -247,8 +247,9 @@ positive.
 
 Language defaults to English; the engine also accepts `fr`, `de`, `es` and
 `pt`. The language selects how text is normalized (numbers, symbols, dates),
-not the pronunciation. Every public checkpoint speaks English only, so keep
-`en`: text in other languages is read with English pronunciation.
+not the pronunciation. Every checkpoint in the tables under
+[Checkpoints](#checkpoints) speaks English only, so keep `en`: text in other
+languages is read with English pronunciation.
 
 The checkpoint's speaking-rate condition (xn-ptts' `duration_delta`) is not
 exposed through the SDK; synthesis uses the bundle's value.
