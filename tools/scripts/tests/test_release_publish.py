@@ -204,11 +204,14 @@ class ChecksumGateTests(unittest.TestCase):
                 # A re-cut that rebuilds the zip MERGE_SHA already pins pushes
                 # no commit and opens no release PR: only a re-run resumes it.
                 self.assertIn("gh run rerun 42 --failed", result.stdout)
+                # Every path that waits on release-prep names the check that
+                # says when its run has recreated the draft.
+                self.assertIn("python3 tools/scripts/release_draft_check.py 1.2.3 passes", result.stdout)
                 if not branch_exists:
                     self.assertIn("merge the Release v1.2.3 PR it opens instead", result.stdout)
                     # Updating that PR with master runs release-prep again; a
                     # merge before it recreates the draft publishes the old one.
-                    self.assertIn("merge only after that run has recreated the draft", result.stdout)
+                    self.assertIn("queue it only once python3 tools/scripts/release_draft_check.py", result.stdout)
 
     def test_publish_release_checks_the_flutter_assets_before_publishing(self):
         job = steps(self.jobs["publish-release"])

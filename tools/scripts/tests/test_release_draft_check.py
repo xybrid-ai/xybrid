@@ -198,7 +198,10 @@ class DraftCheckTests(unittest.TestCase):
         self.assertNotIn("Re-run all jobs of this workflow", workflow, "a full re-run fails once the checksum commit landed")
 
     def test_the_release_docs_send_the_coordinator_here(self):
-        for doc in ("AGENTS.md", ".github/workflows/README.md", "tools/scripts/ci_gate.py"):
+        for doc in (
+            "AGENTS.md", ".github/workflows/README.md", ".github/workflows/release-publish.yml",
+            "tools/scripts/ci_gate.py", "tools/scripts/flutter_native_inputs.py",
+        ):
             with self.subTest(doc=doc):
                 self.assertIn("release_draft_check.py", (ROOT / doc).read_text(encoding="utf-8"))
 
