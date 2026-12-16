@@ -16,9 +16,10 @@ name: "Release: Prepare"
 #   1. Verifies the branch name maps to a version that matches every
 #      package manifest (Cargo workspace, pubspec.yaml, package.json,
 #      build.gradle.kts, Package.swift sdkVersion).
-#   2. Builds every release artifact on the release branch (xcframework,
-#      android .so with Phonon/Kitten TTS 2 speech in arm64-v8a, Flutter
-#      native libraries with a signed manifest, CLI binaries, web npm package).
+#   2. Builds every release artifact on the release branch (xcframework
+#      with Phonon/Kitten TTS 2 speech in both iOS slices, android .so with
+#      it in arm64-v8a, Flutter native libraries with a signed manifest, CLI
+#      binaries, web npm package).
 #   3. Pulls the xcframework zip, computes its SHA-256, patches
 #      Package.swift's xybridFFIChecksum and the React Native package's
 #      pinned checksum on the release branch, commits and pushes that patch
@@ -38,19 +39,21 @@ name: "Release: Prepare"
 #
 # Once the PR merges, release-publish.yml takes over.
 #
-# Android speech: build-android links the private Phonon/Kitten TTS 2 engine
-# into the arm64-v8a slice and fails closed without it, so a release never
-# ships an Android SDK without speech; verify-android-gradle then replays
+# Speech: build-android links the private Phonon/Kitten TTS 2 engine into the
+# arm64-v8a slice, and build-xcframework into both iOS slices (device and
+# simulator); each fails closed without it, so a release never ships an
+# Android or iOS SDK without speech. verify-android-gradle then replays
 # release-publish.yml's Gradle packaging and gate on the release zip, so a
 # packaging failure stops the draft instead of a half-published release. The
-# engine's read credentials live in the `zzz-release` environment (the
-# master-only `zzz-engine` environment stays CI's). Its deployment-branch rule
-# admits release/v* refs, and GitHub checks only the run's ref: any workflow
-# file on a release/v* branch, including an edited copy of this one, can bind
-# it. The real control is who can create or push release/v* branches, so a
+# engine's read credentials live in the `zzz-release` environment, which only
+# those two jobs bind (the master-only `zzz-engine` environment stays CI's).
+# Its deployment-branch rule admits release/v* refs, and GitHub checks only the
+# run's ref: any workflow file on a release/v* branch, including an edited copy
+# of this one, can bind it. The real control is who can create or push release/v* branches, so a
 # repository ruleset must restrict those refs to maintainers and the release
 # automation (required reviewers on the environment add a second gate). A
-# non-dry-run dispatch from any other branch fails at build-android.
+# non-dry-run dispatch from any other branch fails at build-xcframework and
+# build-android.
 
 on:
   push:
@@ -91,8 +94,9 @@ env:
 #   - contents + pull-requests: write -> open-release-pr
 #   - id-token + attestations: write  -> build-xcframework, build-cli-macos,
 #     build-android, build-cli-windows, build-cli-linux (the jobs that call `attest-build-provenance`)
-# Secrets follow the same rule: only build-android binds the `zzz-release`
-# environment, and only its staging step sees the engine credentials.
+# Secrets follow the same rule: only build-android and build-xcframework bind
+# the `zzz-release` environment, and only their staging steps see the engine
+# credentials.
 # Keeping these off the workflow level means the remaining jobs don't get
 # unnecessary OIDC-issuance, release-write, or attestation-write privileges.
 permissions: read-all
@@ -344,31 +348,83 @@ jobs:
     if: needs.check-release-branch.outputs.dry_run != 'true'
     needs: [check-release-branch]
     runs-on: macos-15
+    # The XCFramework links the private Phonon/Kitten TTS 2 engine into both
+    # iOS slices, so this job binds `zzz-release` as build-android does (see
+    # there): the rule admits release/v* refs, and who may push release/v* is
+    # what actually guards the credentials. These two jobs are the only ones
+    # that bind it.
+    environment: zzz-release
     permissions:
       contents: read       # actions/checkout
       id-token: write      # Sigstore OIDC for attest-build-provenance
       attestations: write  # GitHub attestations API
+    # A presence flag, never the token: job env reaches every step, including
+    # Bazel, which runs this branch's build rules.
+    env:
+      ZZZ_RELEASE_ENABLED: ${{ secrets.ZZZ_GITHUB_TOKEN != '' && secrets.ZZZ_RELEASE_REPOSITORY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          persist-credentials: false
 
-      # G4b: the XCFramework is Bazel-built — the same //bindings/apple:XybridFFI
-      # target G1-G3 assembled, now carrying BOTH the device and simulator slices
-      # (G4a). This REPLACES `cargo xtask build-xcframework` / `boltffi pack
-      # apple`, so the cargo scaffolding (rust toolchain, sccache, rust-cache,
-      # boltffi CLI) is gone: Bazel uses rules_rs's own pinned rust toolchain and
-      # its own cache, and the committed C header + Swift wrapper are the codegen
-      # (boltffi is not run here). bazelisk ships on macos runners and honors
-      # .bazelversion. --config=ios is Mac-LOCAL (xcodebuild -create-xcframework,
-      # iphoneos/iphonesimulator SDKs) — NEVER RBE, so no BuildBuddy config.
-      - name: Ensure Bazel host tools
+      # The only step that sees the engine credentials, and it fails closed:
+      # an iOS release must never ship without speech. It runs straight after
+      # checkout, before any toolchain, cache restore or Bazel step, with the
+      # runner image's gh and python3 (-I: nothing beside the tool can shadow
+      # a stdlib module while the token is in the environment). Each slice
+      # moves into a private 0700 root as <root>/<target>, the layout
+      # bazel/zzz/repositories.bzl resolves for @zzz_ios and @zzz_ios_sim, as
+      # test-zzz-apple.yml stages them. BSD mv has no -T, so an existing
+      # destination (into which mv would move the slice) fails the step instead.
+      - name: Stage the pinned speech engine (iOS device and simulator)
+        env:
+          ZZZ_GITHUB_TOKEN: ${{ secrets.ZZZ_GITHUB_TOKEN }}
+          ZZZ_RELEASE_REPOSITORY: ${{ secrets.ZZZ_RELEASE_REPOSITORY }}
         run: |
-          which cmake >/dev/null || brew install cmake
-          which pkg-config >/dev/null || brew install pkg-config
-          # The simulator ORT slice is fetched + raw-LZMA2-decoded with xz
-          # (bazel/ort_ios_sim.bzl).
-          which xz >/dev/null || brew install xz
+          set -euo pipefail
+          if [ "$ZZZ_RELEASE_ENABLED" != "true" ]; then
+            echo "::error title=Speech engine unavailable::ZZZ_GITHUB_TOKEN/ZZZ_RELEASE_REPOSITORY are not set for this run. The iOS XCFramework ships Phonon/Kitten TTS 2 speech in both slices, so the release stops here. Run release-prep from a release/v* branch with the zzz-release environment configured."
+            exit 1
+          fi
+          umask 077
+          inputs="$RUNNER_TEMP/zzz-inputs"
+          mkdir -m 0700 "$inputs"
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
+              --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
+            if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then
+              echo "::error::the staging root already holds a $target entry"
+              exit 1
+            fi
+            mv -- "$slice" "$inputs/$target"
+          done
+          rm -rf "$RUNNER_TEMP/zzz-cache" "$RUNNER_TEMP/zzz-staging"
+
+      # Re-verify the moved slices against the committed pin, without
+      # credentials, exactly as Bazel's repository rule will. stat is BSD's.
+      - name: Verify the staged engine inputs
+        run: |
+          set -euo pipefail
+          test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target" \
+              python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only > /dev/null
+          done
+
+      # build-apple.yml's host tools, checked but never installed: brew install
+      # would download and run formula code while the staged inputs exist. The
+      # macos-15 image carries all three (v0.23.0's release-prep installed none);
+      # an image without one fails here instead.
+      - name: Require the Bazel host tools (no Homebrew)
+        run: |
+          set -euo pipefail
+          for tool in cmake pkg-config xz; do   # xz decodes the fetched sim ORT slice
+            if ! command -v "$tool" >/dev/null; then
+              echo "::error title=$tool missing::$tool is not on the runner image, and this job does not run Homebrew while the engine inputs are staged."
+              exit 1
+            fi
+          done
 
       # Serve hermetic-llvm's pinned macOS SDK from cache: Apple's URL 403s
       # permanently and its only mirror throttles Actions runners. Analyzed on
@@ -378,50 +434,67 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
-      # --config=rust-lto: fat LTO, so each slice carries only the Rust code
-      # reachable from the exported FFI symbols (see .bazelrc). build-apple.yml
-      # builds with the same config on every PR, so the Swift wrapper is
-      # compiled and unit-tested against exactly what ships here.
-      - name: Build XCFramework (Bazel)
-        run: bazelisk build --config=ios --config=rust-lto //bindings/apple:XybridFFI
-
-      - name: Prepare XCFramework artifact
-        shell: bash
+      # The XCFramework is Bazel-built: //bindings/apple:XybridFFI (device and
+      # simulator slices, llama.cpp's notice), wrapped by :XybridFFI_zzz, which
+      # adds both slices' engine notices. --//:tts_zzz=true links the engine
+      # into both slices through //bazel/zzz:ios_engine and :ios_sim_engine,
+      # prelinked with Xcode's ld so only its zzz_embed_* API stays external
+      # (bazel/zzz/isolate_engine_macho.sh); that action fails otherwise. The
+      # repository rule verifies the staged slices again with the runner's
+      # python3. --config=ios is Mac-local (xcodebuild -create-xcframework),
+      # never RBE, so no BuildBuddy config; --config=rust-lto as build-apple.yml
+      # builds on every PR. bazel-output.sh resolves the zip for exactly these
+      # flags. The asset name matches Package.swift's binaryTarget URL
+      # (XybridFFI-v<ver>.xcframework.zip), and the zip's root is
+      # XybridFFI.xcframework/.
+      - name: Build the XCFramework with speech (Bazel)
         env:
           TAG: ${{ needs.check-release-branch.outputs.tag }}
         run: |
+          set -euo pipefail
+          zzz=(--//:tts_zzz=true
+            "--repo_env=XYBRID_ZZZ_PREBUILT_DIR=$RUNNER_TEMP/zzz-inputs"
+            "--repo_env=XYBRID_ZZZ_PYTHON=$(command -v python3)")
+          bazelisk build --config=ios --config=rust-lto "${zzz[@]}" //bindings/apple:XybridFFI_zzz
+          zip=$(tools/scripts/bazel-output.sh //bindings/apple:XybridFFI_zzz --config=ios --config=rust-lto "${zzz[@]}")
           mkdir -p dist
-          # apple_static_xcframework emits a ready .xcframework.zip whose root is
-          # XybridFFI.xcframework/ — no manual `zip -r`. -L copies the real file
-          # out of the bazel-bin symlink tree; the name matches Package.swift's
-          # binaryTarget URL (XybridFFI-v<ver>.xcframework.zip).
-          cp -L bazel-bin/bindings/apple/XybridFFI.xcframework.zip \
-            "dist/XybridFFI-${TAG}.xcframework.zip"
+          cp -L "$zip" "dist/XybridFFI-${TAG}.xcframework.zip"
+
+      # Nothing after this needs the private inputs; later steps run
+      # third-party actions. always(): a failed step must not leave them either.
+      - name: Delete the staged engine inputs
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/zzz-*
 
       # The bytes SPM and the React Native pod install, gated before they are
-      # attested and pinned (tools/scripts/verify_zzz_apple.py): both slices,
-      # no speech engine name, notice or runtime, and no external memcpy,
-      # strlen, expf, ... that would serve the customer's app instead of
-      # libSystem (with the libc canary as the scan's control). This release
-      # ships without speech; a speech-enabled XCFramework is gated --speech.
-      - name: Gate the XCFramework (speech-free, libc canary)
+      # attested and pinned (tools/scripts/verify_zzz_apple.py), with Xcode's
+      # nm: on both slices the engine API defined once and nothing else of the
+      # engine external, the tts-zzz runtime, the fourteen notices byte-exact,
+      # and the libc canary (no member defines memcpy, strlen, expf, ...
+      # externally, so no engine copy can serve the customer's app).
+      - name: Gate the XCFramework (speech, notices, libc canary)
         env:
           TAG: ${{ needs.check-release-branch.outputs.tag }}
         run: |
           python3 tools/scripts/verify_zzz_apple.py xcframework \
-            "dist/XybridFFI-${TAG}.xcframework.zip" --nm nm --no-speech
+            "dist/XybridFFI-${TAG}.xcframework.zip" --nm nm --speech
 
       - name: Attest XCFramework provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/XybridFFI-${{ needs.check-release-branch.outputs.tag }}.xcframework.zip
 
+      # The zip links the engine. It becomes a public release asset once the
+      # release publishes; until then keep the Actions copy short-lived, as
+      # build-android's. Three days still lets a failed job that needs it be
+      # re-run.
       - name: Upload XCFramework artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xcframework
           path: dist/XybridFFI-*.xcframework.zip
           if-no-files-found: error
+          retention-days: 3
 
   # ----- Apple job 2/3: Flutter darwin precompile (parallel; not on SPM path)
   precompile-flutter-darwin:
@@ -1589,7 +1662,7 @@ jobs:
             echo
             echo "**Swift (iOS 16+)**"
             echo "- SPM: \`.package(url: \"https://github.com/${{ github.repository }}\", from: \"${TAG#v}\")\`"
-            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework"
+            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech, plus the third-party notices under \`XybridFFI.xcframework/Notices/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Ship them with your app"
             echo
             echo "**CLI**"
             echo "- Cross-platform binaries for macOS (arm64), Linux (x86_64), and Windows (x86_64)"
@@ -1611,13 +1684,17 @@ jobs:
           BRANCH: ${{ needs.check-release-branch.outputs.branch }}
         run: |
           set -euo pipefail
-          # android-libs is kept for three days only (it links the speech
-          # engine). A re-run after it expired would otherwise create a draft
-          # without the zip that publish-kotlin needs once the tag is public.
-          if [ ! -f "artifacts/xybrid-android-${TAG}.zip" ]; then
-            echo "::error::artifacts/xybrid-android-${TAG}.zip is missing (the android-libs artifact expires after three days). Re-run all jobs of this workflow."
-            exit 1
-          fi
+          # android-libs and xcframework are kept for three days only (both
+          # link the speech engine), and the download above skips an expired
+          # artifact without failing. A re-run after one expired would
+          # otherwise create a draft without the zip that publish-kotlin, or
+          # Package.swift and the React Native pod, need once the tag is public.
+          for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do
+            if [ ! -f "artifacts/$zip" ]; then
+              echo "::error::artifacts/$zip is missing (its artifact expires after three days). Re-run all jobs of this workflow."
+              exit 1
+            fi
+          done
 
           shopt -s nullglob
           flutter_assets=(artifacts/xybrid-flutter-"${TAG}"*)

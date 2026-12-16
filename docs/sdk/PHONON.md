@@ -1,16 +1,28 @@
 # Phonon speech
 
 Phonon runs locally through the optional `tts-zzz` backend on macOS ARM64,
-Linux x86-64-v3 and Android ARM64. Of the standard prebuilt SDK artifacts,
-only the Android SDK enables it: the arm64-v8a library of
-`ai.xybrid:xybrid-kotlin` (which React Native also uses) links the engine,
-and its armeabi-v7a and x86_64 libraries do not (see the
-[Kotlin README](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2)).
-Elsewhere, build a custom native SDK with the verified engine archive
+Linux x86-64-v3, Android ARM64 and iOS ARM64 (devices and the arm64
+simulator). Of the standard prebuilt SDK artifacts, two enable it:
+
+- **Android:** the arm64-v8a library of `ai.xybrid:xybrid-kotlin` (which
+  React Native also uses on Android) links the engine, and its armeabi-v7a
+  and x86_64 libraries do not (see the
+  [Kotlin README](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2)).
+- **iOS, from 0.24.0:** the release XCFramework that the Swift package and
+  the React Native pod install, `XybridFFI-v<version>.xcframework.zip`, links
+  the engine into both slices: `ios-arm64` (devices) and
+  `ios-arm64-simulator` (the arm64 simulator on Apple Silicon Macs); see the
+  [Swift README](../../bindings/apple/README.md#speech-phonon--kitten-tts-2).
+  0.23.0 and earlier ship no iOS speech. The zip carries the engine's
+  fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside
+  llama.cpp's `XybridFFI.xcframework/Notices/llama/NOTICE`. Nothing copies
+  them into your app: an app that ships the framework must include them
+  itself.
+
+The Flutter SDK (on every platform) and the Unity SDK ship without the
+engine. Elsewhere, build a custom native SDK with the verified engine archive
 described in [zzz-sys](../../crates/zzz-sys/README.md).
-Pinned iOS ARM64 device and ARM64 simulator engine slices also exist, but
-native Swift/Flutter speech linkage and installed iOS speech execution remain
-unqualified. Registry availability does not establish native SDK support.
+Registry availability does not establish native SDK support.
 The engine has platform minimums of macOS 13, glibc 2.28, Android API 29 and
 iOS 16 for the corresponding slices;
 the final linked SDK can require a newer OS. Linux consumers need an
@@ -52,8 +64,9 @@ tokenizer and voices.
   [registry compatibility update](https://github.com/xybrid-ai/xybrid-platform/pull/308),
   `ios-arm64`. Every entry requires `zzz-phonon-31m`; clients missing that
   backend receive a structured HTTP 404. The Android SDK advertises it from
-  its arm64-v8a library only. The iOS registry entry does not enable speech
-  in standard Swift or Flutter binaries.
+  its arm64-v8a library only, and from 0.24.0 the iOS XCFramework (Swift and
+  React Native) from both slices. The standard Flutter and Unity binaries do
+  not advertise it, so the registry does not serve them `phonon-31m-en`.
 
   ```rust,ignore
   let model = ModelLoader::from_registry("phonon-31m-en").load()?;

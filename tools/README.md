@@ -103,6 +103,14 @@ bazel build --config=ios //bindings/apple:XybridFFI
 The C header and Swift wrapper are committed (`bindings/apple/include/`,
 `bindings/apple/Sources/Xybrid/`) — no boltffi CLI needed.
 
+That XCFramework has no speech. Releases build `//bindings/apple:XybridFFI_zzz`
+with `--//:tts_zzz=true` instead (`release-prep.yml`), which links the private
+Phonon/Kitten TTS 2 engine into both slices and adds the engine's notices under
+`XybridFFI.xcframework/Notices/zzz/`, and gate it with
+`tools/scripts/verify_zzz_apple.py xcframework <zip> --nm nm --speech`. That
+path needs the staged engine (see `crates/zzz-sys/README.md`);
+`test-zzz-apple.yml` rehearses it on `master`.
+
 ### Android .so files — direct Bazel (no xtask command)
 
 `build-android` was removed: it was a thin proxy over Bazel. Build the

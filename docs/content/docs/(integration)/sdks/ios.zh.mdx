@@ -313,6 +313,33 @@ SDK 提供便捷短别名：
 
 ---
 
+## 语音合成（Phonon / Kitten TTS 2）
+
+从 0.24.0 起，`XybridFFI` xcframework 的两个切片都静态链接了 zzz 语音引擎，因此 iOS
+设备可以在本地运行 Phonon 和 Kitten TTS 2，Apple Silicon Mac 上的 iOS 模拟器同样可以。
+0.23.0 及更早版本不包含该引擎：在这些版本上，注册表不会提供 `phonon-31m-en`，Kitten
+模型包也无法加载。
+
+```swift
+// 从注册表加载 Phonon：输出 24 kHz 单声道 PCM16 小端音频。
+let phonon = try await Xybrid.model("phonon-31m-en").load()
+let pcm = try await phonon.runAsync(envelope: .text("Hello from Phonon.", voice: "easton")).audioBytes
+
+// 从本地目录加载 Kitten TTS 2（目录中包含 ZzzEmbed 模板的 model_metadata.json）。
+let kitten = try await Xybrid.model(.directory(kittenDir)).load()
+let speech = try await kitten.runAsync(envelope: .text("Hello from Kitten."))
+```
+
+引擎的运行时条款和上游许可证（共十四个文件）随正式版本的 xcframework 一起发布，位于
+`XybridFFI.xcframework/Notices/zzz/`，与 llama.cpp 的 `Notices/llama/NOTICE` 放在一起。
+该包不会把它们添加到你的应用中。所有包含该框架的应用都必须自行附带这些文件，例如与其他
+开源声明放在一起；可从发布资源 `XybridFFI-v<version>.xcframework.zip` 中获取。音色和选项见
+[Phonon speech](https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/PHONON.md)，
+Kitten 模型包和流式播放见
+[Swift README](https://github.com/xybrid-ai/xybrid/blob/master/bindings/apple/README.md#speech-phonon--kitten-tts-2)。
+
+---
+
 ## 平台支持
 
 Swift 包仅支持 iOS 16.0 及以上版本。预编译的 `XybridFFI` xcframework 包含两个切片：iOS 真机（arm64）和 iOS 模拟器（arm64），不含 macOS 切片，因此该包不声明 macOS。macOS 应用请使用 [Flutter SDK](/zh/docs/sdks/flutter)（Apple Silicon 上的 macOS 14+）或[快速开始](/zh/docs/quickstart)中的 Rust crate。
@@ -322,5 +349,6 @@ Swift 包仅支持 iOS 16.0 及以上版本。预编译的 `XybridFFI` xcframewo
 | GGUF（llama.cpp：LLM、视觉语言模型） | Metal GPU | CPU |
 | Whisper（whisper.cpp） | CPU；模型文件旁有 `<model>-encoder.mlmodelc`（如 `ggml-base.en-encoder.mlmodelc`）时，编码器在 Core ML 上运行 | CPU；同样适用 Core ML 编码器路径 |
 | ONNX（ONNX Runtime） | CPU | CPU |
+| Phonon、Kitten TTS 2（zzz 引擎，0.24.0 起） | CPU | CPU |
 
 GGUF 推理使用 llama.cpp 的 Metal 后端，该后端没有 Apple 神经网络引擎（ANE）路径。上述路径中只有可选的 Core ML Whisper 编码器可能用到神经网络引擎，是否实际使用由 Core ML 在运行时决定。

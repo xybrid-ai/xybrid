@@ -70,8 +70,10 @@ py_binary(
     python_version = "PY3",
 )
 
-# Opt-in prerequisite for a future reviewed zzz producer. The standard target
-# and release workflow above keep their current artifact paths and defaults.
+# The XCFramework the release ships: :XybridFFI plus both slices' engine
+# notices, built with --//:tts_zzz=true (release-prep.yml's build-xcframework,
+# and test-zzz-apple.yml on master). :XybridFFI stays the speech-free build
+# that pull requests build and gate (build-apple.yml, build-react-native.yml).
 zzz_xcframework(
     name = "XybridFFI_zzz",
     archive = ":XybridFFI",

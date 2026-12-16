@@ -425,27 +425,40 @@ into its arm64-v8a slice. `release-prep.yml`'s Build Android job binds the
 `tools/scripts/verify_zzz_android.py` gates the AAR and the
 `xybrid-android-<tag>.zip` there, its Verify Android Gradle packaging job
 replays the Gradle publish on that zip before the draft exists, and
-`release-publish.yml` gates both again before Maven Central. The environment's
-branch rule admits `release/v*` refs, and GitHub checks only the run's ref: any
-workflow on a `release/v*` branch can bind it. Who may push `release/v*` is
-therefore what guards the engine credentials; a repository ruleset should
+`release-publish.yml` gates both again before Maven Central. Build Android and
+Build XCFramework (see Apple speech) are the only jobs that bind `zzz-release`.
+The environment's branch rule admits `release/v*` refs, and GitHub checks only
+the run's ref: any workflow on a `release/v*` branch can bind it. Who may push
+`release/v*` is therefore what guards the engine credentials; a repository ruleset should
 limit it to maintainers and the release automation. `test-zzz-android.yml` proves the same
 build, gates and Gradle packaging on `master` with the master-only
-`zzz-engine` environment, which `test-zzz-engine.yml` and `trusted-zzz-sdk.yml`
-also use.
+`zzz-engine` environment, which `test-zzz-engine.yml`, `test-zzz-apple.yml` and
+`trusted-zzz-sdk.yml` also use.
 
 **Apple speech.** The same engine links into both iOS slices of
 `//bindings/apple:XybridFFI_zzz` (`--//:tts_zzz=true`), isolated so only its C
-API stays external. Pull requests have no engine: `build-apple.yml` gates the
-speech-free XCFramework with `tools/scripts/verify_zzz_apple.py --no-speech`
-and proves the isolation on a fake engine. `test-zzz-apple.yml` is the proof
-lane on `master`, with the master-only `zzz-engine` environment: it stages the
-device and simulator slices, builds the default and the speech XCFramework,
-gates both, deletes the staged inputs, then runs `SpeechRuntimeTests` (Phonon
-batch, streaming and cancellation) through the Swift package on an arm64 iOS
-Simulator, and fails if a Phonon test was skipped. Kitten TTS 2 needs private
-weights and is skipped there with a notice. Dispatching it on `master` uploads
-the speech XCFramework for on-device testing (kept one day).
+API stays external. `release-prep.yml`'s Build XCFramework job builds that
+target, so the `XybridFFI-<tag>.xcframework.zip` that Swift Package Manager and
+the React Native pod install carries speech on devices and the arm64
+simulator. The job binds `zzz-release` to stage the device and simulator
+slices, and fails without it. It deletes the staged inputs after the build,
+then gates the zip with `tools/scripts/verify_zzz_apple.py --speech` before it
+is attested and uploaded (kept three days). The zip carries the engine's
+fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
+`Notices/llama/NOTICE`; an app that ships the framework must include them.
+Pull requests have no engine: `build-apple.yml` gates the speech-free
+`:XybridFFI` with `--no-speech` and proves the isolation on a fake engine.
+`test-zzz-apple.yml` is the proof lane on `master`, with the master-only
+`zzz-engine` environment: it stages the device and simulator slices, builds the
+default and the speech XCFramework, gates both, deletes the staged inputs, then
+runs `SpeechRuntimeTests` (Phonon batch, streaming and cancellation) through
+the Swift package on an arm64 iOS Simulator, and fails if a Phonon test was
+skipped. Kitten TTS 2 needs private weights and is skipped there with a notice.
+A push runs it on `macos-26`; its `runner` dispatch input also offers
+`macos-15`, the Xcode 16.4 toolchain release-prep builds with, to prove the
+build and the gate under the release toolchain before a release branch is cut.
+Dispatching it on `master` uploads the speech XCFramework for on-device testing
+(kept one day).
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on

@@ -102,9 +102,20 @@ on:
       # Markdown cannot affect this build.
       - '!**.md'
   workflow_dispatch:
+    inputs:
+      # release-prep.yml ships this XCFramework from macos-15 (Xcode 16.4); a
+      # push runs on macos-26 (Xcode 26), as build-apple.yml does. Dispatch
+      # with macos-15 to prove the engine's Mach-O isolation, the build and
+      # the gate under the release toolchain before a release branch is cut.
+      runner:
+        description: 'macOS runner image (macos-15 = the release toolchain)'
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
 
+# Keyed on the runner too, so a master push cannot cancel a macos-15 dispatch.
 concurrency:
-  group: test-zzz-apple-${{ github.ref }}
+  group: test-zzz-apple-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}
   cancel-in-progress: true
 
 permissions: read-all
@@ -115,7 +126,9 @@ jobs:
     if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'
     environment: zzz-engine
     # As build-apple.yml: Xcode 26 and a bootable iOS 26 simulator runtime.
-    runs-on: macos-26
+    # A dispatch may pick release-prep.yml's macos-15 instead (inputs.runner
+    # is empty on push).
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 120
     # secrets cannot appear in `if:` expressions, so a presence flag rides
     # the job env. The flag is a boolean, never the token: job env reaches

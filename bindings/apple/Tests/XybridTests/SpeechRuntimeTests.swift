@@ -10,9 +10,10 @@ import Xybrid
 /// stream and a cancelled stream; Kitten TTS 2 runs a batch from a local
 /// bundle. Only the public API is used (`import Xybrid`, not `@testable`).
 ///
-/// Every test skips unless `XYBRID_SPEECH` is `1`: the standard XCFramework
-/// ships without the speech engine, and `.github/workflows/build-apple.yml`
-/// runs this target against it on every pull request. `xcodebuild` forwards a
+/// Every test skips unless `XYBRID_SPEECH` is `1`: the default XCFramework
+/// (`//bindings/apple:XybridFFI`, which pull requests build) ships without the
+/// speech engine, and `.github/workflows/build-apple.yml` runs this target
+/// against it on every pull request. `xcodebuild` forwards a
 /// variable to the test runner on a simulator only under the `TEST_RUNNER_`
 /// prefix (prefix stripped), so `.github/workflows/test-zzz-apple.yml` passes
 /// `TEST_RUNNER_XYBRID_SPEECH=1`. Optional variables, under the same prefix:
@@ -36,7 +37,7 @@ final class SpeechRuntimeTests: XCTestCase {
             throw XCTSkip(
                 "Set XYBRID_SPEECH=1 (TEST_RUNNER_XYBRID_SPEECH=1 through xcodebuild) and link a speech "
                     + "XCFramework (//bindings/apple:XybridFFI_zzz) to run the speech runtime tests; the "
-                    + "standard XCFramework ships without the speech engine"
+                    + "default XCFramework (//bindings/apple:XybridFFI) ships without the speech engine"
             )
         }
     }

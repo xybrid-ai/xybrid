@@ -8,8 +8,8 @@ The React Native package (`@xybrid/react-native`) wraps the same Rust core as th
 ## Requirements
 
 - React Native 0.76+ with the New Architecture (Expo SDK 52+ with a development build — not Expo Go)
-- iOS 16.0+ (simulator builds need an Apple Silicon Mac)
-- Android 10 / API 29+ for releases 0.16.0 and later; API 24+ for releases before 0.16.0 (`arm64-v8a`, `armeabi-v7a`, `x86_64`). Phonon / Kitten TTS 2 speech runs on Android `arm64-v8a` only, not on iOS or the other ABIs
+- iOS 16.0+ (simulator builds need an Apple Silicon Mac). From 0.24.0, Phonon / Kitten TTS 2 speech runs on iOS devices and the arm64 simulator
+- Android 10 / API 29+ for releases 0.16.0 and later; API 24+ for releases before 0.16.0 (`arm64-v8a`, `armeabi-v7a`, `x86_64`). Phonon / Kitten TTS 2 speech runs on `arm64-v8a` only, not on the other ABIs
 
 ## Installation
 
@@ -111,9 +111,26 @@ The package covers the full SDK surface — see the [package README](https://git
 - tool calling (`generationConfig.tools`, `result.toolCalls`, `Envelope.toolResults`)
 - vision (`Envelope.image`, `Envelope.userMessage`)
 - text-to-speech voices and speech recognition, batch and live (`model.stream()`; a session's `flush()` resolves a `TranscriptionResult` with `text`, `durationMs`, `chunksProcessed` and `observation`, where earlier releases resolved the transcript string)
-- Phonon (`phonon-31m-en`) and Kitten TTS 2 speech on Android `arm64-v8a` devices only; the engine's notices ship in the AAR under `assets/xybrid/zzz/` and Android merges them into your APK
+- Phonon (`phonon-31m-en`) and Kitten TTS 2 speech on Android `arm64-v8a` and, from 0.24.0, on iOS ([below](#phonon-and-kitten-tts-2))
 - multi-stage pipelines (`Pipeline.fromYaml` / `fromFile`)
 - background downloads with progress, speculative cloud serving, model cache management and memory release
+
+## Phonon and Kitten TTS 2
+
+The zzz speech engine is linked into the Android `arm64-v8a` library and, from 0.24.0, into both slices of the iOS XCFramework that `pod install` downloads. Android `arm64-v8a` devices, iOS devices and the arm64 iOS Simulator run Phonon (`phonon-31m-en` from the registry) and Kitten TTS 2 (a local bundle through `ModelLoader.fromDirectory`). The `armeabi-v7a` and `x86_64` libraries and the iOS XCFramework of 0.23.0 and earlier ship without the engine: there the registry does not serve `phonon-31m-en` and loading a Kitten bundle rejects with `xybrid_unsupported_backend_capability`.
+
+```ts
+const phonon = await ModelLoader.fromRegistry('phonon-31m-en').load();
+const hello = await phonon.run(Envelope.text('Hello from Phonon.', { voiceId: 'easton' }));
+hello.audioBytesBase64; // raw PCM16 little-endian, 24 kHz mono, base64
+```
+
+The engine's runtime terms and upstream licenses (fourteen files) ship with the native libraries:
+
+- **Android**: in the AAR under `assets/xybrid/zzz/`. Android merges them into every APK that includes the package; do not exclude them.
+- **iOS**: in the XCFramework under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's `Notices/llama/NOTICE`. After `pod install`, they are in `node_modules/@xybrid/react-native/ios/Frameworks/XybridFFI.xcframework/Notices/`. The pod does not add them to your app: an app that ships the framework must include them itself, for example with its other open-source notices.
+
+Voices and options are in [Phonon speech](https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/PHONON.md).
 
 ## Errors
 

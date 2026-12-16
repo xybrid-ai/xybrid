@@ -1,7 +1,7 @@
 # Resolves the two iOS pieces the npm tarball does not carry by default, at
 # `pod install` time (the podspec calls this while CocoaPods evaluates it):
 #
-#   ios/Frameworks/XybridFFI.xcframework  — the Rust core (~64 MB zipped).
+#   ios/Frameworks/XybridFFI.xcframework  — the Rust core (~75 MB zipped).
 #     Downloaded from the GitHub Release for this package's version and
 #     checked against the SHA-256 in package.json, exactly like Package.swift's
 #     binaryTarget. Cached in ~/.xybrid/cache/xcframework, next to the SDK's
