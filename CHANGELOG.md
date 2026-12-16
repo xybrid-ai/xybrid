@@ -10,9 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Gradium's `phonon-13.3m-en`, `phonon-6.8m-en` and
-  `phonon-4.5m-en-9voices` through the opt-in `tts-zzz` backend, for
-  non-commercial use only.** Gradium's three smaller public English
-  checkpoints are licensed CC BY-NC 4.0, which does not allow commercial use.
+  `phonon-4.5m-en-9voices` through the `tts-zzz` backend, for non-commercial
+  use only.** Gradium's three smaller public English checkpoints are licensed
+  CC BY-NC 4.0, which does not allow commercial use. The backend is on in the
+  Kotlin and React Native SDKs on Android arm64 and in the Swift and React
+  Native SDKs on iOS; Rust and custom builds opt in with the `tts-zzz`
+  feature.
   Each loads as one converted GGUF with the existing `ZzzPhonon` template and
   audio APIs, speaks English at 24 kHz mono and defaults to temperature 0.3.
   The 13.3M and 6.8M carry `phonon-31m-en`'s 38 voice names: `default`, used
@@ -21,19 +24,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`harper`, `tilly`, `sterling`, `marlowe`, `reuben`, `brooklyn`, `freya`,
   `russell`, `toby`), uses `tilly` when no voice is set, and has no `default`
   or catalog voices. They are not in the registry yet. See
-  [Phonon speech](docs/sdk/PHONON.md#the-non-commercial-checkpoints).
+  [Phonon speech](docs/sdk/PHONON.md#the-non-commercial-checkpoints) (#925).
 - **`zzz-phonon-small` registry backend.** A `tts-zzz` build reports it
   whenever its zzz engine is available (as for `zzz-phonon-31m`), and
   `resolve` sends it in its `&backends=` query even when telemetry is
   opted out, so the registry can serve those three checkpoints only to builds
   whose engine loads them. 0.23.0 builds report `tts-zzz` and
-  `zzz-phonon-31m`, but their `v0.1.0-rc.10` engine rejects all three.
+  `zzz-phonon-31m`, but their `v0.1.0-rc.10` engine rejects all three
+  (#925).
 - **Godot 4.5+ desktop binding.** Build the [GDExtension](bindings/godot/README.md)
   from source to load and run models from GDScript. The included starter uses
   async tasks to keep the scene responsive during inference. Thanks to
   [@dsh0416](https://github.com/dsh0416) for the original binding in
-  [#306](https://github.com/xybrid-ai/xybrid/pull/306).
-
+  [#306](https://github.com/xybrid-ai/xybrid/pull/306) (#894).
 - **iOS speech: Phonon and Kitten TTS 2 in the release XCFramework.** The
   `XybridFFI-v<version>.xcframework.zip` that Swift Package Manager and the
   React Native pod install now links the zzz speech engine into both slices:
@@ -63,7 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   archives and their SHA-256 pins change: the `phonon-kitten-tts2` profile,
   the `zzz_embed` ABI 1 and its exported functions, receipt schema 5 and its
   fourteen notices (byte for byte), and every slice's CPU target, deployment
-  minimum and system libraries are as in `v0.1.0-rc.10`.
+  minimum and system libraries are as in `v0.1.0-rc.10` (#925).
+
+### Fixed
+
+- **Speech playback.** Batch synthesis with `TTSAudioEncode` now reports
+  `format`, `sample_rate` and `channels` in the output metadata. Players can
+  interpret the PCM bytes even when the model supplies no phoneme timings
+  (#894).
 
 ## [0.23.0] - 2026-12-14
 
@@ -166,9 +176,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Speech playback.** Batch synthesis with `TTSAudioEncode` now reports
-  `format`, `sample_rate` and `channels` in the output metadata. Players can
-  interpret the PCM bytes even when the model supplies no phoneme timings.
 - **Android, React Native and Expo: the SDK loads in apps that shrink with R8.**
   The Kotlin AAR shipped no keep rules, so a minified release build (Expo 58's
   default among them) removed the Java names `libxybrid_bolt.so` looks up
