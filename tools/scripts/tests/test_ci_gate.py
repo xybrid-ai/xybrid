@@ -587,6 +587,9 @@ class LaneTests(unittest.TestCase):
             "tools/scripts/write-buildbuddy-rc.sh": {"android", "apple", "react_native", "unity_editor"},
             "tools/scripts/bazel-remote-fallback.sh": {"apple", "react_native"},
             ".github/workflows/build-android.yml": {"android"},
+            # The speech-free AAR gate and the engine contract it reads.
+            "tools/scripts/verify_zzz_android.py": {"android"},
+            "crates/zzz-sys/zzz_pull.py": {"android", "apple"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
             # Only verify-react-native-published.yml runs the published-package app.

@@ -1130,6 +1130,35 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertNotIn("xybrid-kotlin-zzz-aar", gate)
         self.assertIn("api-level: 35", gate)
 
+    def test_pull_requests_gate_the_default_aar(self):
+        # The proof lane runs only on master, so a speech signal in the default
+        # AAR (#748's thread_local) failed there for a month before anyone saw
+        # it. The PR lane that builds the AAR gates it --no-speech.
+        text = workflow("build-android.yml")
+        for absent in ("environment:", "ZZZ_", "zzz-inputs"):
+            self.assertNotIn(absent, text)
+        blocks = steps(job(text, "build-android"))
+        build = first(blocks, "bazelisk build")
+        self.assertIn("//bindings/kotlin:xybrid_kotlin_aar", blocks[build])
+        gate = first(blocks, "verify_zzz_android.py aar")
+        self.assertIn("python3 tools/scripts/verify_zzz_android.py aar bazel-bin/bindings/kotlin/xybrid-kotlin.aar "
+                      "\\\n            --readelf readelf --no-speech --min-sdk 29", blocks[gate])
+        self.assertEqual(1, text.count("verify_zzz_android.py"))
+        self.assertLess(build, gate)
+        self.assertLess(gate, first(blocks, "upload-artifact@"))
+        # The lane runs when the gate or anything it reads changes.
+        spec = importlib.util.spec_from_file_location("ci_gate_for_zzz_android", ROOT / "tools/scripts/ci_gate.py")
+        ci_gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ci_gate)
+        read = [Path(GATE.__file__), Path(GATE.PULL.__file__), Path(GATE.API_LEVEL.__file__),
+                Path(GATE.JNI.__file__), Path(GATE.ELF.__file__), GATE.GGML_BZL, GATE.GLUE,
+                GATE.LLAMA_NOTICE_SOURCE, GATE.PROGUARD_SOURCE]
+        for path in read:
+            relative = path.resolve().relative_to(ROOT).as_posix()
+            with self.subTest(path=relative):
+                self.assertTrue(path.is_file())
+                self.assertTrue(ci_gate.path_selected(ci_gate.LANE_PATHS["android"], relative))
+
     def test_ci_environments_stay_master_only(self):
         # Comments may name zzz-release; no YAML line outside them may.
         for name in ("test-zzz-engine.yml", "trusted-zzz-sdk.yml", "test-zzz-apple.yml"):

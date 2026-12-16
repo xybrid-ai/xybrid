@@ -206,6 +206,17 @@ jobs:
             done
           done
 
+      # The default AAR ships without speech. This is the gate release-prep runs
+      # with --speech on the speech-enabled AAR: no engine marker, zzz_embed_*
+      # name or PT_TLS segment in any slice, no engine notices, no initial-exec
+      # TLS, and the libc canary imported from bionic. arm64-v8a links at API 29,
+      # where clang compiles any C/C++ thread_local as native ELF TLS, so a new
+      # one fails here (see //:llama_decision_jinja) instead of in
+      # test-zzz-android.yml after it merges. GNU readelf, as the release gates.
+      - name: Gate the AAR (speech-free, libc canary)
+        run: |
+          python3 tools/scripts/verify_zzz_android.py aar bazel-bin/bindings/kotlin/xybrid-kotlin.aar \
+            --readelf readelf --no-speech --min-sdk 29
 
       - name: Upload Android .so artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
