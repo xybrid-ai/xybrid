@@ -155,6 +155,7 @@ const ARTIFACT_BACKENDS: &[&str] = &[
     "llamacpp-lfm3",
     "llamacpp-lfm3vl",
     "zzz-phonon-31m",
+    "zzz-phonon-small",
 ];
 
 /// URL for `GET /v1/models/{mask}/resolve`.
@@ -3958,6 +3959,47 @@ mod tests {
         );
     }
 
+    /// Gradium's CC BY-NC Phonon checkpoints, which the registry serves only
+    /// to clients that list `zzz-phonon-small`.
+    const PHONON_SMALL: [&str; 3] = [
+        "phonon-6.8m-en",
+        "phonon-13.3m-en",
+        "phonon-4.5m-en-9voices",
+    ];
+
+    #[test]
+    fn resolve_url_sends_the_phonon_small_backend_but_not_tts_zzz() {
+        let features = [
+            "asr-whispercpp",
+            "tts-zzz",
+            "vision",
+            "zzz-phonon-31m",
+            "zzz-phonon-small",
+        ];
+        for model in PHONON_SMALL {
+            assert_eq!(
+                resolve_url("http://r", model, "android-arm64", &features, None),
+                format!(
+                    "http://r/v1/models/{model}/resolve?platform=android-arm64&backends=zzz-phonon-31m,zzz-phonon-small"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_url_of_a_build_without_zzz_phonon_small_does_not_claim_it() {
+        // 0.23.0's `tts-zzz` builds: their rc.10 engine rejects the small models.
+        let features = ["tts-zzz", "vision", "zzz-phonon-31m"];
+        for model in PHONON_SMALL {
+            assert_eq!(
+                resolve_url("http://r", model, "android-arm64", &features, None),
+                format!(
+                    "http://r/v1/models/{model}/resolve?platform=android-arm64&backends=zzz-phonon-31m"
+                )
+            );
+        }
+    }
+
     #[test]
     fn resolve_url_sends_the_lfm3_backends_but_not_llm_llamacpp() {
         let features = [
@@ -3981,10 +4023,36 @@ mod tests {
             "tts-zzz",
             "vision",
             "zzz-phonon-31m",
+            "zzz-phonon-small",
         ];
         assert_eq!(
             resolve_url("http://r", "m", "p", &features, None),
-            "http://r/v1/models/m/resolve?platform=p&backends=asr-whispercpp-coreml,zzz-phonon-31m"
+            "http://r/v1/models/m/resolve?platform=p&backends=asr-whispercpp-coreml,zzz-phonon-31m,zzz-phonon-small"
+        );
+    }
+
+    #[test]
+    fn resolve_url_keeps_every_artifact_backend_in_the_order_features_report_them() {
+        // `xybrid_core::features::enabled()` returns its names sorted.
+        let features = [
+            "asr-transcribecpp",
+            "asr-whispercpp",
+            "asr-whispercpp-coreml",
+            "llamacpp-lfm3",
+            "llamacpp-lfm3vl",
+            "llm-llamacpp",
+            "llm-llamacpp-vision",
+            "tts-zzz",
+            "vision",
+            "zzz-phonon-31m",
+            "zzz-phonon-small",
+        ];
+        assert_eq!(
+            resolve_url("http://r", "m", "p", &features, None),
+            format!(
+                "http://r/v1/models/m/resolve?platform=p&backends={}",
+                ARTIFACT_BACKENDS.join(",")
+            )
         );
     }
 
@@ -4010,6 +4078,34 @@ mod tests {
                 request.url(),
                 format!("http://r/v1/models/phonon-31m-en/resolve?platform={platform}&backends=zzz-phonon-31m&os={os}"),
             );
+        }
+    }
+
+    #[test]
+    fn resolve_zzz_phonon_small_query_survives_telemetry_opt_out() {
+        let client = RegistryClient::with_url("http://r").unwrap();
+        for model in PHONON_SMALL {
+            for (platform, os) in [
+                ("android-arm64", "android-api-29"),
+                ("ios-arm64", "ios-16.0"),
+                ("macos-arm64", "macos-13.0"),
+                ("linux-x86_64", "glibc-2.28"),
+            ] {
+                let url = resolve_url(
+                    "http://r",
+                    model,
+                    platform,
+                    &["tts-zzz", "zzz-phonon-31m", "zzz-phonon-small"],
+                    Some(os),
+                );
+                let request =
+                    client.apply_client_header_with(client.agent.get(&url), None, true, true);
+                assert_eq!(request.header(CLIENT_HEADER_NAME), None);
+                assert_eq!(
+                    request.url(),
+                    format!("http://r/v1/models/{model}/resolve?platform={platform}&backends=zzz-phonon-31m,zzz-phonon-small&os={os}"),
+                );
+            }
         }
     }
 
@@ -4103,6 +4199,153 @@ mod tests {
             &error,
             SdkError::UnsupportedBackendCapability { model_id, capability, hint, .. }
                 if model_id == "phonon-31m-en" && capability == "zzz-phonon-31m"
+                    && hint.contains("BACKEND_REQUIRED")
+                    && hint.contains("This build needs the speech backend")
+                    && hint.contains(current_platform())
+        ));
+        refusal.assert_hits(1);
+        fallback_request.assert_hits(0);
+        assert_eq!(client.circuits[0].failure_count(), 0);
+    }
+
+    /// `true` when the request's `backends` query lists `zzz-phonon-small`.
+    fn lists_phonon_small(request: &httpmock::prelude::HttpMockRequest) -> bool {
+        request.query_params.as_ref().is_some_and(|params| {
+            params.iter().any(|(name, value)| {
+                name == "backends"
+                    && value
+                        .split(',')
+                        .any(|backend| backend == "zzz-phonon-small")
+            })
+        })
+    }
+
+    #[test]
+    fn resolve_sends_zzz_phonon_small_exactly_when_the_build_reports_it() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let resolve = server.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/models/phonon-6.8m-en/resolve")
+                .query_param("platform", current_platform())
+                .matches(|request| {
+                    lists_phonon_small(request)
+                        == xybrid_core::features::enabled().contains(&"zzz-phonon-small")
+                });
+            then.status(200).json_body(serde_json::json!({
+                "mask": "phonon-6.8m-en",
+                "platform": current_platform(),
+                "resolved": {
+                    "hf_repo": "xybrid-ai/phonon",
+                    "file": "model.gguf",
+                    "download_url": "https://example.com/model.gguf",
+                    "format": "gguf",
+                    "quantization": "q8_0",
+                    "size_bytes": 1,
+                    "sha256": "",
+                    "min_os": ["glibc-2.28"]
+                }
+            }));
+        });
+        let client = RegistryClient::with_url(server.base_url()).unwrap();
+        let resolved = client.resolve("phonon-6.8m-en", None).unwrap();
+        assert_eq!(resolved.min_os, ["glibc-2.28"]);
+        resolve.assert_hits(1);
+    }
+
+    /// The registry serves the small models only to a client that lists
+    /// `zzz-phonon-small`; any other client, a 0.23.0 build reporting only
+    /// `zzz-phonon-31m` included, gets the structured 404.
+    #[test]
+    fn zzz_small_phonon_resolves_only_for_builds_that_list_the_small_backend() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start();
+        let served = server.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/models/phonon-6.8m-en/resolve")
+                .matches(lists_phonon_small);
+            then.status(200).json_body(serde_json::json!({
+                "mask": "phonon-6.8m-en",
+                "platform": "android-arm64",
+                "resolved": {
+                    "hf_repo": "xybrid-ai/phonon",
+                    "file": "model.gguf",
+                    "download_url": "https://example.com/model.gguf",
+                    "format": "gguf",
+                    "quantization": "q8_0",
+                    "size_bytes": 1,
+                    "sha256": ""
+                }
+            }));
+        });
+        let refused = server.mock(|when, then| {
+            when.method(GET)
+                .path("/v1/models/phonon-6.8m-en/resolve")
+                .matches(|request| !lists_phonon_small(request));
+            then.status(404).json_body(serde_json::json!({
+                "error": {
+                    "code": "BACKEND_REQUIRED",
+                    "message": "This build needs the zzz-phonon-small backend",
+                    "platform": "android-arm64",
+                    "requires_backends": ["zzz-phonon-small"],
+                    "status": 404
+                }
+            }));
+        });
+        let client = RegistryClient::with_url(server.base_url()).unwrap();
+        let result = client.resolve("phonon-6.8m-en", Some("android-arm64"));
+        if xybrid_core::features::enabled().contains(&"zzz-phonon-small") {
+            assert_eq!(result.unwrap().file, "model.gguf");
+            served.assert_hits(1);
+            refused.assert_hits(0);
+        } else {
+            let error = result.unwrap_err();
+            assert!(!error.is_retryable());
+            assert!(matches!(
+                &error,
+                SdkError::UnsupportedBackendCapability { model_id, capability, hint, .. }
+                    if model_id == "phonon-6.8m-en" && capability == "zzz-phonon-small"
+                        && hint.contains("BACKEND_REQUIRED")
+                        && hint.contains("android-arm64")
+            ));
+            served.assert_hits(0);
+            refused.assert_hits(1);
+        }
+    }
+
+    #[test]
+    fn resolve_reports_zzz_phonon_small_refusal_without_retry_or_fallback() {
+        use httpmock::prelude::*;
+
+        let primary = MockServer::start();
+        let fallback = MockServer::start();
+        let refusal = primary.mock(|when, then| {
+            when.method(GET).path("/v1/models/phonon-6.8m-en/resolve");
+            then.status(404).json_body(serde_json::json!({
+                "error": {
+                    "code": "BACKEND_REQUIRED",
+                    "message": "This build needs the speech backend",
+                    "platform": current_platform(),
+                    "requires_backends": ["zzz-phonon-small"],
+                    "status": 404
+                }
+            }));
+        });
+        let fallback_request = fallback.mock(|_, then| {
+            then.status(500);
+        });
+        let client = RegistryClient::new(vec![primary.base_url(), fallback.base_url()]).unwrap();
+        let error = client
+            .resolve("phonon-6.8m-en", Some("ios-arm64"))
+            .unwrap_err();
+        assert!(!error.is_retryable());
+        assert_eq!(error.retry_after(), None);
+        assert!(matches!(
+            &error,
+            SdkError::UnsupportedBackendCapability { model_id, capability, hint, .. }
+                if model_id == "phonon-6.8m-en" && capability == "zzz-phonon-small"
                     && hint.contains("BACKEND_REQUIRED")
                     && hint.contains("This build needs the speech backend")
                     && hint.contains(current_platform())

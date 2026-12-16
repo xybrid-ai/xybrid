@@ -8,14 +8,17 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use xybrid_core::device::{MemoryPressure, ResourceSnapshot, ResourceSnapshotProvider};
-use xybrid_core::execution::{TtsStatus, TtsStreamResult};
+use xybrid_core::execution::TtsStatus;
 use xybrid_sdk::ir::{Envelope, EnvelopeKind};
+use xybrid_sdk::result::TtsStreamResult;
 use xybrid_sdk::{
     AbortPolicy, AbortSignal, CancellationToken, GenerationConfig, ModelLoader, RunOptions,
     SdkError, XybridModel,
 };
 
 const CURRENT: &str = "Phonon-7e71a02d-200.gguf";
+/// Gradium's `phonon-4.5m-en-9voices`: nine built-in voices, no voice files.
+const NINE_VOICES: &str = "Phonon-4.5m-en-9voices.gguf";
 
 fn load_model(file: &str, overrides: Value) -> Option<(tempfile::TempDir, XybridModel)> {
     let fixture = PathBuf::from(std::env::var_os("HOME")?)
@@ -90,6 +93,10 @@ fn zzz_phonon_every_bundle_batch_stream_defaults_and_reuse() {
         (CURRENT, "freya", 0.3),
         ("Phonon-202605-beta1.gguf", "marlowe", 0.4),
         ("Phonon-31m-en.gguf", "default", 0.3),
+        // Gradium's CC BY-NC checkpoints (engine v0.1.0-rc.11 and later).
+        ("Phonon-6.8m-en.gguf", "default", 0.3),
+        ("Phonon-13.3m-en.gguf", "default", 0.3),
+        (NINE_VOICES, "tilly", 0.3),
     ] {
         let Some((_directory, model)) = load_model(file, json!({})) else {
             continue;
@@ -176,6 +183,42 @@ fn zzz_phonon_request_precedence_and_overrides_do_not_leak() {
     assert!(model.run(&bad_seed, None).is_err());
     assert_eq!(
         baseline,
+        model.run(&text(), None).unwrap().audio_bytes().unwrap()
+    );
+}
+
+#[test]
+fn zzz_phonon_nine_voice_bundle_selects_named_voices_and_rejects_others() {
+    let Some((_directory, model)) = load_model(NINE_VOICES, json!({})) else {
+        return;
+    };
+    let tilly = model
+        .run(&text(), None)
+        .unwrap()
+        .audio_bytes()
+        .unwrap()
+        .to_vec();
+    let mut harper = text();
+    harper.metadata.insert("voice_id".into(), "harper".into());
+    let spoken = model
+        .run(&harper, None)
+        .unwrap()
+        .audio_bytes()
+        .unwrap()
+        .to_vec();
+    assert!(spoken.len() > 4800);
+    assert_ne!(tilly, spoken);
+    let (streamed, summary) = collect(&model, &harper, &RunOptions::default());
+    assert_eq!(summary.status, TtsStatus::Completed);
+    assert_eq!(spoken, streamed);
+    // No `default` voice and no catalog voices: only the nine table voices.
+    for voice in ["default", "zoey", "voice-not-in-gguf"] {
+        let mut unknown = text();
+        unknown.metadata.insert("voice_id".into(), voice.into());
+        assert!(model.run(&unknown, None).is_err(), "{voice}");
+    }
+    assert_eq!(
+        tilly,
         model.run(&text(), None).unwrap().audio_bytes().unwrap()
     );
 }

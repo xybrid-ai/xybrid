@@ -53,6 +53,12 @@ const ALL_FEATURES: &[(&str, bool)] = &[
     // backend. Every `tts-zzz` build pins a zzz engine that loads it; the
     // rc.6 engine pinned by 0.12.0 rejects it, so `tts-zzz` alone cannot gate it.
     ("zzz-phonon-31m", cfg!(feature = "tts-zzz")),
+    // The registry serves Gradium's CC BY-NC checkpoints `phonon-6.8m-en`,
+    // `phonon-13.3m-en` and `phonon-4.5m-en-9voices` only to clients that list
+    // this backend. Every `tts-zzz` build pins zzz v0.1.0-rc.11 or later, which
+    // loads them. 0.23.0 already reports `zzz-phonon-31m`, but its rc.10
+    // engine rejects all three, so neither that name nor `tts-zzz` can gate them.
+    ("zzz-phonon-small", cfg!(feature = "tts-zzz")),
 ];
 
 /// Return the sorted list of enabled runtime feature names.
@@ -84,7 +90,8 @@ fn filter_enabled(items: &[(&'static str, bool)], zzz_available: bool) -> Vec<&'
     let mut names: Vec<&'static str> = items
         .iter()
         .filter_map(|(name, on)| {
-            let available = zzz_available || !matches!(*name, "tts-zzz" | "zzz-phonon-31m");
+            let available = zzz_available
+                || !matches!(*name, "tts-zzz" | "zzz-phonon-31m" | "zzz-phonon-small");
             (*on && available).then_some(*name)
         })
         .collect();
@@ -207,17 +214,51 @@ mod tests {
     }
 
     #[test]
+    fn zzz_phonon_small_follows_tts_zzz() {
+        assert_eq!(
+            enabled().contains(&"zzz-phonon-small"),
+            cfg!(feature = "tts-zzz") && zzz_available()
+        );
+        // Both Phonon capabilities come from the same engine pin.
+        assert_eq!(
+            enabled().contains(&"zzz-phonon-small"),
+            enabled().contains(&"zzz-phonon-31m")
+        );
+    }
+
+    #[test]
+    fn every_zzz_capability_is_listed_and_follows_tts_zzz() {
+        for name in ["tts-zzz", "zzz-phonon-31m", "zzz-phonon-small"] {
+            assert!(
+                ALL_FEATURES
+                    .iter()
+                    .any(|(listed, on)| *listed == name && *on == cfg!(feature = "tts-zzz")),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn unavailable_zzz_is_not_advertised_but_other_backends_are_preserved() {
         let items = &[
             ("tts-zzz", true),
             ("zzz-phonon-31m", true),
+            ("zzz-phonon-small", true),
             ("vision", true),
         ];
         assert_eq!(filter_enabled(items, false), vec!["vision"]);
         assert_eq!(
             filter_enabled(items, true),
-            vec!["tts-zzz", "vision", "zzz-phonon-31m"]
+            vec!["tts-zzz", "vision", "zzz-phonon-31m", "zzz-phonon-small"]
         );
-        assert!(filter_enabled(&[("tts-zzz", false), ("zzz-phonon-31m", false)], true).is_empty());
+        assert!(filter_enabled(
+            &[
+                ("tts-zzz", false),
+                ("zzz-phonon-31m", false),
+                ("zzz-phonon-small", false)
+            ],
+            true
+        )
+        .is_empty());
     }
 }
