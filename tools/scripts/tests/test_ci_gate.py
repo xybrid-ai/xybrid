@@ -806,7 +806,8 @@ class MergeQueueTests(unittest.TestCase):
         self.assertLess(check, job.index("ci_gate.py changes"))
         step = self.own_step(job, "ci_gate.py queue-strategy")
         self.assertIn("if: github.event_name == 'merge_group'", step)
-        self.assertIn('gh api "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100"', step)
+        self.assertIn('gh api --paginate --slurp "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100"', step)
+        self.assertIn("| jq 'add // []'", step, "every page joins into one list of rules")
         self.assertIn("shell: bash", step, "pipefail: a refused strategy must fail the step")
 
     @staticmethod
@@ -823,7 +824,7 @@ class MergeQueueTests(unittest.TestCase):
         self.assertIn("ALLGREEN", queue_strategy("master", rules))
 
     def test_a_queue_that_lands_failed_groups_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "ruleset 9.*'HEADGREEN'.*Only merge non-failing pull requests"):
+        with self.assertRaisesRegex(ValueError, "ruleset 9.*'HEADGREEN'.*Require all queue entries to pass required checks"):
             queue_strategy("master", [self.queue_rule("ALLGREEN"), self.queue_rule("HEADGREEN", ruleset_id=9)])
 
     def test_a_queue_whose_strategy_cannot_be_read_is_refused(self):

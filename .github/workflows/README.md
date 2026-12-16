@@ -328,9 +328,10 @@ merge_group` and `ci_gate.py bazel merge_group` read the group's diff against
 its parent, which is master for the first queued pull request and the group
 ahead of it otherwise. Each group therefore runs what its own pull request
 needs, and a docs-only one still skips the matrix. That is sound only because
-every group must pass on its own: the queue's **Only merge non-failing pull
-requests** setting must stay on, or a failed group could land under a later
-one that never ran its jobs. `Detect CI-relevant changes` enforces it
+every group must pass on its own: the queue's **Require all queue entries to
+pass required checks** setting (**Only merge non-failing pull requests** in
+classic branch protection) must stay on, or a failed group could land under a
+later one that never ran its jobs. `Detect CI-relevant changes` enforces it
 (`ci_gate.py queue-strategy`): every group fails unless the queue's rule on
 master has that setting (`grouping_strategy` `ALLGREEN`). `GITHUB_TOKEN` can
 read a ruleset but not classic branch protection, so **configure the merge
@@ -359,34 +360,35 @@ reviewable push** on, so the reviewed code is the code that is queued.
 release branch (`ci_gate.py release-guard`, in `Detect CI-relevant changes`):
 release-prep built the draft's artifacts from the branch, and the queue,
 unlike the old up-to-date rule, never updates it. The guard compares trees
-only; that the push's release-prep run recreated the draft is still checked by
-hand. Master moves only through the queue, so the coordinator holds it for a
+only. That the draft was built from the branch head is checked before
+queueing, by `python3 tools/scripts/release_draft_check.py <version>` (with a
+token that has push access, which GitHub requires to list drafts). It passes
+only when no release-prep run on the branch is still going, the last `Create
+draft release` job that ran on the branch (any run, any attempt) succeeded on
+the branch head (or on the head's parent when the head is release-prep's own
+checksum commit, which GITHUB_TOKEN pushes and no run builds), and exactly
+one draft carries the tag, targets the branch and holds no asset uploaded
+before that job started. A dry-run dispatch never touches the draft, but it
+shares the branch's concurrency group and can cancel the run that would. When
+the head's own run failed or was cancelled, the script names it and how to
+recover: `gh run rerun <run-id> --failed` while the run's artifacts last (the
+Android zip expires after three days), and otherwise a new commit on the
+branch (an empty one is enough), because a full re-run starts again from the
+run's original commit and its checksum push is then rejected.
+
+Master moves only through the queue, so the coordinator holds it for a
 release: (1) stop queueing and let the queue drain, (2) merge master into
-`release/v<version>` and push, (3) wait for that push's release-prep run to
-recreate the draft, (4) queue the release PR, which is now alone at the front,
-(5) resume queueing; pull requests queued behind it are fine. If the branch
-already holds master, step 2 pushes nothing and starts no run. Either way,
-before step 4 confirm that the latest push-triggered run succeeded on the
-branch head (`gh run list --workflow release-prep.yml --branch
-release/v<version> --event push --limit 1 --json
-databaseId,conclusion,headSha`; its `headSha` is the head, or the head's
-parent when the head is release-prep's own checksum commit, which starts no
-run) and that the draft exists (`gh release view v<version> --json isDraft`).
-An earlier success is not enough: a later attempt deletes the draft before
-recreating it, and a dry-run dispatch, which shares the branch's concurrency
-group, cancels a push-triggered run without recreating the draft. Re-run a
-cancelled run with `gh run rerun <run-id> --failed`: a full re-run starts
-again from the run's original commit, and its checksum push is rejected once
-the branch holds the checksum commit. A dispatch with `dry_run` off (rare
-and deliberate) also deletes and recreates the draft but is no push run: if
-one ran after the latest push run, check that dispatch the same way instead
-(`--event workflow_dispatch`). With **Only merge non-failing pull requests**
-on (see Merge queue), the release PR lands exactly its own group's commit even
-when merge limits merge it together with the pull requests behind it, so the
-guard on that group covers it.
-`gh pr merge` always queues at the back; to put a pull request at the front of
-a non-empty queue, use the UI's jump option (GraphQL `enqueuePullRequest` with
-`jump: true`), which rebuilds every group behind it.
+`release/v<version>` and push (if the branch already holds master, there is
+nothing to push and no run starts), (3) wait until
+`release_draft_check.py <version>` passes, (4) queue the release PR, which is
+now alone at the front, (5) resume queueing; pull requests queued behind it
+are fine. With **Require all queue entries to pass required checks** on (see
+Merge queue), the release PR lands exactly its own group's commit even when
+merge limits merge it together with the pull requests behind it, so the guard
+on that group covers it. `gh pr merge` always queues at the back; to put a
+pull request at the front of a non-empty queue, use the UI's jump option
+(GraphQL `enqueuePullRequest` with `jump: true`), which rebuilds every group
+behind it.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
 target and feature set and pushes them to `ghcr.io/xybrid-ai/llama-natives`. It

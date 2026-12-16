@@ -28,12 +28,14 @@ like a push: its changed files are the comparison of the group's parent
 pull request, so the parent is master for the first and the group ahead of it
 otherwise, and each group selects for its own pull request, as each master
 push selects for its own commits. That is sound only while every group must
-pass on its own: the queue's "Only merge non-failing pull requests" setting
-stays on, or a failed group could land under a later one that never ran its
+pass on its own: the queue's ruleset keeps "Require all queue entries to pass
+required checks" on ("Only merge non-failing pull requests" in classic branch
+protection), or a failed group could land under a later one that never ran its
 jobs. `queue-strategy` enforces it, failing every group unless the queue's
 ruleset says so. `release-guard` keeps a release PR's tested tree equal to its
 release branch's tree, the tree release-prep builds the draft from (that the
-push's release-prep run finished is still checked by hand).
+draft was built from the branch head is checked before queueing, by
+release_draft_check.py).
 """
 
 import argparse
@@ -718,8 +720,8 @@ def release_guard(pr_branch: str, pr_tree: str, group_tree: str) -> str:
     commit's tree the release branch's tree. The queue does not update the
     branch, so the release PR's own group must hold exactly that tree: master
     already merged into the branch and no pull request queued ahead of it.
-    Only the trees are compared: whether the push's release-prep run has
-    recreated the draft is not visible here and is still checked by hand.
+    Only the trees are compared: that release-prep recreated the draft from
+    the branch head is checked before queueing, by release_draft_check.py.
     """
     if not pr_branch.startswith("release/v"):
         return f"{pr_branch} is not a release branch; nothing to check."
@@ -728,16 +730,14 @@ def release_guard(pr_branch: str, pr_tree: str, group_tree: str) -> str:
             f"{pr_branch} would land a tree other than its own: master has moved past the branch, or "
             "another pull request is queued ahead of it, and release-prep built the draft from the "
             "branch. Hold the queue: stop queueing and let it drain, merge master into "
-            f"{pr_branch} and push, wait for that push's release-prep run to recreate the draft (if the "
-            "branch already held master, nothing is pushed: confirm that its latest push-triggered "
-            "release-prep run succeeded on its head, or on the head's parent when the head is release-prep's "
-            "checksum commit, and that the draft exists), then queue the release PR "
+            f"{pr_branch} and push if it lacks master, wait until tools/scripts/release_draft_check.py "
+            "passes for its version (the draft was built from the branch head), then queue the release PR "
             "with no pull request queued ahead of it (.github/workflows/README.md, "
             "\"A release PR in the queue\")."
         )
     return (
-        f"{pr_branch}'s tree is the tree that lands; release-prep must have recreated the draft "
-        "from it (not checked here)."
+        f"{pr_branch}'s tree is the tree that lands; release_draft_check.py checks that the draft "
+        "was built from it (not checked here)."
     )
 
 
@@ -747,9 +747,10 @@ def queue_strategy(branch: str, rules: object) -> str:
     `rules` is `GET /repos/{owner}/{repo}/rules/branches/{branch}`: the active
     ruleset rules on the branch, which any token that can read the repository
     may read. Per-group job selection and release_guard both assume that a
-    queued pull request lands only when its own group passed: the queue's
-    "Only merge non-failing pull requests" setting, `grouping_strategy`
-    ALLGREEN. Under HEADGREEN a failed group lands with a later group that
+    queued pull request lands only when its own group passed: the ruleset's
+    "Require all queue entries to pass required checks" ("Only merge
+    non-failing pull requests" in classic branch protection),
+    `grouping_strategy` ALLGREEN. Under HEADGREEN a failed group lands with a later group that
     passed, so a release PR whose guard failed, or a pull request whose group
     skipped the jobs it needed, would still merge. Merge limits batch merges,
     never builds: every queued pull request still gets its own group, so
@@ -764,8 +765,8 @@ def queue_strategy(branch: str, rules: object) -> str:
         raise ValueError(
             f"No ruleset requires a merge queue on {branch}, so this group cannot check that a failed group "
             "never lands under a passing one. Configure the merge queue in a repository ruleset that "
-            f"targets {branch} (Settings > Rules > Rulesets), with \"Only merge non-failing pull requests\" "
-            "on, not in classic branch protection, whose settings GITHUB_TOKEN cannot read "
+            f"targets {branch} (Settings > Rules > Rulesets), with \"Require all queue entries to pass "
+            "required checks\" on, not in classic branch protection, whose settings GITHUB_TOKEN cannot read "
             "(.github/workflows/README.md, \"Merge queue\")."
         )
     for rule in queues:
@@ -776,7 +777,8 @@ def queue_strategy(branch: str, rules: object) -> str:
             raise ValueError(
                 f"The merge queue on {branch} ({source}) has grouping strategy {strategy!r}: a failed group "
                 "can land with a later one that passed, which per-group job selection and the release guard "
-                "do not allow. Turn on \"Only merge non-failing pull requests\" (ALLGREEN) in that ruleset."
+                "do not allow. Turn on \"Require all queue entries to pass required checks\" (ALLGREEN) in "
+                "that ruleset."
             )
     return f"{branch}'s merge queue lands a pull request only when its own group passed (ALLGREEN)."
 
