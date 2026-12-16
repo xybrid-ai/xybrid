@@ -15,8 +15,13 @@ compares trees only; this script checks the draft side. It passes only when:
 - that job's run built the branch head, or the head's parent when the head is
   release-prep's own checksum commit (authored and committed by
   github-actions[bot] and pushed with GITHUB_TOKEN, so no run builds it);
-- exactly one draft carries the tag, it targets the branch, and none of its
-  assets was uploaded before that job started.
+- exactly one draft carries the tag, it targets the branch, none of its
+  assets was uploaded before that job started, and at least one was uploaded
+  by the time it completed (a draft recreated later has none from then);
+- the runs and the head read the same after the draft is read as before.
+
+The check describes the moment it ran: queue the release PR right after it
+passes, and re-run nothing on the branch in between.
 
 A dry run skips `Create draft release` and never touches the draft, but it
 shares the branch's concurrency group and can cancel the run that would. When
@@ -213,6 +218,43 @@ def draft_problems(
                 f"The {tag} draft holds assets uploaded before the last {DRAFT_JOB!r} job started "
                 f"({started.isoformat()}), so it is not that job's draft: {', '.join(stale)}."
             )
+        # That job uploads the draft's first assets before it completes (5 to
+        # 19 s before, v0.20.0 to v0.23.0). A job that recreated the draft
+        # later deleted all of them, so none is left from the job's window.
+        completed = latest[2].get("completed_at") if latest else None
+        if assets and completed and not any(_time(asset["created_at"]) <= _time(completed) for asset in assets):
+            problems.append(
+                f"None of the {tag} draft's assets was uploaded by the time the last {DRAFT_JOB!r} job "
+                f"completed ({completed}): a run this check did not see recreated the draft. Wait until no "
+                "release-prep run is going, then check again."
+            )
+    return problems
+
+
+def _run_states(runs: List[Dict[str, Any]]) -> Dict[int, tuple]:
+    return {run["id"]: (run.get("status"), run.get("conclusion"), run.get("run_attempt")) for run in runs}
+
+
+def read_drift(before: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
+    """What changed between the first and the second read of the runs and the head.
+
+    The draft is read between the two, so a run that started, re-ran or
+    finished meanwhile may have replaced the draft the check is judging.
+    """
+    problems = []
+    if before["head"]["sha"] != after["head"]["sha"]:
+        problems.append(
+            f"The branch moved from {_short(before['head']['sha'])} to {_short(after['head']['sha'])} while the "
+            "check read it: check again."
+        )
+    states, now = _run_states(before["runs"]), _run_states(after["runs"])
+    changed = sorted(run_id for run_id in states.keys() | now.keys() if states.get(run_id) != now.get(run_id))
+    if changed:
+        problems.append(
+            "release-prep runs changed while the check read them ("
+            + ", ".join(f"run {run_id}: {states.get(run_id)} -> {now.get(run_id)}" for run_id in changed)
+            + "): wait until none is going, then check again."
+        )
     return problems
 
 
@@ -242,6 +284,18 @@ def fetch(version: str, repo: str) -> Dict[str, Any]:
     return {"head": head, "runs": runs, "draft_jobs": draft_jobs, "releases": releases}
 
 
+def fetch_runs_and_head(version: str, repo: str) -> Dict[str, Any]:
+    """The branch's runs and head alone, read again once the draft has been read."""
+    branch = f"release/v{version}"
+    runs = [
+        run
+        for page in _pages(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={branch}&per_page=100")
+        for run in page["workflow_runs"]
+    ]
+    head = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/commits/{branch}"], text=True))
+    return {"head": head, "runs": runs}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("version", help="the release version, without the v prefix (e.g. 0.24.0)")
@@ -250,15 +304,21 @@ def main() -> int:
     version = args.version.removeprefix("v")
     try:
         state = fetch(version, args.repo)
+        again = fetch_runs_and_head(version, args.repo)
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         print(f"release_draft_check: cannot read release/v{version}: {error}", file=sys.stderr)
         return 2
-    problems = draft_problems(version, state["head"], state["runs"], state["draft_jobs"], state["releases"])
+    problems = read_drift(state, again) or draft_problems(
+        version, state["head"], state["runs"], state["draft_jobs"], state["releases"]
+    )
     if problems:
         for problem in problems:
             print(f"release_draft_check: {problem}", file=sys.stderr)
         return 1
-    print(f"release/v{version}'s draft was built from the branch head; its release PR may be queued.")
+    print(
+        f"release/v{version}'s draft was built from the branch head; queue its release PR now, and re-run "
+        "nothing on the branch before it lands."
+    )
     return 0
 
 

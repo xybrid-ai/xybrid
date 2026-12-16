@@ -368,12 +368,15 @@ draft release` job that ran on the branch (any run, any attempt) succeeded on
 the branch head (or on the head's parent when the head is release-prep's own
 checksum commit, which GITHUB_TOKEN pushes and no run builds), and exactly
 one draft carries the tag, targets the branch and holds no asset uploaded
-before that job started. A dry-run dispatch never touches the draft, but it
+before that job started and at least one uploaded by the time it completed.
+It reads the runs and the head again after the draft, and fails if either
+changed. A pass describes that moment: queue the release PR right after it,
+and re-run nothing on the branch in between. A dry-run dispatch never touches the draft, but it
 shares the branch's concurrency group and can cancel the run that would. When
 the head's own run failed or was cancelled, the script names it and how to
 recover: `gh run rerun <run-id> --failed` while the run's artifacts last (the
-Android zip and the XCFramework expire after three days), and otherwise a new commit on the
-branch (an empty one is enough), because a full re-run starts again from the
+Android zip and the XCFramework expire after three days), and otherwise a new
+commit on the branch (an empty one is enough), because a full re-run starts again from the
 run's original commit and its checksum push is then rejected.
 
 Master moves only through the queue, so the coordinator holds it for a

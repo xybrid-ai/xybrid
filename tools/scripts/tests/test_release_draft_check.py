@@ -1,5 +1,6 @@
 """release_draft_check.py: a release PR is queued only on a draft built from its branch head."""
 
+import datetime
 import re
 import sys
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release_draft_check import CHECKSUM_AUTHOR, CHECKSUM_SUBJECT, DRAFT_JOB, built_heads, draft_problems
+from release_draft_check import CHECKSUM_AUTHOR, CHECKSUM_SUBJECT, DRAFT_JOB, built_heads, draft_problems, read_drift
 
 ROOT = Path(__file__).resolve().parents[3]
 PUSH, CHECKSUM, OLD = "a" * 40, "c" * 40, "0" * 40
@@ -34,12 +35,16 @@ def run(run_id, sha=PUSH, event="push", status="completed", conclusion="success"
 
 
 def job(started, conclusion="success", steps=8, attempt=1, runner=None):
-    # As the API reports them: a job that ran had a runner, and one skipped or
-    # cancelled before it started had none.
+    # As the API reports them: a job that ran had a runner and completed about
+    # 30 s after it started; one skipped or cancelled before it started had no
+    # runner and "completed" a second before it "started".
     if runner is None and steps:
         runner = "GitHub Actions 1000093442"
+    start = datetime.datetime.fromisoformat(started.replace("Z", "+00:00"))
+    completed = start + datetime.timedelta(seconds=30 if runner else -1)
     return {
         "name": DRAFT_JOB, "conclusion": conclusion, "started_at": started, "steps": [{}] * steps,
+        "completed_at": completed.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_attempt": attempt, "runner_name": runner, "runner_id": 1000093442 if runner else None,
     }
 
@@ -220,6 +225,33 @@ class DraftCheckTests(unittest.TestCase):
         for expected, releases in cases.items():
             with self.subTest(expected=expected):
                 self.assertOneProblem(self.check(commit(PUSH), [run(1)], jobs, releases), expected)
+
+    def test_a_draft_recreated_after_the_last_job_the_check_saw_fails(self):
+        # A run the check did not see deleted the draft and created a new
+        # one: every asset is newer than the job, none from while it ran.
+        problems = self.check(commit(PUSH), [run(1)], {1: [GOOD_JOB]}, [draft("2026-12-14T19:00:00Z", "2026-12-14T19:02:00Z")])
+        self.assertOneProblem(problems, "None of the v0.24.0 draft's assets was uploaded by the time", "a run this check did not see")
+
+    # Reading twice
+
+    def test_unchanged_reads_pass(self):
+        state = {"head": commit(PUSH), "runs": [run(1)]}
+        self.assertEqual(read_drift(state, {"head": commit(PUSH), "runs": [run(1)]}), [])
+
+    def test_a_run_that_changed_between_reads_fails(self):
+        before = {"head": commit(PUSH), "runs": [dict(run(1), run_attempt=1), run(2, sha=OLD, conclusion="failure")]}
+        cases = {
+            "a re-run": [dict(run(1), run_attempt=1), dict(run(2, sha=OLD, status="in_progress", conclusion=None), run_attempt=2)],
+            "a new run": [dict(run(1), run_attempt=1), run(2, sha=OLD, conclusion="failure"), run(3, status="queued", conclusion=None)],
+        }
+        for case, runs in cases.items():
+            with self.subTest(case=case):
+                problems = read_drift(before, {"head": commit(PUSH), "runs": runs})
+                self.assertOneProblem(problems, "release-prep runs changed while the check read them")
+
+    def test_a_branch_that_moved_between_reads_fails(self):
+        problems = read_drift({"head": commit(PUSH), "runs": [run(1)]}, {"head": checksum_head(), "runs": [run(1)]})
+        self.assertOneProblem(problems, f"moved from {PUSH[:12]} to {CHECKSUM[:12]}")
 
     # The script follows release-prep and the docs follow the script
 

@@ -734,8 +734,10 @@ master into it, queue the release PR only once
 `tools/scripts/release_draft_check.py <version>` passes: no prep run is still
 going, the last `Create draft release` job to run succeeded on the branch
 head (or on its parent, when the head is prep's own checksum commit), and the
-one draft with the tag targets the branch with no asset older than that job.
-On a failure it names the run to recover and how. The
+one draft with the tag targets the branch with no asset older than that job
+and at least one from while it ran. Queue right after it passes, and re-run
+nothing on the branch in between. On a failure it names the run to recover
+and how. The
 merge queue never updates a branch, so the
 release PR's queue group must test exactly its branch's tree: master merged
 in, no pull request queued ahead of it (`ci_gate.py release-guard` fails the
