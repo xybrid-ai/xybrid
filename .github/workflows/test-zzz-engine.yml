@@ -42,6 +42,7 @@ on:
       - 'crates/xybrid-core/tests/zzz_tts_integration.rs'
       - 'crates/xybrid-core/Cargo.toml'
       - 'crates/xybrid-sdk/src/model.rs'
+      - 'crates/xybrid-sdk/src/registry_client.rs'
       - 'crates/xybrid-sdk/tests/zzz_phonon.rs'
       - 'crates/xybrid-ffi-facade/**'
       - 'tools/scripts/zzz_pull.py'
@@ -200,7 +201,11 @@ jobs:
         if: steps.stage.outputs.slice != '' && matrix.native
         env:
           XYBRID_ZZZ_PREBUILT_DIR: ${{ steps.stage.outputs.slice }}
-        run: cargo test -p xybrid-sdk --features tts-zzz --lib zzz
+        # zzz_phonon compiles the Phonon bundle tests against the engine; they
+        # skip without the converted bundles (ZZZ_REQUIRE_FIXTURES is unset).
+        run: |
+          cargo test -p xybrid-sdk --features tts-zzz --lib zzz
+          cargo test -p xybrid-sdk --features tts-zzz --test zzz_phonon
 
       - name: Notice — secrets absent, lane skipped
         if: env.ZZZ_CI_ENABLED != 'true'

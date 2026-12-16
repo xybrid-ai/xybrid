@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Gradium's `phonon-13.3m-en`, `phonon-6.8m-en` and
+  `phonon-4.5m-en-9voices` through the opt-in `tts-zzz` backend, for
+  non-commercial use only.** Gradium's three smaller public English
+  checkpoints are licensed CC BY-NC 4.0, which does not allow commercial use.
+  Each loads as one converted GGUF with the existing `ZzzPhonon` template and
+  audio APIs, speaks English at 24 kHz mono and defaults to temperature 0.3.
+  The 13.3M and 6.8M carry `phonon-31m-en`'s 38 voice names: `default`, used
+  when no voice is set, plus the 37 English voices of the
+  `gradium/phonon-voices` catalog. The 4.5M has nine built-in voices
+  (`harper`, `tilly`, `sterling`, `marlowe`, `reuben`, `brooklyn`, `freya`,
+  `russell`, `toby`), uses `tilly` when no voice is set, and has no `default`
+  or catalog voices. They are not in the registry yet. See
+  [Phonon speech](docs/sdk/PHONON.md#the-non-commercial-checkpoints).
+- **`zzz-phonon-small` registry backend.** A `tts-zzz` build reports it
+  whenever its zzz engine is available (as for `zzz-phonon-31m`), and
+  `resolve` sends it in its `&backends=` query even when telemetry is
+  opted out, so the registry can serve those three checkpoints only to builds
+  whose engine loads them. 0.23.0 builds report `tts-zzz` and
+  `zzz-phonon-31m`, but their `v0.1.0-rc.10` engine rejects all three.
 - **Godot 4.5+ desktop binding.** Build the [GDExtension](bindings/godot/README.md)
   from source to load and run models from GDScript. The included starter uses
   async tasks to keep the scene responsive during inference. Thanks to
@@ -31,6 +50,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/scripts/verify_zzz_apple.py --speech`; pull-request builds of
   `//bindings/apple:XybridFFI` stay speech-free. Flutter and Unity are
   unchanged and ship no speech. See `docs/sdk/PHONON.md` (#921, #922).
+
+### Changed
+
+- **zzz speech engine:** update the pinned engine to `v0.1.0-rc.11`, the
+  first engine release that loads `phonon-13.3m-en`, `phonon-6.8m-en` and
+  `phonon-4.5m-en-9voices` (`v0.1.0-rc.10` rejects them). It is the engine
+  that the Android AAR's arm64-v8a slice (Kotlin, React Native) and the
+  release iOS XCFramework's `ios-arm64` and `ios-arm64-simulator` slices
+  (Swift, and React Native on iOS) link, and that custom `tts-zzz` builds
+  stage; all of them now also report `zzz-phonon-small`. Only the six
+  archives and their SHA-256 pins change: the `phonon-kitten-tts2` profile,
+  the `zzz_embed` ABI 1 and its exported functions, receipt schema 5 and its
+  fourteen notices (byte for byte), and every slice's CPU target, deployment
+  minimum and system libraries are as in `v0.1.0-rc.10`.
 
 ## [0.23.0] - 2026-12-14
 

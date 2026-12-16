@@ -37,14 +37,22 @@ Use **`phonon-31m-en`**, Gradium's public English checkpoint
 Apache-2.0). The two older bundles were earlier private previews; they still
 load.
 
-| Bundle | Status | Default voice | Default temperature |
-|---|---|---|---|
-| `phonon-31m-en` | Recommended; public, Apache-2.0 | `default` | 0.3 |
-| Gradium `7e71a02d@200` | Earlier private preview | `freya` | 0.3 |
-| 202605 beta | Earlier private preview | `marlowe` | 0.4 |
+Gradium's three smaller English checkpoints, `phonon-13.3m-en`,
+`phonon-6.8m-en` and `phonon-4.5m-en-9voices`, are licensed CC BY-NC 4.0:
+**non-commercial use only**. They need zzz engine `v0.1.0-rc.11` or later; see
+[the non-commercial checkpoints](#the-non-commercial-checkpoints).
+
+| Bundle | Status | Licence | Default voice | Default temperature |
+|---|---|---|---|---|
+| `phonon-31m-en` | Recommended; public | Apache-2.0 | `default` | 0.3 |
+| `phonon-13.3m-en` | Public; gated on Hugging Face | CC BY-NC 4.0, non-commercial use only | `default` | 0.3 |
+| `phonon-6.8m-en` | Public; gated on Hugging Face | CC BY-NC 4.0, non-commercial use only | `default` | 0.3 |
+| `phonon-4.5m-en-9voices` | Public; gated on Hugging Face | CC BY-NC 4.0, non-commercial use only | `tilly` | 0.3 |
+| Gradium `7e71a02d@200` | Earlier private preview | Not public | `freya` | 0.3 |
+| 202605 beta | Earlier private preview | Not public | `marlowe` | 0.4 |
 
 `phonon-31m-en` needs the zzz engine pinned by this SDK version,
-`v0.1.0-rc.10` ([natives-manifest.json](../../crates/zzz-sys/natives-manifest.json)).
+`v0.1.0-rc.11` ([natives-manifest.json](../../crates/zzz-sys/natives-manifest.json)).
 The SDK stages the `phonon-kitten-tts2` profile, which contains only Phonon
 and Kitten TTS 2, exposes the unchanged `zzz_embed` ABI, and carries the
 engine's runtime terms and fourteen third-party notices. The
@@ -53,7 +61,7 @@ engine's runtime terms and fourteen third-party notices. The
 how the registry tells them apart from 0.12.0 builds (see
 [registry telemetry](../telemetry/registry.md#backends-values)).
 
-All three bundles produce 24 kHz mono audio. Gradium's own files
+Every bundle produces 24 kHz mono audio. Gradium's own files
 (`model.q8.gguf`, the tokenizer and the voice safetensors) do not load
 directly: the engine reads one self-contained GGUF that holds the weights,
 tokenizer and voices.
@@ -100,6 +108,61 @@ pinned engine slice. Flutter reports the diagnostic through `XybridException`.
   "metadata": { "task": "text-to-speech" }
 }
 ```
+
+### The non-commercial checkpoints
+
+Gradium published three smaller English checkpoints on 2026-12-14. The
+weights, tokenizer and voices in their repositories are released under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which **does
+not allow commercial use**, and a converted bundle carries the same licence.
+The Hugging Face repositories are gated with automatic approval: accept
+Gradium's terms on each model page before downloading. Each name counts the
+parameters without the Mimi decoder, which adds 2.7M.
+
+| Model id | Hugging Face repository and revision | Voices | zzz bundle profile |
+|---|---|---|---|
+| `phonon-13.3m-en` | [`gradium/phonon-13.3m-en`](https://huggingface.co/gradium/phonon-13.3m-en) at `69ad221909af44d07c33103d381fa853b632d3d7` | 38: `default` and the 37 English catalog voices | `phonon_13_3m_en_v1` |
+| `phonon-6.8m-en` | [`gradium/phonon-6.8m-en`](https://huggingface.co/gradium/phonon-6.8m-en) at `eaeeb489e98d5e6f22cff7cfd5c6d47ca3589b7f` | 38: `default` and the 37 English catalog voices | `phonon_6_8m_en_v1` |
+| `phonon-4.5m-en-9voices` | [`gradium/phonon-4.5m-en-9voices`](https://huggingface.co/gradium/phonon-4.5m-en-9voices) at `36894c6cb669fb9ee6cd6c733a019f0263dd7962` | 9 built-in voices, default `tilly` | `phonon_4_5m_en_9voices_v1` |
+
+They need zzz engine `v0.1.0-rc.11` or later. The `v0.1.0-rc.10` engine
+pinned by xybrid 0.23.0 rejects all three, although 0.23.0 already
+advertises `zzz-phonon-31m`. From the SDK release that pins rc.11, `tts-zzz`
+builds therefore also advertise a second registry backend, `zzz-phonon-small`
+(see [registry telemetry](../telemetry/registry.md#backends-values)). The engine
+was checked against Gradium's reference runtime, xn-ptts `v0.9.0`, on a Mac,
+and ran all three bundles on a Pixel 8; no speed figures are published for
+them.
+
+- **From the xybrid registry**, once they are registered there, as the model
+  ids above. Every entry will require `zzz-phonon-small`; any other build,
+  0.23.0 included, receives a structured HTTP 404 (`BACKEND_REQUIRED`). Until
+  the entries exist, these ids do not resolve.
+
+  ```rust,ignore
+  let model = ModelLoader::from_registry("phonon-6.8m-en").load()?;
+  ```
+
+- **Bring your own converted bundle**, with a `model_metadata.json` like the
+  one above (set `model_id`, `model_file` and `files`). This needs a bundle
+  you already have: the zzz engine's Phonon converter is not public and no
+  converted bundle is published, so the bundles will come through the
+  registry. The registry will serve these conversions:
+
+  | File | Bytes | SHA-256 |
+  |---|---:|---|
+  | `Phonon-13.3m-en.gguf` | 32,045,312 | `d3cb2ee74e1da6c3332b287ac420858647265d63202901b89d916d379993e87f` |
+  | `Phonon-6.8m-en.gguf` | 24,514,560 | `730b12976bf86efd433103c8977f9269e8e6d88396cc8ddc9ec4ac19a2a9e0b2` |
+  | `Phonon-4.5m-en-9voices.gguf` | 11,643,136 | `9967db72588c7dca7dd6b15791d44b38fe48653343daa823235f2a081d26a429` |
+
+  Each is converted from the revision above and carries the bundle profile
+  in the first table. The 6.8M and 13.3M bundles are built from
+  `config.json`, `model.q8.gguf`, `tokenizer.json` and
+  `default-voice.safetensors`, plus the 37 English voices of
+  `gradium/phonon-voices` at revision
+  `da6c9ec0d47be8df5c87c730a3aa97187f3229c3`, as for `phonon-31m-en`. The
+  4.5M bundle is built from `config.json`, `model.q8.gguf` and
+  `tokenizer.json` and always holds its nine voices.
 
 ### Registry compatibility
 
@@ -150,6 +213,24 @@ ASCII and lowercased, with each run of other characters replaced by `_`:
 | British English (`en-gb`) | female: `bryony`, `elodie_rose`, `freya`, `imogen`, `lottie`, `maeve`, `pippa`; male: `alfie`, `edwin`, `hugh`, `spencer`, `teddy`, `toby` |
 | Characters | `azgorath`, `captain_silas_blackwater`, `fairy_godmother`, `fennick_the_young_elf`, `grub_the_ogre`, `master_aldric`, `morwenna_of_the_deep`, `old_mortlake`, `sir_bramwell`, `the_snow_queen`, `the_thing_under_the_stairs`, `vyrmathrax_the_ancient` |
 
+`phonon-13.3m-en` and `phonon-6.8m-en` carry the same 38 voice names. Their
+`default` is a catalog voice, byte for byte: Harper on `phonon-13.3m-en` and
+Zoey on `phonon-6.8m-en`, so there `default` sounds the same as `harper` or
+`zoey`.
+
+`phonon-4.5m-en-9voices` has no voice files: its nine voices are built into
+the checkpoint, and omitting `voice` selects `tilly`. It has no `default`
+voice and no catalog voices.
+
+| Gender (Gradium's model card) | Voices |
+|---|---|
+| female | `brooklyn`, `freya`, `harper`, `marlowe`, `tilly` (default) |
+| male | `reuben`, `russell`, `sterling`, `toby` |
+
+Names are lowercase: Gradium's runtime takes `--voice Harper`, which is
+`harper` here. `freya`, `harper`, `russell` and `toby` share their names with
+catalog voices, but on this checkpoint they are its own built-in voices.
+
 For the previews, omitting `voice` selects `marlowe` (beta) or `freya`
 (`7e71a02d@200`), with a bundled-voice fallback when a conversion omits that
 speaker. Voice names must exist in the GGUF; the SDK cannot list them.
@@ -166,8 +247,9 @@ positive.
 
 Language defaults to English; the engine also accepts `fr`, `de`, `es` and
 `pt`. The language selects how text is normalized (numbers, symbols, dates),
-not the pronunciation. `phonon-31m-en` speaks English only, so keep `en`:
-text in other languages is read with English pronunciation.
+not the pronunciation. Every checkpoint in the tables under
+[Checkpoints](#checkpoints) speaks English only, so keep `en`: text in other
+languages is read with English pronunciation.
 
 The checkpoint's speaking-rate condition (xn-ptts' `duration_delta`) is not
 exposed through the SDK; synthesis uses the bundle's value.
@@ -222,6 +304,18 @@ bundle repackages those files into one GGUF for the zzz engine. Gradium's
 [model card](https://huggingface.co/gradium/phonon-31m-en) covers its
 benchmarks, intended use and limitations.
 
+`phonon-13.3m-en`, `phonon-6.8m-en` and `phonon-4.5m-en-9voices` are also
+by Gradium and build on Pocket TTS and Mimi. The weights, tokenizer and voices
+in their repositories are released under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
+which requires attribution and does not allow commercial use; the zzz bundles
+repackage them under the same licence. The catalog voices added to the 6.8M
+and 13.3M bundles stay Apache-2.0. Gradium's model cards
+([13.3M](https://huggingface.co/gradium/phonon-13.3m-en),
+[6.8M](https://huggingface.co/gradium/phonon-6.8m-en),
+[4.5M](https://huggingface.co/gradium/phonon-4.5m-en-9voices)) cover their
+intended use and limitations.
+
 Gradium asks that Phonon not be used to impersonate a real person, to deceive
 listeners about who is speaking, or to clone a voice without the speaker's
 consent. Tell listeners when speech is synthetic where that matters to them.
@@ -230,8 +324,10 @@ consent. Tell listeners when speech is synthetic where that matters to them.
 
 Run local qualification against the existing model store with
 `ZZZ_REQUIRE_FIXTURES=1` and the verified `XYBRID_ZZZ_PREBUILT_DIR`. The
-tests read `Phonon-31m-en.gguf`, `Phonon-7e71a02d-200.gguf` and
-`Phonon-202605-beta1.gguf` from `~/.zzz/models`:
+tests read `Phonon-31m-en.gguf`, `Phonon-7e71a02d-200.gguf`,
+`Phonon-202605-beta1.gguf`, `Phonon-13.3m-en.gguf`, `Phonon-6.8m-en.gguf` and
+`Phonon-4.5m-en-9voices.gguf` from `~/.zzz/models`; the last three need a
+`v0.1.0-rc.11` or later engine:
 
 ```sh
 cargo test -p xybrid-zzz-sys --features bindings --test phonon -- --test-threads=1

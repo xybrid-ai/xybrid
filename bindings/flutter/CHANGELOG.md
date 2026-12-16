@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* Added: custom native builds with `tts-zzz` can load Gradium's
+  `phonon-13.3m-en`, `phonon-6.8m-en` and `phonon-4.5m-en-9voices` as
+  converted GGUFs through `ZzzPhonon`. They are licensed CC BY-NC 4.0, for
+  non-commercial use only. The 13.3M and 6.8M carry a `default` voice plus 37
+  English catalog voices; the 4.5M has nine built-in voices and defaults to
+  `tilly`. These builds now pin zzz engine `v0.1.0-rc.11` and also report the
+  `zzz-phonon-small` registry backend. Standard precompiled Flutter binaries
+  continue to omit this optional backend.
+
 ## 0.23.0
 
 * Flutter builds download native libraries from the versioned Xybrid GitHub

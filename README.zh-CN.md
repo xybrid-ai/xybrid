@@ -358,6 +358,7 @@ xybrid run --model-file ./my-model.gguf --input-text "Hello"                    
 | **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英语，流式合成，38 种音色；Kotlin 和 React Native SDK 的 Android arm64 版本；自 0.24.0 起，Swift 和 React Native SDK 的 iOS 版本 |
 | **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | 24 种美式和英式英语音色；全平台 |
 | **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M 和约 500M 参数；英语，分别有 6 种和 2 种预设音色 |
+| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-6.8m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-4.5m-en-9voices`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) | **仅限非商业用途**（CC BY-NC 4.0）；英语，流式合成，38 种音色（4.5M 为 9 种内置音色）；Kotlin 和 React Native SDK 的 Android arm64 版本；尚未上架注册表 |
 
 Xybrid 与 Gradium 合作，将 Phonon 文本转语音带到 Android。在搭载 Android 10 或更高版本的 arm64 设备上，Kotlin 和 React Native 应用可以在本地运行 `phonon-31m-en`。自 0.24.0 起，Swift 和 React Native 应用也可以在 iOS 设备和 arm64 iOS 模拟器上运行它。
 [Phonon 指南](docs/sdk/PHONON.md)介绍了音色、流式合成、iOS 应用必须附带的引擎许可声明，以及 macOS 和 Linux 的自定义构建。

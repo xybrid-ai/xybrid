@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "engine": "zzz",
-  "release_tag": "v0.1.0-rc.10",
+  "release_tag": "v0.1.0-rc.11",
   "archives": [
     {
       "target": "aarch64-apple-darwin",
       "slice": "macos-arm64",
       "profile": "phonon-kitten-tts2",
-      "archive": "zzz-phonon-kitten-tts2-macos-arm64-v0.1.0-rc.10.tar.gz",
-      "sha256": "34a2c402093c21fa10886fc08dc56541fa8bc8af4bc3ad059a2c2dcaec4284ea",
+      "archive": "zzz-phonon-kitten-tts2-macos-arm64-v0.1.0-rc.11.tar.gz",
+      "sha256": "76fe642059a49776f84caf03f244c4a8a8c980327637b2ca418721b49c03b054",
       "receipt_schema": 5,
       "apis": {
         "zzz_embed": 1
@@ -48,8 +48,8 @@
       "target": "aarch64-linux-android",
       "slice": "android-arm64",
       "profile": "phonon-kitten-tts2",
-      "archive": "zzz-phonon-kitten-tts2-android-arm64-v0.1.0-rc.10.tar.gz",
-      "sha256": "ca60906ed6ffb544b4417adf0319f50433acbbf3c4977c83758bcd4b37ebb1cd",
+      "archive": "zzz-phonon-kitten-tts2-android-arm64-v0.1.0-rc.11.tar.gz",
+      "sha256": "032bf08b8e51c6b8058b58af8e9f6a64880f94a6ca5136252376e596e461f59b",
       "receipt_schema": 5,
       "apis": {
         "zzz_embed": 1
@@ -91,8 +91,8 @@
       "target": "x86_64-unknown-linux-gnu",
       "slice": "linux-x86_64",
       "profile": "phonon-kitten-tts2",
-      "archive": "zzz-phonon-kitten-tts2-linux-x86_64-v0.1.0-rc.10.tar.gz",
-      "sha256": "b034785e7b7db8bfc9387f0c9b3dc431ebe4808665b8bb9ab4ec0876dbb65038",
+      "archive": "zzz-phonon-kitten-tts2-linux-x86_64-v0.1.0-rc.11.tar.gz",
+      "sha256": "2624fe2bcbc3dc06d5ceaeb4f888e0cf7c649dbe9e4762448f21543e8bf0e246",
       "receipt_schema": 5,
       "apis": {
         "zzz_embed": 1
@@ -135,8 +135,8 @@
       "target": "aarch64-apple-ios",
       "slice": "ios-arm64",
       "profile": "phonon-kitten-tts2",
-      "archive": "zzz-phonon-kitten-tts2-ios-arm64-v0.1.0-rc.10.tar.gz",
-      "sha256": "e75d225326401bf11a57297a9dfec223d92b296d8a757f7033c72f73bffd7d0d",
+      "archive": "zzz-phonon-kitten-tts2-ios-arm64-v0.1.0-rc.11.tar.gz",
+      "sha256": "da9c80a89e2b8bb146f5462a9ecde4dc9ba975ee7fcf506ee826b32c4b025a0f",
       "receipt_schema": 5,
       "apis": {
         "zzz_embed": 1
@@ -176,8 +176,8 @@
       "target": "aarch64-apple-ios-sim",
       "slice": "ios-arm64-simulator",
       "profile": "phonon-kitten-tts2",
-      "archive": "zzz-phonon-kitten-tts2-ios-arm64-simulator-v0.1.0-rc.10.tar.gz",
-      "sha256": "9cb9a2e6b4cf300f097d1361e69f0d390297407e9a3ab7a0d7db9547677dab8a",
+      "archive": "zzz-phonon-kitten-tts2-ios-arm64-simulator-v0.1.0-rc.11.tar.gz",
+      "sha256": "7c36904d0ae86aea23cef68f5a01f30bdee9bddd7b843ac261c4c80dec26b7e2",
       "receipt_schema": 5,
       "apis": {
         "zzz_embed": 1
@@ -217,8 +217,8 @@
       "target": "aarch64-unknown-linux-gnu",
       "slice": "linux-arm64",
       "profile": "phonon-kitten-tts2",
-      "archive": "zzz-phonon-kitten-tts2-linux-arm64-v0.1.0-rc.10.tar.gz",
-      "sha256": "6bb183b498ba47187cda92685966f2649ade4bb387e364a945d05a8a07c12d4e",
+      "archive": "zzz-phonon-kitten-tts2-linux-arm64-v0.1.0-rc.11.tar.gz",
+      "sha256": "0bd11ed1898619b3a34eb9d3bcad27614d5edb26323e98ffacb845e0e672f0a5",
       "receipt_schema": 5,
       "apis": {
         "zzz_embed": 1
