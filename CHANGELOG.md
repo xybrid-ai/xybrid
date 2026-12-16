@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   use only.** Gradium's three smaller public English checkpoints are licensed
   CC BY-NC 4.0, which does not allow commercial use. The backend is on in the
   Kotlin and React Native SDKs on Android arm64 and in the Swift and React
-  Native SDKs on iOS; Rust and custom builds opt in with the `tts-zzz`
-  feature.
+  Native SDKs on iOS. The Flutter, Unity, Python and CLI packages ship
+  without it; Rust and other custom builds enable `tts-zzz` with the verified
+  engine archive described in [zzz-sys](crates/zzz-sys/README.md).
   Each loads as one converted GGUF with the existing `ZzzPhonon` template and
   audio APIs, speaks English at 24 kHz mono and defaults to temperature 0.3.
   The 13.3M and 6.8M carry `phonon-31m-en`'s 38 voice names: `default`, used
