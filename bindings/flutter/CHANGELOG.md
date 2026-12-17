@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.24.0
+
 * Added: custom native builds with `tts-zzz` can load Gradium's
   `phonon-13.3m-en`, `phonon-6.8m-en` and `phonon-4.5m-en-9voices` as
   converted GGUFs through `ZzzPhonon`. They are licensed CC BY-NC 4.0, for
