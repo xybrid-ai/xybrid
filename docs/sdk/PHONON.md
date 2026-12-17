@@ -125,6 +125,12 @@ parameters without the Mimi decoder, which adds 2.7M.
 | `phonon-6.8m-en` | [`gradium/phonon-6.8m-en`](https://huggingface.co/gradium/phonon-6.8m-en) at `eaeeb489e98d5e6f22cff7cfd5c6d47ca3589b7f` | 38: `default` and the 37 English catalog voices | `phonon_6_8m_en_v1` |
 | `phonon-4.5m-en-9voices` | [`gradium/phonon-4.5m-en-9voices`](https://huggingface.co/gradium/phonon-4.5m-en-9voices) at `36894c6cb669fb9ee6cd6c733a019f0263dd7962` | 9 built-in voices, default `tilly` | `phonon_4_5m_en_9voices_v1` |
 
+On the 6.8M and 13.3M, `default` is the checkpoint's own voice
+(`default-voice.safetensors`), used when no voice is set. At the pinned
+revisions each is one of the catalog voices, byte for byte: Zoey on the 6.8M
+and Harper on the 13.3M. So `default` and `zoey` sound the same on the 6.8M,
+and `default` and `harper` sound the same on the 13.3M.
+
 They need zzz engine `v0.1.0-rc.11` or later. The `v0.1.0-rc.10` engine
 pinned by xybrid 0.23.0 rejects all three, although 0.23.0 already
 advertises `zzz-phonon-31m`. From the SDK release that pins rc.11, `tts-zzz`
