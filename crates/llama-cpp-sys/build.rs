@@ -6,7 +6,7 @@
 //!
 //! # Vendor location (epic open decision §1, resolved)
 //!
-//! Pinned upstream commit `1579b02545274244eb159d204218d8dfab37baf0`.
+//! Pinned upstream commit `7b923e60af99239b876f33c192b736623ab573cf`.
 //! Source lives at workspace `vendor/llama-cpp/`, alongside
 //! `vendor/mlx-apple/` and `vendor/ort-{ios,android}/`. `.gitmodules`
 //! is updated to match.
@@ -42,7 +42,7 @@ const LLAMA_CPP_REPO: &str = "https://github.com/ggml-org/llama.cpp";
 // exact commit so consumers without submodule support (e.g. Flutter pub
 // cache git deps, crates.io tarballs) get a reproducible build instead of
 // upstream HEAD.
-const LLAMA_CPP_COMMIT: &str = "1579b02545274244eb159d204218d8dfab37baf0";
+const LLAMA_CPP_COMMIT: &str = "7b923e60af99239b876f33c192b736623ab573cf";
 
 fn main() {
     println!("cargo:rerun-if-changed=wrapper.cpp");
