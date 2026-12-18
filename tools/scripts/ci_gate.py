@@ -343,7 +343,8 @@ LANE_PATHS: Dict[str, List[str]] = {
     ],
     # The conformance lanes. Choice conformance regenerates and verifies the
     # choice-scoring artifacts against pinned sha256s, then scores FORMS
-    # through core, the SDK and the CLI.
+    # through core, the SDK and the CLI, and Qwen3.5 labels through the
+    # llama.cpp backend.
     "choice": [
         "integration-tests/fixtures/choice/**",
         "integration-tests/fixtures/models/models.json",
@@ -358,7 +359,13 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/stage_unity_desktop_ort.py",
         "vendor/llama-cpp",
         "crates/llama-cpp-sys/**",
+        "crates/xybrid-llama/**",
         "crates/xybrid-core/**",
+        # Inside crates/xybrid-core/**; repeated because the GGUF job's row
+        # lists them and must stay a subset of this one.
+        "crates/xybrid-core/src/runtime_adapter/llm.rs",
+        "crates/xybrid-core/src/runtime_adapter/llama_cpp/**",
+        "crates/xybrid-core/src/execution/choice/**",
         "crates/xybrid-sdk/**",
         "crates/xybrid-cli/**",
         "Cargo.toml",
@@ -411,6 +418,11 @@ LANE_PATHS: Dict[str, List[str]] = {
     # converter (tools/conformance, except the decision tooling), the choice
     # fixtures and provenance its checker digests, models.json, the llama.cpp
     # gitlink the provenance pins, the checker itself, and the lane file.
+    # Then it scores labels on them, so it also runs when what decides the
+    # scores changes: the natives build, xybrid-llama's readout, and the
+    # backend's label scorer, chat render and label math. Not everything
+    # those tests compile: that would spend the macOS runner on most core
+    # changes, and the nightly run covers the rest.
     "choice_gguf": [
         "tools/conformance/**",
         "!tools/conformance/decision/**",
@@ -418,6 +430,11 @@ LANE_PATHS: Dict[str, List[str]] = {
         "integration-tests/fixtures/models/models.json",
         "vendor/llama-cpp",
         "tools/scripts/check_choice_provenance.py",
+        "crates/llama-cpp-sys/**",
+        "crates/xybrid-llama/**",
+        "crates/xybrid-core/src/runtime_adapter/llm.rs",
+        "crates/xybrid-core/src/runtime_adapter/llama_cpp/**",
+        "crates/xybrid-core/src/execution/choice/**",
         ".github/workflows/test-choice-conformance.yml",
         "!**.md",
     ],

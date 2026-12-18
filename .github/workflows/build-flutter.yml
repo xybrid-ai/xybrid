@@ -157,9 +157,13 @@ jobs:
             ~/.cargo/bin/flutter_rust_bridge_codegen.exe
           key: frb-codegen-${{ runner.os }}-${{ env.FRB_VERSION }}
 
+      # --force: the Rust cache above restores ~/.cargo/bin, which can hold a
+      # codegen binary this cache restored on an earlier run. cargo did not
+      # install that copy, so without --force it refuses to replace it, the
+      # job fails, and this cache is never saved again.
       - name: Install flutter_rust_bridge_codegen
         if: steps.cache-frb.outputs.cache-hit != 'true'
-        run: cargo install flutter_rust_bridge_codegen@${{ env.FRB_VERSION }}
+        run: cargo install --force flutter_rust_bridge_codegen@${{ env.FRB_VERSION }}
 
       - name: Force dynamic CRT on Windows (required for cdylib DLL linking)
         if: matrix.platform == 'windows'
