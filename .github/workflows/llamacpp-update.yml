@@ -64,7 +64,7 @@ jobs:
         if: steps.candidate.outputs.update == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         if: steps.candidate.outputs.update == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         with:
           key: llamacpp-stable-bindings
@@ -142,7 +142,7 @@ jobs:
         if: steps.plan.outputs.ready == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         if: steps.plan.outputs.ready == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         with:
           key: llamacpp-stable-release
