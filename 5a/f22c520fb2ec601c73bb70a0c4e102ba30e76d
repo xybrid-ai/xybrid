@@ -1,0 +1,36 @@
+tools/scripts/zzz_source_policy.py
+  s_33f5e18570f04e::t_c59dcfb2c362f9 105,251
+  s_33f5e18570f04e::t_7fd53e9f0f3d5a 334
+  s_33f5e18570f04e::t_a3637eeba83a72 421-424
+  s_33f5e18570f04e::t_e7ac958ec27244 1-19,21,26-81,106-133,136-250,252-333,335-346,349-352,355-420,425-435
+  s_33f5e18570f04e::t_fabc68b299cecc 102-103,134-135
+  s_33f5e18570f04e::t_b3a1aae7dc62e3 347-348,353-354
+  s_33f5e18570f04e::t_c6eb054f79096c 22-25
+tools/scripts/tests/test_zzz_source_policy.py
+  s_33f5e18570f04e::t_c6eb054f79096c 196,510-522
+  s_33f5e18570f04e::t_a3637eeba83a72 38,483-486,489-490,502-506
+  s_33f5e18570f04e::t_38fb39a138fb35 176,191-192,367
+  s_33f5e18570f04e::t_c59dcfb2c362f9 6,405-416,464-465,541-546
+  s_33f5e18570f04e::t_b3a1aae7dc62e3 1-5,7-37,39-175,177-190,193-195,197-204,240-366,368-404,417-463,466-482,487-488,491-501,507-509,523-540,547-560
+tools/scripts/zzz_source_policy.md
+  s_33f5e18570f04e::t_42c5aeaba90e1f 133
+  s_33f5e18570f04e::t_c6eb054f79096c 1-91,97-104,109-131,137-184
+  s_33f5e18570f04e::t_405b2f7423cba8 134-136
+  s_33f5e18570f04e::t_5653f9f4e4a68a 92-96,132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "5af22c520fb2ec601c73bb70a0c4e102ba30e76d",
+  "prompts": {},
+  "sessions": {
+    "s_33f5e18570f04e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a16476-c2df-7ed3-b530-aab1621950e7",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": null
+    }
+  }
+}
