@@ -927,12 +927,18 @@ fn emit_vulkan_sdk_link_search(target_os: &str) {
 /// The first bytes of every static archive, MSVC's `.lib` included.
 const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
 
+/// The size of an archive member's header: name, mtime, uid, gid, mode, the
+/// member's size in ASCII decimal at bytes 48..58, then "`\n".
+const MEMBER_HEADER: usize = 60;
+
 /// True if static archive `name` is a real archive where the linker will find
 /// it: the first of the link-search roots [`emit_link_and_wrapper`] emits
 /// (`<dir>/lib`, `<dir>/lib64`, `<dir>`) that holds the file must hold an
-/// archive with members, not an empty file, a bare archive header, or, say,
-/// an HTML error page saved under its name. A prebuilt slice is trusted only
-/// when every archive of the profile passes.
+/// archive whose first member is whole, not an empty file, a bare archive
+/// header, a truncated member, or, say, an HTML error page saved under its
+/// name. `native_build.py check-slice` applies the same rule before a slice
+/// is published. A prebuilt slice is trusted only when every archive of the
+/// profile passes.
 fn archive_present(dir: &Path, name: &str) -> bool {
     use std::io::Read;
     let Some(path) = ["lib", "lib64", ""]
@@ -942,11 +948,21 @@ fn archive_present(dir: &Path, name: &str) -> bool {
     else {
         return false;
     };
-    let mut magic = [0u8; ARCHIVE_MAGIC.len()];
-    std::fs::File::open(&path)
-        .and_then(|mut file| file.read_exact(&mut magic))
-        .is_ok_and(|()| magic == ARCHIVE_MAGIC)
-        && std::fs::metadata(&path).is_ok_and(|meta| meta.len() > ARCHIVE_MAGIC.len() as u64)
+    let mut head = [0u8; ARCHIVE_MAGIC.len() + MEMBER_HEADER];
+    let Ok(len) = std::fs::File::open(&path).and_then(|mut file| {
+        file.read_exact(&mut head)?;
+        Ok(file.metadata()?.len())
+    }) else {
+        return false;
+    };
+    let (magic, header) = head.split_at(ARCHIVE_MAGIC.len());
+    let size = std::str::from_utf8(header[48..58].trim_ascii())
+        .ok()
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<u64>().ok());
+    magic == ARCHIVE_MAGIC
+        && header[58..] == *b"`\n"
+        && size.is_some_and(|size| head.len() as u64 + size <= len)
 }
 
 /// Fast path: if `XYBRID_NATIVES_PREBUILT_DIR` is set and holds a *complete*

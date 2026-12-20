@@ -11,6 +11,11 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "natives-push.sh"
 
 
+# One whole member, which is what `native_build.py check-slice` requires.
+ARCHIVE = (b"!<arch>\n" + b"member.o/".ljust(16) + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6)
+           + b"644".ljust(8) + b"4".ljust(10) + b"`\n" + bytes(4))
+
+
 class NativesPushTests(unittest.TestCase):
     def publish(self, target, features, include_hash):
         with tempfile.TemporaryDirectory() as temporary:
@@ -49,7 +54,7 @@ class NativesPushTests(unittest.TestCase):
                 names.append("ggml-vulkan")
             prefix, suffix = ("", ".lib") if "windows-msvc" in target else ("lib", ".a")
             for name in names:
-                (libraries / f"{prefix}{name}{suffix}").write_bytes(b"!<arch>\nmembers")
+                (libraries / f"{prefix}{name}{suffix}").write_bytes(ARCHIVE)
 
             result = subprocess.run(
                 ["bash", str(SCRIPT), target, features, str(export)],
