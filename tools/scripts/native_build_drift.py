@@ -90,6 +90,17 @@ endif()
 """
 
 
+# The native-build.json list each kind of difference concerns.
+SECTIONS = {
+    "ordinary archive": "archives",
+    "manually staged archive": "archives",
+    "imported dependency": "archives",
+    "link order": "archives",
+    "system library": "system_libraries",
+    "external build": "external_builds",
+}
+
+
 class ProbeError(RuntimeError):
     """A profile could not be probed, or its File API reply is unusable."""
 
@@ -127,6 +138,11 @@ class Difference:
     detail: str
     profiles: list[str] = field(default_factory=list)
     suggestion: dict | None = None
+
+    @property
+    def section(self) -> str:
+        """The native-build.json list a suggested entry belongs in."""
+        return SECTIONS[self.category]
 
     def as_dict(self) -> dict:
         row = {key: value for key, value in self.__dict__.items() if key != "suggestion"}
@@ -575,7 +591,7 @@ def report_text(differences: list[Difference], probed: list[str]) -> str:
             f"    profiles: {', '.join(difference.profiles)}",
         ]
         if difference.suggestion is not None:
-            lines.append(f"    entry: {json.dumps(difference.suggestion)}")
+            lines.append(f"    {difference.section} entry: {json.dumps(difference.suggestion)}")
     return "\n".join(lines) + "\n"
 
 
@@ -594,11 +610,17 @@ def report_markdown(differences: list[Difference], probed: list[str]) -> str:
     for difference in differences:
         change = f"{difference.category} `{difference.subject}` {difference.change}: {difference.detail}"
         lines.append(f"| {difference.feature} | {change} | {difference.review} |")
-    suggestions = [difference.suggestion for difference in differences if difference.suggestion is not None]
-    if suggestions:
-        lines += ["", "Candidate definition entries:", "", "```json"]
-        lines += [json.dumps(suggestion) for suggestion in suggestions]
-        lines += ["```"]
+    by_section: dict[str, list[dict]] = {}
+    for difference in differences:
+        if difference.suggestion is not None:
+            by_section.setdefault(difference.section, []).append(difference.suggestion)
+    if by_section:
+        lines += ["", "Candidate definition entries, by list (review each before copying it):", "", "```json"]
+        blocks = []
+        for section, entries in by_section.items():
+            rows = ",\n".join(f"  {json.dumps(entry)}" for entry in entries)
+            blocks.append(f'"{section}": [\n{rows}\n]')
+        lines += [",\n".join(blocks), "```"]
     lines += ["", f"Probed: {', '.join(probed)}."]
     return "\n".join(lines) + "\n"
 

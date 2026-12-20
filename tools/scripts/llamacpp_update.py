@@ -343,19 +343,49 @@ def bindings(root: Path, check: bool) -> None:
             shutil.copyfile(formatted, snapshot)
 
 
-def open_pr(root: Path, repository: str, candidate: dict, bindings_ok: bool) -> None:
+def native_dependencies(report: Path | None) -> tuple[bool, str]:
+    """Whether the native dependency check blocks the update, and its PR body section.
+
+    `report` is native_build_drift.py's --report-json. A missing file means
+    the check could not run, which blocks like a difference does. The
+    definition itself is never edited here: a maintainer reviews the report.
+    """
+    if report is None:
+        return False, ""
+    if not report.is_file():
+        return True, ("The native dependency check could not run; see the workflow log. "
+                      "Run `python3 tools/scripts/native_build_drift.py` on this branch before "
+                      "marking this draft ready.\n")
+    drift = scripts_module("native_build_drift")
+    data = json.loads(report.read_text())
+    differences = [drift.Difference(**row) for row in data["differences"]]
+    section = drift.report_markdown(differences, data["probed"])
+    if differences:
+        section += ("\nEdit `crates/llama-cpp-sys/native-build.json` to match, or adapt the build, "
+                    "then regenerate `crates/llama-cpp-sys/tests/native-build-profiles.json`.\n")
+    return bool(differences), section
+
+
+def open_pr(root: Path, repository: str, candidate: dict, bindings_ok: bool,
+            native_report: Path | None = None) -> None:
+    # The build definition is deliberately not among them: the bot leaves
+    # native-build.json for a maintainer to review against the native report.
     paths = [str(TRACKING), str(VENDOR), str(SYS / "build.rs"),
              str(SYS / "src/bindings.rs"), "CHANGELOG.md"]
     branch = f"{UPDATE_BRANCH_PREFIX}{candidate['tag']}"
     tag_version(candidate["tag"])
     if candidate.get("branch") != branch:
         raise UpdateError("Update branch does not match the discovered release tag")
+    native_blocks, native_section = native_dependencies(native_report)
     run(["git", "switch", "-c", branch], root)
     run(["git", "add", "--", *paths], root)
     run(["git", "commit", "-m", f"chore(llama): update to {candidate['tag']}"], root)
     run(["git", "push", "--set-upstream", "origin", branch], root)
     status = ("Bindings regenerated and the C++ wrapper compiled."
               if bindings_ok else "Binding generation or C++ compilation failed. Fix the workflow failure before marking this draft ready.")
+    if native_blocks:
+        status += (" Upstream's native dependencies differ from `native-build.json`; see below. "
+                   "CI fails until they match.")
     body = (
         f"Update llama.cpp from `{candidate['previous_commit']}` to "
         f"[{candidate['tag']}]({candidate['url']}) (`{candidate['commit']}`).\n\n"
@@ -369,13 +399,15 @@ def open_pr(root: Path, repository: str, candidate: dict, bindings_ok: bool) -> 
         "First tracked updates, major upgrades and SDK versions >=1.0 require an explicit release version. "
         "The existing release PR remains the publishing approval point.\n"
     )
+    if native_section:
+        body += "\n" + native_section
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "body.md"
         path.write_text(body)
         args = ["gh", "pr", "create", "--repo", repository, "--base", "master",
                 "--head", branch, "--title", f"chore(llama): update to {candidate['tag']}",
                 "--body-file", str(path)]
-        if not bindings_ok:
+        if not bindings_ok or native_blocks:
             args.append("--draft")
         print(run(args, root))
 
@@ -679,6 +711,8 @@ def main() -> int:
         command.add_argument("input", type=Path)
         if name == "open-pr":
             command.add_argument("--bindings-ok", action="store_true")
+            command.add_argument("--native-report", type=Path,
+                                 help="native_build_drift.py --report-json output; missing means it did not run")
     command = commands.add_parser("bindings")
     command.add_argument("--check", action="store_true")
     command = commands.add_parser("record-release")
@@ -702,7 +736,7 @@ def main() -> int:
             if args.command == "apply":
                 apply(root, payload)
             elif args.command == "open-pr":
-                open_pr(root, args.repository, payload, args.bindings_ok)
+                open_pr(root, args.repository, payload, args.bindings_ok, args.native_report)
             else:
                 prepare_release(root, payload)
     except (UpdateError, subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
