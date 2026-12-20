@@ -539,6 +539,14 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(plan["ready"])
         self.assertIn("Native manifest missing: x86_64-pc-windows-gnu/base", plan["reasons"])
 
+    def test_every_file_the_manifest_hashes_checks_out_byte_for_byte(self):
+        # A CRLF checkout on Windows would never match the published hashes.
+        repo = Path(__file__).resolve().parents[3]
+        for _, filename in update.MANIFEST_SOURCES:
+            path = str(update.SYS / filename)
+            attribute = REAL_RUN(["git", "check-attr", "text", "--", path], repo)
+            self.assertEqual(attribute, f"{path}: text: unset", path)
+
     def test_partial_native_matrix_blocks_release(self):
         self.track("v0.5.0")
         self.manifest(missing=("aarch64-apple-ios", "vision"))
