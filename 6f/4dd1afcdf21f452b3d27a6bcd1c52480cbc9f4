@@ -9,7 +9,7 @@ CHANGELOG.md
 docs/content/docs/(integration)/sdks/android.zh.mdx
   s_3e08cb1cab26f9::t_294835584a95e4 132-160
 crates/xybrid-ffi-facade/src/lib.rs
-  s_3e08cb1cab26f9::t_4424941495c389 2033-2444,3646-3763
+  s_3e08cb1cab26f9::t_4424941495c389 2033-2444,2033-2337,2346-2444,3646-3763
 bindings/unity/Runtime/Bolt/XybridStreamingConfig.cs
   s_3e08cb1cab26f9::t_b6db71b3c9481d 1-79
 bindings/unity/Runtime/Bolt/XybridPartialResult.cs
