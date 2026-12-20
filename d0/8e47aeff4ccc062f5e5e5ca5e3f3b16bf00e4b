@@ -1,0 +1,58 @@
+tools/scripts/install_pins.py
+  s_5267834c36f9a1::t_6550bea3de2211 92-95
+bindings/react-native/plugin/index.js
+  s_5267834c36f9a1::t_927c99aab0098f 340-348
+  s_5267834c36f9a1::t_3c507979cc423c 212,214-220,237
+  s_5267834c36f9a1::t_f35b82f1a0d00d 93-94,97,213
+  s_5267834c36f9a1::t_b5142430ddb223 17-24,31,54-58,102-138,152-155,157,160,171-173,176-177,199-209,223-236,239-241,243-255,259-261,263,278-305,309,313-323,325-329,334-335,350,353,357-364
+tools/scripts/maven.py
+  s_5267834c36f9a1::t_b059cd11752e04 840-841
+  s_5267834c36f9a1::t_334668551adb01 57-61,366-381,419-420,428-430,437-455,1371,1416,1724-1727,1736-1739,1751-1754,1763-1766,1806
+  s_5267834c36f9a1::t_0e4b45a68b8978 642-694,766-771,1029-1032,1041-1045,1274,1299-1309,1321-1325,1349-1355,1642-1645
+  s_5267834c36f9a1::t_d993c3760ca108 11,131
+  s_5267834c36f9a1::t_a875d5270c3b83 456-457
+bindings/react-native/tests/expo-plugin.test.mjs
+  s_5267834c36f9a1::t_3c507979cc423c 124,208,222
+  s_5267834c36f9a1::t_e6e25899ef54e3 12-13,16-17,28,37,43-57,85-88,94-110,115-123,125-127,129,176-205,207,209-221,223-252,299-347
+  s_5267834c36f9a1::t_f35b82f1a0d00d 33
+.github/workflows/release-publish.yml
+  s_5267834c36f9a1::t_8fac20eaaea203 579-582,599-602,615,630-636,679,693-695,742,745,761,767-775,778-779,885,898,911,922,946
+  s_5267834c36f9a1::t_5cef7df3f0c893 1004
+bindings/react-native/example/plugins/withXybridDevAndroid.js
+  s_5267834c36f9a1::t_eacccfe5016be2 26-35,37-41,43,46
+tools/scripts/maven-signing-keys.asc
+  s_5267834c36f9a1::t_334668551adb01 1-70
+bindings/react-native/README.md
+  s_5267834c36f9a1::t_8cc422f6e36173 45,61-76,99-102
+tools/scripts/tests/test_maven.py
+  s_5267834c36f9a1::t_cfd17b5336e285 238-239,241-242,246-247,250,252-282,398-478,509-545,682-729
+  s_5267834c36f9a1::t_4ba29ff0c3dd13 139,479-508
+  s_5267834c36f9a1::t_9e584508b19c49 730
+tools/scripts/tests/test_release_publish.py
+  s_5267834c36f9a1::t_27f973afa747fe 125-127,129-139,144-172
+  s_5267834c36f9a1::t_7836f20b368e6b 128,173
+.github/workflows/release-maven-preview.yml
+  s_5267834c36f9a1::t_ab00d00067ff06 287-302
+docs/development/maven-distribution.md
+  s_5267834c36f9a1::t_41597e6f7cadf3 48-53,56-58,81-89,167-169,171,181,258-259,262-272
+tools/scripts/verify-release.sh
+  s_5267834c36f9a1::t_cafb059089bb41 31-42,300-313,320,335-336,338-341,343-349,352-355,357
+tools/scripts/tests/test_maven_integration.py
+  s_5267834c36f9a1::t_a392f143bd3088 11-15,26,85-91,96-97,104-125,209,236,258-259,263,384-449
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "d08e47aeff4ccc062f5e5e5ca5e3f3b16bf00e4b",
+  "prompts": {},
+  "sessions": {
+    "s_5267834c36f9a1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c57c0524-30ec-4057-be60-5697d2f4911e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
