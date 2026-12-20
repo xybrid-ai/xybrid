@@ -11,7 +11,7 @@ crates/zzz-sys/zzz_pull.py
 tools/scripts/zzz_pull.py
   s_33f5e18570f04e::t_52f9050bdec1ef 2,5,9-12
 crates/zzz-sys/build.rs
-  s_ae223208da9d23::t_3b13dd1da905f9 4,64,93-98,101,122-123
+  s_ae223208da9d23::t_3b13dd1da905f9 4,64,93-98,93-94,101,122-123
 bazel/zzz/repositories.bzl
   s_33f5e18570f04e::t_a6b225a3a04462 32
 ---
