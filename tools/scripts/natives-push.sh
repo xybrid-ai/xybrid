@@ -40,9 +40,17 @@ SLICE="$EXPORT/$TARGET"
 # Never poison the write-once tag with an incomplete slice: every archive the
 # target and feature set link, by crates/llama-cpp-sys/native-build.json (the
 # definition build.rs resolves too), must be present in lib/ or lib64/ as a
-# non-empty static archive. The windows runner may name Python `python`.
-PYTHON="$(command -v python3 || command -v python || true)"
-[ -n "$PYTHON" ] || { echo "natives-push: python3 not found" >&2; exit 1; }
+# non-empty static archive. Take the first Python that actually runs: on the
+# windows runner `python3` can be a Store alias that only prints a hint.
+PYTHON=""
+for candidate in python3 python py; do
+  if command -v "$candidate" >/dev/null 2>&1 \
+      && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+    PYTHON="$candidate"
+    break
+  fi
+done
+[ -n "$PYTHON" ] || { echo "natives-push: no working Python 3.9+ found" >&2; exit 1; }
 "$PYTHON" "$ROOT/tools/scripts/native_build.py" check-slice "$SLICE" "$TARGET" "$FEATURES" || {
   echo "natives-push: refusing to publish incomplete slice $TARGET $FEATURES" >&2
   exit 1

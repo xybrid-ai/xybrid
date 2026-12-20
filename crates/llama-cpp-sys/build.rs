@@ -530,6 +530,9 @@ fn compile_llama_cpp() {
     let features = definition
         .feature_set_features(&ctx.target_os, feature_set)
         .unwrap_or_else(|error| {
+            if !vulkan_enabled {
+                fatal("Could not resolve the llama.cpp build definition", &[error]);
+            }
             fatal(
                 "llama.cpp Vulkan backend is only supported by xybrid on Linux.",
                 &[
@@ -924,19 +927,24 @@ fn emit_vulkan_sdk_link_search(target_os: &str) {
 /// The first bytes of every static archive, MSVC's `.lib` included.
 const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
 
-/// True if static archive `name` exists under any of the link-search roots
-/// [`emit_link_and_wrapper`] emits (`<dir>/lib`, `<dir>/lib64`, `<dir>`) and
-/// is a real archive: not empty, and not an HTML error page saved under the
-/// archive's name. A prebuilt slice is trusted only when every archive of the
-/// profile passes.
+/// True if static archive `name` is a real archive where the linker will find
+/// it: the first of the link-search roots [`emit_link_and_wrapper`] emits
+/// (`<dir>/lib`, `<dir>/lib64`, `<dir>`) that holds the file must hold a
+/// non-empty archive, not, say, an HTML error page saved under its name. A
+/// prebuilt slice is trusted only when every archive of the profile passes.
 fn archive_present(dir: &Path, name: &str) -> bool {
     use std::io::Read;
-    ["lib", "lib64", ""].iter().any(|sub| {
-        let mut magic = [0u8; ARCHIVE_MAGIC.len()];
-        std::fs::File::open(dir.join(sub).join(name))
-            .and_then(|mut file| file.read_exact(&mut magic))
-            .is_ok_and(|()| magic == ARCHIVE_MAGIC)
-    })
+    let Some(path) = ["lib", "lib64", ""]
+        .iter()
+        .map(|sub| dir.join(sub).join(name))
+        .find(|path| path.is_file())
+    else {
+        return false;
+    };
+    let mut magic = [0u8; ARCHIVE_MAGIC.len()];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok_and(|()| magic == ARCHIVE_MAGIC)
 }
 
 /// Fast path: if `XYBRID_NATIVES_PREBUILT_DIR` is set and holds a *complete*
