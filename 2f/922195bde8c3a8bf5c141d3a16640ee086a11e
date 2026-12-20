@@ -1,0 +1,70 @@
+tools/scripts/tests/test_native_build.py
+  s_f2ab0c01a54e84::t_bbcb9cd51583fe 1-2,4,6-19,28-140,142-154,156-178,196-201,204-205,207-238,246-250,254-276
+  s_f2ab0c01a54e84::t_e399c5b7fdd6a3 3,5,202-203,206
+  s_f2ab0c01a54e84::t_b80914d2dc242f 179-182,251-253
+tools/scripts/native_build_drift.py
+  s_f2ab0c01a54e84::t_63b77bf73ea75f 65-68,319
+  s_f2ab0c01a54e84::t_9946c4606ec7b8 203,634
+  s_f2ab0c01a54e84::t_505749d1e8ddc7 54-55,213-217
+  s_f2ab0c01a54e84::t_ac23251f194686 2-52,57-64,70-202,205-208,218-315,321-418,423-496,498-520,525-526,528-540,542-625,635-654
+  s_f2ab0c01a54e84::t_0849581ac3a263 1,53,56,69,204,209-212,320,497,626-633,655-658
+  s_f2ab0c01a54e84::t_299c079c59f4e7 316-318,419-422,521-524,527,541
+tools/scripts/tests/fixtures/native_build/v1.2.0/macos-base.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-79
+tools/scripts/tests/test_native_build_drift.py
+  s_f2ab0c01a54e84::t_3ca549b5da0b3b 1-96,115-134,136,141-148,150-158,160-164,167-170,172-174,176-181,183-186,188,190-195,199-204,206-254,257-286,289-407
+  s_f2ab0c01a54e84::t_97edc6619faa75 135,137-140,149,159,165-166,171,175,182,187,189,196-198,205
+  s_f2ab0c01a54e84::t_b80914d2dc242f 97-114,255-256,287-288
+tools/scripts/tests/fixtures/native_build/v1.1.1/macos-vision.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-96
+tools/scripts/tests/fixtures/native_build/v1.2.0/macos-vision.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-103
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-vision-vulkan.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-89
+docs/development/llamacpp-updates.md
+  s_f2ab0c01a54e84::t_8bcd411e558332 48-99
+.github/workflows/ci.yml
+  s_f2ab0c01a54e84::t_49da71c879d05b 344-347,433-438
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-vulkan.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-84
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-vulkan.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-72
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-vision.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-73
+tools/scripts/tests/fixtures/native_build/v1.1.1/macos-base.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-79
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-vision-vulkan.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-108
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-vision.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-80
+tools/scripts/ci_gate.py
+  s_f2ab0c01a54e84::t_49da71c879d05b 101-103
+tools/scripts/native_build.py
+  s_f2ab0c01a54e84::t_0c79a30a13b845 5-28,31-41,43-51,55-277,279-299,303-518,524-526,536-538
+  s_f2ab0c01a54e84::t_f88e6a4c84824b 1-4,539-581
+  s_f2ab0c01a54e84::t_299c079c59f4e7 278
+tools/scripts/tests/test_ci_gate.py
+  s_f2ab0c01a54e84::t_49da71c879d05b 296-297,301-307
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-base.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-55
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-base.json
+  s_f2ab0c01a54e84::t_bed453c2c2b515 1-55
+crates/llama-cpp-sys/native-build.json
+  s_f2ab0c01a54e84::t_fcfbea4d4d0a02 1-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "2f922195bde8c3a8bf5c141d3a16640ee086a11e",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}

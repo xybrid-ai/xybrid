@@ -1,0 +1,19 @@
+tools/scripts/tests/test_llamacpp_update.py
+  s_f2ab0c01a54e84::t_d55c0cf1972e2c 577-580
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "f55b168d59b15da335e66b1fc2104a20702aebba",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
