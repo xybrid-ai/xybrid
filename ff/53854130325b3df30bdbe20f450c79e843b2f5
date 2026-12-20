@@ -1,0 +1,38 @@
+crates/zzz-sys/README.md
+  s_33f5e18570f04e::t_fef916dc5882b5 7,63,65,69-92
+crates/zzz-sys/zzz_pull.py
+  s_33f5e18570f04e::t_e4f6917a517190 54-55,57,61-70,170,177-178,180,200-205,250-251,253
+bazel/zzz/BUILD.bazel
+  s_33f5e18570f04e::t_4140807488e9ba 21-40
+  s_33f5e18570f04e::t_e4f6917a517190 43
+tools/scripts/tests/test_zzz_pull.py
+  s_33f5e18570f04e::t_3516afbc78b6b9 21-30,81-82,84,200,202-211,321,565,567
+  s_33f5e18570f04e::t_49e9ecdeca17ba 450-452,459-538
+bazel/zzz/repositories.bzl
+  s_33f5e18570f04e::t_4140807488e9ba 6-25,27-28,30-31,35-37,70
+  s_33f5e18570f04e::t_04c45957a0db53 32-34
+MODULE.bazel
+  s_33f5e18570f04e::t_e4f6917a517190 377,511-514
+crates/zzz-sys/build.rs
+  s_33f5e18570f04e::t_e4f6917a517190 44-46,48-49,51
+crates/zzz-sys/BUILD.bazel
+  s_33f5e18570f04e::t_e4f6917a517190 18-20
+tools/scripts/tests/test_zzz_platforms.py
+  s_33f5e18570f04e::t_97f6f3473562d6 1-81,83-125,127-130,163-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "ff53854130325b3df30bdbe20f450c79e843b2f5",
+  "prompts": {},
+  "sessions": {
+    "s_33f5e18570f04e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a16476-c2df-7ed3-b530-aab1621950e7",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
