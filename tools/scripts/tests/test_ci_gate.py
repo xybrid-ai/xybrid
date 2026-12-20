@@ -293,6 +293,16 @@ class ChangeSelectionTests(unittest.TestCase):
         outputs = classify("pull_request", pr_files("tools/scripts/install-vulkan-sdk-linux.sh"))
         self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "false"))
 
+    def test_the_native_dependency_check_runs_where_its_jobs_probe(self):
+        for job in ("check-llamacpp-vulkan", "check-platform-macos"):
+            self.assertIn("python3 tools/scripts/native_build_drift.py", job_text("ci.yml", job))
+            self.assertEqual(OPTIONAL_JOBS[job], "rust")
+        for path in ("tools/scripts/native_build.py", "tools/scripts/native_build_drift.py",
+                     "crates/llama-cpp-sys/native-build.json", "vendor/llama-cpp"):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual(outputs["rust"], "true")
+
     def test_changes_outside_the_workspace_skip_the_cargo_jobs(self):
         for path in (
             "bindings/flutter/lib/xybrid.dart", "bindings/flutter/pubspec.yaml",

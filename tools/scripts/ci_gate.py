@@ -98,8 +98,9 @@ PATH_FILTERS = {
     # (macOS, desktop, Windows vision, Vulkan) and test-llm. A change to a
     # binding's own sources or a lane file gives them nothing to compile. The
     # Vulkan check installs the SDK it builds against with the one script here
-    # (through the setup-vulkan-sdk action).
-    "rust": rf"^({_RUST_WORKSPACE}|tools/scripts/install-vulkan-sdk-linux\.sh$)",
+    # (through the setup-vulkan-sdk action), and it and the macOS check run
+    # the native dependency check (native_build_drift.py over native_build.py).
+    "rust": rf"^({_RUST_WORKSPACE}|tools/scripts/(install-vulkan-sdk-linux\.sh|native_build(_drift)?\.py)$)",
     # Test runs the whole workspace's tests, and one of them
     # (xybrid-ffi-facade's every_name_a_binding_registers_is_accepted) scans
     # every binding's sources for the name it registers. A workspace test that

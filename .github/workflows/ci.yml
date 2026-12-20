@@ -341,6 +341,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+      # The Metal half of the native dependency check: Apple's feature sets,
+      # with Metal and Accelerate, against native-build.json.
+      - name: Check llama.cpp native dependencies (Metal)
+        run: python3 tools/scripts/native_build_drift.py
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: macos-platform-no-bin
@@ -426,6 +430,12 @@ jobs:
           submodules: true
       - uses: ./.github/actions/setup-vulkan-sdk
         timeout-minutes: 15
+      # Before anything compiles: upstream's CMake link model for every Linux
+      # feature set (CPU, vision, Vulkan and both) must match
+      # crates/llama-cpp-sys/native-build.json. Seconds; the llama.cpp v1.2.0
+      # update took 55 minutes to fail on what this reports.
+      - name: Check llama.cpp native dependencies
+        run: python3 tools/scripts/native_build_drift.py
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: ${{ matrix.cache-key }}
