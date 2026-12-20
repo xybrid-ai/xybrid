@@ -28,12 +28,12 @@
 #             `xybrid_flutter: <version>`, runs `flutter pub get`,
 #             confirms it resolves from pub.dev.
 #   maven   — generates a minimal Gradle project that depends on
-#             `ai.xybrid:xybrid-kotlin:<version>`, runs `gradle
-#             dependencies`, confirms it resolves from Maven Central.
-#             Maven Central's mirror sync after publish is async (~10–60
-#             min); if the artifact isn't there yet, the test fails
-#             with a clear "not yet on Central" message rather than
-#             a generic resolve error.
+#             `ai.xybrid:xybrid-kotlin:<version>` from the Xybrid Maven
+#             repository (`https://maven.xybrid.dev/releases`, override with
+#             MAVEN_BASE_URL), runs `gradle dependencies`, and confirms it
+#             resolves exclusively through the filtered repository. Use
+#             `tools/scripts/maven.py verify --channel stable --version <v>` for
+#             full checksum/signature/resolution verification.
 #
 # Toolchains not installed are skipped (not counted as failures). Exits
 # non-zero iff one or more attempted tests fail.
@@ -288,18 +288,30 @@ EOF
 }
 
 # =============================================================================
-# Maven Central — gradle dependencies against repo1.maven.org
+# Xybrid Maven repository — gradle dependencies against maven.xybrid.dev
 # =============================================================================
 test_maven() {
-    # Fast pre-check: is the POM live on Maven Central yet?
-    local pom_url="https://repo1.maven.org/maven2/ai/xybrid/xybrid-kotlin/${VERSION}/xybrid-kotlin-${VERSION}.pom"
+    local base="${MAVEN_BASE_URL:-https://maven.xybrid.dev}"
+    local repository="${base%/}/releases"
+    local pom_url="${repository}/ai/xybrid/xybrid-kotlin/${VERSION}/xybrid-kotlin-${VERSION}.pom"
     if ! curl -sf -o /dev/null "$pom_url"; then
-        DETAIL[maven]="ai.xybrid:xybrid-kotlin:${VERSION} not yet on Maven Central (Sonatype mirror sync pending)"
+        DETAIL[maven]="ai.xybrid:xybrid-kotlin:${VERSION} not yet available at ${repository}"
         return 1
     fi
     local dir="$WORK/maven"
     mkdir -p "$dir/src/main/kotlin"
-    cat > "$dir/settings.gradle.kts" <<'EOF'
+    cat > "$dir/settings.gradle.kts" <<EOF
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        maven {
+            url = uri("${repository}")
+            content { includeGroup("ai.xybrid") }
+        }
+        google { content { excludeGroup("ai.xybrid") } }
+        mavenCentral { content { excludeGroup("ai.xybrid") } }
+    }
+}
 rootProject.name = "verify"
 EOF
     cat > "$dir/build.gradle.kts" <<EOF
@@ -307,7 +319,6 @@ plugins {
     application
     kotlin("jvm") version "1.9.23"
 }
-repositories { mavenCentral() }
 dependencies {
     implementation("ai.xybrid:xybrid-kotlin:${VERSION}")
 }
@@ -316,10 +327,10 @@ EOF
     cat > "$dir/src/main/kotlin/App.kt" <<'EOF'
 fun main() {}
 EOF
-    if (cd "$dir" && gradle dependencies --configuration runtimeClasspath --console=plain) \
+    if (cd "$dir" && GRADLE_USER_HOME="$WORK/maven-gradle" gradle dependencies --configuration runtimeClasspath --console=plain) \
             > "$WORK/maven.log" 2>&1; then
         if grep -q "ai.xybrid:xybrid-kotlin:${VERSION}" "$WORK/maven.log"; then
-            DETAIL[maven]="resolved ${VERSION} from Maven Central"
+            DETAIL[maven]="resolved ${VERSION} from ${repository}"
         else
             DETAIL[maven]="gradle ran but ${VERSION} not in runtimeClasspath"
             return 1

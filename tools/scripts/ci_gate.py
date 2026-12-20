@@ -223,6 +223,11 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/verify_android_jni.py",
         "tools/scripts/verify_android_r8.py",
         "tools/scripts/verify_android_api_level.py",
+        # The Xybrid Maven publisher, its pinned R2 client and tests.
+        "tools/scripts/maven.py",
+        "tools/scripts/maven-requirements.txt",
+        "tools/scripts/tests/test_maven.py",
+        "tools/scripts/tests/test_maven_integration.py",
         # The speech-free AAR gate, the helper it loads that the lines above
         # miss, and zzz_pull.py's notice contract it reads; the AAR's speech
         # selects name //bazel/zzz.

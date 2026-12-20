@@ -17,25 +17,47 @@ The React Native package (`@xybrid/react-native`) wraps the same Rust core as th
 npm install @xybrid/react-native@0.24.0
 ```
 
-For bare React Native, run `cd ios && pod install`. With Expo, run `npx expo prebuild` and use a development build; Expo Go cannot load the native module. The package itself needs no config plugin.
+For bare React Native, run `cd ios && pod install`. With Expo, run `npx expo prebuild` and use a development build; Expo Go cannot load the native module. The package itself needs no config plugin for iOS; on Android, register the filtered Xybrid Maven repository in your host project or use the opt-in Expo config plugin below. The currently published npm package is release 0.20.0.
 
-For releases 0.16.0 and later, your app's Android `minSdkVersion` must be 29 or higher; with a lower value the Gradle build fails at the manifest merge. The React Native and Expo templates currently default to 24, so raise it:
+For releases 0.16.0 and later, your app's Android `minSdkVersion` must be 29 or higher; with a lower value the Gradle build fails at the manifest merge. The React Native and Expo templates currently default to 24, so raise it.
 
-- **Expo**: install `expo-build-properties` (`npx expo install expo-build-properties`), set `android.minSdkVersion` to 29, then run `npx expo prebuild` again. The plugin writes `android.minSdkVersion=29` to `android/gradle.properties`; your own config plugin can set that property instead.
+The React Native library declares no project repositories. Its Android dependency `ai.xybrid:xybrid-kotlin` resolves from the Xybrid Maven repository registered by the host:
+
+- **Expo (opt-in config plugin)**: add `@xybrid/react-native` to `app.json` plugins and run `npx expo prebuild` again. The plugin sets `android.minSdkVersion=29`, adds the filtered `https://maven.xybrid.dev/releases` repository, and is idempotent across repeated prebuilds. Pass `preview` to select one exact preview version (the production pin stays untouched):
 
   ```json title="app.json"
   {
     "expo": {
       "plugins": [
-        ["expo-build-properties", { "android": { "minSdkVersion": 29 } }]
+        ["@xybrid/react-native", {
+          "preview": "0.25.0-dev.abcdef123456.42"
+        }]
       ]
     }
   }
   ```
 
-- **Bare React Native**: set `minSdkVersion = 29` in the `ext` block of `android/build.gradle`.
+  The plugin writes the `https://maven.xybrid.dev/previews` repository (also filtered to `ai.xybrid`) and the `xybridKotlinPreview` Gradle property. Omit `preview` to install the stable release. With a manually managed `settings.gradle` (`dependencyResolutionManagement` / `PREFER_SETTINGS` / `FAIL_ON_PROJECT_REPOS`), the plugin adds the repository to settings instead of the project. React Native's own Gradle plugin can still declare project repositories on some versions; see the package README for the `FAIL_ON_PROJECT_REPOS` limitation.
 
-On iOS, `pod install` downloads the Rust core from the matching GitHub Release and verifies its SHA-256. Offline or behind a proxy, set `XYBRID_NATIVES_BASE_URL` (a mirror) or `XYBRID_XCFRAMEWORK_PATH` (a local copy). On Android, Gradle resolves the Kotlin SDK from Maven Central.
+- **Bare React Native**: add the filtered repository in `android/settings.gradle` (or your `settings.gradle.kts`) and set `minSdkVersion = 29` in the `ext` block of `android/build.gradle`:
+
+  ```groovy
+  dependencyResolutionManagement {
+      repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+      repositories {
+          google()
+          mavenCentral()
+          maven {
+              url = uri("https://maven.xybrid.dev/releases")
+              content { includeGroup("ai.xybrid") }
+          }
+      }
+  }
+  ```
+
+  To test a preview without editing the production dependency pin, pass the validated `-PxybridKotlinPreview=<exact-preview-version>` Gradle property (and register the `https://maven.xybrid.dev/previews` repository, filtered to `ai.xybrid`).
+
+On iOS, `pod install` downloads the Rust core from the matching GitHub Release and verifies its SHA-256. Offline or behind a proxy, set `XYBRID_NATIVES_BASE_URL` (a mirror) or `XYBRID_XCFRAMEWORK_PATH` (a local copy). On Android, Gradle resolves the Kotlin SDK from the Xybrid Maven repository.
 
 On the iOS Simulator, llama.cpp runs on the CPU to avoid invalid special-token output. Physical iOS devices keep Metal acceleration. This change is included in 0.10.1.
 

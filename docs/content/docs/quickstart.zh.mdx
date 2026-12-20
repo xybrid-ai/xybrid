@@ -84,6 +84,21 @@ let result = try await model.runAsync(envelope: envelope)
   <Tab value="Kotlin">
 **安装**
 
+在 `settings.gradle.kts` 中添加仅筛选 `ai.xybrid` 的 Xybrid Maven 仓库：
+
+```kotlin title="settings.gradle.kts"
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.xybrid.dev/releases")
+            content { includeGroup("ai.xybrid") }
+        }
+    }
+}
+```
+
 ```kotlin
 // build.gradle.kts
 dependencies {

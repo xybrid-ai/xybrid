@@ -1,0 +1,652 @@
+"""Tests for tools/scripts/maven.py, the Android Maven publisher.
+
+The network path is exercised against an in-memory S3 store with conditional
+write semantics and against a localhost HTTP server; signing tests skip when
+gpg is not installed. No real R2 account or production credentials are used.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import functools
+import hashlib
+import http.server
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools" / "scripts"))
+
+import maven  # noqa: E402
+
+STABLE_VERSION = "0.25.0"
+PREVIEW_VERSION = "0.25.0-dev.abcdef123456.42"
+COMMIT = "abcdef1234567890abcdef1234567890abcdef12"
+
+
+def make_aar(version: str, extra: bytes = b"") -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("AndroidManifest.xml", '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.xybrid"/>')
+        for abi in maven.EXPECTED_ANDROID_ABIS:
+            archive.writestr(f"jni/{abi}/libxybrid_bolt.so", b"native-" + abi.encode() + extra)
+    return buffer.getvalue()
+
+
+def make_repo(root: Path, version: str, *, channel: str, metadata_versions=()) -> Path:
+    segment = root / maven.COORDINATE_PATH / version
+    segment.mkdir(parents=True, exist_ok=True)
+    base = maven.ARTIFACT_ID + "-" + version
+    (segment / f"{base}.aar").write_bytes(make_aar(version, version.encode()))
+    (segment / f"{base}.pom").write_text(
+        f"<project><groupId>ai.xybrid</groupId><artifactId>xybrid-kotlin</artifactId>"
+        f"<version>{version}</version></project>\n",
+        encoding="utf-8",
+    )
+    (segment / f"{base}.module").write_text(
+        json.dumps(
+            {
+                "formatVersion": "1.1",
+                "component": {"group": "ai.xybrid", "module": "xybrid-kotlin", "version": version},
+                "variants": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    for suffix in ("-sources.jar", "-javadoc.jar"):
+        with zipfile.ZipFile(segment / f"{base}{suffix}", "w") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+    for path in sorted(segment.iterdir()):
+        if path.name.endswith((".md5", ".sha1", ".sha256", ".sha512", ".asc")):
+            continue
+        maven.write_checksums(path)
+    if metadata_versions:
+        metadata = root / maven.COORDINATE_PATH / maven.METADATA_NAME
+        metadata.write_bytes(maven.render_metadata(list(metadata_versions), "20250101000000"))
+        maven.write_checksums(metadata)
+    return root
+
+
+def gpg_available() -> bool:
+    return shutil.which("gpg") is not None
+
+
+@functools.lru_cache(maxsize=1)
+def test_signing_key():
+    """(private armored key, public armored key) from a disposable key."""
+    with tempfile.TemporaryDirectory() as directory:
+        env = {**os.environ, "GNUPGHOME": directory}
+        os.chmod(directory, 0o700)
+        subprocess.run(
+            [
+                "gpg", "--batch", "--passphrase", "", "--quick-generate-key",
+                "Xybrid Maven Test <maven-test@example.invalid>", "ed25519", "sign", "1d",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        private = subprocess.run(
+            ["gpg", "--batch", "--armor", "--export-secret-keys", "maven-test@example.invalid"],
+            env=env, stdout=subprocess.PIPE, check=True,
+        ).stdout.decode()
+        public = subprocess.run(
+            ["gpg", "--batch", "--armor", "--export", "maven-test@example.invalid"],
+            env=env, stdout=subprocess.PIPE, check=True,
+        ).stdout.decode()
+        return private, public
+
+
+def write_public_key(directory: Path) -> Path:
+    path = directory / "public-key.asc"
+    path.write_text(test_signing_key()[1], encoding="utf-8")
+    return path
+
+
+def stable_signed_repo(version: str, *, extra: bytes = b"", metadata_versions=()) -> tuple[Path, Path, Path]:
+    """A signed stable staging repo, its source zip and its public key path."""
+    work = Path(tempfile.mkdtemp(prefix="xybrid-maven-test-"))
+    repo = make_repo(work / "repo", version, channel="stable", metadata_versions=metadata_versions)
+    source_zip = work / f"xybrid-android-v{version}.zip"
+    source_zip.write_bytes(b"source zip " + version.encode())
+    public_key = write_public_key(work)
+    private, _public = test_signing_key()
+    with mock.patch.dict(
+        os.environ,
+        {"GPG_PRIVATE_KEY": private, "GPG_PASSPHRASE": ""},
+        clear=False,
+    ):
+        maven.stage(
+            "stable",
+            version,
+            staging_dir=repo,
+            no_gradle=True,
+            bundle_out=work / f"xybrid-maven-v{version}.zip",
+            commit=COMMIT,
+            source_zip=source_zip,
+            public_key_out=public_key,
+        )
+    return repo, source_zip, public_key
+
+
+class FakeStore:
+    """In-memory S3 store with conditional-write semantics."""
+
+    def __init__(self) -> None:
+        self.objects = {}
+        self.etags = {}
+        self.calls = []
+        self.hooks = []
+
+    def get(self, key):
+        if key not in self.objects:
+            return None
+        return self.objects[key], self.etags[key]
+
+    def put(self, key, data, headers, *, if_none_match=False, if_match=None):
+        self.calls.append(
+            {
+                "key": key,
+                "if_none_match": if_none_match,
+                "if_match": if_match,
+                "headers": dict(headers),
+                "data": data,
+            }
+        )
+        for hook in list(self.hooks):
+            if hook(self, key, data, headers, if_none_match, if_match):
+                return
+        if if_none_match and key in self.objects:
+            raise maven.PreconditionFailed(key)
+        if if_match is not None and self.etags.get(key) != if_match:
+            raise maven.PreconditionFailed(key)
+        self.objects[key] = data
+        self.etags[key] = hashlib.md5(data).hexdigest()
+        self.calls[-1]["applied"] = True
+
+    def dump(self, directory: Path, prefix: str = "") -> Path:
+        for key, data in self.objects.items():
+            if not key.startswith(prefix):
+                continue
+            target = directory / key
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return directory
+
+    def keys(self, prefix: str):
+        return sorted(key for key in self.objects if key.startswith(prefix))
+
+
+class VersionAndPathTests(unittest.TestCase):
+    def test_channels_have_fixed_prefixes_and_versions(self):
+        self.assertEqual(maven.CHANNEL_PREFIX, {"stable": "releases", "preview": "previews"})
+        self.assertEqual(maven.validate_version("stable", "0.25.0"), "0.25.0")
+        self.assertEqual(maven.validate_version("stable", "0.25.0-rc.1"), "0.25.0-rc.1")
+        self.assertEqual(maven.validate_version("preview", PREVIEW_VERSION), PREVIEW_VERSION)
+        with self.assertRaises(maven.MavenError):
+            maven.validate_version("nightly", "0.25.0")
+        with self.assertRaises(maven.MavenError):
+            maven.validate_version("preview", "0.25.0")
+        with self.assertRaises(maven.MavenError):
+            maven.validate_version("preview", "0.25.0-dev.ABCDEF123456.42")
+        with self.assertRaises(maven.MavenError):
+            maven.validate_version("stable", "0.25.0-dev.abcdef123456.42")
+        with self.assertRaises(maven.MavenError):
+            maven.validate_version("stable", "../0.25.0")
+
+    def test_preview_version_is_unique_from_workspace_commit_and_run(self):
+        self.assertEqual(
+            maven.derive_preview_version("0.25.0", COMMIT, "123456"),
+            "0.25.0-dev.abcdef123456.123456",
+        )
+        self.assertNotEqual(
+            maven.derive_preview_version("0.25.0", COMMIT, "1"),
+            maven.derive_preview_version("0.25.0", COMMIT, "2"),
+        )
+        with self.assertRaises(maven.MavenError):
+            maven.derive_preview_version("0.25.0", "abc", "1")
+        with self.assertRaises(maven.MavenError):
+            maven.derive_preview_version("0.25.0-rc.1", COMMIT, "1")
+
+    def test_repository_paths_reject_traversal_absolute_and_backslashes(self):
+        for path in ("../x", "a/../../x", "/abs", "a\\b", "a//b", "a/./b", ""):
+            with self.subTest(path=path), self.assertRaises(maven.MavenError):
+                maven.normalize_relative(path)
+
+    def test_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_repo(Path(directory) / "repo", PREVIEW_VERSION, channel="preview")
+            target = root / maven.COORDINATE_PATH / PREVIEW_VERSION / f"{maven.ARTIFACT_ID}-{PREVIEW_VERSION}.pom"
+            link = root / "a-link"
+            link.symlink_to(target)
+            with self.assertRaisesRegex(maven.MavenError, "symlink"):
+                maven.validate_repository(root, "preview", PREVIEW_VERSION, require_signatures=False)
+
+    def test_unknown_paths_and_wrong_version_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_repo(Path(directory) / "repo", STABLE_VERSION, channel="preview")
+            stray = root / "other" / "file.jar"
+            stray.parent.mkdir(parents=True)
+            stray.write_bytes(b"x")
+            with self.assertRaises(maven.MavenError):
+                maven.validate_repository(root, "preview", STABLE_VERSION, require_signatures=False)
+            stray.unlink()
+            stray.parent.rmdir()
+            wrong = root / maven.COORDINATE_PATH / STABLE_VERSION / "xybrid-kotlin-9.9.9.pom"
+            wrong.write_bytes(b"x")
+            with self.assertRaises(maven.MavenError):
+                maven.validate_repository(root, "preview", STABLE_VERSION, require_signatures=False)
+
+
+class ValidationTests(unittest.TestCase):
+    def test_preview_rejects_signatures_and_accepts_complete_unsigned_repo(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_repo(Path(directory) / "repo", PREVIEW_VERSION, channel="preview")
+            maven.validate_repository(root, "preview", PREVIEW_VERSION, require_signatures=False)
+            signature = root / maven.COORDINATE_PATH / PREVIEW_VERSION / f"{maven.ARTIFACT_ID}-{PREVIEW_VERSION}.pom.asc"
+            signature.write_text("signed", encoding="utf-8")
+            with self.assertRaisesRegex(maven.MavenError, "unsigned"):
+                maven.validate_repository(root, "preview", PREVIEW_VERSION, require_signatures=False)
+
+    def test_missing_artifact_checksum_bad_checksum_and_missing_signature_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_repo(Path(directory) / "repo", STABLE_VERSION, channel="stable")
+            with self.assertRaises(maven.MavenError):
+                maven.validate_repository(root, "stable", STABLE_VERSION)  # unsigned
+            segment = root / maven.COORDINATE_PATH / STABLE_VERSION
+            pom = segment / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}.pom"
+            Path(str(pom) + ".sha1").unlink()
+            with self.assertRaisesRegex(maven.MavenError, "missing sha1"):
+                maven.validate_repository(root, "stable", STABLE_VERSION, allow_unsigned=True)
+            maven.write_checksums(pom)
+            Path(str(pom) + ".sha1").write_text("0" * 40, encoding="utf-8")
+            with self.assertRaisesRegex(maven.MavenError, "checksum mismatch"):
+                maven.validate_repository(root, "stable", STABLE_VERSION, allow_unsigned=True)
+            maven.write_checksums(pom)
+            pom.unlink()
+            with self.assertRaises(maven.MavenError):
+                maven.validate_repository(root, "stable", STABLE_VERSION, allow_unsigned=True)
+
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_stable_signing_manifest_bundle_and_tamper_rejection(self):
+        repo, source_zip, public_key = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        maven.validate_repository(
+            repo,
+            "stable",
+            STABLE_VERSION,
+            public_key=public_key,
+            check_manifest=True,
+            commit=COMMIT,
+            source_zip=source_zip,
+        )
+        bundle = repo.parent / f"xybrid-maven-v{STABLE_VERSION}.zip"
+        with zipfile.ZipFile(bundle) as archive:
+            names = archive.namelist()
+        self.assertIn(maven.MANIFEST_NAME, names)
+        self.assertIn(maven.MANIFEST_SIGNATURE, names)
+        self.assertFalse(any("maven-metadata" in name for name in names), "metadata must stay out of bundle")
+        manifest = json.loads((repo / maven.MANIFEST_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], STABLE_VERSION)
+        self.assertEqual(manifest["commit"], COMMIT)
+        self.assertEqual(manifest["sourceZip"]["sha256"], maven.sha256_file(source_zip))
+        self.assertEqual(manifest["sourceZip"]["name"], source_zip.name)
+
+        # A substituted source zip is rejected against the manifest digest.
+        other_zip = repo.parent / "other.zip"
+        other_zip.write_bytes(b"different")
+        with self.assertRaisesRegex(maven.MavenError, "sourceZip"):
+            maven.validate_repository(
+                repo, "stable", STABLE_VERSION, public_key=public_key,
+                check_manifest=True, commit=COMMIT, source_zip=other_zip,
+            )
+        # Tampering with an artifact fails both checksum and manifest/signature.
+        aar = repo / maven.COORDINATE_PATH / STABLE_VERSION / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}.aar"
+        aar.write_bytes(aar.read_bytes() + b"tampered")
+        with self.assertRaises(maven.MavenError):
+            maven.validate_repository(
+                repo, "stable", STABLE_VERSION, public_key=public_key,
+                check_manifest=True, commit=COMMIT, source_zip=source_zip,
+            )
+        # Wrong public key fails signature verification.
+        repo2, _source2, public_key2 = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo2.parent, ignore_errors=True)
+        wrong_key = repo2.parent / "wrong.asc"
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**os.environ, "GNUPGHOME": directory}
+            os.chmod(directory, 0o700)
+            subprocess.run(
+                ["gpg", "--batch", "--passphrase", "", "--quick-generate-key",
+                 "Wrong <wrong@example.invalid>", "ed25519", "sign", "1d"],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+            )
+            wrong_key.write_bytes(
+                subprocess.run(["gpg", "--batch", "--armor", "--export", "wrong@example.invalid"],
+                               env=env, stdout=subprocess.PIPE, check=True).stdout
+            )
+        with self.assertRaisesRegex(maven.MavenError, "signature"):
+            maven.validate_repository(repo2, "stable", STABLE_VERSION, public_key=wrong_key)
+
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_substituted_bundle_is_rejected(self):
+        _repo, _source, public_key = stable_signed_repo(STABLE_VERSION)
+        bundle = _repo.parent / f"xybrid-maven-v{STABLE_VERSION}.zip"
+        self.addCleanup(shutil.rmtree, _repo.parent, ignore_errors=True)
+        with tempfile.TemporaryDirectory() as directory:
+            extracted = Path(directory) / "x"
+            maven.extract_bundle(bundle, extracted)
+            manifest_path = extracted / maven.MANIFEST_NAME
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["version"] = "9.9.9"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            bad = Path(directory) / "bad.zip"
+            with zipfile.ZipFile(bad, "w") as archive:
+                for path in extracted.rglob("*"):
+                    if path.is_file():
+                        archive.write(path, path.relative_to(extracted).as_posix())
+            with self.assertRaises(maven.MavenError):
+                maven.validate_repository(
+                    extracted, "stable", STABLE_VERSION, public_key=public_key,
+                    check_manifest=True, commit=COMMIT,
+                )
+
+
+class PublishTests(unittest.TestCase):
+    def setUp(self):
+        self.store = FakeStore()
+
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_stable_publish_uploads_immutables_then_merged_metadata(self):
+        repo, _source, public_key = stable_signed_repo(STABLE_VERSION, metadata_versions=("0.24.0",))
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        # Remove local metadata; the publisher merges remote metadata.
+        metadata = repo / maven.COORDINATE_PATH / maven.METADATA_NAME
+        for path in list(repo.parent.glob("**/maven-metadata.xml*")):
+            path.unlink()
+        existing = maven.render_metadata(["0.23.0"], "20250101000000")
+        meta_key = maven.metadata_key("releases")
+        self.store.objects[meta_key] = existing
+        self.store.etags[meta_key] = "old-etag"
+
+        summary = maven.publish_repository(
+            repo, "stable", STABLE_VERSION, store=self.store,
+            public_key=public_key, endpoint="https://r2.invalid", bucket="xybrid-maven",
+        )
+        self.assertEqual(summary["channel"], "stable")
+        self.assertGreater(summary["uploaded"], 0)
+        keys = self.store.keys("releases/")
+        self.assertTrue(keys)
+        self.assertFalse(self.store.keys("previews/"))
+        self.assertTrue(all(key.startswith("releases/ai/xybrid/xybrid-kotlin/") for key in keys))
+        # Every versioned object was written conditionally; metadata last.
+        metadata_calls = [call for call in self.store.calls if call["key"] == meta_key]
+        self.assertEqual(len(metadata_calls), 1)
+        self.assertFalse(metadata_calls[0]["if_none_match"])
+        self.assertEqual(metadata_calls[0]["if_match"], "old-etag")
+        last_version_call = max(
+            index for index, call in enumerate(self.store.calls)
+            if call["key"].startswith(f"releases/ai/xybrid/xybrid-kotlin/{STABLE_VERSION}/")
+        )
+        self.assertGreater(
+            next(index for index, call in enumerate(self.store.calls) if call["key"] == meta_key),
+            last_version_call,
+        )
+        for call in self.store.calls:
+            if call["key"].startswith(f"releases/ai/xybrid/xybrid-kotlin/{STABLE_VERSION}/"):
+                self.assertTrue(call["if_none_match"])
+                self.assertEqual(call["headers"]["CacheControl"], maven.STABLE_CACHE_CONTROL)
+        merged = maven.parse_metadata(self.store.objects[meta_key])
+        self.assertEqual(merged["versions"], ["0.23.0", STABLE_VERSION])
+        # Metadata coverage and sidecars match the stored bytes.
+        metadata_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, metadata_dir, ignore_errors=True)
+        dump = metadata_dir / "maven-metadata.xml"
+        dump.write_bytes(self.store.objects[meta_key])
+        for algorithm in maven.CHECKSUM_ORDER:
+            sidecar = self.store.objects[meta_key + "." + algorithm]
+            self.assertEqual(sidecar.decode(), maven.checksum_bytes(self.store.objects[meta_key], algorithm))
+        # Cache headers: metadata revalidates, artifacts are immutable.
+        for call in self.store.calls:
+            if call["key"] == meta_key or call["key"].startswith(meta_key + "."):
+                self.assertEqual(call["headers"]["CacheControl"], maven.METADATA_CACHE_CONTROL)
+
+        # An identical retry skips every object and leaves metadata unchanged.
+        calls_before = len(self.store.calls)
+        retry = maven.publish_repository(
+            repo, "stable", STABLE_VERSION, store=self.store, public_key=public_key,
+            endpoint="https://r2.invalid", bucket="xybrid-maven",
+        )
+        self.assertEqual(retry["uploaded"], 0)
+        self.assertEqual(retry["skipped"], summary["uploaded"])
+        self.assertEqual(self.store.objects[meta_key], maven.render_metadata(
+            ["0.23.0", STABLE_VERSION], maven.parse_metadata(self.store.objects[meta_key])["lastUpdated"]
+        ))
+        # The retry only reconciled metadata sidecars; no versioned object was rewritten.
+        version_puts = [
+            call for call in self.store.calls[calls_before:]
+            if call["key"].startswith(f"releases/ai/xybrid/xybrid-kotlin/{STABLE_VERSION}/")
+        ]
+        self.assertEqual(version_puts, [])
+
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_immutable_conflict_and_interrupted_upload_resume(self):
+        repo, _source, public_key = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        segment = f"releases/ai/xybrid/xybrid-kotlin/{STABLE_VERSION}"
+        # Simulate an interrupted publication with only some identical objects.
+        all_files = sorted(
+            relative for relative in maven.walk_repository(repo)
+            if relative.startswith(f"{maven.COORDINATE_PATH}/{STABLE_VERSION}/")
+        )
+        for relative in all_files[:3]:
+            key = f"releases/{relative}"
+            self.store.objects[key] = (repo / relative).read_bytes()
+            self.store.etags[key] = "existing"
+        # One conflicting object fails the whole publication without overwriting it.
+        conflicting = f"releases/{all_files[0]}"
+        original = self.store.objects[conflicting]
+        self.store.objects[conflicting] = b"conflicting bytes"
+        with self.assertRaisesRegex(maven.MavenError, "immutable object conflict"):
+            maven.publish_repository(
+                repo, "stable", STABLE_VERSION, store=self.store, public_key=public_key,
+                endpoint="https://r2.invalid", bucket="xybrid-maven",
+            )
+        self.assertEqual(self.store.objects[conflicting], b"conflicting bytes")
+        # Restore the identical object: publication resumes and uploads the rest.
+        self.store.objects[conflicting] = original
+        self.store.etags[conflicting] = "existing"
+        summary = maven.publish_repository(
+            repo, "stable", STABLE_VERSION, store=self.store, public_key=public_key,
+            endpoint="https://r2.invalid", bucket="xybrid-maven",
+        )
+        self.assertEqual(summary["skipped"], 3)
+        self.assertEqual(summary["uploaded"], len(all_files) - 3)
+
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_concurrent_metadata_writer_is_retried_without_losing_versions(self):
+        repo, _source, public_key = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        meta_key = maven.metadata_key("releases")
+        self.store.objects[meta_key] = maven.render_metadata(["0.23.0"], "20250101000000")
+        self.store.etags[meta_key] = "etag-1"
+        injected = {"done": False}
+
+        def race(store, key, data, headers, if_none_match, if_match):
+            if key == meta_key and not injected["done"] and if_match == "etag-1":
+                injected["done"] = True
+                store.objects[meta_key] = maven.render_metadata(["0.23.0", "0.23.5"], "20250201000000")
+                store.etags[meta_key] = "etag-2"
+                raise maven.PreconditionFailed(key)
+            return False
+
+        self.store.hooks.append(race)
+        maven.publish_repository(
+            repo, "stable", STABLE_VERSION, store=self.store, public_key=public_key,
+            endpoint="https://r2.invalid", bucket="xybrid-maven",
+        )
+        merged = maven.parse_metadata(self.store.objects[meta_key])
+        self.assertEqual(merged["versions"], ["0.23.0", "0.23.5", STABLE_VERSION])
+
+    def test_preview_publishes_only_to_previews_without_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = make_repo(Path(directory) / "repo", PREVIEW_VERSION, channel="preview")
+            metadata = repo / maven.COORDINATE_PATH / maven.METADATA_NAME
+            metadata.write_text("<metadata/>", encoding="utf-8")
+            maven.write_checksums(metadata)
+            summary = maven.publish_repository(
+                repo, "preview", PREVIEW_VERSION, store=self.store,
+                endpoint="https://r2.invalid", bucket="xybrid-maven",
+            )
+            self.assertEqual(summary["channel"], "preview")
+            keys = self.store.keys("")
+            self.assertTrue(keys)
+            self.assertTrue(all(key.startswith("previews/") for key in keys))
+            self.assertFalse(any("maven-metadata" in key for key in keys))
+            for call in self.store.calls:
+                self.assertTrue(call["if_none_match"])
+                self.assertEqual(call["headers"]["CacheControl"], maven.PREVIEW_CACHE_CONTROL)
+            # Retry is idempotent.
+            retry = maven.publish_repository(
+                repo, "preview", PREVIEW_VERSION, store=self.store,
+                endpoint="https://r2.invalid", bucket="xybrid-maven",
+            )
+            self.assertEqual(retry["uploaded"], 0)
+            self.assertEqual(retry["skipped"], summary["uploaded"])
+
+    def test_preview_version_cannot_publish_to_stable_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = make_repo(Path(directory) / "repo", PREVIEW_VERSION, channel="preview")
+            with self.assertRaises(maven.MavenError):
+                maven.publish_repository(
+                    repo, "stable", PREVIEW_VERSION, store=self.store, allow_unsigned=True
+                )
+            self.assertEqual(self.store.calls, [])
+            with self.assertRaises(maven.MavenError):
+                maven.publish_repository(
+                    repo, "preview", "0.25.0", store=self.store, allow_unsigned=True
+                )
+
+    def test_dry_run_requires_no_credentials_and_does_not_touch_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = make_repo(Path(directory) / "repo", PREVIEW_VERSION, channel="preview")
+            output = io.StringIO()
+            with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(output):
+                summary = maven.publish_repository(
+                    repo, "preview", PREVIEW_VERSION, dry_run=True, base_url="https://maven.xybrid.dev"
+                )
+            self.assertTrue(summary["dryRun"])
+            self.assertIn("previews/ai/xybrid/xybrid-kotlin/", output.getvalue())
+            self.assertNotIn("secret", output.getvalue().lower())
+            self.assertEqual(self.store.calls, [])
+
+    def test_metadata_merge_preserves_history_and_rejects_corruption(self):
+        existing = maven.render_metadata(["0.1.0", "0.24.0"], "20250101000000")
+        merged, changed = maven.merge_metadata(existing, "0.25.0")
+        self.assertTrue(changed)
+        self.assertEqual(maven.parse_metadata(merged)["versions"], ["0.1.0", "0.24.0", "0.25.0"])
+        same, unchanged = maven.merge_metadata(merged, "0.25.0")
+        self.assertFalse(unchanged)
+        self.assertEqual(same, merged)
+        with self.assertRaises(maven.MavenError):
+            maven.merge_metadata(b"not xml", "0.25.0")
+        with self.assertRaises(maven.MavenError):
+            maven.merge_metadata(
+                b"<metadata><groupId>evil</groupId><artifactId>xybrid-kotlin</artifactId></metadata>",
+                "0.25.0",
+            )
+
+
+class VerifyTests(unittest.TestCase):
+    def serve(self, directory: Path):
+        class QuietHandler(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args, **kwargs):
+                pass
+
+        handler = functools.partial(QuietHandler, directory=str(directory))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_verify_public_stable_repository_and_detect_tampering(self):
+        repo, _source, public_key = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        store = FakeStore()
+        # Publish to fake store and serve its objects over localhost HTTP.
+        served = Path(tempfile.mkdtemp(prefix="xybrid-maven-http-"))
+        self.addCleanup(shutil.rmtree, served, ignore_errors=True)
+        store.objects[maven.metadata_key("releases")] = maven.render_metadata(["0.23.0"], "20250101000000")
+        store.etags[maven.metadata_key("releases")] = "old"
+        maven.publish_repository(
+            repo, "stable", STABLE_VERSION, store=store, public_key=public_key,
+            endpoint="https://r2.invalid", bucket="xybrid-maven",
+        )
+        store.dump(served)
+        base_url = self.serve(served)
+        summary = maven.verify_repository(
+            "stable", STABLE_VERSION, base_url=base_url, public_key=public_key, resolve=False
+        )
+        self.assertEqual(summary["gradleResolution"], False)
+        self.assertIn("/releases", summary["repositoryUrl"])
+        metadata = maven.parse_metadata(store.objects[maven.metadata_key("releases")])
+        self.assertIn("0.23.0", metadata["versions"])
+
+        # Tamper with the served AAR: checksum verification fails.
+        aar = served / "releases" / maven.COORDINATE_PATH / STABLE_VERSION / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}.aar"
+        aar.write_bytes(aar.read_bytes() + b"tampered")
+        with self.assertRaises(maven.MavenError):
+            maven.verify_repository(
+                "stable", STABLE_VERSION, base_url=base_url, public_key=public_key, resolve=False
+            )
+        # Missing artifact fails verification.
+        (served / "releases" / maven.COORDINATE_PATH / STABLE_VERSION / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}-sources.jar").unlink()
+        with self.assertRaises(maven.MavenError):
+            maven.verify_repository(
+                "stable", STABLE_VERSION, base_url=base_url, public_key=public_key, resolve=False
+            )
+
+    def test_verify_preview_unsigned_repository_without_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = make_repo(Path(directory) / "repo", PREVIEW_VERSION, channel="preview")
+            store = FakeStore()
+            maven.publish_repository(
+                repo, "preview", PREVIEW_VERSION, store=store,
+                endpoint="https://r2.invalid", bucket="xybrid-maven",
+            )
+            served = Path(tempfile.mkdtemp(prefix="xybrid-maven-http-"))
+            self.addCleanup(shutil.rmtree, served, ignore_errors=True)
+            store.dump(served)
+            base_url = self.serve(served)
+            summary = maven.verify_repository(
+                "preview", PREVIEW_VERSION, base_url=base_url, resolve=False
+            )
+            self.assertIn("/previews", summary["repositoryUrl"])
+            # A missing directory is a clear failure.
+            (served / "previews" / maven.COORDINATE_PATH / PREVIEW_VERSION).rename(
+                served / "previews" / maven.COORDINATE_PATH / "gone"
+            )
+            with self.assertRaisesRegex(maven.MavenError, "missing published object"):
+                maven.verify_repository("preview", PREVIEW_VERSION, base_url=base_url, resolve=False)
+
+    def test_verify_rejects_insecure_non_local_base_url(self):
+        with self.assertRaises(maven.MavenError):
+            maven.repository_url("http://maven.xybrid.dev", "stable")
+
+
+if __name__ == "__main__":
+    unittest.main()

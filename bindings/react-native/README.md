@@ -39,15 +39,56 @@ cd ios && pod install
   offline, point `XYBRID_NATIVES_BASE_URL` at a mirror, or
   `XYBRID_XCFRAMEWORK_PATH` at a local copy (directory or `.zip`). If your app
   targets iOS below 16.0, raise it in the Podfile (`platform :ios, '16.0'`).
-- **Android** — Gradle pulls `ai.xybrid:xybrid-kotlin` (the Kotlin SDK with
-  the native libraries) from Maven Central. It requires Android 10: set
-  `minSdkVersion = 29` (or higher) in the `ext` block of `android/build.gradle`.
-  Below that, the build fails at the manifest merge.
-- **Expo** — `npx expo install @xybrid/react-native`, then
-  `npx expo prebuild` / `npx expo run:ios|android`. The package needs no config
-  plugin, but the app's Android `minSdkVersion` must be 29 or higher: add
-  `expo-build-properties` with `android.minSdkVersion: 29` (or set the
-  `android.minSdkVersion=29` gradle property from your own config plugin).
+- **Android** — the React Native library declares no project repositories.
+  Gradle resolves `ai.xybrid:xybrid-kotlin` (the Kotlin SDK with the native
+  libraries) from the Xybrid Maven repository registered by the host. Add the
+  filtered repository in `android/settings.gradle` (recommended) or
+  `android/build.gradle`:
+
+  ```groovy
+  dependencyResolutionManagement {
+      repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+      repositories {
+          google()
+          mavenCentral()
+          maven {
+              url = uri("https://maven.xybrid.dev/releases")
+              content { includeGroup("ai.xybrid") }
+          }
+      }
+  }
+  ```
+
+  It requires Android 10: set `minSdkVersion = 29` (or higher) in the `ext`
+  block of `android/build.gradle`. Below that, the build fails at the manifest
+  merge. Stable artifacts are signed and immutable; historical Maven Central
+  versions remain resolvable through 0.23.0 (0.24.0 was not published there).
+- **Expo** — `npx expo install @xybrid/react-native`, add the opt-in plugin to
+  `app.json`, then `npx expo prebuild` / `npx expo run:ios|android`. The plugin
+  sets `android.minSdkVersion=29`, adds the filtered stable repository and is
+  idempotent across repeated prebuilds:
+
+  ```json
+  {
+    "expo": {
+      "plugins": [
+        "@xybrid/react-native"
+      ]
+    }
+  }
+  ```
+
+  Pass `["@xybrid/react-native", { "preview": "<exact-preview-version>" }]` to
+  test one exact preview from `https://maven.xybrid.dev/previews` (unsigned,
+  30-day lifetime) without changing the committed production dependency pin.
+  With `settings.gradle` repository management (`dependencyResolutionManagement`,
+  `PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS`), the plugin injects into settings.
+  React Native's own Gradle plugin may still declare project repositories on
+  some versions; `PREFER_SETTINGS` works with the plugin, while
+  `FAIL_ON_PROJECT_REPOS` can require configuring the React Native Gradle
+  plugin's settings mode or a host workaround. Preview versions are not
+  discoverable through shared metadata; use the coordinates printed by the
+  preview workflow run. The currently published npm package is release 0.20.0.
 
 ## Quick tour
 

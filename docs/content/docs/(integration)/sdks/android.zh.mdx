@@ -7,13 +7,43 @@ Android SDK 通过 BoltFFI 为 Xybrid 运行时提供原生 Kotlin 绑定，支�
 
 ## 安装
 
-从 Maven Central 添加 Xybrid SDK：
+在 `settings.gradle.kts` 中添加经过筛选的 Xybrid Maven 仓库：
+
+```kotlin title="settings.gradle.kts"
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.xybrid.dev/releases")
+            content { includeGroup("ai.xybrid") }
+        }
+    }
+}
+```
+
+然后在 `build.gradle.kts` 中添加 Xybrid SDK：
 
 ```kotlin title="build.gradle.kts"
 dependencies {
     implementation("ai.xybrid:xybrid-kotlin:0.24.0")
 }
 ```
+
+只有 `ai.xybrid` 会从 Xybrid 仓库解析；其他依赖仍来自 Google 和 Maven Central。稳定版本不可变且已签名。历史上发布在 Maven Central 的版本仍可解析：Maven Central 上的 Kotlin SDK 止于 0.23.0，0.24.0 未发布到该处，切换后的版本从 `https://maven.xybrid.dev/releases` 分发。
+
+### 预览版本
+
+手动预览版本未签名、保留 30 天，并使用精确版本（`<workspace-version>-dev.<12-character commit sha>.<run-id>`）。在稳定仓库旁添加同样仅筛选 `ai.xybrid` 的预览仓库：
+
+```kotlin
+maven {
+    url = uri("https://maven.xybrid.dev/previews")
+    content { includeGroup("ai.xybrid") }
+}
+```
+
+依赖中必须固定精确的预览版本；预览版本不发布共享的 `maven-metadata.xml`，版本号请使用工作流运行结果中报告的坐标。
 
 最低 SDK 版本：0.16.0 及更高版本为 **29**（Android 10）：请在应用的 `defaultConfig` 中将 `minSdk` 设为 29 或更高，否则构建会在清单合并阶段失败。0.16.0 之前的版本为 **24**（Android 7.0）。
 

@@ -17,7 +17,7 @@ The same version is published across all distribution channels:
 |----------------|-----------------------------------------------------------------|
 | crates.io      | [`xybrid`](https://crates.io/crates/xybrid)                      |
 | pub.dev        | [`xybrid_flutter`](https://pub.dev/packages/xybrid_flutter)     |
-| Maven Central  | [`ai.xybrid:xybrid-kotlin`](https://central.sonatype.com/artifact/ai.xybrid/xybrid-kotlin) |
+| Android Maven  | [`ai.xybrid:xybrid-kotlin`](https://maven.xybrid.dev/releases/ai/xybrid/xybrid-kotlin/) (Cloudflare R2) |
 | Swift PM       | this repository (tag / `swift` branch)                          |
 | GitHub Releases| CLI binaries, XCFramework, Android libraries                    |
 
@@ -51,10 +51,17 @@ automatically when you resolve the package.
 
 ### Package registries
 
-crates.io, pub.dev, and Maven Central serve packages over authenticated HTTPS
+crates.io, pub.dev, and the Xybrid Maven repository
+(`https://maven.xybrid.dev/releases`) serve packages over authenticated HTTPS
 and record per-package checksums; their tooling verifies integrity on install.
-Always depend on a pinned version and let your lock file (`Cargo.lock`,
-`pubspec.lock`, etc.) record the resolved checksum.
+Stable Android Maven artifacts are immutable and GPG-signed, and their signed
+publication manifest is attached to the GitHub Release as
+`xybrid-maven-v<version>.zip`. Maven Central retains historical releases
+through 0.23.0 (0.24.0 was not published there); releases after the cutover ship
+from the Xybrid repository. Preview builds at
+`https://maven.xybrid.dev/previews` are unsigned, exact-versioned and expire
+after 30 days. Always depend on a pinned version and let your lock file
+(`Cargo.lock`, `pubspec.lock`, etc.) record the resolved checksum.
 
 ## Reporting a problem
 

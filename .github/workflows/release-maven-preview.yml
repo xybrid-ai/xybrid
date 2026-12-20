@@ -1,0 +1,321 @@
+# Purpose: Manual: build a master-only speech-enabled Kotlin Maven preview and publish it to previews/.
+name: "Release: Maven preview (manual)"
+
+# A preview is a master-only, manually dispatched development build of the
+# Kotlin/Android SDK. It reuses the release native machinery (Bazel speech AAR,
+# zzz gate, release zip packaging, Gradle Maven staging) but never edits the
+# committed version, never receives production GPG credentials and only ever
+# writes to previews/. The version is unique per workflow run:
+#
+#   <workspace-version>-dev.<12-character commit sha>.<workflow run id>
+#
+# The staged repository is uploaded as a run artifact from the unprivileged
+# build job, so retrying the credential-bearing publication jobs of the same
+# run reuses the exact staged bytes. Preview objects expire through the
+# bucket's 30-day lifecycle rule on the previews/ prefix; no shared
+# maven-metadata.xml is published for previews.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-maven-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: read-all
+
+env:
+  # NDK r27 for the dlopen probe/readelf helpers; Bazel downloads its own
+  # pinned NDK, as in build-android.yml and test-zzz-android.yml.
+  NDK_VERSION: "27.0.12077973"
+
+jobs:
+  # Unprivileged build job: the only secret is the master-only speech engine
+  # environment, used in one staging step straight after checkout and deleted
+  # before Gradle or any third-party action runs. No R2 or GPG credentials.
+  build-preview:
+    name: Build preview Maven repository
+    if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'
+    environment: zzz-engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true  # //:llama_src = vendor/llama-cpp
+          persist-credentials: false
+
+      - name: Derive the unique preview version
+        id: version
+        run: |
+          set -euo pipefail
+          COMMIT="${GITHUB_SHA}"
+          if [ "$(git rev-parse HEAD)" != "$COMMIT" ]; then
+            echo "::error::Checked-out revision does not match github.sha (${COMMIT})."
+            exit 1
+          fi
+          VERSION=$(python3 tools/scripts/maven.py preview-version --commit "$COMMIT" --run-id "$GITHUB_RUN_ID")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "Preview version: ${VERSION} (commit ${COMMIT}, run ${GITHUB_RUN_ID})"
+
+      # The only step that sees the engine credentials. It fails closed: a
+      # preview is always speech-enabled, like a release. Same staging layout
+      # as release-prep.yml's build-android.
+      - name: Stage the pinned speech engine (arm64-v8a)
+        env:
+          ZZZ_GITHUB_TOKEN: ${{ secrets.ZZZ_GITHUB_TOKEN }}
+          ZZZ_RELEASE_REPOSITORY: ${{ secrets.ZZZ_RELEASE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ZZZ_GITHUB_TOKEN" ] || [ -z "$ZZZ_RELEASE_REPOSITORY" ]; then
+            echo "::error title=Speech engine unavailable::ZZZ_GITHUB_TOKEN/ZZZ_RELEASE_REPOSITORY are not set for this run. Preview builds ship Phonon/Kitten TTS 2 speech in arm64-v8a and require the master-only zzz-engine environment."
+            exit 1
+          fi
+          umask 077
+          inputs="$RUNNER_TEMP/zzz-inputs"
+          mkdir -m 0700 "$inputs"
+          for target in aarch64-linux-android; do
+            slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
+              --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
+            mv -T -- "$slice" "$inputs/$target"
+          done
+          rm -rf "$RUNNER_TEMP/zzz-cache" "$RUNNER_TEMP/zzz-staging"
+
+      - name: Verify the staged engine inputs
+        env:
+          XYBRID_ZZZ_PREBUILT_DIR: ${{ runner.temp }}/zzz-inputs/aarch64-linux-android
+        run: |
+          set -euo pipefail
+          test "$(stat -c %a "$RUNNER_TEMP/zzz-inputs")" = 700
+          python3 -I tools/scripts/zzz_pull.py --target aarch64-linux-android --verify-only > /dev/null
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+
+      - name: Configure BuildBuddy remote config
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: tools/scripts/write-buildbuddy-rc.sh
+
+      - name: Cache the pinned macOS SDK
+        uses: ./.github/actions/bazel-repo-cache
+        with:
+          macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
+
+      - name: Build the Android AAR with arm64-v8a speech (Bazel on RBE)
+        run: |
+          set -euo pipefail
+          zzz=(--//:tts_zzz=true
+            "--repo_env=XYBRID_ZZZ_PREBUILT_DIR=$RUNNER_TEMP/zzz-inputs"
+            "--repo_env=XYBRID_ZZZ_PYTHON=$(command -v python3)")
+          bazelisk build --config=remote -c opt "${zzz[@]}" //bindings/kotlin:xybrid_kotlin_aar
+          aar=$(tools/scripts/bazel-output.sh //bindings/kotlin:xybrid_kotlin_aar --config=remote -c opt "${zzz[@]}")
+          mkdir -p "$RUNNER_TEMP/android"
+          cp -L "$aar" "$RUNNER_TEMP/android/xybrid-kotlin.aar"
+
+      # Nothing below needs the private inputs; everything after this point
+      # runs third-party toolchains and actions.
+      - name: Delete the staged engine inputs
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/zzz-*
+
+      - name: Gate the AAR (arm64-v8a speech, notices, API levels)
+        run: |
+          python3 tools/scripts/verify_zzz_android.py aar "$RUNNER_TEMP/android/xybrid-kotlin.aar" \
+            --readelf readelf --speech --min-sdk 29
+
+      - name: Pack and gate the release-style native zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zip="dist/xybrid-android-preview-${VERSION}.zip"
+          python3 tools/scripts/verify_zzz_android.py pack-dist \
+            "$RUNNER_TEMP/android/xybrid-kotlin.aar" "$zip"
+          python3 tools/scripts/verify_zzz_android.py dist "$zip" --readelf readelf
+          python3 tools/scripts/verify_zzz_android.py stage-gradle "$zip" --kotlin-dir bindings/kotlin
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Build and gate the Gradle AAR (preview version)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd bindings/kotlin && ./gradlew bundleReleaseAar -PxybridPreviewVersion="$VERSION" --console=plain)
+          python3 tools/scripts/verify_zzz_android.py aar \
+            bindings/kotlin/build/outputs/aar/xybrid-kotlin-release.aar \
+            --readelf readelf --speech --min-sdk 29
+
+      - name: Generate and validate the preview Maven repository
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd bindings/kotlin && ./gradlew publishAllPublicationsToStagingRepository \
+            -PxybridPreviewVersion="$VERSION" --console=plain)
+          python3 tools/scripts/maven.py validate --channel preview --version "$VERSION" \
+            --repo bindings/kotlin/build/maven-staging
+
+      # Run-scoped artifact: retries of the same run reuse these exact staged
+      # bytes, and previews are unsigned (no production GPG credentials).
+      - name: Preserve the staged preview repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-maven-staging
+          path: bindings/kotlin/build/maven-staging
+          if-no-files-found: error
+          retention-days: 3
+
+  # The isolated credential-bearing R2 publication job. It receives no GPG
+  # credentials, cannot write GitHub releases and cannot trigger npm.
+  publish-preview:
+    name: Publish preview to previews/
+    if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'
+    needs: [build-preview]
+    environment: maven-preview
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MAVEN_BASE_URL: ${{ vars.MAVEN_BASE_URL || 'https://maven.xybrid.dev' }}
+      R2_MAVEN_ENDPOINT: ${{ vars.R2_MAVEN_ENDPOINT }}
+      R2_MAVEN_BUCKET: ${{ vars.R2_MAVEN_BUCKET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned R2 client
+        run: python3 -m pip install --disable-pip-version-check --no-input -r tools/scripts/maven-requirements.txt
+
+      - name: Download the staged preview repository
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preview-maven-staging
+          path: ${{ runner.temp }}/maven-staging
+
+      - name: Validate the staged preview repository
+        env:
+          VERSION: ${{ needs.build-preview.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/maven.py validate --channel preview --version "$VERSION" \
+            --repo "$RUNNER_TEMP/maven-staging"
+
+      - name: Plan the preview publication (dry run)
+        env:
+          VERSION: ${{ needs.build-preview.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/maven.py publish --dry-run --channel preview \
+            --version "$VERSION" --staging-dir "$RUNNER_TEMP/maven-staging" \
+            --base-url "$MAVEN_BASE_URL"
+
+      - name: Publish the preview to previews/
+        env:
+          VERSION: ${{ needs.build-preview.outputs.version }}
+          R2_MAVEN_ACCESS_KEY_ID: ${{ secrets.R2_MAVEN_ACCESS_KEY_ID }}
+          R2_MAVEN_SECRET_ACCESS_KEY: ${{ secrets.R2_MAVEN_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/maven.py publish --channel preview \
+            --version "$VERSION" --staging-dir "$RUNNER_TEMP/maven-staging" \
+            --base-url "$MAVEN_BASE_URL"
+
+  # Anonymous public verification and the operator-facing summary. No secrets.
+  verify-preview:
+    name: Verify preview and report coordinates
+    if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'
+    needs: [build-preview, publish-preview]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      MAVEN_BASE_URL: ${{ vars.MAVEN_BASE_URL || 'https://maven.xybrid.dev' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Verify the public preview repository
+        env:
+          VERSION: ${{ needs.build-preview.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/maven.py verify --channel preview \
+            --version "$VERSION" --base-url "$MAVEN_BASE_URL"
+
+      - name: Report preview coordinates and installation instructions
+        env:
+          VERSION: ${{ needs.build-preview.outputs.version }}
+          COMMIT: ${{ needs.build-preview.outputs.commit }}
+        run: |
+          set -euo pipefail
+          case "$MAVEN_BASE_URL" in
+            https://*) BASE="$MAVEN_BASE_URL" ;;
+            *) BASE="https://maven.xybrid.dev" ;;
+          esac
+          REPOSITORY="${BASE%/}/previews"
+          EXPIRES=$(date -u -d '+30 days' +%Y-%m-%d 2>/dev/null || date -u -v+30d +%Y-%m-%d)
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### Xybrid Kotlin preview ${VERSION}
+
+          - **Coordinates:** \`ai.xybrid:xybrid-kotlin:${VERSION}\`
+          - **Commit:** \`${COMMIT}\`
+          - **Repository:** ${REPOSITORY}
+          - **Expected expiration:** ${EXPIRES} (30-day lifecycle on \`previews/\`)
+
+          This preview is unsigned and is removed by the preview lifecycle rule.
+          The committed dependency pins were not changed.
+
+          \`\`\`kotlin
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  maven {
+                      url = uri("${REPOSITORY}")
+                      content { includeGroup("ai.xybrid") }
+                  }
+              }
+          }
+
+          dependencies {
+              implementation("ai.xybrid:xybrid-kotlin:${VERSION}")
+          }
+          \`\`\`
+
+          Verify it locally with:
+
+          \`\`\`
+          python3 tools/scripts/maven.py verify --channel preview --version ${VERSION} --base-url ${BASE%/}
+          \`\`\`
+          EOF

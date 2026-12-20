@@ -32,7 +32,7 @@ name: "Release: Prepare"
 #   5. Opens a PR: release/v<version> → master.
 #
 # At this point a human reviews the PR. Nothing is published externally:
-# no public release, no crates.io / pub.dev / Maven Central publishes, no
+# no public release, no crates.io / pub.dev / Xybrid Maven repository publishes, no
 # git tag (drafts hold a target tag name but only materialize the tag at
 # publish time). Closing the PR without merging aborts cleanly; the draft
 # release lingers until the next release-prep run replaces it.
@@ -846,7 +846,7 @@ jobs:
             --readelf readelf --speech --min-sdk 29
 
       # The release zip: the AAR's jni/<abi>/ directories at the root (the
-      # bindings/kotlin/libs/ layout publish-kotlin stages from) plus the
+      # bindings/kotlin/libs/ layout maven-bundle stages from) plus the
       # notices (assets/xybrid/llama/NOTICE and assets/xybrid/zzz/), gated
       # again as the exact bytes that ship.
       - name: Prepare artifact with version
@@ -878,12 +878,12 @@ jobs:
           retention-days: 3
 
   # =========================================================================
-  # Replay release-publish.yml's publish-kotlin on the release zip before the
+  # Replay release-publish.yml's maven-bundle on the release zip before the
   # draft exists: gate the zip, stage it for Gradle, ./gradlew
-  # bundleReleaseAar, gate the Gradle-built AAR. publish-kotlin runs the same
+  # bundleReleaseAar, gate the Gradle-built AAR. maven-bundle runs the same
   # steps again after publish-release has made the tag public; a failure there
-  # (an AGP-added AAR entry, a stripping change) would leave Maven Central and
-  # React Native behind an already public release. A separate job: Gradle runs
+  # (an AGP-added AAR entry, a stripping change) would leave the Xybrid Maven
+  # repository and React Native behind an already public release. A separate job: Gradle runs
   # third-party plugin code, so it gets no environment, no secrets and no
   # id-token or attestation rights, and it handles only the gated zip, which
   # becomes a public release asset anyway.
@@ -917,7 +917,7 @@ jobs:
         with:
           packages: platform-tools
 
-      # The same commands as publish-kotlin, on the same bytes.
+      # The same commands as maven-bundle, on the same bytes.
       - name: Gate the release zip and stage it for Gradle
         env:
           TAG: ${{ needs.check-release-branch.outputs.tag }}
@@ -1651,7 +1651,8 @@ jobs:
             echo "### Artifacts"
             echo
             echo "**Android**"
-            echo "- Maven Central: \`ai.xybrid:xybrid-kotlin:${TAG#v}\` (minSdk 29, Android 10); arm64-v8a includes Phonon/Kitten TTS 2 speech"
+            echo "- Maven repository: \`https://maven.xybrid.dev/releases\` — \`ai.xybrid:xybrid-kotlin:${TAG#v}\` (signed, minSdk 29, Android 10); arm64-v8a includes Phonon/Kitten TTS 2 speech"
+            echo "- Preserved signed publication: \`xybrid-maven-v${TAG#v}.zip\` (manifest, checksums, signatures)"
             echo "- \`xybrid-android-${TAG}.zip\` — Native .so files for arm64-v8a (with Phonon/Kitten TTS 2 speech), armeabi-v7a and x86_64 (without speech), plus the third-party notices under \`assets/xybrid/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Copy only the ABI directories into \`jniLibs\`, ship all of \`assets/xybrid/\` with your app's assets, and set minSdk 29 (Android 10)"
             echo
             echo "**Flutter**"
@@ -1687,7 +1688,7 @@ jobs:
           # android-libs and xcframework are kept for three days only (both
           # link the speech engine), and the download above skips an expired
           # artifact without failing. A re-run after one expired would
-          # otherwise create a draft without the zip that publish-kotlin, or
+          # otherwise create a draft without the zip that maven-bundle, or
           # Package.swift and the React Native pod, need once the tag is public.
           for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do
             if [ ! -f "artifacts/$zip" ]; then
@@ -1860,7 +1861,7 @@ jobs:
           When this PR merges, the **Release Publish** workflow will:
           - Tag the merge commit \`${TAG}\`
           - Publish the draft release (asset URLs become public)
-          - Publish to crates.io, pub.dev, and Maven Central
+          - Publish to crates.io, pub.dev, and the Xybrid Maven repository
           - Update the \`swift\` branch
 
           Close this PR (without merging) to abort. The draft release will

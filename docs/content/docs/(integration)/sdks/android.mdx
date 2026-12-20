@@ -7,13 +7,51 @@ The Android SDK provides native Kotlin bindings to the Xybrid runtime via BoltFF
 
 ## Installation
 
-Add the Xybrid SDK from Maven Central:
+Add the filtered Xybrid Maven repository in `settings.gradle.kts`:
+
+```kotlin title="settings.gradle.kts"
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.xybrid.dev/releases")
+            content { includeGroup("ai.xybrid") }
+        }
+    }
+}
+```
+
+Then add the Xybrid SDK in `build.gradle.kts`:
 
 ```kotlin title="build.gradle.kts"
 dependencies {
     implementation("ai.xybrid:xybrid-kotlin:0.24.0")
 }
 ```
+
+Only `ai.xybrid` is resolved from the Xybrid repository; all other
+dependencies stay on Google and Maven Central. Stable releases are immutable
+and signed. Historical Maven Central versions remain resolvable: Maven Central
+hosts the Kotlin SDK through 0.23.0, 0.24.0 was not published there, and
+releases after the cutover ship from `https://maven.xybrid.dev/releases`.
+
+### Previews
+
+Manual previews are unsigned, expire after 30 days and use exact versions
+(`<workspace-version>-dev.<12-character commit sha>.<run-id>`). Add the
+preview repository alongside the stable one, also filtered to `ai.xybrid`:
+
+```kotlin
+maven {
+    url = uri("https://maven.xybrid.dev/previews")
+    content { includeGroup("ai.xybrid") }
+}
+```
+
+Pin the exact preview version in the dependency; previews publish no shared
+`maven-metadata.xml`, so version discovery must use the coordinates reported by
+the workflow run.
 
 Minimum SDK: **29** (Android 10) for releases 0.16.0 and later: set `minSdk = 29` or higher in your app's `defaultConfig`, or the build fails at the manifest merge. Releases before 0.16.0 need **24** (Android 7.0).
 

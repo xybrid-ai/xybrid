@@ -64,40 +64,67 @@ def step_if(step):
 class PublishDependencyOrderTests(unittest.TestCase):
     def test_react_native_stages_after_kotlin_is_public(self):
         job = workflow_jobs()["publish-npm"]
-        self.assertIn("publish-kotlin", needs(job))
+        self.assertIn("verify-kotlin-maven", needs(job))
         publish_steps = steps(job)
-        wait = next(i for i, step in enumerate(publish_steps) if "Wait for the Kotlin SDK" in step)
+        wait = next(
+            i for i, step in enumerate(publish_steps)
+            if "Wait for the Kotlin SDK in the Xybrid Maven repository" in step
+        )
         stage = next(i for i, step in enumerate(publish_steps) if "npm stage publish" in step)
         self.assertLess(wait, stage)
-        self.assertIn('xybrid-kotlin-${VERSION}.pom', publish_steps[wait])
+        self.assertIn("maven.py verify --channel stable", publish_steps[wait])
+        self.assertIn('--base-url "$MAVEN_BASE_URL"', publish_steps[wait])
         self.assertIn('exit 1', publish_steps[wait])
 
-    def test_kotlin_publish_only_submits_a_missing_version(self):
-        publish = next(step for step in steps(workflow_jobs()["publish-kotlin"])
-                       if step.startswith("name: Publish to Maven Central\n"))
-        script = textwrap.dedent(publish.split("        run: |\n", 1)[1])
-        # Exercise the actual workflow shell without contacting a registry.
-        probe = 'curl() { printf "%s" "$HTTP_CODE"; return "$CURL_EXIT"; }\n'
-        with tempfile.TemporaryDirectory() as directory:
-            gradle = Path(directory) / "gradlew"
-            gradle.write_text('#!/bin/sh\necho "gradle $*"\n')
-            gradle.chmod(0o755)
-            for http, curl_exit, ok, uploads in [
-                ("200", "0", True, False),
-                ("404", "0", True, True),
-                ("429", "0", False, False),
-                ("000", "7", False, False),
-            ]:
-                with self.subTest(http=http):
-                    result = subprocess.run(
-                        ["bash", "-c", probe + script], cwd=directory, capture_output=True, text=True,
-                        env={"VERSION": "1.0.0", "KOTLIN_MAVEN_BASE": "https://example.invalid",
-                             "HTTP_CODE": http, "CURL_EXIT": curl_exit},
-                    )
-                    self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
-                    commands = [line for line in result.stdout.splitlines() if line.startswith("gradle ")]
-                    expected = ["gradle publishAndReleaseToMavenCentral --no-configuration-cache"] if uploads else []
-                    self.assertEqual(commands, expected)
+    def test_maven_publication_separates_privileges_and_reuses_the_bundle(self):
+        jobs = workflow_jobs()
+        bundle = jobs["maven-bundle"]
+        sign = jobs["maven-sign"]
+        preserve = jobs["maven-preserve"]
+        publish = jobs["publish-kotlin"]
+        verify = jobs["verify-kotlin-maven"]
+        # Gradle execution gets no signing or R2 credentials.
+        self.assertNotIn("environment:", bundle)
+        for absent in ("GPG_", "R2_MAVEN_ACCESS_KEY_ID", "R2_MAVEN_SECRET_ACCESS_KEY", "ZZZ_"):
+            self.assertNotIn(absent, bundle)
+        self.assertIn("publishAllPublicationsToStagingRepository", bundle)
+        self.assertIn("maven.py validate --channel stable", bundle)
+        self.assertIn("xybrid-maven-v${VERSION}.zip", bundle)
+        self.assertIn("gh release view", bundle)
+        # Signing gets GPG secrets only, not R2.
+        self.assertIn("GPG_PRIVATE_KEY", sign)
+        self.assertIn("GPG_PASSPHRASE", sign)
+        self.assertNotIn("R2_MAVEN_ACCESS_KEY_ID", sign)
+        self.assertNotIn("R2_MAVEN_SECRET_ACCESS_KEY", sign)
+        self.assertIn("maven.py stage", sign)
+        self.assertIn("--bundle-out", sign)
+        self.assertIn("needs.maven-bundle.outputs.exists != 'true'", sign)
+        # Preserve attaches without --clobber and has contents write only.
+        self.assertIn("contents: write", preserve)
+        self.assertIn("gh release upload", preserve)
+        self.assertNotIn("--clobber", preserve)
+        self.assertIn("needs.maven-bundle.outputs.exists != 'true'", preserve)
+        # R2 publication gets R2 secrets only, never production GPG keys.
+        self.assertIn("R2_MAVEN_ACCESS_KEY_ID", publish)
+        self.assertIn("R2_MAVEN_SECRET_ACCESS_KEY", publish)
+        self.assertNotIn("GPG_PRIVATE_KEY", publish)
+        self.assertNotIn("GPG_PASSPHRASE", publish)
+        self.assertIn("maven-requirements.txt", publish)
+        self.assertIn("gh release download", publish)
+        self.assertIn("maven.py validate --bundle --channel stable", publish)
+        self.assertIn("maven.py publish --dry-run --channel stable", publish)
+        self.assertIn("maven.py publish --channel stable", publish)
+        self.assertIn("--bundle", publish)
+        # Public verification needs publication and checks the real repository.
+        self.assertIn("publish-kotlin", needs(verify))
+        self.assertIn("maven.py verify --channel stable", verify)
+        self.assertNotIn("R2_MAVEN_", verify)
+        self.assertNotIn("GPG_PRIVATE_KEY", verify)
+        # npm staging depends on successful public verification.
+        self.assertIn("verify-kotlin-maven", needs(jobs["publish-npm"]))
+        # The R2 client is pinned.
+        requirements = (ROOT / "tools/scripts/maven-requirements.txt").read_text(encoding="utf-8")
+        self.assertRegex(requirements, r"(?m)^boto3==[0-9]+\.[0-9]+\.[0-9]+$")
 
     def test_local_dependencies_publish_before_their_consumers(self):
         workflow = WORKFLOW.read_text()

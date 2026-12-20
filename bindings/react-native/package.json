@@ -20,7 +20,9 @@
     "react-native-xybrid.podspec",
     "README.md",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "app.plugin.js",
+    "plugin"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests/types",
