@@ -6648,6 +6648,8 @@ dependencies = [
  "cc",
  "cmake",
  "flate2",
+ "serde",
+ "serde_json",
  "sha2",
  "tar",
  "ureq 2.12.1",

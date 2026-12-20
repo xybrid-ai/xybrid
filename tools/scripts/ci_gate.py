@@ -207,6 +207,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-core/src/runtime_adapter/grammar.rs",
         ".github/llamacpp-version.json",
         "tools/scripts/llamacpp_update.py",
+        "tools/scripts/native_build.py",
         "integration-tests/tests/llamacpp_release.rs",
         "crates/xybrid-core/tests/llamacpp_stream_text.rs",
     ],
@@ -390,6 +391,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "integration-tests/src/**",
         "integration-tests/tests/decision_conformance.rs",
         "tools/conformance/decision/**",
+        # stage_native.py takes the archives it stages from native-build.json.
+        "tools/scripts/native_build.py",
         "vendor/llama-cpp",
         "vendor/whisper-cpp",
         "vendor/transcribe-cpp",

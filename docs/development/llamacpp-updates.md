@@ -43,9 +43,10 @@ still requires the complete matrix.
 
 SDK builds disable llama.cpp's application and CLI tools and enable standalone
 mtmd for vision. Static vision builds also stage and link upstream's internal
-`vendor-hash` archive. Cargo, Bazel, and the native publisher must all carry
-that dependency; an incomplete prebuilt slice falls back to a source build.
-The native dependency check below reports a new dependency of that kind
+`vendor-hash` archive. Cargo, the native publisher and the decision
+conformance stager take that dependency from `native-build.json`; Bazel still
+lists it in `BUILD.bazel`. An incomplete prebuilt slice falls back to a source
+build. The native dependency check below reports a new dependency of that kind
 before anything compiles.
 
 ## Native dependency check
@@ -57,6 +58,26 @@ every build sets; the system libraries upstream links; and the published
 target and feature-set matrix. `tools/scripts/native_build.py` reads and
 validates it. Toolchain settings (CPU baselines, the NDK, Xcode, the MSVC CRT,
 sysroots) stay in each build system.
+
+The definition reaches every Cargo-side consumer from one edit:
+
+- Cargo's build script (`native_build.rs`) sets the CMake options from it,
+  stages the archives upstream does not install, links every archive of the
+  build's profile in order with the system libraries, and checks a prebuilt
+  slice for exactly those archives. It also publishes the ggml link line to
+  whisper.cpp and transcribe.cpp as `DEP_LLAMA_GGML_LINK_LIBS`.
+- `natives-push.sh` refuses to publish a slice with an archive missing, empty
+  or not a static archive (`native_build.py check-slice`).
+- The release readiness check requires a manifest row for every slice the
+  definition publishes, and `test_native_build.py` keeps `build-natives.yml`'s
+  matrix equal to it.
+- The decision conformance stager copies the archives a Linux vision build
+  links out of the oracle's build tree.
+
+`crates/llama-cpp-sys/tests/native-build-profiles.json` holds every published
+slice's resolved profile. Regenerate it after editing the definition
+(`python3 tools/scripts/native_build.py profiles > <that file>`) and review the
+diff: the Python tests and Cargo's reader both check it.
 
 `tools/scripts/native_build_drift.py` configures the vendored llama.cpp with
 the definition's options and one consumer target, without compiling it, and
@@ -111,8 +132,10 @@ arm64) and checking the embedded chat template.
 
 After the update PR merges, the existing `build-natives.yml` publishes fresh
 native slices and opens its generated manifest PR. Review and merge that PR.
-The bot waits for the manifest's llama.cpp commit and all three source hashes
-to match, and requires every base/vision target in the native build matrix.
+The bot waits for the manifest's llama.cpp commit and its source hashes
+(`wrapper.cpp`, `wrapper.h`, `build.rs`, `native-build.json`,
+`native_build.rs`) to match, and requires a row for every slice
+`native-build.json` publishes.
 It also verifies that the slices are anonymously reachable before cutting a
 release branch.
 

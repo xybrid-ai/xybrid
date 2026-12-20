@@ -8,9 +8,10 @@
 #
 # The manifest is the PUBLISHER's declaration. It records:
 #   - the source identity every published slice was built from (pinned
-#     llama.cpp commit + plain sha256 of wrapper.cpp, wrapper.h, build.rs), so
-#     a consumer whose local sources differ skips the download instead of
-#     linking a stale archive;
+#     llama.cpp commit + plain sha256 of wrapper.cpp, wrapper.h, build.rs,
+#     native-build.json and its reader native_build.rs), so a consumer whose
+#     local sources differ skips the download instead of linking a stale
+#     archive;
 #   - one `slice` row per (target, feature-set) with the layer blob digest.
 #
 # Note what is NOT here: the publisher fingerprint from natives-fingerprint.sh.
@@ -19,7 +20,7 @@
 # would compute a different key and always miss. Consumers select by target +
 # features + ABI attributes; the publisher declares the digest.
 #
-# Rows from the previous manifest are CARRIED FORWARD when the four source
+# Rows from the previous manifest are CARRIED FORWARD when the source
 # fields are unchanged and this run produced no row for that (target,
 # features). A matrix row that flaked (runner outage, registry 5xx) must not
 # turn into a PR that deletes a slice which is still published and still
@@ -86,12 +87,14 @@ sha256() {
 LLAMA_SHA="$(grep -E 'const LLAMA_CPP_COMMIT' "$SYS/build.rs" | grep -oE '[0-9a-f]{40}' || true)"
 [ -n "$LLAMA_SHA" ] || { echo "natives-manifest: could not read LLAMA_CPP_COMMIT from $SYS/build.rs" >&2; exit 1; }
 
-# These three are hashed as WHOLE FILES, deliberately: build.rs recomputes the
-# same three hashes and compares them field by field. No combining formula
-# means no way for the two implementations to drift apart.
+# These are hashed as WHOLE FILES, deliberately: build.rs recomputes the same
+# hashes and compares them field by field. No combining formula means no way
+# for the two implementations to drift apart.
 WRAPPER_CPP="$(sha256 "$SYS/wrapper.cpp")"
 WRAPPER_H="$(sha256 "$SYS/wrapper.h")"
 BUILD_RS="$(sha256 "$SYS/build.rs")"
+NATIVE_BUILD="$(sha256 "$SYS/native-build.json")"
+NATIVE_BUILD_RS="$(sha256 "$SYS/native_build.rs")"
 
 TMP="$(mktemp)"
 ROWS_TMP="$(mktemp)"
@@ -104,15 +107,18 @@ trap 'rm -f "$TMP" "$ROWS_TMP"' EXIT
   echo "# this build's target triple + feature set, verifies its sha256, and links"
   echo "# it instead of running cmake. Any mismatch falls back to a source build."
   echo "#"
-  echo "# The four source fields below pin what the slices were built from. Edit"
-  echo "# wrapper.cpp, wrapper.h, build.rs, or the llama.cpp pin without"
-  echo "# republishing and every row here is ignored, by design."
+  echo "# The source fields below pin what the slices were built from. Edit"
+  echo "# wrapper.cpp, wrapper.h, build.rs, native-build.json, native_build.rs,"
+  echo "# or the llama.cpp pin without republishing and every row here is"
+  echo "# ignored, by design."
   echo "version 1"
   echo "registry $PKG"
   echo "llama_commit $LLAMA_SHA"
   echo "wrapper_cpp $WRAPPER_CPP"
   echo "wrapper_h $WRAPPER_H"
   echo "build_rs $BUILD_RS"
+  echo "native_build $NATIVE_BUILD"
+  echo "native_build_rs $NATIVE_BUILD_RS"
 } > "$TMP"
 
 # New rows from this run. Collected into a file rather than piped straight
@@ -147,7 +153,9 @@ if [ -f "$OUT" ]; then
      && [ "$(prev_field llama_commit)" = "$LLAMA_SHA" ] \
      && [ "$(prev_field wrapper_cpp)" = "$WRAPPER_CPP" ] \
      && [ "$(prev_field wrapper_h)" = "$WRAPPER_H" ] \
-     && [ "$(prev_field build_rs)" = "$BUILD_RS" ]; then
+     && [ "$(prev_field build_rs)" = "$BUILD_RS" ] \
+     && [ "$(prev_field native_build)" = "$NATIVE_BUILD" ] \
+     && [ "$(prev_field native_build_rs)" = "$NATIVE_BUILD_RS" ]; then
     while read -r kind target features digest rest; do
       [ "${kind:-}" = "slice" ] || continue
       if grep -qE "^slice $target $features " "$ROWS_TMP"; then

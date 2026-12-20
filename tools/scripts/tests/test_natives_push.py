@@ -49,7 +49,7 @@ class NativesPushTests(unittest.TestCase):
                 names.append("ggml-vulkan")
             prefix, suffix = ("", ".lib") if "windows-msvc" in target else ("lib", ".a")
             for name in names:
-                (libraries / f"{prefix}{name}{suffix}").write_bytes(b"archive")
+                (libraries / f"{prefix}{name}{suffix}").write_bytes(b"!<arch>\nmembers")
 
             result = subprocess.run(
                 ["bash", str(SCRIPT), target, features, str(export)],
@@ -76,27 +76,40 @@ class NativesPushTests(unittest.TestCase):
                 (slice_dir / "native.tar.gz").exists(),
             )
 
+    # The feature sets each target supports (native-build.json): Vulkan is
+    # Linux only.
+    VISION_SLICES = (
+        ("x86_64-unknown-linux-gnu", "vision"),
+        ("x86_64-unknown-linux-gnu", "vision-vulkan"),
+        ("x86_64-pc-windows-msvc", "vision"),
+    )
+
     def test_vision_without_hash_is_rejected_before_publication(self):
-        for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
-            for features in ("vision", "vision-vulkan"):
-                with self.subTest(target=target, features=features):
-                    result, push, packed = self.publish(target, features, include_hash=False)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("vendor-hash", result.stderr)
-                    self.assertIn("refusing to publish incomplete slice", result.stderr)
-                    self.assertIsNone(push)
-                    self.assertFalse(packed)
+        for target, features in self.VISION_SLICES:
+            with self.subTest(target=target, features=features):
+                result, push, packed = self.publish(target, features, include_hash=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("vendor-hash", result.stderr)
+                self.assertIn("refusing to publish incomplete slice", result.stderr)
+                self.assertIsNone(push)
+                self.assertFalse(packed)
 
     def test_complete_vision_slice_is_published(self):
-        for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
-            for features in ("vision", "vision-vulkan"):
-                with self.subTest(target=target, features=features):
-                    result, push, packed = self.publish(target, features, include_hash=True)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIsNotNone(push)
-                    self.assertEqual(push.splitlines()[0], "push")
-                    self.assertIn(f"dev.xybrid.features={features}", push)
-                    self.assertTrue(packed)
+        for target, features in self.VISION_SLICES:
+            with self.subTest(target=target, features=features):
+                result, push, packed = self.publish(target, features, include_hash=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsNotNone(push)
+                self.assertEqual(push.splitlines()[0], "push")
+                self.assertIn(f"dev.xybrid.features={features}", push)
+                self.assertTrue(packed)
+
+    def test_a_feature_set_the_target_cannot_build_is_refused(self):
+        result, push, packed = self.publish("x86_64-pc-windows-msvc", "vision-vulkan", include_hash=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not supported on windows", result.stderr)
+        self.assertIsNone(push)
+        self.assertFalse(packed)
 
     def test_base_slice_does_not_require_vision_archives(self):
         result, push, packed = self.publish("x86_64-unknown-linux-gnu", "base", include_hash=False)

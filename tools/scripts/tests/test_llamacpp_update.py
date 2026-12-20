@@ -16,6 +16,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "llamacpp_update.py"
 SPEC = importlib.util.spec_from_file_location("llamacpp_update", SCRIPT)
 update = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(update)
+native_build = update.scripts_module("native_build")
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -56,6 +57,8 @@ class ReleaseTests(unittest.TestCase):
                    f'//! Pinned upstream commit `{OLD}`.\nconst LLAMA_CPP_COMMIT: &str = "{OLD}";\n')
         self.write(str(update.SYS / "wrapper.cpp"), "// shim\n")
         self.write(str(update.SYS / "wrapper.h"), "// header\n")
+        self.write(str(update.SYS / "native-build.json"), native_build.DEFINITION.read_text())
+        self.write(str(update.SYS / "native_build.rs"), "// reader\n")
         self.write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n### Changed\n\n- Existing change.\n\n## [0.10.1]\n")
         self.write("bindings/flutter/CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n* Existing fix.\n\n## 0.10.1\n")
         self.track(None)
@@ -114,13 +117,12 @@ class ReleaseTests(unittest.TestCase):
 
     def manifest(self, missing: tuple | None = None) -> None:
         fields = ["version 1", "registry ghcr.io/xybrid-ai/llama-natives", f"llama_commit {OLD}"]
-        for field, filename in (("wrapper_cpp", "wrapper.cpp"), ("wrapper_h", "wrapper.h"), ("build_rs", "build.rs")):
+        for field, filename in update.MANIFEST_SOURCES:
             digest = hashlib.sha256((self.root / update.SYS / filename).read_bytes()).hexdigest()
             fields.append(f"{field} {digest}")
-        for target in sorted(update.NATIVE_TARGETS):
-            for feature in ("base", "vision"):
-                if (target, feature) != missing:
-                    fields.append(f"slice {target} {feature} sha256:{'d' * 64}")
+        for target, feature in native_build.publish_matrix(native_build.load()):
+            if (target, feature) != missing:
+                fields.append(f"slice {target} {feature} sha256:{'d' * 64}")
         self.write(str(update.SYS / "natives-manifest.txt"), "\n".join(fields) + "\n")
 
     def fake_run(self, args: list[str], root: Path = None, **kwargs) -> str:
@@ -514,6 +516,28 @@ class ReleaseTests(unittest.TestCase):
         plan = self.plan()
         self.assertFalse(plan["ready"])
         self.assertIn("Native manifest has stale wrapper_cpp", plan["reasons"])
+
+    def test_an_edited_build_definition_or_reader_blocks_release(self):
+        self.track("v0.5.0")
+        definition = self.root / update.SYS / "native-build.json"
+        definition.write_text(definition.read_text().replace('"GGML_OPENMP", "value": "OFF"',
+                                                             '"GGML_OPENMP", "value": "ON"'))
+        self.write(str(update.SYS / "native_build.rs"), "// edited reader\n")
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertIn("Native manifest has stale native_build", plan["reasons"])
+        self.assertIn("Native manifest has stale native_build_rs", plan["reasons"])
+
+    def test_the_release_needs_every_slice_the_definition_publishes(self):
+        self.track("v0.5.0")
+        definition = self.root / update.SYS / "native-build.json"
+        raw = json.loads(definition.read_text())
+        raw["platforms"]["x86_64-pc-windows-gnu"]["publish"] = ["base"]
+        definition.write_text(json.dumps(raw))
+        self.manifest()
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertIn("Native manifest missing: x86_64-pc-windows-gnu/base", plan["reasons"])
 
     def test_partial_native_matrix_blocks_release(self):
         self.track("v0.5.0")

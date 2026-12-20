@@ -78,12 +78,16 @@ AUTOMATION_CHECKS = {"Discover llama.cpp stable", "Prepare llama.cpp release"}
 GATED_CHECKS = {"Decision conformance / Decision CPU conformance": "decision"}
 # How many of master's commits covering_runs() reads: one page of history.
 HISTORY_DEPTH = 100
-NATIVE_TARGETS = {
-    "aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android",
-    "aarch64-apple-ios", "aarch64-apple-ios-sim", "aarch64-apple-darwin",
-    "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
-    "x86_64-pc-windows-msvc",
-}
+# Hashed into the natives manifest, which pins what the slices were built
+# from: the wrapper, the build script, and the build definition with its
+# reader. Field names as natives-manifest.sh writes them.
+MANIFEST_SOURCES = (
+    ("wrapper_cpp", "wrapper.cpp"),
+    ("wrapper_h", "wrapper.h"),
+    ("build_rs", "build.rs"),
+    ("native_build", "native-build.json"),
+    ("native_build_rs", "native_build.rs"),
+)
 
 
 class UpdateError(Exception):
@@ -376,7 +380,19 @@ def open_pr(root: Path, repository: str, candidate: dict, bindings_ok: bool) -> 
         print(run(args, root))
 
 
+def scripts_module(name: str) -> Any:
+    """A sibling script imported on first use: record-release also runs where
+    only this script is copied."""
+    scripts = str(Path(__file__).resolve().parent)
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    return __import__(name)
+
+
 def manifest_problems(root: Path, commit: str) -> list[str]:
+    """Why the natives manifest does not cover every published slice of this checkout."""
+    native_build = scripts_module("native_build")
+    definition = native_build.load(root / SYS / "native-build.json")
     fields = {}
     slices = set()
     for line in (root / SYS / "natives-manifest.txt").read_text().splitlines():
@@ -390,12 +406,12 @@ def manifest_problems(root: Path, commit: str) -> list[str]:
         else:
             fields[parts[0]] = parts[1]
     expected = {"version": "1", "llama_commit": commit}
-    for field, filename in (("wrapper_cpp", "wrapper.cpp"), ("wrapper_h", "wrapper.h"),
-                            ("build_rs", "build.rs")):
+    for field, filename in MANIFEST_SOURCES:
         expected[field] = hashlib.sha256((root / SYS / filename).read_bytes()).hexdigest()
     problems = [f"Native manifest has stale {key}" for key, value in expected.items()
                 if fields.get(key) != value]
-    missing = {(target, feature) for target in NATIVE_TARGETS for feature in ("base", "vision")} - slices
+    # Every slice native-build.json publishes, the matrix build-natives.yml builds.
+    missing = set(native_build.publish_matrix(definition)) - slices
     if missing:
         problems.append("Native manifest missing: " + ", ".join(f"{t}/{f}" for t, f in sorted(missing)))
     return problems
@@ -431,13 +447,7 @@ def succeeded(check: dict | None) -> bool:
 
 def gate_selects(gate: str, changes: dict) -> bool:
     """Whether a push changing these files runs the checks behind ci_gate.py's `gate` output."""
-    # Imported here: record-release also runs where only this script is copied.
-    scripts = str(Path(__file__).resolve().parent)
-    if scripts not in sys.path:
-        sys.path.insert(0, scripts)
-    import ci_gate
-
-    return ci_gate.classify("push", changes)[gate] == "true"
+    return scripts_module("ci_gate").classify("push", changes)[gate] == "true"
 
 
 def covering_runs(repository: str, head: str, names: Iterable[str],
