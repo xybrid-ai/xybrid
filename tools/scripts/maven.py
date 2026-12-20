@@ -8,7 +8,7 @@ The Android SDK is published to two repositories in one Cloudflare R2 bucket:
 
 Both channels use the same publication machinery. The channel fixes the object
 prefix; a preview can never be uploaded to releases/ and a stable release can
-never be uploaded to previews/. Versioned objects are immutable immutable:
+never be uploaded to previews/. Versioned objects are immutable:
 writes are conditional (If-None-Match: *), identical retries are skipped and
 different bytes for an existing path are rejected. Maven's mutable
 maven-metadata.xml is merged with the versions already in the bucket, updated
@@ -54,6 +54,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 KOTLIN_DIR = REPO_ROOT / "bindings" / "kotlin"
 DEFAULT_STAGING_DIR = KOTLIN_DIR / "build" / "maven-staging"
 DEFAULT_GRADLE_TASK = "publishAllPublicationsToStagingRepository"
+# Public keys allowed to sign stable releases. Committed and reviewed, so a
+# preserved bundle stays verifiable after workflow artifacts expire and after
+# the signing key is rotated (keep retired keys here; add new ones before
+# their first release).
+TRUSTED_SIGNING_KEYS = REPO_ROOT / "tools" / "scripts" / "maven-signing-keys.asc"
 
 GROUP_ID = "ai.xybrid"
 GROUP_PATH = ("ai", "xybrid")
@@ -123,7 +128,7 @@ class MavenError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# Versions, paths, versions and checksums
+# Versions, paths and checksums
 
 
 def workspace_version(root: Path = REPO_ROOT) -> str:
@@ -358,6 +363,22 @@ class GpgHome:
             )
         self.import_key(_decode_key_material(material))
 
+    def primary_fingerprints(self, *, secret: bool = False) -> set:
+        """Fingerprints of the primary keys in this home."""
+        listing = "--list-secret-keys" if secret else "--list-keys"
+        result = self.run(["--with-colons", "--fingerprint", listing], check=False)
+        primary = "sec" if secret else "pub"
+        fingerprints = set()
+        record = None
+        for line in result.stdout.decode("utf-8", "replace").splitlines():
+            fields = line.split(":")
+            if fields[0] in ("pub", "sec", "sub", "ssb"):
+                record = fields[0]
+            elif fields[0] == "fpr" and record == primary and len(fields) > 9:
+                fingerprints.add(fields[9].upper())
+                record = None
+        return fingerprints
+
     def export_public_key(self, output: Path) -> None:
         result = self.run(["--armor", "--export"], check=False)
         if result.returncode != 0 or not result.stdout:
@@ -395,6 +416,8 @@ class GpgHome:
 
 
 def _verification_home(public_key: Optional[Path] = None) -> GpgHome:
+    """An isolated home holding the keys stable signatures must verify against:
+    ``public_key``, else ``GPG_PUBLIC_KEY``, else the committed trusted keys."""
     home = GpgHome()
     material = os.environ.get("GPG_PUBLIC_KEY")
     try:
@@ -402,12 +425,34 @@ def _verification_home(public_key: Optional[Path] = None) -> GpgHome:
             home.import_file(public_key)
         elif material and material.strip():
             home.import_key(_decode_key_material(material))
-        # Otherwise gpg uses the caller's GNUPGHOME, if any; our isolated home
-        # is empty and verification fails clearly.
+        elif TRUSTED_SIGNING_KEYS.is_file():
+            home.import_file(TRUSTED_SIGNING_KEYS)
+        # Otherwise the isolated home is empty and verification fails clearly.
     except Exception:
         home.close()
         raise
     return home
+
+
+def ensure_trusted_signing_key(home: GpgHome, trusted_keys: Optional[Path] = None) -> None:
+    """Refuse to sign with a key whose public key is not in ``trusted_keys``.
+
+    Every later verification (publication, public checks, recovery) uses the
+    committed keys, so a signature they cannot verify must never be made.
+    """
+    trusted_keys = trusted_keys or TRUSTED_SIGNING_KEYS
+    signing = home.primary_fingerprints(secret=True)
+    if not signing:
+        raise MavenError("no signing key was imported")
+    with GpgHome() as trusted_home:
+        trusted_home.import_file(trusted_keys)
+        trusted = trusted_home.primary_fingerprints()
+    untrusted = sorted(signing - trusted)
+    if untrusted:
+        raise MavenError(
+            f"signing key {', '.join(untrusted)} is not trusted: add its public key to {trusted_keys} "
+            "in a reviewed change before signing a release with it"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -594,6 +639,59 @@ def extract_bundle(bundle_path: Path, destination: Path) -> None:
 # Validation
 
 
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def validate_pom_coordinates(data: bytes, version: str) -> None:
+    """Require the POM to declare exactly ai.xybrid:xybrid-kotlin:<version>."""
+    try:
+        project = ET.fromstring(data)
+    except ET.ParseError as error:
+        raise MavenError(f"{ARTIFACT_ID} {version} POM is not valid XML: {error}") from error
+    if _local_name(project.tag) != "project":
+        raise MavenError(f"{ARTIFACT_ID} {version} POM has unexpected root <{_local_name(project.tag)}>")
+    # Direct children only: a <parent> or <dependency> names other coordinates.
+    fields = {_local_name(child.tag): (child.text or "").strip() for child in project}
+    declared = (fields.get("groupId"), fields.get("artifactId"), fields.get("version"))
+    if declared != (GROUP_ID, ARTIFACT_ID, version):
+        raise MavenError(
+            f"POM declares {':'.join(str(part) for part in declared)}, expected {GROUP_ID}:{ARTIFACT_ID}:{version}"
+        )
+
+
+def validate_module_coordinates(data: bytes, version: str, files: Iterable[str] = ()) -> None:
+    """Require Gradle module metadata to name ai.xybrid:xybrid-kotlin:<version>.
+
+    When ``files`` is given, every file a variant references must be one of
+    them (a publication's own artifacts, by name).
+    """
+    try:
+        module = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise MavenError(f"{ARTIFACT_ID} {version} Gradle module metadata is not valid JSON: {error}") from error
+    component = module.get("component") if isinstance(module, dict) else None
+    if not isinstance(component, dict):
+        raise MavenError(f"{ARTIFACT_ID} {version} Gradle module metadata has no component")
+    declared = (component.get("group"), component.get("module"), component.get("version"))
+    if declared != (GROUP_ID, ARTIFACT_ID, version):
+        raise MavenError(
+            "Gradle module metadata declares "
+            f"{':'.join(str(part) for part in declared)}, expected {GROUP_ID}:{ARTIFACT_ID}:{version}"
+        )
+    allowed = set(files)
+    if not allowed:
+        return
+    for variant in module.get("variants") or []:
+        for entry in variant.get("files") or []:
+            for field in ("name", "url"):
+                if entry.get(field) not in allowed:
+                    raise MavenError(
+                        f"Gradle module variant {variant.get('name')!r} references {entry.get(field)!r}, "
+                        f"which is not a {ARTIFACT_ID} {version} artifact"
+                    )
+
+
 def _classify(relative: str, channel: str, version: str) -> str:
     segment = expected_segment(channel, version)
     if relative == MANIFEST_NAME:
@@ -665,6 +763,12 @@ def validate_repository(
         expected_name = f"{ARTIFACT_ID}-{version}{suffix}"
         if expected_name not in present:
             raise MavenError(f"missing required publication artifact: {segment}/{expected_name}")
+    # The POM and module must describe these coordinates before anything is
+    # signed or uploaded: published bytes are immutable, so a corrected file
+    # could never replace one that names another version.
+    base_name = f"{ARTIFACT_ID}-{version}"
+    validate_pom_coordinates((root / segment / f"{base_name}.pom").read_bytes(), version)
+    validate_module_coordinates((root / segment / f"{base_name}.module").read_bytes(), version, present)
 
     # Validate every checksum sidecar and require .sha1 for each artifact and
     # signature file.
@@ -733,6 +837,8 @@ def sign_and_finalize_repository(
     validate_version(channel, version)
     if channel != "stable":
         raise MavenError("only stable publications are signed")
+    # Nothing is signed until layout, checksums and coordinates are right.
+    validate_repository(root, channel, version, require_signatures=False, allow_unsigned=True)
     segment = expected_segment(channel, version)
     base_files: List[Path] = []
     for relative in walk_repository(root):
@@ -920,7 +1026,10 @@ def object_headers(kind: str, relative: str) -> Dict[str, str]:
 # Maven metadata merging/rendering
 
 
-def _version_key(version: str) -> Tuple[Tuple[int, ...], int, str]:
+def _version_key(version: str) -> Tuple[Tuple[int, ...], int, Tuple[Tuple[int, object], ...]]:
+    """Sort key: numeric core, a release after its prereleases, and prerelease
+    parts compared like SemVer (numbers numerically, before words), so
+    0.25.0-rc.10 sorts after 0.25.0-rc.2."""
     core_split = version.split("+", 1)[0]
     if "-" in core_split:
         core, prerelease = core_split.split("-", 1)
@@ -929,7 +1038,11 @@ def _version_key(version: str) -> Tuple[Tuple[int, ...], int, str]:
         core, prerelease = core_split, ""
         suffix = 1
     numbers = tuple(int(part) if part.isdigit() else 0 for part in core.split("."))
-    return (numbers, suffix, prerelease)
+    parts: Tuple[Tuple[int, object], ...] = tuple(
+        (0, int(token)) if token.isdigit() else (1, token.lower())
+        for token in re.findall(r"[0-9]+|[A-Za-z]+", prerelease)
+    )
+    return (numbers, suffix, parts)
 
 
 def parse_metadata(data: bytes) -> dict:
@@ -1158,6 +1271,7 @@ def publish_repository(
 def _publish_metadata(store: object, prefix: str, version: str) -> Dict[str, object]:
     key = metadata_key(prefix)
     headers = object_headers("metadata", METADATA_NAME)
+    last_error: Optional[Exception] = None
     for attempt in range(1, MAX_METADATA_ATTEMPTS + 1):
         current = store.get(key)  # type: ignore[attr-defined]
         existing_bytes = current[0] if current else None
@@ -1182,10 +1296,17 @@ def _publish_metadata(store: object, prefix: str, version: str) -> Dict[str, obj
             # Another writer updated metadata between our write and read.
             time.sleep(min(0.05 * attempt, 0.5))
             continue
-        for algorithm in CHECKSUM_ORDER:
-            sidecar_key = key + "." + algorithm
-            digest = checksum_bytes(live_bytes, algorithm).encode("utf-8")
-            store.put(sidecar_key, digest, headers)  # type: ignore[attr-defined]
+        try:
+            for algorithm in CHECKSUM_ORDER:
+                sidecar_key = key + "." + algorithm
+                digest = checksum_bytes(live_bytes, algorithm).encode("utf-8")
+                store.put(sidecar_key, digest, headers)  # type: ignore[attr-defined]
+        except Exception as error:  # noqa: BLE001 - the next attempt rewrites every sidecar
+            # A failed write can leave a sidecar describing older metadata;
+            # retry so the sidecars end up matching the live bytes.
+            last_error = error
+            time.sleep(min(0.05 * attempt, 0.5))
+            continue
         # Confirm metadata did not change while the sidecars were written.
         confirmed = store.get(key)  # type: ignore[attr-defined]
         if confirmed is None or confirmed[0] != live_bytes:
@@ -1197,6 +1318,11 @@ def _publish_metadata(store: object, prefix: str, version: str) -> Dict[str, obj
             "attempts": attempt,
             "versions": parse_metadata(live_bytes)["versions"],
         }
+    if last_error is not None:
+        raise MavenError(
+            f"could not write the checksum sidecars of {key} after {MAX_METADATA_ATTEMPTS} attempts: {last_error}; "
+            "re-run the publication to reconcile them"
+        ) from last_error
     raise MavenError(
         f"could not update {key} after {MAX_METADATA_ATTEMPTS} attempts because of concurrent writers"
     )
@@ -1220,6 +1346,13 @@ def run_gradle_staging(channel: str, version: str, staging_dir: Path, gradle_tas
     environment = dict(os.environ)
     environment.setdefault("GRADLE_OPTS", "-Dorg.gradle.daemon=false")
     subprocess.run(command, cwd=KOTLIN_DIR, env=environment, check=True)
+    # Gradle always writes build/maven-staging; move it to a requested
+    # directory elsewhere.
+    if staging_dir.resolve() != DEFAULT_STAGING_DIR.resolve():
+        if not DEFAULT_STAGING_DIR.is_dir():
+            raise MavenError(f"Gradle did not write the staging repository: {DEFAULT_STAGING_DIR}")
+        staging_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(DEFAULT_STAGING_DIR), str(staging_dir))
 
 
 def stage(
@@ -1235,6 +1368,7 @@ def stage(
     commit: Optional[str] = None,
     source_zip: Optional[Path] = None,
     public_key_out: Optional[Path] = None,
+    trusted_keys: Optional[Path] = None,
 ) -> Dict[str, object]:
     validate_channel(channel)
     validate_version(channel, version)
@@ -1279,6 +1413,7 @@ def stage(
                 raise MavenError(f"source zip not found: {source_zip}")
         with GpgHome() as home:
             home.import_signing_key()
+            ensure_trusted_signing_key(home, trusted_keys)
             if public_key_out is not None:
                 home.export_public_key(public_key_out)
             result = sign_and_finalize_repository(
@@ -1504,21 +1639,10 @@ def verify_repository(
                     )
                     home.verify(artifacts / segment / name, signature)
         # POM coordinates, module metadata, and metadata.xml for stable.
-        pom_text = (artifacts / segment / f"{ARTIFACT_ID}-{version}.pom").read_text(encoding="utf-8")
-        if GROUP_ID not in pom_text or ARTIFACT_ID not in pom_text or version not in pom_text:
-            raise MavenError("published POM does not name the expected coordinates")
-        module_text = (artifacts / segment / f"{ARTIFACT_ID}-{version}.module").read_text(encoding="utf-8")
-        try:
-            module = json.loads(module_text)
-        except ValueError as error:
-            raise MavenError(f"published Gradle module metadata is not valid JSON: {error}") from error
-        component = module.get("component", {})
-        if (
-            component.get("group") != GROUP_ID
-            or component.get("module") != ARTIFACT_ID
-            or component.get("version") != version
-        ):
-            raise MavenError("published Gradle module metadata names unexpected coordinates")
+        validate_pom_coordinates((artifacts / segment / f"{ARTIFACT_ID}-{version}.pom").read_bytes(), version)
+        module_bytes = (artifacts / segment / f"{ARTIFACT_ID}-{version}.module").read_bytes()
+        validate_module_coordinates(module_bytes, version)
+        module = json.loads(module_bytes.decode("utf-8"))
         aar_for_module = artifacts / segment / f"{ARTIFACT_ID}-{version}.aar"
         for variant in module.get("variants", []):
             for entry in variant.get("files", []):
@@ -1597,6 +1721,10 @@ def build_parser() -> argparse.ArgumentParser:
     stage_parser.add_argument("--commit", default=None)
     stage_parser.add_argument("--source-zip", type=Path, default=None)
     stage_parser.add_argument("--public-key-out", type=Path, default=None)
+    stage_parser.add_argument(
+        "--trusted-keys", type=Path, default=None,
+        help=f"public keys allowed to sign (default: {TRUSTED_SIGNING_KEYS.relative_to(REPO_ROOT)})",
+    )
     stage_parser.add_argument("--commit-for-preview", default=None)
     stage_parser.add_argument("--run-id", default=None)
 
@@ -1605,7 +1733,10 @@ def build_parser() -> argparse.ArgumentParser:
     validate_parser.add_argument("--version", required=True)
     validate_parser.add_argument("--repo", "--staging-dir", dest="repo", type=Path, default=None)
     validate_parser.add_argument("--allow-unsigned", action="store_true")
-    validate_parser.add_argument("--public-key", type=Path, default=None)
+    validate_parser.add_argument(
+        "--public-key", type=Path, default=None,
+        help=f"keys that verify stable signatures (default: GPG_PUBLIC_KEY, else {TRUSTED_SIGNING_KEYS.relative_to(REPO_ROOT)})",
+    )
     validate_parser.add_argument("--bundle", action="store_true")
     validate_parser.add_argument("--commit", default=None)
     validate_parser.add_argument("--source-zip", type=Path, default=None)
@@ -1617,7 +1748,10 @@ def build_parser() -> argparse.ArgumentParser:
     publish_parser.add_argument("--bundle", type=Path, default=None)
     publish_parser.add_argument("--dry-run", action="store_true")
     publish_parser.add_argument("--base-url", default=os.environ.get("MAVEN_BASE_URL") or DEFAULT_BASE_URL)
-    publish_parser.add_argument("--public-key", type=Path, default=None)
+    publish_parser.add_argument(
+        "--public-key", type=Path, default=None,
+        help=f"keys that verify stable signatures (default: GPG_PUBLIC_KEY, else {TRUSTED_SIGNING_KEYS.relative_to(REPO_ROOT)})",
+    )
     publish_parser.add_argument("--allow-unsigned", action="store_true")
     publish_parser.add_argument("--endpoint", default=None)
     publish_parser.add_argument("--bucket", default=None)
@@ -1626,7 +1760,10 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("--channel", choices=tuple(CHANNEL_PREFIX), required=True)
     verify_parser.add_argument("--version", required=True)
     verify_parser.add_argument("--base-url", default=os.environ.get("MAVEN_BASE_URL") or DEFAULT_BASE_URL)
-    verify_parser.add_argument("--public-key", type=Path, default=None)
+    verify_parser.add_argument(
+        "--public-key", type=Path, default=None,
+        help=f"keys that verify stable signatures (default: GPG_PUBLIC_KEY, else {TRUSTED_SIGNING_KEYS.relative_to(REPO_ROOT)})",
+    )
     verify_parser.add_argument("--skip-gradle", action="store_true")
     return parser
 
@@ -1666,6 +1803,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 commit=args.commit,
                 source_zip=args.source_zip,
                 public_key_out=args.public_key_out,
+                trusted_keys=args.trusted_keys,
             )
             print(json.dumps(summary, indent=2, sort_keys=True))
         elif args.command == "validate":

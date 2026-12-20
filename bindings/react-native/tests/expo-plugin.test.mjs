@@ -9,9 +9,12 @@ import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
 
+// Mirrors Expo's ordering: files run in the order a mod for them was first
+// registered, and the mods of one file run last-registered first.
 function makeFakeConfigPlugins() {
   const push = (config, key, fn) => {
-    config.mods = config.mods || { gradle: [], settings: [], project: [] };
+    config.mods = config.mods || {};
+    config.mods[key] = config.mods[key] || [];
     config.mods[key].push(fn);
     return config;
   };
@@ -22,19 +25,34 @@ function makeFakeConfigPlugins() {
   };
 }
 
-function loadPlugin() {
+function withFakeModules(load) {
   const fake = makeFakeConfigPlugins();
   const original = Module._load;
   Module._load = function (request, parent, isMain) {
     if (request === '@expo/config-plugins') return fake;
+    if (request === '@xybrid/react-native/plugin') return require('../plugin');
     return original.call(this, request, parent, isMain);
   };
   try {
-    delete require.cache[require.resolve('../plugin')];
-    return require('../plugin');
+    return load();
   } finally {
     Module._load = original;
   }
+}
+
+function loadPlugin() {
+  return withFakeModules(() => {
+    delete require.cache[require.resolve('../plugin')];
+    return require('../plugin');
+  });
+}
+
+function loadDevPlugin() {
+  return withFakeModules(() => {
+    delete require.cache[require.resolve('../plugin')];
+    delete require.cache[require.resolve('../example/plugins/withXybridDevAndroid')];
+    return require('../example/plugins/withXybridDevAndroid');
+  });
 }
 
 const BUILD_GRADLE = `buildscript {
@@ -64,33 +82,51 @@ dependencyResolutionManagement {
 rootProject.name = 'example'
 `;
 
-function run(config, { properties = [], buildGradle = BUILD_GRADLE, settingsGradle = SETTINGS_GRADLE, language = 'groovy' } = {}) {
+function run(
+  config,
+  { properties = [], buildGradle = BUILD_GRADLE, settingsGradle = SETTINGS_GRADLE, language = 'groovy', projectRoot } = {},
+) {
   const state = {
     properties: properties.map((item) => ({ ...item })),
     buildGradle,
     settingsGradle,
   };
-  for (const mod of config.mods?.gradle ?? []) {
-    const cfg = { modResults: state.properties };
-    mod(cfg);
-    state.properties = cfg.modResults;
-  }
-  for (const mod of config.mods?.settings ?? []) {
-    const cfg = { modResults: { language, contents: state.settingsGradle } };
-    mod(cfg);
-    state.settingsGradle = cfg.modResults.contents;
-  }
-  for (const mod of config.mods?.project ?? []) {
-    const cfg = { modResults: { language, contents: state.buildGradle } };
-    mod(cfg);
-    state.buildGradle = cfg.modResults.contents;
+  const modRequest = projectRoot ? { platformProjectRoot: projectRoot } : {};
+  for (const [key, mods] of Object.entries(config.mods ?? {})) {
+    for (const mod of [...mods].reverse()) {
+      if (key === 'gradle') {
+        const cfg = { modRequest, modResults: state.properties };
+        mod(cfg);
+        state.properties = cfg.modResults;
+      } else if (key === 'settings') {
+        const cfg = { modRequest, modResults: { language, contents: state.settingsGradle } };
+        mod(cfg);
+        state.settingsGradle = cfg.modResults.contents;
+      } else {
+        const cfg = { modRequest, modResults: { language, contents: state.buildGradle } };
+        mod(cfg);
+        state.buildGradle = cfg.modResults.contents;
+      }
+    }
   }
   return state;
 }
 
+// A Gradle script the plugin wrote must keep every brace outside comments
+// balanced, and the managed markers must be `//` comments alone on their line.
+function assertGradleScriptIntact(text) {
+  assert.doesNotMatch(text, /^[ \t]*#/m, 'Gradle scripts have no # comments');
+  for (const line of text.split('\n')) {
+    if (line.includes('@xybrid/react-native repositories')) {
+      assert.match(line, /^[ \t]*\/\/ @xybrid\/react-native repositories (begin|end)$/);
+    }
+  }
+  const code = text.replace(/(^|[ \t])\/\/[^\n]*/gm, '$1');
+  assert.equal((code.match(/\{/g) || []).length, (code.match(/\}/g) || []).length, 'balanced braces');
+}
+
 const plugin = loadPlugin();
-const BASE = { mods: { gradle: [], settings: [], project: [] } };
-const fresh = () => ({ mods: { gradle: [], settings: [], project: [] } });
+const fresh = () => ({});
 
 test('default adds API 29 and a filtered stable repository to project builds', () => {
   const config = plugin(fresh());
@@ -137,12 +173,83 @@ test('repeated prebuilds are idempotent and keep a higher minSdk', () => {
   assert.equal(state.properties.filter((p) => p.key === 'android.minSdkVersion').length, 1);
   assert.equal(state.properties.filter((p) => p.key === 'xybridKotlinPreview').length, 1);
   assert.equal(state.properties.find((p) => p.key === 'other').value, 'kept');
-  // A host that already has the repository is not given a duplicate.
-  const existing = run(plugin(fresh()), {
-    settingsGradle: 'rootProject.name = "example"\n',
-    buildGradle: BUILD_GRADLE.replace('google()', 'google()\n    maven { url = uri("https://maven.xybrid.dev/releases") }'),
+  assertGradleScriptIntact(state.buildGradle);
+});
+
+test('a repository already in allprojects is not duplicated; one elsewhere does not count', () => {
+  const settingsGradle = 'rootProject.name = "example"\n';
+  const releases = 'maven { url = uri("https://maven.xybrid.dev/releases") }';
+  const inAllprojects = BUILD_GRADLE.replace('    google()\n', `    google()\n    ${releases}\n`);
+  assert.notEqual(inAllprojects, BUILD_GRADLE);
+  const existing = run(plugin(fresh()), { settingsGradle, buildGradle: inAllprojects });
+  assert.equal(existing.buildGradle, inAllprojects);
+
+  // Only buildscript (or a comment) names the URL: project dependencies still
+  // need the repository in allprojects.
+  for (const buildGradle of [
+    BUILD_GRADLE.replace('repositories { google(); mavenCentral() }', `repositories { google(); ${releases} }`),
+    BUILD_GRADLE.replace('    google()\n', `    google()\n    // ${releases}\n`),
+  ]) {
+    assert.notEqual(buildGradle, BUILD_GRADLE);
+    const state = run(plugin(fresh()), { settingsGradle, buildGradle });
+    const allprojects = state.buildGradle.slice(state.buildGradle.indexOf('allprojects'));
+    assert.match(allprojects, /\/\/ @xybrid\/react-native repositories begin\n\s*maven \{\n\s*url = uri\("https:\/\/maven\.xybrid\.dev\/releases"\)/);
+    assertGradleScriptIntact(state.buildGradle);
+  }
+});
+
+test('one-line repository blocks stay valid Gradle across prebuilds', () => {
+  const buildGradle = 'allprojects { repositories { google(); mavenCentral() } }\n';
+  let state = run(plugin(fresh(), { preview: '0.25.0-dev.abcdef123456.5' }), {
+    settingsGradle: 'rootProject.name = "x"\n',
+    buildGradle,
   });
-  assert.equal(existing.buildGradle.includes('@xybrid/react-native repositories begin'), false);
+  assertGradleScriptIntact(state.buildGradle);
+  assert.match(state.buildGradle, /repositories end\n {8}google\(\); mavenCentral\(\) \} \}/);
+  for (let i = 0; i < 2; i += 1) {
+    const again = run(plugin(fresh(), { preview: '0.25.0-dev.abcdef123456.5' }), {
+      settingsGradle: 'rootProject.name = "x"\n',
+      buildGradle: state.buildGradle,
+    });
+    assert.equal(again.buildGradle, state.buildGradle);
+    state = again;
+  }
+  // Dropping the plugin's repositories restores the original script.
+  const off = run(plugin(fresh(), { repositories: false }), {
+    settingsGradle: 'rootProject.name = "x"\n',
+    buildGradle: state.buildGradle,
+  });
+  assert.equal(off.buildGradle, `allprojects { repositories {\n        google(); mavenCentral() } }\n`);
+  assertGradleScriptIntact(off.buildGradle);
+});
+
+test('removing the preview option returns an existing project to stable', () => {
+  const preview = '0.25.0-dev.abcdef123456.11';
+  const settingsGradle = 'rootProject.name = "x"\n';
+  const previewed = run(plugin(fresh(), { preview }), { settingsGradle });
+  assert.equal(previewed.properties.find((p) => p.key === 'xybridKotlinPreview').value, preview);
+  for (const options of [undefined, { preview: null }]) {
+    const stable = run(plugin(fresh(), options), {
+      settingsGradle,
+      properties: previewed.properties,
+      buildGradle: previewed.buildGradle,
+    });
+    assert.equal(stable.properties.some((p) => p.key === 'xybridKotlinPreview'), false);
+    assert.equal(stable.properties.some((p) => p.type === 'comment' && /@xybrid\/react-native/.test(p.value)), false);
+    assert.doesNotMatch(stable.buildGradle, /maven\.xybrid\.dev\/previews/);
+    assert.match(stable.buildGradle, /maven\.xybrid\.dev\/releases/);
+  }
+  // A preview the host set itself is not the plugin's to remove.
+  const hostSet = [{ type: 'property', key: 'xybridKotlinPreview', value: preview }];
+  const kept = run(plugin(fresh()), { settingsGradle, properties: hostSet });
+  assert.equal(kept.properties.find((p) => p.key === 'xybridKotlinPreview').value, preview);
+  // Selecting a preview over a host value takes ownership of the line.
+  const other = '0.25.0-dev.abcdef123456.12';
+  const taken = run(plugin(fresh(), { preview: other }), { settingsGradle, properties: hostSet });
+  assert.equal(taken.properties.filter((p) => p.key === 'xybridKotlinPreview').length, 1);
+  assert.equal(taken.properties.find((p) => p.key === 'xybridKotlinPreview').value, other);
+  const released = run(plugin(fresh()), { settingsGradle, properties: taken.properties });
+  assert.equal(released.properties.some((p) => p.key === 'xybridKotlinPreview'), false);
 });
 
 test('strict settings repositories receive the filtered repository in settings', () => {
@@ -188,4 +295,53 @@ test('options can disable repositories, stable, or preview repository', () => {
     settingsGradle: 'rootProject.name = "x"\n',
   });
   assert.match(stableOnly.buildGradle, /previews/);
+});
+
+test('settings taking ownership removes the block an earlier prebuild put in build.gradle', () => {
+  const projectFirst = run(plugin(fresh()), { settingsGradle: 'rootProject.name = "example"\n' });
+  assert.match(projectFirst.buildGradle, /maven\.xybrid\.dev\/releases/);
+  const moved = run(plugin(fresh()), { settingsGradle: SETTINGS_GRADLE, buildGradle: projectFirst.buildGradle });
+  assert.match(moved.settingsGradle, /maven\.xybrid\.dev\/releases/);
+  assert.equal(moved.buildGradle, BUILD_GRADLE);
+  // And back: settings loses dependencyResolutionManagement.
+  const back = run(plugin(fresh()), { settingsGradle: 'rootProject.name = "example"\n', buildGradle: moved.buildGradle });
+  assert.match(back.buildGradle, /maven\.xybrid\.dev\/releases/);
+});
+
+test('a project mod that runs before the settings mod reads settings.gradle from disk', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'xybrid-expo-plugin-'));
+  try {
+    writeFileSync(join(root, 'settings.gradle'), SETTINGS_GRADLE);
+    // Another plugin registered a build.gradle mod first, so Expo runs the
+    // project file before the settings file.
+    const config = plugin({ mods: { project: [(cfg) => cfg] } });
+    assert.deepEqual(Object.keys(config.mods), ['project', 'gradle', 'settings']);
+    const state = run(config, { projectRoot: root });
+    assert.match(state.settingsGradle, /dependencyResolutionManagement[\s\S]*maven\.xybrid\.dev\/releases/);
+    assert.equal(state.buildGradle, BUILD_GRADLE);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the example dev plugin keeps mavenLocal() ahead of the managed repositories', () => {
+  const dev = loadDevPlugin();
+  let state = { buildGradle: BUILD_GRADLE, properties: [] };
+  for (let i = 0; i < 3; i += 1) {
+    state = run(dev(fresh(), { preview: '0.25.0-dev.abcdef123456.8' }), {
+      settingsGradle: 'rootProject.name = "example"\n',
+      buildGradle: state.buildGradle,
+      properties: state.properties,
+    });
+    const allprojects = state.buildGradle.slice(state.buildGradle.indexOf('allprojects'));
+    const local = allprojects.indexOf('mavenLocal()');
+    assert.notEqual(local, -1);
+    assert.ok(local < allprojects.indexOf('maven.xybrid.dev/releases'), 'mavenLocal() first');
+    assert.ok(local < allprojects.indexOf('maven.xybrid.dev/previews'), 'mavenLocal() first');
+    assert.equal((state.buildGradle.match(/mavenLocal\(\)/g) || []).length, 1);
+    assertGradleScriptIntact(state.buildGradle);
+  }
 });

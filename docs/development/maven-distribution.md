@@ -45,13 +45,17 @@ publication into jobs with different privileges:
 
 1. `maven-bundle` (Gradle only, no signing/R2 secrets) validates the release
    tag's `xybrid-android-<tag>.zip`, stages it, builds/gates the AAR, generates
-   the unsigned Maven repository and uploads it as a workflow artifact.
-2. `maven-sign` (GPG secrets only, environment `maven-signing`) exports the
-   public key and, only when the release has no preserved bundle, signs every
-   versioned artifact and `maven-manifest.json`, then creates
+   the unsigned Maven repository and uploads it as a workflow artifact. It
+   hands the gated zip's SHA-256 to the signer.
+2. `maven-sign` (GPG secrets only, environment `maven-signing`), only when the
+   release has no preserved bundle, checks that the release zip is still the
+   one `maven-bundle` gated, signs every versioned artifact and
+   `maven-manifest.json` (which records that zip's digest), then creates
    `xybrid-maven-v<version>.zip` containing the versioned directory plus the
    signed manifest. Mutable repository metadata is deliberately outside the
-   bundle. Missing signing credentials fail here.
+   bundle. Missing signing credentials, or a signing key whose public key is
+   not in `tools/scripts/maven-signing-keys.asc`, fail here before anything is
+   signed.
 3. `maven-preserve` (GitHub contents write only) attaches the bundle to the
    existing release with `gh release upload` and no `--clobber`; an existing
    asset is left untouched.
@@ -73,6 +77,15 @@ release asset's checksum/commit/source zip, restore the preserved bundle from
 backup if available, or cut a new release — never hand-edit or overwrite
 published objects. Historical stable versions already in the bucket are
 preserved when metadata is merged.
+
+**Signatures verify against committed keys.** `tools/scripts/maven-signing-keys.asc`
+holds the public keys allowed to sign stable releases; `maven.py` verifies
+against it by default, and every release job reads it from the release tag.
+No job depends on a workflow artifact or on the private key to verify, so
+`gh run rerun <run-id> --failed` resumes a release at any later date, and a
+recovery after the signing key is rotated still verifies the preserved
+bundle. To rotate: add the new public key to the file in a reviewed pull
+request before the first release it signs, and keep retired keys in it.
 
 ### Previews
 
@@ -151,9 +164,11 @@ python3 tools/scripts/maven.py stage --no-gradle --channel stable \
   --bundle-out xybrid-maven-v<version>.zip --commit <40-char-sha> \
   --source-zip dist/xybrid-android-v<version>.zip
 
-# Publish a preserved bundle to R2 (needs R2_MAVEN_* variables/secrets)
+# Publish a preserved bundle to R2 (needs R2_MAVEN_* variables/secrets).
+# Signatures verify against tools/scripts/maven-signing-keys.asc unless
+# --public-key <signing-key.asc> (or GPG_PUBLIC_KEY) names another key.
 python3 tools/scripts/maven.py publish --channel stable --version <version> \
-  --bundle xybrid-maven-v<version>.zip --public-key <signing-key.asc>
+  --bundle xybrid-maven-v<version>.zip
 
 # Trigger the first preview after provisioning and merge
 gh workflow run release-maven-preview.yml --ref master
@@ -163,8 +178,7 @@ python3 tools/scripts/maven.py verify \
   --channel preview --version <published-version>
 
 # Verify a stable publication through the public repository
-python3 tools/scripts/maven.py verify --channel stable --version <version> \
-  --public-key <signing-key.asc>
+python3 tools/scripts/maven.py verify --channel stable --version <version>
 ```
 
 ## Installation
@@ -241,17 +255,21 @@ dependency are unchanged, as are Swift, Rust and Unity distribution.
 ```bash
 python3 -m unittest tools.scripts.tests.test_maven -v
 XYBRID_MAVEN_INTEGRATION=1 python3 -m unittest tools.scripts.tests.test_maven_integration -v
-cd bindings/react-native && npm test
-cd bindings/kotlin && ./gradlew testDebugUnitTest
+(cd bindings/react-native && npm test)
+(cd bindings/kotlin && ./gradlew testDebugUnitTest)
 ```
 
-`test_maven.py` covers invalid inputs, prefix isolation, signature/checksum
-failures, immutable conflicts, interrupted uploads, concurrent metadata races
-and historical metadata preservation. `test_maven_integration.py` serves both
-channels over localhost, compiles a standalone Android application with
-isolated Gradle homes, inspects all three native ABIs and proves a missing
-version fails exclusive resolution. `build-android.yml` runs both
-(`maven-repository-integration`).
+`test_maven.py` covers invalid inputs, prefix isolation, POM and module
+coordinates, signature/checksum failures, untrusted signing keys, immutable
+conflicts, interrupted uploads, concurrent metadata races, sidecar retries,
+prerelease ordering and historical metadata preservation.
+`test_maven_integration.py` serves both channels over localhost, compiles a
+standalone Android application with isolated Gradle homes, inspects all three
+native ABIs and proves a missing version fails exclusive resolution. It also
+publishes the Gradle-generated publication of `bindings/kotlin` (stub native
+libraries) through the stable signing, bundle and publication path and runs
+the release verifier, including its Gradle resolution, against it.
+`build-android.yml` runs both (`maven-repository-integration`).
 
 ## Troubleshooting
 

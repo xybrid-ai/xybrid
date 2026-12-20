@@ -23,17 +23,25 @@
 const { withProjectBuildGradle } = require('@expo/config-plugins');
 const withXybridAndroid = require('@xybrid/react-native/plugin');
 
+const LOCAL_REPOSITORY = 'mavenLocal() // @xybrid/react-native example: working-tree SDK first';
+
+// Puts the example's mavenLocal() first in allprojects.repositories, removing
+// the line an earlier prebuild added so it never ends up behind the shared
+// plugin's managed repositories.
+function putMavenLocalFirst(contents) {
+  const without = contents.replace(/^[ \t]*mavenLocal\(\) \/\/ @xybrid\/react-native example[^\n]*\n/m, '');
+  return without.replace(/allprojects\s*\{\s*repositories\s*\{/, (m) => `${m}\n      ${LOCAL_REPOSITORY}`);
+}
+
 module.exports = function withXybridDevAndroid(config, options) {
-  config = withXybridAndroid(config, options);
-  return withProjectBuildGradle(config, (cfg) => {
+  // Expo runs the mods of one file last-registered first. Registering this
+  // edit before the shared plugin makes it run after the shared plugin has
+  // inserted its repositories, so mavenLocal() stays first and the
+  // locally-published xybrid-kotlin AAR wins on identical versions.
+  config = withProjectBuildGradle(config, (cfg) => {
     if (cfg.modResults.language !== 'groovy') return cfg;
-    if (cfg.modResults.contents.includes('mavenLocal()')) return cfg;
-    // Insert mavenLocal() as the first repository in allprojects so the
-    // locally-published xybrid-kotlin AAR wins on identical versions.
-    cfg.modResults.contents = cfg.modResults.contents.replace(
-      /allprojects\s*\{\s*repositories\s*\{/,
-      (m) => `${m}\n      mavenLocal()`,
-    );
+    cfg.modResults.contents = putMavenLocalFirst(cfg.modResults.contents);
     return cfg;
   });
+  return withXybridAndroid(config, options);
 };

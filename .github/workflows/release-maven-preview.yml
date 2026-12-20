@@ -284,7 +284,22 @@ jobs:
             *) BASE="https://maven.xybrid.dev" ;;
           esac
           REPOSITORY="${BASE%/}/previews"
-          EXPIRES=$(date -u -d '+30 days' +%Y-%m-%d 2>/dev/null || date -u -v+30d +%Y-%m-%d)
+          # The lifecycle rule counts from upload, which a retried run does not
+          # repeat: date the expiry from the published AAR's Last-Modified.
+          AAR_URL="${MAVEN_BASE_URL%/}/previews/ai/xybrid/xybrid-kotlin/${VERSION}/xybrid-kotlin-${VERSION}.aar"
+          EXPIRES=$(python3 - "$AAR_URL" <<'PY'
+          import datetime, email.utils, sys, urllib.request
+          request = urllib.request.Request(sys.argv[1], method="HEAD", headers={"User-Agent": "xybrid-maven-verify/1"})
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  uploaded = email.utils.parsedate_to_datetime(response.headers["Last-Modified"])
+          except Exception:
+              print("30 days after upload (the upload time is unavailable)")
+          else:
+              expires = uploaded + datetime.timedelta(days=30)
+              print(f"{expires.date().isoformat()} (uploaded {uploaded.date().isoformat()})")
+          PY
+          )
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           ### Xybrid Kotlin preview ${VERSION}
 

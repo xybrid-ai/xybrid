@@ -8,6 +8,11 @@ Gradle homes, compiles a standalone Android application for both channels and
 inspects all three native ABIs in the APK. A missing version must fail
 resolution even though google()/mavenCentral() are configured for unrelated
 dependencies, because the repository content filter excludes ai.xybrid.
+
+A second case builds the real Gradle publication of bindings/kotlin (stub
+native libraries, a disposable signing key), takes it through the stable
+signing, bundle and publication path, and runs the release verifier,
+including its Gradle resolution, against the served repository.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -76,22 +82,45 @@ def find_android_home() -> Path | None:
 
 
 def find_gradle() -> tuple[list[str], dict[str, str]] | None:
-    """Return (command-prefix, extra-env) for a Gradle binary and wrapper seed."""
+    """Return (command-prefix, extra-env) for the Gradle that runs the test app.
+
+    The app uses the Android Gradle plugin bindings/kotlin pins, so it runs on
+    that build's wrapper Gradle. A Gradle on PATH can be a major version the
+    plugin does not support (Gradle 9 fails AGP 8.2 builds), so it is only a
+    last resort.
+    """
     override = os.environ.get("XYBRID_GRADLE_BIN")
     if override:
         return [override], {}
     wrapper = ROOT / "bindings" / "kotlin" / "gradlew"
-    cached = sorted(
-        (Path.home() / ".gradle" / "wrapper" / "dists" / "gradle-8.5-bin").glob("*/gradle-8.5/bin/gradle")
-    )
-    if cached:
-        return [str(cached[0])], {}
+    if wrapper.is_file():
+        return [str(wrapper)], {}
     which = shutil.which("gradle")
     if which:
         return [which], {}
-    if wrapper.is_file():
-        return [str(wrapper)], {}
     return None
+
+
+def kotlin_build_version() -> str:
+    text = (ROOT / "bindings" / "kotlin" / "build.gradle.kts").read_text(encoding="utf-8")
+    match = re.search(r'^version = "([^"]+)"$', text, re.M)
+    if not match:
+        raise AssertionError("bindings/kotlin/build.gradle.kts declares no version")
+    return match.group(1)
+
+
+def serve(directory: Path, requests: list) -> http.server.ThreadingHTTPServer:
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args, **kwargs):
+            pass
+
+        def log_request(self, code="-", size="-"):
+            requests.append(self.path)
+
+    handler = functools.partial(QuietHandler, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 def gpg_available() -> bool:
@@ -177,6 +206,7 @@ class MavenGradleIntegrationTests(unittest.TestCase):
                 commit=COMMIT,
                 source_zip=source_zip,
                 public_key_out=public_key,
+                trusted_keys=public_key,
             )
         store = test_maven.FakeStore()
         # Pre-existing historical version for metadata verification.
@@ -202,18 +232,8 @@ class MavenGradleIntegrationTests(unittest.TestCase):
         )
         store.dump(cls.served)
 
-        class QuietHandler(http.server.SimpleHTTPRequestHandler):
-            def log_message(self, *args, **kwargs):
-                pass
-
-            def log_request(self, code="-", size="-"):
-                MavenGradleIntegrationTests.requests.append(self.path)
-
         MavenGradleIntegrationTests.requests = []
-        handler = functools.partial(QuietHandler, directory=str(cls.served))
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
+        cls.server = serve(cls.served, MavenGradleIntegrationTests.requests)
         cls.base_url = f"http://127.0.0.1:{cls.server.server_address[1]}"
 
     @classmethod
@@ -235,12 +255,12 @@ class MavenGradleIntegrationTests(unittest.TestCase):
         environment["PATH"] = f"{Path(self.java_home) / 'bin'}:{environment.get('PATH', '')}"
         return environment
 
-    def android_project(self, channel: str, version: str) -> Path:
-        project = self.work / f"app-{channel}"
+    def android_project(self, channel: str, version: str, base_url: str | None = None, name: str | None = None) -> Path:
+        project = self.work / f"app-{name or channel}"
         if project.exists():
             shutil.rmtree(project)
         (project / "app" / "src" / "main").mkdir(parents=True)
-        repository_url = f"{self.base_url}/{maven.CHANNEL_PREFIX[channel]}"
+        repository_url = f"{base_url or self.base_url}/{maven.CHANNEL_PREFIX[channel]}"
         (project / "settings.gradle").write_text(
             f'''pluginManagement {{
     repositories {{
@@ -359,6 +379,72 @@ dependencies {{
             result.stdout,
             r"Could not (find|resolve) ai\.xybrid:xybrid-kotlin:9\.9\.9|ai\.xybrid:xybrid-kotlin:9\.9\.9",
         )
+
+
+    def gradle_generated_publication(self) -> tuple[Path, str]:
+        """Publish bindings/kotlin's real Gradle repository with stub natives."""
+        source = self.work / "kotlin"
+        shutil.copytree(
+            ROOT / "bindings" / "kotlin",
+            source,
+            ignore=shutil.ignore_patterns("build", ".gradle", "*.so", "local.properties"),
+        )
+        for abi in maven.EXPECTED_ANDROID_ABIS:
+            library = source / "libs" / abi / maven.REQUIRED_NATIVE_LIBRARY
+            library.parent.mkdir(parents=True, exist_ok=True)
+            library.write_bytes(b"native-stub-" + abi.encode())
+        environment = self.gradle_env()
+        # A stable, unsigned staging repository: maven.py signs it.
+        for name in ("ORG_GRADLE_PROJECT_signingInMemoryKey", "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword"):
+            environment.pop(name, None)
+        result = subprocess.run(
+            [str(source / "gradlew"), "--no-daemon", "--console=plain", maven.DEFAULT_GRADLE_TASK],
+            cwd=source,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout[-5000:])
+        return source / "build" / "maven-staging", kotlin_build_version()
+
+    def test_gradle_generated_publication_passes_the_release_verifier(self):
+        staging, version = self.gradle_generated_publication()
+        segment = staging / maven.COORDINATE_PATH / version
+        module = json.loads((segment / f"{maven.ARTIFACT_ID}-{version}.module").read_text(encoding="utf-8"))
+        self.assertTrue(module["variants"], "Gradle wrote module metadata without variants")
+        source_zip = self.work / f"xybrid-android-v{version}.zip"
+        source_zip.write_bytes(b"android source zip " + version.encode())
+        (self.work / "real-key").mkdir(exist_ok=True)
+        public_key = test_maven.write_public_key(self.work / "real-key")
+        private, _public = test_maven.test_signing_key()
+        bundle = self.work / f"xybrid-maven-v{version}.zip"
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"GPG_PRIVATE_KEY": private, "GPG_PASSPHRASE": ""}, clear=False):
+            maven.stage(
+                "stable", version, staging_dir=staging, no_gradle=True, bundle_out=bundle,
+                commit=COMMIT, source_zip=source_zip, trusted_keys=public_key,
+            )
+        store = test_maven.FakeStore()
+        maven.publish_repository(bundle, "stable", version, bundle=bundle, store=store, public_key=public_key)
+        served = self.work / "served-real"
+        store.dump(served)
+        requests: list = []
+        server = serve(served, requests)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+        # The release gate: checksums, signatures, metadata and a Gradle
+        # resolution of the real module metadata through an isolated home.
+        summary = maven.verify_repository("stable", version, base_url=base_url, public_key=public_key, resolve=True)
+        self.assertTrue(summary["gradleResolution"])
+        self.assertTrue(any(path.endswith(f"/xybrid-kotlin-{version}.module") for path in requests), requests[:20])
+        # An Android app consumes the same publication.
+        app = self.android_project("stable", version, base_url=base_url, name="real")
+        result = self.assemble(app)
+        self.assertEqual(result.returncode, 0, result.stdout[-5000:])
+        self.assert_apk_has_all_abis(app)
 
 
 if __name__ == "__main__":

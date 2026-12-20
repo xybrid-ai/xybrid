@@ -42,12 +42,27 @@ cd ios && pod install
 - **Android** — the React Native library declares no project repositories.
   Gradle resolves `ai.xybrid:xybrid-kotlin` (the Kotlin SDK with the native
   libraries) from the Xybrid Maven repository registered by the host. Add the
-  filtered repository in `android/settings.gradle` (recommended) or
-  `android/build.gradle`:
+  filtered repository in `android/settings.gradle` (recommended):
 
   ```groovy
   dependencyResolutionManagement {
       repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+      repositories {
+          google()
+          mavenCentral()
+          maven {
+              url = uri("https://maven.xybrid.dev/releases")
+              content { includeGroup("ai.xybrid") }
+          }
+      }
+  }
+  ```
+
+  or, when `settings.gradle` does not manage repositories, in the
+  `allprojects` block of `android/build.gradle`:
+
+  ```groovy
+  allprojects {
       repositories {
           google()
           mavenCentral()
@@ -81,7 +96,10 @@ cd ios && pod install
   Pass `["@xybrid/react-native", { "preview": "<exact-preview-version>" }]` to
   test one exact preview from `https://maven.xybrid.dev/previews` (unsigned,
   30-day lifetime) without changing the committed production dependency pin.
-  With `settings.gradle` repository management (`dependencyResolutionManagement`,
+  Removing the option again (or setting it to `null`) removes the
+  `xybridKotlinPreview` line the plugin wrote and its previews repository on
+  the next prebuild, so the app returns to the stable pin; a value you set in
+  `gradle.properties` yourself is left alone. With `settings.gradle` repository management (`dependencyResolutionManagement`,
   `PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS`), the plugin injects into settings.
   React Native's own Gradle plugin may still declare project repositories on
   some versions; `PREFER_SETTINGS` works with the plugin, while

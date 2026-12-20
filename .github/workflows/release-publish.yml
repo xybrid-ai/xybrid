@@ -576,8 +576,10 @@ jobs:
   #   maven-bundle   Gradle execution only (no signing/R2 secrets): gates the
   #                  release Android zip, stages it for Gradle, builds the AAR
   #                  and generates the unsigned Maven repository.
-  #   maven-sign     GPG signing only (no R2 secrets): signs the staged
-  #                  artifacts and manifest and creates the preserved bundle.
+  #   maven-sign     GPG signing only (no R2 secrets): checks the signing key
+  #                  is in tools/scripts/maven-signing-keys.asc, signs the
+  #                  staged artifacts and manifest for the exact Android zip
+  #                  maven-bundle gated, and creates the preserved bundle.
   #   maven-preserve Release asset upload only: attaches the signed bundle to
   #                  the existing GitHub release without overwriting one.
   #   publish-kotlin R2 publication only (no GPG secrets): downloads and
@@ -594,6 +596,10 @@ jobs:
   # the GitHub release, no job regenerates artifacts or signatures. The same
   # bundle is downloaded, validated and resumed against R2; a missing,
   # corrupt or mismatched bundle fails safely with recovery instructions.
+  # Every job verifies signatures against the trusted public keys committed
+  # at the release tag (tools/scripts/maven-signing-keys.asc), never against a
+  # workflow artifact, so `gh run rerun --failed` works at any later date and
+  # after the signing key is rotated.
   # =========================================================================
   maven-bundle:
     name: Stage Kotlin Maven repository
@@ -606,6 +612,7 @@ jobs:
     outputs:
       exists: ${{ steps.check.outputs.exists }}
       asset: ${{ steps.check.outputs.asset }}
+      source_sha256: ${{ steps.gate.outputs.source_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -620,8 +627,13 @@ jobs:
         run: |
           set -euo pipefail
           ASSET="xybrid-maven-v${VERSION}.zip"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
-              | grep -Fxq "$ASSET"; then
+          # A failed lookup must stop the job, not read as "no bundle": that
+          # would rebuild and re-sign a release whose bundle is preserved.
+          if ! ASSETS="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"; then
+            echo "::error::Could not list the assets of release ${TAG}; retry the job."
+            exit 1
+          fi
+          if grep -Fxq "$ASSET" <<<"$ASSETS"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Reusing the preserved ${ASSET} from release ${TAG}; no artifacts will be rebuilt."
           else
@@ -664,6 +676,7 @@ jobs:
       # speech payload to stage, so it stops here rather than publish blind.
       # GNU readelf is preinstalled on ubuntu-latest.
       - name: Gate the release zip and stage it for Gradle
+        id: gate
         if: steps.check.outputs.exists != 'true'
         env:
           TAG: ${{ needs.publish-release.outputs.tag }}
@@ -677,6 +690,9 @@ jobs:
           zip="artifacts/xybrid-android-${TAG}.zip"
           python3 tools/scripts/verify_zzz_android.py dist "$zip" --readelf readelf
           python3 tools/scripts/verify_zzz_android.py stage-gradle "$zip" --kotlin-dir bindings/kotlin
+          # maven-sign records this digest in the signed manifest; it must
+          # sign for the zip gated here, not a later replacement.
+          echo "source_sha256=$(sha256sum "$zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Build the release AAR
         if: steps.check.outputs.exists != 'true'
@@ -723,19 +739,12 @@ jobs:
     environment: maven-signing
     permissions:
       contents: read  # download the release Android zip for the manifest digest
-      actions: read   # download staging; upload the signed bundle and public key
+      actions: read   # download staging; upload the signed bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.maven-bundle.outputs.exists != 'true'
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
-
-      - name: Export the signing public key
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          python3 tools/scripts/maven.py public-key --output "$RUNNER_TEMP/maven-signing-key.asc"
 
       - name: Download the staged Maven repository
         if: needs.maven-bundle.outputs.exists != 'true'
@@ -749,15 +758,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.publish-release.outputs.tag }}
+          GATED_SHA256: ${{ needs.maven-bundle.outputs.source_sha256 }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/source"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern "xybrid-android-${TAG}.zip" --dir "$RUNNER_TEMP/source"
-          test -f "$RUNNER_TEMP/source/xybrid-android-${TAG}.zip"
+          zip="$RUNNER_TEMP/source/xybrid-android-${TAG}.zip"
+          test -f "$zip"
+          # The manifest attests the zip the Maven repository was built from:
+          # the one maven-bundle gated, byte for byte.
+          actual="$(sha256sum "$zip" | cut -d' ' -f1)"
+          if [ -z "$GATED_SHA256" ] || [ "$actual" != "$GATED_SHA256" ]; then
+            echo "::error::xybrid-android-${TAG}.zip (sha256 ${actual}) is not the zip maven-bundle gated (${GATED_SHA256:-none}); the release asset changed between jobs. Nothing was signed."
+            exit 1
+          fi
 
       # Signs every versioned artifact and the manifest, then writes
-      # xybrid-maven-v<version>.zip. Missing signing credentials fail here.
+      # xybrid-maven-v<version>.zip. Missing signing credentials, or a key
+      # missing from tools/scripts/maven-signing-keys.asc, fail here.
       - name: Sign artifacts and create the preserved bundle
         if: needs.maven-bundle.outputs.exists != 'true'
         env:
@@ -774,14 +793,6 @@ jobs:
             --staging-dir "$RUNNER_TEMP/maven-staging" \
             --bundle-out "$BUNDLE" --commit "$MERGE_SHA" \
             --source-zip "$RUNNER_TEMP/source/xybrid-android-${TAG}.zip"
-
-      - name: Upload the signing public key
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: maven-signing-key
-          path: ${{ runner.temp }}/maven-signing-key.asc
-          if-no-files-found: error
-          retention-days: 3
 
       - name: Upload the preserved bundle
         if: needs.maven-bundle.outputs.exists != 'true'
@@ -836,7 +847,6 @@ jobs:
     environment: maven-publish
     permissions:
       contents: read  # download the preserved bundle from the GitHub release
-      actions: read   # download the signing public key artifact
     env:
       MAVEN_BASE_URL: ${{ vars.MAVEN_BASE_URL || 'https://maven.xybrid.dev' }}
       R2_MAVEN_ENDPOINT: ${{ vars.R2_MAVEN_ENDPOINT }}
@@ -861,12 +871,6 @@ jobs:
             --pattern "xybrid-maven-v${VERSION}.zip" --dir "$RUNNER_TEMP/bundle"
           test -f "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"
 
-      - name: Download the signing public key
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: maven-signing-key
-          path: ${{ runner.temp }}/maven-key
-
       # Step 5 of the publication sequence: validate the preserved bundle
       # (manifest, artifact checksums and signatures) before any upload.
       - name: Validate the preserved bundle
@@ -878,7 +882,7 @@ jobs:
           BUNDLE="$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"
           if ! python3 tools/scripts/maven.py validate --bundle --channel stable \
               --version "$VERSION" --repo "$BUNDLE" \
-              --public-key "$RUNNER_TEMP/maven-key/maven-signing-key.asc" \
+              --public-key tools/scripts/maven-signing-keys.asc \
               --commit "$MERGE_SHA"; then
             echo "::error::The preserved xybrid-maven-v${VERSION}.zip is missing, corrupt or does not match ${MERGE_SHA}. Nothing is overwritten and signatures are not regenerated. Restore the preserved bundle from backup if possible, or cut a new release; see docs/development/maven-distribution.md ('Stable release and durable recovery')."
             exit 1
@@ -891,7 +895,7 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/maven.py publish --dry-run --channel stable \
             --version "$VERSION" --bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip" \
-            --public-key "$RUNNER_TEMP/maven-key/maven-signing-key.asc" \
+            --public-key tools/scripts/maven-signing-keys.asc \
             --base-url "$MAVEN_BASE_URL"
 
       - name: Publish the Maven bundle to R2
@@ -904,7 +908,7 @@ jobs:
           BUNDLE="$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"
           if ! python3 tools/scripts/maven.py publish --channel stable \
               --version "$VERSION" --bundle "$BUNDLE" \
-              --public-key "$RUNNER_TEMP/maven-key/maven-signing-key.asc" \
+              --public-key tools/scripts/maven-signing-keys.asc \
               --base-url "$MAVEN_BASE_URL"; then
             echo "::error::Maven publication stopped safely. Existing immutable objects were not overwritten and historical metadata was not replaced. Re-run this job to resume from the preserved bundle; if an object conflicts, inspect it and cut a new release rather than overwriting it (docs/development/maven-distribution.md)."
             exit 1
@@ -915,8 +919,7 @@ jobs:
     needs: [publish-release, verify-spm-checksum, publish-kotlin]
     runs-on: ubuntu-latest
     permissions:
-      contents: read  # checkout tools/scripts/maven.py at the release tag
-      actions: read   # download the signing public key artifact
+      contents: read  # checkout tools/scripts/maven.py and the trusted keys at the release tag
     env:
       MAVEN_BASE_URL: ${{ vars.MAVEN_BASE_URL || 'https://maven.xybrid.dev' }}
     steps:
@@ -930,12 +933,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Download the signing public key
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: maven-signing-key
-          path: ${{ runner.temp }}/maven-key
-
       # Anonymous HTTPS downloads, checksum and signature validation,
       # metadata verification, and a real Gradle resolution from the public
       # repository with an isolated Gradle home.
@@ -946,7 +943,7 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/maven.py verify --channel stable --version "$VERSION" \
             --base-url "$MAVEN_BASE_URL" \
-            --public-key "$RUNNER_TEMP/maven-key/maven-signing-key.asc"
+            --public-key tools/scripts/maven-signing-keys.asc
 
   # =========================================================================
   # Publish the React Native package (@xybrid/react-native) to npm.
@@ -967,7 +964,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read     # download the Maven signing public key artifact
       id-token: write   # npm trusted publishing + provenance
     defaults:
       run:
@@ -996,12 +992,6 @@ jobs:
       # Verify the whole published artifact, not only that a POM exists: the
       # public HTTPS repository must serve complete checksummed, signed files
       # and Gradle must resolve them through it.
-      - name: Download the Maven signing public key
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: maven-signing-key
-          path: ${{ runner.temp }}/maven-key
-
       - name: Wait for the Kotlin SDK in the Xybrid Maven repository
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
@@ -1011,7 +1001,7 @@ jobs:
           for _ in $(seq 60); do
             if python3 ../../tools/scripts/maven.py verify --channel stable \
                 --version "$VERSION" --base-url "$MAVEN_BASE_URL" \
-                --public-key "$RUNNER_TEMP/maven-key/maven-signing-key.asc"; then
+                --public-key ../../tools/scripts/maven-signing-keys.asc; then
               echo "The Xybrid Maven repository serves ai.xybrid:xybrid-kotlin:${VERSION}."
               exit 0
             fi

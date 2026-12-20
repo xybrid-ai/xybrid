@@ -122,9 +122,54 @@ class PublishDependencyOrderTests(unittest.TestCase):
         self.assertNotIn("GPG_PRIVATE_KEY", verify)
         # npm staging depends on successful public verification.
         self.assertIn("verify-kotlin-maven", needs(jobs["publish-npm"]))
+        # Signatures verify against the committed trusted keys, never against
+        # a workflow artifact that expires or a key exported from the secret.
+        self.assertTrue((ROOT / "tools/scripts/maven-signing-keys.asc").is_file())
+        self.assertNotRegex(WORKFLOW.read_text(), r"maven-signing-key(?!s)")
+        self.assertNotIn("maven.py public-key", WORKFLOW.read_text())
+        for job, keys in (
+            (publish, "--public-key tools/scripts/maven-signing-keys.asc"),
+            (verify, "--public-key tools/scripts/maven-signing-keys.asc"),
+            (jobs["publish-npm"], "--public-key ../../tools/scripts/maven-signing-keys.asc"),
+        ):
+            self.assertIn(keys, job)
+        # The signer signs for the exact zip maven-bundle gated.
+        self.assertIn("source_sha256: ${{ steps.gate.outputs.source_sha256 }}", bundle)
+        self.assertIn("GATED_SHA256: ${{ needs.maven-bundle.outputs.source_sha256 }}", sign)
+        self.assertIn('[ "$actual" != "$GATED_SHA256" ]', sign)
         # The R2 client is pinned.
         requirements = (ROOT / "tools/scripts/maven-requirements.txt").read_text(encoding="utf-8")
         self.assertRegex(requirements, r"(?m)^boto3==[0-9]+\.[0-9]+\.[0-9]+$")
+
+    def test_bundle_lookup_failure_never_reads_as_a_missing_bundle(self):
+        check = next(step for step in steps(workflow_jobs()["maven-bundle"])
+                     if step.startswith("name: Check for a preserved Maven bundle\n"))
+        script = textwrap.dedent(check.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "gh"
+            fake.write_text('#!/bin/sh\n[ "$GH_EXIT" = 0 ] || exit "$GH_EXIT"\nprintf "%b" "$GH_ASSETS"\n')
+            fake.chmod(0o755)
+            for assets, gh_exit, ok, exists in [
+                ("xybrid-android-v1.0.0.zip\\nxybrid-maven-v1.0.0.zip\\n", "0", True, "true"),
+                ("xybrid-android-v1.0.0.zip\\n", "0", True, "false"),
+                ("", "0", True, "false"),
+                ("xybrid-maven-v1.0.0.zip\\n", "1", False, None),
+            ]:
+                with self.subTest(assets=assets, gh_exit=gh_exit):
+                    output = Path(directory) / "output"
+                    output.write_text("")
+                    result = subprocess.run(
+                        ["bash", "-c", script], cwd=directory, capture_output=True, text=True,
+                        env={"PATH": f"{directory}:/usr/bin:/bin", "TAG": "v1.0.0", "VERSION": "1.0.0",
+                             "GITHUB_REPOSITORY": "xybrid-ai/xybrid", "GITHUB_OUTPUT": str(output),
+                             "GH_ASSETS": assets, "GH_EXIT": gh_exit},
+                    )
+                    self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+                    recorded = output.read_text()
+                    if exists is None:
+                        self.assertNotIn("exists=", recorded)
+                    else:
+                        self.assertIn(f"exists={exists}\n", recorded)
 
     def test_local_dependencies_publish_before_their_consumers(self):
         workflow = WORKFLOW.read_text()

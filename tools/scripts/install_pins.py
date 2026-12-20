@@ -89,7 +89,10 @@ PINS: Tuple[Pin, ...] = (
         r"""|\bname[ \t]*[=:][ \t]*["']xybrid-kotlin["'][ \t]*,[ \t]*version[ \t]*[=:][ \t]*["']"""
         r"""|<artifactId>xybrid-kotlin</artifactId>\s*<version>){version}""",
         (_README, _README_ZH, _README_JA, "bindings/kotlin/README.md",
-         _SDKS + "android.mdx", _SDKS + "android.zh.mdx", _QUICKSTART, _QUICKSTART_ZH),
+         _SDKS + "android.mdx", _SDKS + "android.zh.mdx", _QUICKSTART, _QUICKSTART_ZH,
+         # The Android example's published SDK dependency. Not a doc, so the
+         # repo-wide snippet scan in the test never reaches it.
+         "examples/android/app/build.gradle.kts"),
     ),
     # from:, exact:, .upToNextMajor/.upToNextMinor(from:), .exact() or the
     # lower bound of a range, on one line or several.
