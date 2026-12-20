@@ -1,0 +1,32 @@
+.github/workflows/llamacpp-update.yml
+  s_f2ab0c01a54e84::t_2fabfcb8c5e39f 102
+  s_f2ab0c01a54e84::t_88888e4b51208c 76-85
+tools/scripts/llamacpp_update.py
+  s_f2ab0c01a54e84::t_7e8eba36c917b9 346-372,379,386-388,402-403,410,714-715,739
+AGENTS.md
+  s_f2ab0c01a54e84::t_1776e856f07d2d 318-322
+docs/development/llamacpp-updates.md
+  s_f2ab0c01a54e84::t_2b555e3138cf94 24-33
+tools/scripts/native_build_drift.py
+  s_f2ab0c01a54e84::t_c28af33b491d54 93-103,142-146,588,607-617
+tools/scripts/tests/test_llamacpp_update.py
+  s_f2ab0c01a54e84::t_77dae32f7e9799 604
+  s_f2ab0c01a54e84::t_3325c927417dc7 134-138,555-562,567-603
+  s_f2ab0c01a54e84::t_1e81b367688048 563-566
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "6dda3963cb8c43442173f8221bdaf69cb877cc69",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
