@@ -1,0 +1,131 @@
+tools/conformance/decision/stage_native.py
+  s_f2ab0c01a54e84::t_b2ed3982a5fae7 16-18,26
+  s_f2ab0c01a54e84::t_cea349cfcb5b27 20-25,27,37
+.github/workflows/build-natives.yml
+  s_f2ab0c01a54e84::t_52ddab2733725c 33-34
+crates/llama-cpp-sys/tests/native-build-profiles.json
+  s_f2ab0c01a54e84::t_a09de9352541aa 8-10,12,17-21,26-28,30,35-39,44-46,48,53-57,63-64,66,71-75,81-82,84,89-93,99-100,102,107-111,116-118,120,125-129,135-136,138,143-147,153-154,156,161-165,171-172,174,179-183
+  s_f2ab0c01a54e84::t_4066859cfa0fbf 1-2,4-7,11,13-16,22-25,29,31-34,40-43,47,49-52,58-62,65,67-70,76-80,83,85-88,94-98,101,103-106,112-115,119,121-124,130-134,137,139-142,148-152,155,157-160,166-170,173,175-178,184-186
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 3
+AGENTS.md
+  s_f2ab0c01a54e84::t_cedd7cca0803ed 339-343
+  s_f2ab0c01a54e84::t_d9f970d9617069 289-294,307-318
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 180-182,295-306
+tools/scripts/natives-fingerprint.sh
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 46-48,52-53,122
+crates/llama-cpp-sys/build.rs
+  s_f2ab0c01a54e84::t_0e9ba345315e91 727-733,737-738,744-759,761,764,767
+  s_f2ab0c01a54e84::t_5c7d140fee61d4 978,981
+  s_f2ab0c01a54e84::t_20e83354aa5b19 1091-1092
+  s_f2ab0c01a54e84::t_ebdcf8f8d5bb61 683-694
+  s_f2ab0c01a54e84::t_7f2ce02f302cee 612,621-622,630-631
+  s_f2ab0c01a54e84::t_9b7c16aab188b7 1116-1117
+  s_f2ab0c01a54e84::t_07f12b0d4ff8ce 663-664
+  s_f2ab0c01a54e84::t_eb871ca4dae882 518-522,530-532,536-543,545-549
+  s_f2ab0c01a54e84::t_f4ec830048b592 927-928,937
+  s_f2ab0c01a54e84::t_4eb917be8812f6 275,289
+  s_f2ab0c01a54e84::t_6783c18b663da2 1151-1152
+  s_f2ab0c01a54e84::t_2b233b2f22fea7 1309
+  s_f2ab0c01a54e84::t_6b627248b1c6f1 1161-1165,1167-1171,1173-1177,1183,1185-1186
+  s_f2ab0c01a54e84::t_61a07f8d13beff 1328,1352
+  s_f2ab0c01a54e84::t_d06302f17f76cf 33-48,54
+  s_f2ab0c01a54e84::t_bdc58e79e9593d 305
+  s_f2ab0c01a54e84::t_fc802c117440bc 1040-1041,1046-1049
+  s_f2ab0c01a54e84::t_5e522caa63ebfd 68-69
+  s_f2ab0c01a54e84::t_5984db32a18533 880-881
+  s_f2ab0c01a54e84::t_9a626cd0df7dc2 815-819,821,824
+  s_f2ab0c01a54e84::t_2a9d72c2b81764 782-783,794-798
+  s_f2ab0c01a54e84::t_04660e604e98b3 1296
+  s_f2ab0c01a54e84::t_29254a01476a32 868-869,873-879,882-906
+  s_f2ab0c01a54e84::t_28f45410e05458 1559-1560,1562
+  s_f2ab0c01a54e84::t_18ed7498f5b63e 544,799-802
+  s_f2ab0c01a54e84::t_05ea8e73391a0c 963
+  s_f2ab0c01a54e84::t_5a7ca7fd50bbaf 55,907
+  s_f2ab0c01a54e84::t_d2678724f208ca 533-535,930-931,938-945,947-948
+tools/scripts/ci_gate.py
+  s_f2ab0c01a54e84::t_52ddab2733725c 210,394-395
+docs/development/llamacpp-updates.md
+  s_f2ab0c01a54e84::t_b3ed00f4512159 62-65,76-88,142-145
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 46-49,61,66-75
+crates/llama-cpp-sys/Cargo.toml
+  s_f2ab0c01a54e84::t_c77e29f7685feb 65-73
+crates/llama-cpp-sys/native_build.rs
+  s_f2ab0c01a54e84::t_5948a741cb422c 1-119,123-204,206-211,215-235,240-255,258-261,263-265,271-362
+  s_f2ab0c01a54e84::t_18ed7498f5b63e 236-239
+  s_f2ab0c01a54e84::t_c77e29f7685feb 120-122,205,212-214,256-257,262,266-270
+tools/scripts/native_build.py
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 30,502,504,547-553,558,601
+  s_f2ab0c01a54e84::t_cea349cfcb5b27 152,154-156,442,446,468-469
+  s_f2ab0c01a54e84::t_4066859cfa0fbf 7,50-52,252-273,401-406,515
+  s_f2ab0c01a54e84::t_a09de9352541aa 536-546
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 8-12,437-439
+tools/scripts/natives-push.sh
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 40-42,54-57
+  s_f2ab0c01a54e84::t_d2678724f208ca 43-53
+tools/scripts/natives-manifest.sh
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 11-14,23,90-92,96-97,110-113,120-121,156-158
+tools/scripts/llamacpp_update.py
+  s_f2ab0c01a54e84::t_5f097e830bc506 81-90,383-391,393-395,409,413-414,450
+tools/scripts/tests/test_llamacpp_update.py
+  s_f2ab0c01a54e84::t_3cb67f3f55b8b6 19
+  s_f2ab0c01a54e84::t_5f097e830bc506 60-61,120,123-125
+  s_f2ab0c01a54e84::t_242043afadbd1b 520-541
+  s_f2ab0c01a54e84::t_77dae32f7e9799 542-549
+tools/scripts/tests/test_native_build.py
+  s_f2ab0c01a54e84::t_96118fe77c0e00 111-125,202-211,257-261
+  s_f2ab0c01a54e84::t_0b1dd34568fa6c 262
+crates/llama-cpp-sys/native-build.json
+  s_f2ab0c01a54e84::t_08057c7580cbbf 6
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 5
+crates/llama-cpp-sys/tests/native_build.rs
+  s_f2ab0c01a54e84::t_7bec935faf3ce6 216-218,221
+  s_f2ab0c01a54e84::t_f2f8f0773e936c 1-66,73-158,163-193,200-215,219-220,222-239
+  s_f2ab0c01a54e84::t_18ed7498f5b63e 67-72,159-162,194-199
+tools/scripts/tests/test_natives_push.py
+  s_f2ab0c01a54e84::t_c45d577186cc04 52,79-86,88-95,98-112
+Cargo.lock
+  s_f2ab0c01a54e84::t_afe050cc44c187 6651-6652
+.gitattributes
+  s_f2ab0c01a54e84::t_38774af8197289 6-9,11-12
+crates/whisper-cpp-sys/build.rs
+  s_f2ab0c01a54e84::t_d9ac3881b76d4a 19-22,225-228,247-274
+bazel/native_build.bzl
+  s_f2ab0c01a54e84::t_b253b6c059a725 1-38
+bazel/llama.bzl
+  s_f2ab0c01a54e84::t_87a7cb51dcf573 1-121
+crates/transcribe-cpp-sys/build.rs
+  s_f2ab0c01a54e84::t_39a8b90dbafa80 18-20,245-248,258-260,408-430
+  s_f2ab0c01a54e84::t_b6f1fc94b28980 83-84
+crates/llama-cpp-sys/BUILD.bazel
+  s_f2ab0c01a54e84::t_6316b5f8fc8b24 10-14,23-28,45,83-87,103,106
+BUILD.bazel
+  s_f2ab0c01a54e84::t_442c251f54f141 351
+  s_f2ab0c01a54e84::t_34348ecb6ca8c3 501-507,509,513-514,523
+  s_f2ab0c01a54e84::t_6316b5f8fc8b24 795-798,841,962-963
+  s_f2ab0c01a54e84::t_a5142f717db29c 540
+  s_f2ab0c01a54e84::t_0c50858346fccd 11-22
+  s_f2ab0c01a54e84::t_2dc37b944c7356 429-430,432-434,441,446-456,470-473,481,489
+  s_f2ab0c01a54e84::t_3f57b841ed8f21 311-319,325-327
+  s_f2ab0c01a54e84::t_98c3ea5ceb7762 667,671-674,728,733-736
+  s_f2ab0c01a54e84::t_e396982508b391 557-562,564-572,576,578-579
+  s_f2ab0c01a54e84::t_5b43fff763b412 361-364,366-369,371
+  s_f2ab0c01a54e84::t_916fc753b52504 621-634,639-641
+MODULE.bazel
+  s_f2ab0c01a54e84::t_a78839d2159ce9 206-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "48143459d405a5bad76d604463a38efc8680ddb6",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}

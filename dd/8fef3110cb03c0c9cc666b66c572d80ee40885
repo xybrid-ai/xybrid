@@ -1,0 +1,33 @@
+tools/scripts/tests/test_native_build.py
+  s_f2ab0c01a54e84::t_2d1958eefbfb7b 214-261
+.github/workflows/test-zzz-android.yml
+  s_f2ab0c01a54e84::t_cd5cf83dfe776e 60-63
+.github/workflows/test-zzz-apple.yml
+  s_f2ab0c01a54e84::t_d3ec9c7ee22117 77-80
+AGENTS.md
+  s_f2ab0c01a54e84::t_47d45c12267c17 301-305
+bazel/ggml/BUILD.bazel
+  s_f2ab0c01a54e84::t_d64e13c7c43322 7-11
+crates/xybrid-llama/BUILD.bazel
+  s_f2ab0c01a54e84::t_9bbd0db4a5848d 5,7-11,20,44
+tools/scripts/ci_gate.py
+  s_f2ab0c01a54e84::t_e6e48a340ef89c 240-242,245-246
+tools/scripts/tests/test_ci_gate.py
+  s_f2ab0c01a54e84::t_74afdab7c2e1b5 24,297-306
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "dd8fef3110cb03c0c9cc666b66c572d80ee40885",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
