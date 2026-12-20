@@ -1,0 +1,21 @@
+crates/llama-cpp-sys/build.rs
+  s_f2ab0c01a54e84::t_d2678724f208ca 533-535,930-934,937-947
+tools/scripts/natives-push.sh
+  s_f2ab0c01a54e84::t_d2678724f208ca 43-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "77cfee44697bf85a109c69df870b86dbe6babaec",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
