@@ -26,8 +26,8 @@ Commands:
   matrix                     print the published (target, feature set) pairs
   archives TARGET SET        print a published slice's archive file names
   check-slice DIR TARGET SET fail unless DIR/lib or DIR/lib64 holds each of the
-                             slice's archives as a non-empty static archive, and
-                             DIR/include exists
+                             slice's archives as a static archive with members,
+                             and DIR/include exists
   profiles [--check FILE]    print every published profile as JSON, or fail when
                              FILE differs from it
 """
@@ -272,7 +272,7 @@ def parse(text: bytes, path: Path = DEFINITION) -> Definition:
         entry = _record(entry, where, ("name", "value", "feature", "os"), ("name",))
         if ("value" in entry) == ("feature" in entry):
             raise _fail(where, "set exactly one of value and feature")
-        feature = entry.get("feature")
+        feature = _string(entry["feature"], f"{where}.feature") if "feature" in entry else None
         if feature is not None and feature not in features:
             raise _fail(where, f"unknown feature {feature!r}")
         value = _string(entry["value"], f"{where}.value") if "value" in entry else None
@@ -512,6 +512,8 @@ def slice_problems(definition: Definition, directory: Path, target: str, feature
             with present[0].open("rb") as stream:
                 if stream.read(len(ARCHIVE_MAGIC)) != ARCHIVE_MAGIC:
                     problems.append(f"required archive {name} is not a static archive")
+                elif present[0].stat().st_size <= len(ARCHIVE_MAGIC):
+                    problems.append(f"required archive {name} holds no members")
     return problems
 
 

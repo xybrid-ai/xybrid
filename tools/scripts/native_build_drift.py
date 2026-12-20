@@ -313,6 +313,9 @@ def collect(build: Path) -> dict:
 
     for fragment in probe.get("link", {}).get("commandFragments", []):
         text = fragment.get("fragment", "").strip()
+        # CMake quotes a path that holds a space ("/opt/sdk dir/libvulkan.so").
+        if len(text) >= 2 and text[0] == text[-1] == '"':
+            text = text[1:-1]
         if fragment.get("role") != "libraries" or not text or IGNORED_FLAGS.fullmatch(text):
             continue
         relative = None if text.startswith("-") else _inside(text, build)
@@ -413,6 +416,10 @@ def compare(definition: native_build.Definition, observed: dict) -> list[Finding
                      f"lib{archive.imported}.a is no longer on the link line")
                 continue
             matched.append(archive.name)
+            build_dir = PurePosixPath(item["path"]).parent.as_posix()
+            if build_dir != archive.build_dir:
+                find("imported dependency", archive.name, "moved output", "Update the archive's build_dir",
+                     f"expected {archive.build_dir}/; upstream builds it in {build_dir}/")
             installed = [entry["file"] for entry in item["install"] if entry["destination"] == libdir]
             if archive.staged and installed:
                 find("imported dependency", archive.name, "now installed",
@@ -511,14 +518,13 @@ def merge(definition: native_build.Definition, findings: Iterable[Finding],
     """Merge each finding across profiles and name the feature it belongs to.
 
     A finding's feature is what every profile it appeared in has in common,
-    less what every profile of the host has (Metal and Accelerate on macOS).
-    A finding in every profile belongs to every build.
+    less what the host's OS implies for every build (Metal and Accelerate on
+    macOS, the definition's implied_features). A finding with nothing left
+    belongs to every build. Probing only some feature sets narrows what a
+    finding is known to need, never what it is attributed beyond.
     """
     features = {item["profile"]: set(item["features"]) for item in observed}
-    by_host: dict[str, list[set[str]]] = {}
-    for item in observed:
-        by_host.setdefault(item["host"], []).append(set(item["features"]))
-    host_common = {host: set.intersection(*sets) if len(sets) > 1 else set() for host, sets in by_host.items()}
+    implied = {item["host"]: set(definition.implied_features.get(item["host"], ())) for item in observed}
 
     merged: dict[tuple[str, str, str], Difference] = {}
     for finding in findings:
@@ -532,7 +538,7 @@ def merge(definition: native_build.Definition, findings: Iterable[Finding],
     for difference in merged.values():
         common = set.intersection(*(features[name] for name in difference.profiles))
         for name in difference.profiles:
-            common -= host_common[name.split("/", 1)[0]]
+            common -= implied[name.split("/", 1)[0]]
         requires = [feature for feature in definition.features if feature in common]
         suggestion = difference.suggestion
         if suggestion is not None and requires:

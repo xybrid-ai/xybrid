@@ -168,6 +168,10 @@ class SliceCheckTests(unittest.TestCase):
             "required archive libvendor-hash.a is missing",
         ])
 
+    def test_an_archive_with_no_members_is_named(self):
+        (self.slice / "lib/libggml-cpu.a").write_bytes(native_build.ARCHIVE_MAGIC)
+        self.assertEqual(self.problems(), ["required archive libggml-cpu.a holds no members"])
+
     def test_headers_are_required(self):
         (self.slice / "include").rmdir()
         self.assertEqual(self.problems(), ["no include/ directory"])
@@ -216,6 +220,9 @@ class ValidationTests(unittest.TestCase):
 
     def test_an_option_is_constant_or_follows_a_feature(self):
         self.assert_rejected(lambda raw: raw["cmake"][0].update(feature="vision"), "exactly one of value and feature")
+        # A null selector would silently resolve OFF, Metal included.
+        self.assert_rejected(lambda raw: raw["cmake"].append({"name": "GGML_X", "feature": None}),
+                             r"cmake\[\d+\]\.feature: expected a non-empty string")
 
     def test_naming_patterns_hold_the_name_once(self):
         self.assert_rejected(lambda raw: raw["archive_names"]["msvc"].update(default="ggml.lib"),

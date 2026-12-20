@@ -94,6 +94,24 @@ class UpstreamFixtureTests(unittest.TestCase):
             ("ggml-vulkan-shaderc-build", "no longer run"),
         })
 
+    def test_a_partial_probe_keeps_each_difference_s_feature(self):
+        # Probing only the vision feature sets must not read vision as shared
+        # by every build, and one macOS profile must not blame Metal.
+        for names in (("linux-vision", "linux-vision-vulkan"), ("macos-vision",), ("linux-vision",)):
+            with self.subTest(profiles=names):
+                models = [json.loads((FIXTURES / "v1.2.0" / f"{name}.json").read_text()) for name in names]
+                wuffs = next(row for row in drift.check(self.definition, models) if row.subject == "vendor-wuffs")
+                self.assertEqual(wuffs.feature, "vision")
+                self.assertEqual(wuffs.suggestion["requires"], ["vision"])
+
+    def test_an_imported_archive_that_moves_is_reported(self):
+        definition = definition_with(v1_2_0_definition)
+        model = json.loads((FIXTURES / "v1.2.0/linux-vulkan.json").read_text())
+        item = next(item for item in model["link"] if item["kind"] == "imported")
+        item["path"] = "vk-shaderc/lib/RelWithDebInfo/libshaderc_combined.a"
+        self.assertEqual(rows(drift.check(definition, [model])),
+                         [("vulkan", "imported dependency", "ggml-vulkan-shaderc-combined", "moved output")])
+
     def test_the_cli_compares_saved_models_and_writes_both_reports(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -234,6 +252,8 @@ class CollectTests(unittest.TestCase):
                      {"role": "libraries", "fragment": f"{build}/deps/lib/libshaderc.a"},
                      {"role": "libraries", "fragment": "src/libllama.a"},
                      {"role": "libraries", "fragment": "-framework Metal"},
+                     {"role": "libraries", "fragment": '"/opt/vulkan sdk/lib/libvulkan.so"'},
+                     {"role": "libraries", "fragment": f'"{build}/dir with space/libquoted.a"'},
                  ]}},
                 {"name": "llama", "type": "STATIC_LIBRARY", "nameOnDisk": "libllama.a",
                  "artifacts": [{"path": "src/libllama.a"}], "dependencies": [{"id": "deps-build"}],
@@ -264,6 +284,8 @@ class CollectTests(unittest.TestCase):
             {"kind": "imported", "file": "libshaderc.a", "path": "deps/lib/libshaderc.a",
              "install": [{"destination": "lib", "file": "libggml-shaderc.a"}]},
             {"kind": "system", "link": "framework=Metal"},
+            {"kind": "system", "link": "dylib=vulkan"},
+            {"kind": "imported", "file": "libquoted.a", "path": "dir with space/libquoted.a", "install": []},
         ])
 
     def test_a_reply_without_the_probe_target_is_an_error(self):
