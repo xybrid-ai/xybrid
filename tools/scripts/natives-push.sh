@@ -37,33 +37,24 @@ fi
 SLICE="$EXPORT/$TARGET"
 [ -d "$SLICE/include" ] || { echo "natives-push: no headers at $SLICE/include" >&2; exit 1; }
 
-# Never poison the write-once tag with an incomplete slice: verify the
-# archives build.rs's resolve_prebuilt requires are present and non-empty in
-# lib/ OR lib64/ before publishing. Mirror required_archives() in build.rs:
-# MSVC names static libs `<name>.lib` (no prefix); every other target is
-# Unix-style `lib<name>.a`. Base set, plus ggml-metal on Apple, mtmd and its
-# vendor-hash dependency on vision,
-# and ggml-vulkan on Vulkan feature sets.
-case "$TARGET" in
-  *windows-msvc*) pfx=''; sfx='.lib' ;;
-  *) pfx='lib'; sfx='.a' ;;
-esac
-archives=("${pfx}llama${sfx}" "${pfx}ggml${sfx}" "${pfx}ggml-base${sfx}" "${pfx}ggml-cpu${sfx}")
-case "$TARGET" in
-  *apple*) archives+=("${pfx}ggml-metal${sfx}") ;;
-esac
-case "$FEATURES" in
-  vision|vision-vulkan) archives+=("${pfx}mtmd${sfx}" "${pfx}vendor-hash${sfx}") ;;
-esac
-case "$FEATURES" in
-  vulkan|vision-vulkan) archives+=("${pfx}ggml-vulkan${sfx}") ;;
-esac
-for a in "${archives[@]}"; do
-  [ -s "$SLICE/lib/$a" ] || [ -s "$SLICE/lib64/$a" ] || {
-    echo "natives-push: required archive $a missing — refusing to publish incomplete slice" >&2
-    exit 1
-  }
+# Never poison the write-once tag with an incomplete slice: every archive the
+# target and feature set link, by crates/llama-cpp-sys/native-build.json (the
+# definition build.rs resolves too), must be present in lib/ or lib64/ as a
+# non-empty static archive. Take the first Python that actually runs: on the
+# windows runner `python3` can be a Store alias that only prints a hint.
+PYTHON=""
+for candidate in python3 python py; do
+  if command -v "$candidate" >/dev/null 2>&1 \
+      && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+    PYTHON="$candidate"
+    break
+  fi
 done
+[ -n "$PYTHON" ] || { echo "natives-push: no working Python 3.9+ found" >&2; exit 1; }
+"$PYTHON" "$ROOT/tools/scripts/native_build.py" check-slice "$SLICE" "$TARGET" "$FEATURES" || {
+  echo "natives-push: refusing to publish incomplete slice $TARGET $FEATURES" >&2
+  exit 1
+}
 
 # Ship the complete licenses with every published native target, including
 # source builds whose install prefix contains only archives and headers.

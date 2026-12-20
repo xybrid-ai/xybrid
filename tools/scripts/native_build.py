@@ -4,9 +4,11 @@
 The definition is the reviewed record of how xybrid builds llama.cpp: the
 static archives a build links, in link order, which of them upstream installs
 and which xybrid stages itself, the CMake options every build shares, the
-system libraries upstream links, and the published platform matrix. This
-module reads and validates it for Python tools; native_build_drift.py
-compares it with upstream's own CMake link model.
+system libraries upstream links, and the published platform matrix. Cargo's
+build script reads it through crates/llama-cpp-sys/native_build.rs; this
+module reads and validates it for the prebuilt publisher, the release
+readiness check and the decision conformance stager, and
+native_build_drift.py compares it with upstream's own CMake link model.
 
 A profile is the definition resolved for one OS and one set of features:
 
@@ -24,7 +26,7 @@ Commands:
 
   sha256                     print the definition's SHA-256
   matrix                     print the published (target, feature set) pairs
-  archives TARGET SET        print a published slice's archive file names
+  archives TARGET SET        print a slice's archive file names
   check-slice DIR TARGET SET fail unless DIR/lib or DIR/lib64 holds each of the
                              slice's archives as a static archive whose first
                              member is whole, and DIR/include exists
@@ -44,6 +46,9 @@ from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFINITION = ROOT / "crates/llama-cpp-sys/native-build.json"
+# Every published profile, which build.rs's reader is tested against
+# (crates/llama-cpp-sys/tests/native_build.rs).
+PROFILES = ROOT / "crates/llama-cpp-sys/tests/native-build-profiles.json"
 SCHEMA = 1
 OSES = ("android", "ios", "linux", "macos", "windows")
 INSTALL_KINDS = ("upstream", "stage")
@@ -146,7 +151,11 @@ class Definition:
 @dataclass(frozen=True)
 class ResolvedArchive:
     name: str
+    # Its file name under the toolchain's naming rule: what consumers link.
     file: str
+    # The file llama.cpp's build tree holds, in build_dir; it differs from
+    # `file` for an imported archive.
+    build_file: str
     build_dir: str
     staged: bool
     ggml: bool
@@ -240,6 +249,28 @@ def _oses(entry: dict, where: str) -> tuple[str, ...] | None:
     if not oses:
         raise _fail(f"{where}.os", "must not be empty; leave it out to mean every OS")
     return oses
+
+
+def triple_os(target: str) -> str:
+    """The OS of a target triple, as Cargo's CARGO_CFG_TARGET_OS names it."""
+    if "android" in target:
+        return "android"
+    if "apple-ios" in target:
+        return "ios"
+    if "apple-darwin" in target:
+        return "macos"
+    if "windows" in target:
+        return "windows"
+    return "linux"
+
+
+def triple_naming(target: str) -> str:
+    """The archive naming rule build.rs derives for a triple it does not find listed."""
+    if target.endswith("-msvc"):
+        return "msvc"
+    if "windows" in target:
+        return "mingw"
+    return "unix"
 
 
 def _unique(names: list[str], where: str) -> None:
@@ -372,6 +403,12 @@ def parse(text: bytes, path: Path = DEFINITION) -> Definition:
         names_key = entry.get("archive_names", "unix")
         if names_key not in naming:
             raise _fail(where, f"unknown archive_names {names_key!r}")
+        # build.rs takes the OS from Cargo and derives the naming of a triple
+        # it does not find listed, so both must follow from the triple.
+        if os_name != triple_os(target):
+            raise _fail(where, f"os {os_name!r} is not the triple's OS, {triple_os(target)!r}")
+        if names_key != triple_naming(target):
+            raise _fail(where, f"archive_names {names_key!r} is not the triple's, {triple_naming(target)!r}")
         publish = _strings(entry.get("publish", []), f"{where}.publish", feature_sets)
         for feature_set in publish:
             allowed = feature_sets[feature_set].os
@@ -402,13 +439,15 @@ def load(path: Path = DEFINITION) -> Definition:
 # --------------------------------------------------------------------------
 # Resolution: an OS and a set of features to what a build configures, links
 # and stages. Every rule is a filter over the definition, in its order.
+# crates/llama-cpp-sys/native_build.rs implements the same rules for Cargo;
+# both are checked against the published profiles in PROFILES.
 # --------------------------------------------------------------------------
 
-def archive_file(definition: Definition, archive: Archive, names: str = "unix") -> str:
+def archive_file(definition: Definition, archive: Archive, names: str = "unix", stem: str | None = None) -> str:
     """An archive's file name under a toolchain's naming rule (`unix`, `msvc`, `mingw`)."""
     rule = definition.archive_names[names]
     pattern = rule.get("ggml", rule["default"]) if archive.ggml else rule["default"]
-    return pattern.replace("{name}", archive.name)
+    return pattern.replace("{name}", stem or archive.name)
 
 
 def _enabled(requires: Iterable[str], features: set[str]) -> bool:
@@ -430,7 +469,8 @@ def resolve(definition: Definition, os_name: str, features: Iterable[str], names
         if option.os is None or os_name in option.os
     )
     archives = tuple(
-        ResolvedArchive(archive.name, archive_file(definition, archive, names), archive.build_dir,
+        ResolvedArchive(archive.name, archive_file(definition, archive, names),
+                        archive_file(definition, archive, names, archive.imported), archive.build_dir,
                         archive.staged, archive.ggml, archive.imported)
         for archive in definition.archives
         if _enabled(archive.requires, features)
@@ -463,11 +503,9 @@ def platform(definition: Definition, target: str) -> Platform:
 
 def published_profile(definition: Definition, target: str, feature_set: str) -> Profile:
     """The profile of one published slice."""
-    entry = platform(definition, target)
-    if feature_set not in entry.publish:
+    if feature_set not in platform(definition, target).publish:
         raise DefinitionError(f"{target} publishes no {feature_set!r} slice")
-    features = feature_set_features(definition, entry.os, feature_set)
-    return resolve(definition, entry.os, features, entry.archive_names)
+    return slice_profile(definition, target, feature_set)
 
 
 def publish_matrix(definition: Definition) -> list[tuple[str, str]]:
@@ -478,7 +516,7 @@ def publish_matrix(definition: Definition) -> list[tuple[str, str]]:
 
 
 def profiles_document(definition: Definition) -> dict:
-    """Every published profile as one JSON document."""
+    """Every published profile: the table build.rs's reader is tested against."""
     rows = []
     for target, feature_set in publish_matrix(definition):
         profile = published_profile(definition, target, feature_set)
@@ -499,12 +537,29 @@ def profiles_document(definition: Definition) -> dict:
 
 
 def render(document: dict) -> str:
-    return json.dumps(document, indent=2) + "\n"
+    """JSON with one line per profile field, so a definition change diffs by field."""
+    lines = ["{"]
+    for key in ("generated_by", "definition_sha256"):
+        lines.append(f"  {json.dumps(key)}: {json.dumps(document[key])},")
+    lines.append('  "profiles": [')
+    for index, profile in enumerate(document["profiles"]):
+        fields = [f"      {json.dumps(key)}: {json.dumps(value)}" for key, value in profile.items()]
+        closing = "    }," if index < len(document["profiles"]) - 1 else "    }"
+        lines += ["    {", ",\n".join(fields), closing]
+    lines += ["  ]", "}"]
+    return "\n".join(lines) + "\n"
+
+
+def slice_profile(definition: Definition, target: str, feature_set: str) -> Profile:
+    """The profile of a prebuilt slice: a listed target and a feature set its OS supports."""
+    entry = platform(definition, target)
+    features = feature_set_features(definition, entry.os, feature_set)
+    return resolve(definition, entry.os, features, entry.archive_names)
 
 
 def slice_problems(definition: Definition, directory: Path, target: str, feature_set: str) -> list[str]:
     """Why a prebuilt slice directory cannot be published or linked; empty when complete."""
-    profile = published_profile(definition, target, feature_set)
+    profile = slice_profile(definition, target, feature_set)
     problems = []
     if not (directory / "include").is_dir():
         problems.append("no include/ directory")
@@ -557,7 +612,7 @@ def main(argv: list[str] | None = None) -> int:
             for target, feature_set in publish_matrix(definition):
                 print(target, feature_set)
         elif args.command == "archives":
-            print("\n".join(published_profile(definition, args.target, args.feature_set).files))
+            print("\n".join(slice_profile(definition, args.target, args.feature_set).files))
         elif args.command == "check-slice":
             problems = slice_problems(definition, args.directory, args.target, args.feature_set)
             for problem in problems:

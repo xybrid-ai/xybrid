@@ -285,6 +285,30 @@ Linux ARM64 slices and every Cargo build still link the archive as is (a
 follow-up; see `crates/zzz-sys/README.md`).
 
 
+### The llama.cpp build definition (`native-build.json`)
+
+**`crates/llama-cpp-sys/native-build.json` is the one place a llama.cpp
+archive, shared CMake option, system library or published slice is
+declared.** It lists the static archives each feature links in link order,
+which ones upstream installs and which xybrid stages from the build tree, the
+CMake options every build sets, the system libraries upstream links, and the
+published target and feature-set matrix. Cargo's build script reads it
+(`native_build.rs`), and so do the publisher's slice check, the release
+readiness check (`llamacpp_update.py`) and the decision conformance stager,
+through `tools/scripts/native_build.py`. Toolchain settings (CPU baselines,
+the NDK, Xcode, the MSVC CRT) stay in each build system.
+
+- **Edit the definition, not a consumer.** A new upstream archive is one
+  entry; regenerate `crates/llama-cpp-sys/tests/native-build-profiles.json`
+  with `python3 tools/scripts/native_build.py profiles > <that file>` and
+  review its diff: it is every published slice's resolved profile, which the
+  Python tests and Cargo's reader (`tests/native_build.rs`) both check.
+- **`tools/scripts/native_build_drift.py` checks the definition against
+  upstream** through CMake's File API, without compiling. CI runs it first in
+  `check llama.cpp Vulkan (linux)` and `check (platform-macos, macos-latest)`.
+  It reports a difference with the entry that would describe it, and never
+  edits the definition: review what it found before copying it.
+
 ### Prebuilt llama.cpp natives (the cargo fast path)
 
 `crates/llama-cpp-sys/build.rs` does not always run cmake. It resolves the
@@ -305,10 +329,11 @@ slices, then its `publish-manifest` job regenerates the file via
 Two traps:
 
 - **The manifest goes stale on purpose.** It pins plain hashes of
-  `wrapper.cpp`, `wrapper.h`, `build.rs`, and the llama.cpp commit. Touch any
-  of them and every row is ignored until CI republishes — that is the guard
-  that stops a local edit from linking archives that predate it. A dropped
-  fast path after editing `build.rs` is expected, not a bug.
+  `wrapper.cpp`, `wrapper.h`, `build.rs`, `native-build.json`, its reader
+  `native_build.rs`, and the llama.cpp commit. Touch any of them and every row
+  is ignored until CI republishes — that is the guard that stops a local edit
+  from linking archives that predate it. A dropped fast path after editing
+  `build.rs` or the definition is expected, not a bug.
 - **Anonymous reachability is not covered by our own CI.** Every job here
   `oras login`s first, so a private package looks healthy internally and 401s
   for everyone outside. `tools/scripts/natives-verify-anon.sh` is the check

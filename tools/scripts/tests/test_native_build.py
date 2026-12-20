@@ -116,6 +116,21 @@ class CommittedDefinitionTests(unittest.TestCase):
         with self.assertRaisesRegex(native_build.DefinitionError, "not supported on macos"):
             native_build.feature_set_features(self.definition, "macos", "vulkan")
 
+    def test_the_published_profiles_cargo_is_tested_against_are_current(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            status = native_build.main(["profiles", "--check", str(native_build.PROFILES)])
+        self.assertEqual(status, 0, stderr.getvalue())
+
+    def test_an_imported_archive_builds_under_its_stem_and_links_under_its_name(self):
+        raw = raw_definition()
+        raw["archives"].append({"name": "ggml-vulkan-shaderc-combined", "requires": ["vulkan"], "ggml": True,
+                                "imported": "shaderc_combined", "build_dir": "vk-shaderc/lib/Release",
+                                "install": "upstream"})
+        archive = native_build.resolve(parse(raw), "linux", ["vulkan"]).archives[-1]
+        self.assertEqual((archive.file, archive.build_file),
+                         ("libggml-vulkan-shaderc-combined.a", "libshaderc_combined.a"))
+
 
 class SyntheticArchiveTests(unittest.TestCase):
     """One definition edit reaches every published consumer of the definition."""
@@ -205,9 +220,16 @@ class SliceCheckTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("required archive libggml-base.a is missing", stderr.getvalue())
 
-    def test_unpublished_slices_are_refused(self):
-        with self.assertRaisesRegex(native_build.DefinitionError, "publishes no 'vulkan' slice"):
-            native_build.slice_problems(self.definition, self.slice, "x86_64-unknown-linux-gnu", "vulkan")
+    def test_a_feature_set_the_target_cannot_build_is_refused(self):
+        with self.assertRaisesRegex(native_build.DefinitionError, "not supported on windows"):
+            native_build.slice_problems(self.definition, self.slice, "x86_64-pc-windows-msvc", "vulkan")
+        with self.assertRaisesRegex(native_build.DefinitionError, "not a platform"):
+            native_build.slice_problems(self.definition, self.slice, "riscv64gc-unknown-linux-gnu", "base")
+
+    def test_an_unpublished_but_supported_slice_is_checked(self):
+        self.assertEqual(
+            native_build.slice_problems(self.definition, self.slice, "x86_64-unknown-linux-gnu", "vision-vulkan"),
+            ["required archive libggml-vulkan.a is missing"])
 
 
 class ValidationTests(unittest.TestCase):
@@ -259,6 +281,12 @@ class ValidationTests(unittest.TestCase):
     def test_a_platform_cannot_publish_a_feature_set_its_os_lacks(self):
         self.assert_rejected(lambda raw: raw["platforms"]["aarch64-apple-darwin"].update(publish=["vulkan"]),
                              "which macos does not support")
+
+    def test_a_platform_follows_its_triple_as_cargo_reads_it(self):
+        self.assert_rejected(lambda raw: raw["platforms"]["aarch64-apple-ios"].update(os="macos"),
+                             "is not the triple's OS, 'ios'")
+        self.assert_rejected(lambda raw: raw["platforms"]["x86_64-pc-windows-gnu"].update(archive_names="msvc"),
+                             "is not the triple's, 'mingw'")
 
     def test_only_schema_1_is_understood(self):
         self.assert_rejected(lambda raw: raw.update(schema=2), "understands schema 1")

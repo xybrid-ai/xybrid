@@ -2,6 +2,8 @@
   "schema": 1,
   "notes": [
     "How xybrid builds llama.cpp's static libraries, reviewed in one place.",
+    "Cargo's build script, the prebuilt publisher, the release check and the decision conformance stager read it.",
+    "After editing it, regenerate tests/native-build-profiles.json with tools/scripts/native_build.py profiles.",
     "tools/scripts/native_build_drift.py compares it with upstream's CMake link model before anything compiles.",
     "Toolchain settings (CPU baselines, NDK, Xcode, MSVC CRT, sysroots) stay in each build system.",
     "See docs/development/llamacpp-updates.md."
