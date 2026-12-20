@@ -26,8 +26,8 @@ Commands:
   matrix                     print the published (target, feature set) pairs
   archives TARGET SET        print a published slice's archive file names
   check-slice DIR TARGET SET fail unless DIR/lib or DIR/lib64 holds each of the
-                             slice's archives as a static archive with members,
-                             and DIR/include exists
+                             slice's archives as a static archive whose first
+                             member is whole, and DIR/include exists
   profiles [--check FILE]    print every published profile as JSON, or fail when
                              FILE differs from it
 """
@@ -39,7 +39,7 @@ import hashlib
 import json
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +49,9 @@ OSES = ("android", "ios", "linux", "macos", "windows")
 INSTALL_KINDS = ("upstream", "stage")
 # The first bytes of every static archive, MSVC's .lib included.
 ARCHIVE_MAGIC = b"!<arch>\n"
+# Each member starts with a header of this size: name, mtime, uid, gid,
+# mode, the member's size in ASCII decimal at bytes 48-58, then "`\n".
+MEMBER_HEADER = 60
 
 
 class DefinitionError(ValueError):
@@ -294,6 +297,9 @@ def parse(text: bytes, path: Path = DEFINITION) -> Definition:
         build_dir = _string(entry["build_dir"], f"{where}.build_dir")
         if build_dir.startswith("/") or "\\" in build_dir or ".." in build_dir.split("/"):
             raise _fail(where, "build_dir must be a relative path inside the build tree")
+        if PurePosixPath(build_dir).as_posix() != build_dir:
+            # One spelling per directory: the drift check compares it as text.
+            raise _fail(where, f"build_dir must be written {PurePosixPath(build_dir).as_posix()!r}")
         imported = _string(entry["imported"], f"{where}.imported") if "imported" in entry else None
         archives.append(Archive(
             name, _strings(entry.get("requires", []), f"{where}.requires", features),
@@ -510,11 +516,21 @@ def slice_problems(definition: Definition, directory: Path, target: str, feature
             problems.append(f"required archive {name} is empty")
         else:
             with present[0].open("rb") as stream:
-                if stream.read(len(ARCHIVE_MAGIC)) != ARCHIVE_MAGIC:
-                    problems.append(f"required archive {name} is not a static archive")
-                elif present[0].stat().st_size <= len(ARCHIVE_MAGIC):
-                    problems.append(f"required archive {name} holds no members")
+                head = stream.read(len(ARCHIVE_MAGIC) + MEMBER_HEADER)
+            if not head.startswith(ARCHIVE_MAGIC):
+                problems.append(f"required archive {name} is not a static archive")
+            elif not _first_member_fits(head, present[0].stat().st_size):
+                problems.append(f"required archive {name} holds no members")
     return problems
+
+
+def _first_member_fits(head: bytes, size: int) -> bool:
+    """Whether an archive's first member header is whole and its member ends inside the file."""
+    header = head[len(ARCHIVE_MAGIC):]
+    if len(header) != MEMBER_HEADER or header[58:] != b"`\n":
+        return False
+    digits = header[48:58].strip()
+    return digits.isdigit() and len(head) + int(digits) <= size
 
 
 def main(argv: list[str] | None = None) -> int:

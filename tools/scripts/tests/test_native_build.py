@@ -17,6 +17,14 @@ ROOT = Path(__file__).resolve().parents[3]
 PUBLISHER = ROOT / ".github/workflows/build-natives.yml"
 
 
+def archive_bytes(data: bytes = b"\x00" * 5) -> bytes:
+    """A static archive holding one member with `data`, padded as ar pads it."""
+    header = (b"member.o/".ljust(16) + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6)
+              + b"644".ljust(8) + str(len(data)).encode().ljust(10) + b"`\n")
+    assert len(header) == native_build.MEMBER_HEADER
+    return native_build.ARCHIVE_MAGIC + header + data + b"\n" * (len(data) % 2)
+
+
 def raw_definition() -> dict:
     return json.loads(native_build.DEFINITION.read_text())
 
@@ -130,7 +138,7 @@ class SyntheticArchiveTests(unittest.TestCase):
             (directory / "include").mkdir()
             (directory / "lib").mkdir()
             for name in native_build.published_profile(native_build.load(), "aarch64-apple-darwin", "vision").files:
-                (directory / "lib" / name).write_bytes(native_build.ARCHIVE_MAGIC + b"members")
+                (directory / "lib" / name).write_bytes(archive_bytes())
             self.assertEqual(native_build.slice_problems(definition, directory, "aarch64-apple-darwin", "vision"),
                              ["required archive libvendor-synthetic.a is missing"])
 
@@ -144,7 +152,7 @@ class SliceCheckTests(unittest.TestCase):
         (self.slice / "lib").mkdir()
         self.files = native_build.published_profile(self.definition, "x86_64-unknown-linux-gnu", "vision").files
         for name in self.files:
-            (self.slice / "lib" / name).write_bytes(native_build.ARCHIVE_MAGIC + b"members")
+            (self.slice / "lib" / name).write_bytes(archive_bytes())
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -171,6 +179,19 @@ class SliceCheckTests(unittest.TestCase):
     def test_an_archive_with_no_members_is_named(self):
         (self.slice / "lib/libggml-cpu.a").write_bytes(native_build.ARCHIVE_MAGIC)
         self.assertEqual(self.problems(), ["required archive libggml-cpu.a holds no members"])
+
+    def test_an_archive_whose_first_member_is_not_whole_is_named(self):
+        whole = archive_bytes(b"x" * 64)
+        broken = {
+            "libllama.a": native_build.ARCHIVE_MAGIC + b"garbage that is no member header" * 3,
+            "libggml.a": whole[:-10],  # the member runs past the end of the file
+            "libggml-cpu.a": whole[:len(native_build.ARCHIVE_MAGIC) + 30],  # the header is cut short
+            "libggml-base.a": whole.replace(b"`\n", b"  ", 1),  # the header lost its terminator
+        }
+        for name, data in broken.items():
+            (self.slice / "lib" / name).write_bytes(data)
+        self.assertEqual(self.problems(), [f"required archive {name} holds no members"
+                                           for name in self.files if name in broken])
 
     def test_headers_are_required(self):
         (self.slice / "include").rmdir()
@@ -214,6 +235,13 @@ class ValidationTests(unittest.TestCase):
     def test_staging_paths_stay_inside_the_build_tree(self):
         self.assert_rejected(lambda raw: raw["archives"][0].update(build_dir="../outside"), "inside the build tree")
         self.assert_rejected(lambda raw: raw["archives"][0].update(build_dir="/abs"), "inside the build tree")
+
+    def test_a_build_dir_has_one_spelling(self):
+        # The drift check compares directories as text, so "src/" would read as a move.
+        for spelling in ("tools/mtmd/", "./tools/mtmd", "tools//mtmd", "tools/./mtmd"):
+            with self.subTest(spelling=spelling):
+                self.assert_rejected(lambda raw: raw["archives"][0].update(build_dir=spelling),
+                                     "build_dir must be written 'tools/mtmd'")
 
     def test_install_must_be_upstream_or_stage(self):
         self.assert_rejected(lambda raw: raw["archives"][0].update(install="copy"), "install must be one of")

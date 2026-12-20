@@ -295,7 +295,9 @@ class ChangeSelectionTests(unittest.TestCase):
 
     def test_the_native_dependency_check_runs_where_its_jobs_probe(self):
         for job in ("check-llamacpp-vulkan", "check-platform-macos"):
-            self.assertIn("python3 tools/scripts/native_build_drift.py", job_text("ci.yml", job))
+            # An active step, not a comment, a step name or an echo.
+            self.assertRegex(job_text("ci.yml", job),
+                             r"(?m)^[ \t]*run: python3 tools/scripts/native_build_drift\.py(?:[ \t].*)?$")
             self.assertEqual(OPTIONAL_JOBS[job], "rust")
         for path in ("tools/scripts/native_build.py", "tools/scripts/native_build_drift.py",
                      "crates/llama-cpp-sys/native-build.json", "vendor/llama-cpp"):
