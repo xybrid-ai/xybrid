@@ -21,6 +21,7 @@ from ci_gate import (
     PATH_FILTERS,
     PIPELINE_PATHS,
     SUB_LANES,
+    any_selected,
     bazel,
     check_jobs,
     classify,
@@ -292,6 +293,16 @@ class ChangeSelectionTests(unittest.TestCase):
         self.assertEqual(OPTIONAL_JOBS["check-llamacpp-vulkan"], "rust")
         outputs = classify("pull_request", pr_files("tools/scripts/install-vulkan-sdk-linux.sh"))
         self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "false"))
+
+    def test_the_bazel_llama_definition_runs_every_lane_that_builds_it(self):
+        # //bazel:llama.bzl and @llama_native_build pick the AAR's llama.cpp
+        # build and its single ggml; the zzz proof lanes link the engine beside it.
+        for path in ("bazel/llama.bzl", "bazel/native_build.bzl"):
+            with self.subTest(path=path):
+                self.assertTrue(any_selected(LANE_PATHS["android"], [path]))
+                self.assertTrue(any_selected(LANE_PATHS["apple"], [path]))
+                for workflow in ("test-zzz-android.yml", "test-zzz-apple.yml"):
+                    self.assertIn(path, push_paths(workflow))
 
     def test_the_native_dependency_check_runs_where_its_jobs_probe(self):
         for job in ("check-llamacpp-vulkan", "check-platform-macos"):

@@ -237,9 +237,13 @@ LANE_PATHS: Dict[str, List[str]] = {
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
         "xtask/**",
-        # llama.cpp's Android build config and sources (see //:llama_android_dl).
+        # llama.cpp's Android build config and sources (see //:llama_android_dl),
+        # with the definition-driven options, archives and backend select its
+        # targets load (crates/llama-cpp-sys/native-build.json is listed below).
         "BUILD.bazel",
         "bazel/ggml/**",
+        "bazel/llama.bzl",
+        "bazel/native_build.bzl",
         # The Android NDK toolchains: @androidndk (API 28) and the AAR arm64
         # slice's @androidndk_api29 (see //bazel/toolchains/android), the patch
         # that generates both, and the .bazelrc NDK download pins.

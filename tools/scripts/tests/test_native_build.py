@@ -232,6 +232,54 @@ class SliceCheckTests(unittest.TestCase):
             ["required archive libggml-vulkan.a is missing"])
 
 
+# A select arm keyed by a rules_rs platform: its triple and its value, a list
+# literal or the name of a list defined in the same file.
+PLATFORM_ARM = re.compile(
+    r'"@rules_rs//rs/platforms/config:([\w-]+)":\s*(\[[^\]]*\]|[A-Z_][A-Z0-9_]*)')
+
+
+def platform_arms(build_file: Path) -> dict[str, str]:
+    """Each platform arm's value text in a BUILD file, list names resolved."""
+    text = build_file.read_text()
+    arms = {}
+    for triple, value in PLATFORM_ARM.findall(text):
+        if not value.startswith("["):
+            definition = re.search(rf"^{value} = (\[[^\]]*\])", text, re.M)
+            if definition is None:
+                raise AssertionError(f"{build_file}: cannot resolve {value}")
+            value = definition[1]
+        arms.setdefault(triple, "")
+        arms[triple] += value
+    return arms
+
+
+class BazelConsumerTests(unittest.TestCase):
+    """The Bazel targets that read the definition, or must agree with it."""
+
+    def setUp(self):
+        self.vision = {target for target, entry in native_build.load().platforms.items()
+                       if entry.bazel is not None and "vision" in entry.bazel}
+
+    def test_the_crates_that_wrap_mtmd_take_their_vision_platforms_from_the_definition(self):
+        for path in ("crates/llama-cpp-sys/BUILD.bazel", "crates/xybrid-llama/BUILD.bazel"):
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text()
+                self.assertIn("LLAMA_VISION_PLATFORMS", text)
+                self.assertNotRegex(text, r"(?m)^_VISION_PLATFORMS = \[")
+
+    def test_the_sdk_presets_enable_vision_only_where_llama_cpp_builds_it(self):
+        # xybrid-core and xybrid-sdk name their shipped presets by hand. Their
+        # vision code calls into xybrid_llama's, which exists only on the
+        # definition's vision platforms: a preset beyond them fails to compile.
+        for path in ("crates/xybrid-core/BUILD.bazel", "crates/xybrid-sdk/BUILD.bazel"):
+            with self.subTest(path=path):
+                enabled = {triple for triple, value in platform_arms(ROOT / path).items()
+                           if '"llm-llamacpp-vision"' in value}
+                self.assertGreaterEqual(len(enabled), 8, "the presets' vision arms were not found")
+                self.assertLessEqual(enabled, self.vision,
+                                     "enable llm-llamacpp-vision only where native-build.json builds vision")
+
+
 class ValidationTests(unittest.TestCase):
     def assert_rejected(self, edit, message):
         raw = raw_definition()

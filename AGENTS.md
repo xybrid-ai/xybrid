@@ -298,8 +298,11 @@ builds. Cargo's build script reads it (`native_build.rs`) and hands the ggml
 link line to whisper.cpp and transcribe.cpp as `DEP_LLAMA_GGML_LINK_LIBS`.
 Bazel loads it through the watched `@llama_native_build` repository rule, and
 `//bazel:llama.bzl` derives every `//:llama*` target's CMake options,
-`out_static_libs`, staging script and vision platforms from it, plus the one
-backend select (`llama_backend()`) every target linking ggml uses. The
+`out_static_libs`, staging script and vision platforms from it (llama-cpp-sys
+and xybrid-llama take their `vision` feature from `LLAMA_VISION_PLATFORMS`),
+plus the one backend select (`llama_backend()`) every target linking ggml
+uses. xybrid-core's and xybrid-sdk's hand-written presets may enable
+`llm-llamacpp-vision` only on those platforms (`test_native_build.py`). The
 publisher's slice check, the release readiness check (`llamacpp_update.py`)
 and the decision conformance stager read it through
 `tools/scripts/native_build.py`. Toolchain settings (CPU baselines, the NDK,

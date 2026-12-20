@@ -57,6 +57,10 @@ on:
       - 'bazel/zzz/**'
       - 'bazel/toolchains/android/**'
       - 'bazel/ggml/**'
+      # The llama.cpp targets' options, archives and backend select
+      # (from crates/llama-cpp-sys/native-build.json).
+      - 'bazel/llama.bzl'
+      - 'bazel/native_build.bzl'
       - 'MODULE.bazel'
       - 'rules_android_ndk.patch'
       # XYBRID_NDK_URL/SHA256: the NDK both Android toolchains use.
