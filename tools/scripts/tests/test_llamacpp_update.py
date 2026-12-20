@@ -577,6 +577,7 @@ class ReleaseTests(unittest.TestCase):
         pr = self.open_update_pr(report={"probed": [item["profile"] for item in observed],
                                          "differences": [row.as_dict() for row in differences]})
         self.assertIn("--draft", pr["args"])
+        self.assertIn("Upstream's native dependencies differ from `native-build.json`; see below.", pr["body"])
         self.assertIn("native dependencies differ from `native-build.json`", pr["body"])
         self.assertIn("| vision | manually staged archive `vendor-wuffs` added", pr["body"])
         self.assertIn("| vulkan | imported dependency `shaderc_combined` added", pr["body"])
@@ -589,12 +590,15 @@ class ReleaseTests(unittest.TestCase):
     def test_matching_native_dependencies_keep_a_compiled_update_ready_for_review(self):
         pr = self.open_update_pr(report={"probed": ["linux/base", "linux/vision"], "differences": []})
         self.assertNotIn("--draft", pr["args"])
+        self.assertNotIn("differ from", pr["body"].split("\n\n")[1])
         self.assertIn("Native dependencies match `native-build.json` (linux/base, linux/vision).", pr["body"])
 
     def test_a_native_check_that_did_not_run_keeps_the_update_a_draft(self):
         pr = self.open_update_pr(report_missing=True)
         self.assertIn("--draft", pr["args"])
-        self.assertIn("native dependency check could not run", pr["body"])
+        self.assertIn("The native dependency check could not run, so this stays a draft", pr["body"])
+        # It measured nothing, so it must not claim a difference.
+        self.assertNotIn("differ from `native-build.json`", pr["body"])
 
     def test_without_a_native_report_only_the_bindings_decide(self):
         self.assertNotIn("--draft", self.open_update_pr()["args"])
