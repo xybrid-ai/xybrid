@@ -131,6 +131,11 @@ class ReleaseTests(unittest.TestCase):
             return json.dumps(self.pending_updates if "url,headRefName" in args else self.release_prs)
         if args[:2] == ["git", "ls-remote"]:
             return self.remote_refs
+        if args[:2] == ["git", "push"]:
+            return ""
+        if args[:3] == ["gh", "pr", "create"]:
+            self.created_pr = {"args": args, "body": Path(args[args.index("--body-file") + 1]).read_text()}
+            return "https://github.com/xybrid-ai/xybrid/pull/1"
         return REAL_RUN(args, root or self.root, **kwargs)
 
     def api(self, endpoint: str, **fields):
@@ -546,6 +551,64 @@ class ReleaseTests(unittest.TestCase):
             path = str(update.SYS / filename)
             attribute = REAL_RUN(["git", "check-attr", "text", "--", path], repo)
             self.assertEqual(attribute, f"{path}: text: unset", path)
+
+    def open_update_pr(self, bindings_ok: bool = True, report: dict | None = None,
+                       report_missing: bool = False) -> dict:
+        self.write(str(update.SYS / "src/bindings.rs"), "// regenerated\n")
+        candidate = {"update": True, "tag": "v1.2.0", "commit": NEW, "branch": "chore/llamacpp-v1.2.0",
+                     "previous_commit": OLD, "update_kind": "minor",
+                     "url": "https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0"}
+        path = None
+        if report is not None or report_missing:
+            # Outside the fixture checkout, so the commit cannot pick it up.
+            reports = tempfile.TemporaryDirectory()
+            self.addCleanup(reports.cleanup)
+            path = Path(reports.name) / "native-report.json"
+            if report is not None:
+                path.write_text(json.dumps(report))
+        update.open_pr(self.root, "xybrid-ai/xybrid", candidate, bindings_ok, path)
+        return self.created_pr
+
+    def test_native_dependency_drift_opens_a_draft_with_the_report(self):
+        drift = update.scripts_module("native_build_drift")
+        fixtures = Path(__file__).resolve().parent / "fixtures/native_build/v1.2.0"
+        observed = [json.loads(path.read_text()) for path in sorted(fixtures.glob("*.json"))]
+        differences = drift.check(native_build.load(), observed)
+        # An edit to the definition in the checkout, so that staging it would
+        # change the commit: staging the committed copy would change nothing.
+        definition = self.root / update.SYS / "native-build.json"
+        definition.write_text(definition.read_text() + "\n")
+        pr = self.open_update_pr(report={"probed": [item["profile"] for item in observed],
+                                         "differences": [row.as_dict() for row in differences]})
+        self.assertIn("--draft", pr["args"])
+        self.assertIn("Upstream's native dependencies differ from `native-build.json`; see below.", pr["body"])
+        self.assertIn("native dependencies differ from `native-build.json`", pr["body"])
+        self.assertIn("| vision | manually staged archive `vendor-wuffs` added", pr["body"])
+        self.assertIn("| vulkan | imported dependency `shaderc_combined` added", pr["body"])
+        self.assertIn('{"name": "vendor-wuffs", "requires": ["vision"]', pr["body"])
+        # The bot leaves the definition for a maintainer.
+        committed = self.git("show", "--name-only", "--format=", "HEAD").splitlines()
+        self.assertNotIn(str(update.SYS / "native-build.json"), committed)
+        self.assertIn(str(update.SYS / "src/bindings.rs"), committed)
+
+    def test_matching_native_dependencies_keep_a_compiled_update_ready_for_review(self):
+        pr = self.open_update_pr(report={"probed": ["linux/base", "linux/vision"], "differences": []})
+        self.assertNotIn("--draft", pr["args"])
+        self.assertNotIn("differ from", pr["body"].split("\n\n")[1])
+        self.assertIn("Native dependencies match `native-build.json` (linux/base, linux/vision).", pr["body"])
+
+    def test_a_native_check_that_did_not_run_keeps_the_update_a_draft(self):
+        pr = self.open_update_pr(report_missing=True)
+        self.assertIn("--draft", pr["args"])
+        self.assertIn("The native dependency check could not run, so this stays a draft", pr["body"])
+        # It measured nothing, so it must not claim a difference.
+        self.assertNotIn("differ from `native-build.json`", pr["body"])
+
+    def test_without_a_native_report_only_the_bindings_decide(self):
+        self.assertNotIn("--draft", self.open_update_pr()["args"])
+        self.git("switch", "--quiet", "master")
+        self.git("branch", "-D", "chore/llamacpp-v1.2.0")
+        self.assertIn("--draft", self.open_update_pr(bindings_ok=False)["args"])
 
     def test_partial_native_matrix_blocks_release(self):
         self.track("v0.5.0")

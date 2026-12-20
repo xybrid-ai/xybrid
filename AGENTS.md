@@ -318,6 +318,11 @@ Xcode, the MSVC CRT, CMake system names) stay in each build system.
   `check llama.cpp Vulkan (linux)` and `check (platform-macos, macos-latest)`.
   It reports a difference with the entry that would describe it, and never
   edits the definition: review what it found before copying it.
+- **The llama.cpp update bot runs it before compiling.** On a difference (or
+  a check that cannot run) `llamacpp-update.yml` opens the update PR as a
+  draft carrying the report, still regenerates the bindings, and leaves
+  `native-build.json` unchanged; the PR's CI fails until a maintainer makes
+  the definition match.
 
 ### Prebuilt llama.cpp natives (the cargo fast path)
 

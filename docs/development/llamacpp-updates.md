@@ -21,6 +21,16 @@ Cargo build script. If the wrapper does not compile, it still opens a draft
 PR so a maintainer can adapt it. Binding generation errors remain visible in
 the intake workflow log; the validation check also fails until they are fixed.
 
+Before compiling anything, the bot runs the native dependency check (below)
+on the new upstream for every Linux feature set, with placeholder Vulkan
+files instead of the SDK. When upstream's link model differs from
+`native-build.json`, or the check cannot run, the PR opens as a draft whose
+description carries the report by feature, with candidate definition entries.
+The bot still regenerates the bindings, so one run collects both kinds of
+diagnostics, and it never edits the definition: a maintainer reviews the
+report, updates `native-build.json` and its published profiles, and CI's
+check fails until they match.
+
 The bot never rewrites an existing update branch or a PR under review. Each
 upstream version has its own branch, so merged branches do not block future
 updates. If you close an update PR to reject it, leave its branch in place to

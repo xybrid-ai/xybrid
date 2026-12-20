@@ -73,6 +73,16 @@ jobs:
         if: steps.candidate.outputs.update == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
         run: python3 tools/scripts/llamacpp_update.py apply "$RUNNER_TEMP/llamacpp-candidate.json"
 
+      # Before anything compiles: the new upstream's CMake link model against
+      # crates/llama-cpp-sys/native-build.json, for every Linux feature set
+      # (placeholder Vulkan files stand in for the SDK). A difference, or a
+      # check that cannot run, makes the PR a draft carrying the report; the
+      # definition is left for a maintainer, and CI fails until it matches.
+      - name: Check native dependencies
+        if: steps.candidate.outputs.update == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+        continue-on-error: true
+        run: python3 tools/scripts/native_build_drift.py --vulkan-stub --report-json "$RUNNER_TEMP/native-dependencies.json"
+
       # Upstream C++ changes can need human wrapper fixes. Preserve a reviewable
       # draft PR and its failed workflow log instead of discovering it forever.
       - name: Compile the wrapper and regenerate committed bindings
@@ -89,7 +99,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          args=()
+          args=(--native-report "$RUNNER_TEMP/native-dependencies.json")
           if [ "$BINDINGS_OUTCOME" = success ]; then
             args+=(--bindings-ok)
           fi
