@@ -1,0 +1,52 @@
+crates/whisper-cpp-sys/build.rs
+  s_f2ab0c01a54e84::t_d9ac3881b76d4a 19-22,225-228,247-274
+crates/llama-cpp-sys/tests/native-build-profiles.json
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 3
+bazel/native_build.bzl
+  s_f2ab0c01a54e84::t_b253b6c059a725 1-38
+bazel/llama.bzl
+  s_f2ab0c01a54e84::t_87a7cb51dcf573 1-121
+crates/transcribe-cpp-sys/build.rs
+  s_f2ab0c01a54e84::t_39a8b90dbafa80 18-20,245-248,258-260,408-430
+  s_f2ab0c01a54e84::t_b6f1fc94b28980 83-84
+AGENTS.md
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 180-182,295-306
+crates/llama-cpp-sys/BUILD.bazel
+  s_f2ab0c01a54e84::t_6316b5f8fc8b24 10-14,23-28,45,83-87,103,106
+crates/llama-cpp-sys/native-build.json
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 5
+BUILD.bazel
+  s_f2ab0c01a54e84::t_442c251f54f141 351
+  s_f2ab0c01a54e84::t_34348ecb6ca8c3 501-507,509,513-514,523
+  s_f2ab0c01a54e84::t_6316b5f8fc8b24 795-798,841,962-963
+  s_f2ab0c01a54e84::t_a5142f717db29c 540
+  s_f2ab0c01a54e84::t_0c50858346fccd 11-22
+  s_f2ab0c01a54e84::t_2dc37b944c7356 429-430,432-434,441,446-456,470-473,481,489
+  s_f2ab0c01a54e84::t_3f57b841ed8f21 311-319,325-327
+  s_f2ab0c01a54e84::t_98c3ea5ceb7762 667,671-674,728,733-736
+  s_f2ab0c01a54e84::t_e396982508b391 557-562,564-572,576,578-579
+  s_f2ab0c01a54e84::t_5b43fff763b412 361-364,366-369,371
+  s_f2ab0c01a54e84::t_916fc753b52504 621-634,639-641
+MODULE.bazel
+  s_f2ab0c01a54e84::t_a78839d2159ce9 206-216
+docs/development/llamacpp-updates.md
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 46-49,61,66-75
+tools/scripts/native_build.py
+  s_f2ab0c01a54e84::t_5de0c623b0dd4b 8-12,437-439
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "48e830cbf9023da041a7d8ebd7750a756d9feb10",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
