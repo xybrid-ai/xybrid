@@ -85,7 +85,9 @@ queue entries to pass required checks** on, and every group fails otherwise
   A stacked PR (one based on another open PR's branch) refuses that call.
   Queue it with `gh api -X PUT repos/xybrid-ai/xybrid/pulls/<n>/merge-async
   -f sha=<head> -f merge_action=merge_queue`, which also queues every open PR
-  below it in the stack. It answers `pending` with a `uuid`;
+  below it in the stack. `sha` pins only that PR's head, so first check that
+  every PR below it is approved and green at its current head. The call
+  answers `pending` with a `uuid`;
   `gh api repos/xybrid-ai/xybrid/pulls/<n>/merge-async/<uuid>` says
   `enqueued` once they are in the queue.
 - **The coordinator holds the queue for a release.** Before master is merged
