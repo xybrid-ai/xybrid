@@ -45,6 +45,58 @@ SDK builds disable llama.cpp's application and CLI tools and enable standalone
 mtmd for vision. Static vision builds also stage and link upstream's internal
 `vendor-hash` archive. Cargo, Bazel, and the native publisher must all carry
 that dependency; an incomplete prebuilt slice falls back to a source build.
+The native dependency check below reports a new dependency of that kind
+before anything compiles.
+
+## Native dependency check
+
+`crates/llama-cpp-sys/native-build.json` records how xybrid builds llama.cpp:
+the static archives each feature links, in link order; which of them upstream
+installs and which xybrid stages from the build tree itself; the CMake options
+every build sets; the system libraries upstream links; and the published
+target and feature-set matrix. `tools/scripts/native_build.py` reads and
+validates it. Toolchain settings (CPU baselines, the NDK, Xcode, the MSVC CRT,
+sysroots) stay in each build system.
+
+`tools/scripts/native_build_drift.py` configures the vendored llama.cpp with
+the definition's options and one consumer target, without compiling it, and
+reads the link line CMake computes through its File API. It compares that
+with the definition, profile by profile: `base`, `vision`, `vulkan` and
+`vision-vulkan` on Linux, `base` and `vision` with Metal and Accelerate on
+macOS. Each profile takes a few seconds.
+
+```bash
+python3 tools/scripts/native_build_drift.py                  # every profile of this host
+python3 tools/scripts/native_build_drift.py --profile vision  # one profile
+python3 tools/scripts/native_build_drift.py --vulkan-stub     # Linux without the Vulkan SDK
+```
+
+CI runs it first in `check llama.cpp Vulkan (linux)` and
+`check (platform-macos, macos-latest)`. Any difference fails the job. The
+report names the feature each difference belongs to and the review it needs:
+
+| Reported as | Meaning |
+|---|---|
+| ordinary archive | an upstream static library that upstream installs |
+| manually staged archive | one upstream builds but does not install; xybrid copies it out of the build tree |
+| imported dependency | an archive linked by path that no upstream target produces, such as one an ExternalProject builds |
+| system library | anything else on the link line, compared by name so host paths do not matter |
+| external build | an ExternalProject step the linked libraries depend on |
+| link order | the archives' relative order changed |
+
+For each addition the report prints the definition entry that would describe
+it. Review it before copying it: the entry records what upstream links, while
+every build system must still be able to build it. The checker never edits the
+definition. `--report-markdown` writes the same report as a PR comment.
+
+The llama.cpp v1.2.0 update shows what it catches: vision gained the
+`vendor-wuffs` archive, which upstream does not install, and Vulkan gained
+`shaderc_combined`, which an ExternalProject builds and upstream installs as
+`libggml-vulkan-shaderc-combined.a`. Both broke the Cargo and Bazel links; the
+Apple job took 55 minutes to report them. The observed link models of v1.1.1
+and v1.2.0 are regression fixtures under
+`tools/scripts/tests/fixtures/native_build/`; `test_native_build_drift.py`
+says how to regenerate them.
 
 The choice-conformance provenance pins the llama.cpp converter as well as the
 runtime submodule. An update will report that drift. Review its conversion
