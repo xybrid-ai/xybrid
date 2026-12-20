@@ -388,10 +388,11 @@ now alone at the front, (5) resume queueing; pull requests queued behind it
 are fine. With **Require all queue entries to pass required checks** on (see
 Merge queue), the release PR lands exactly its own group's commit even when
 merge limits merge it together with the pull requests behind it, so the guard
-on that group covers it. `gh pr merge` always queues at the back; to put a
-pull request at the front of a non-empty queue, use the UI's jump option
-(GraphQL `enqueuePullRequest` with `jump: true`), which rebuilds every group
-behind it.
+on that group covers it. GraphQL `enqueuePullRequest` queues at the back (the
+command is in AGENTS.md, "Landing pull requests"; `gh pr merge` cannot queue
+here, because it relies on auto-merge, which this repository has off). To put
+a pull request at the front of a non-empty queue, add `jump: true` (the UI's
+jump option), which rebuilds every group behind it.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
 target and feature set and pushes them to `ghcr.io/xybrid-ai/llama-natives`. It
