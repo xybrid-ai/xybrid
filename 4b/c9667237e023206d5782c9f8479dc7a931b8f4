@@ -1,0 +1,21 @@
+.github/workflows/README.md
+  s_f2ab0c01a54e84::t_bfa3866158b34b 391-395
+AGENTS.md
+  s_f2ab0c01a54e84::t_b68cb4931989ab 66-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "4bc9667237e023206d5782c9f8479dc7a931b8f4",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
