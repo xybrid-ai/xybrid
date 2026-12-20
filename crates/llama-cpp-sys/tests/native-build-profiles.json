@@ -1,6 +1,6 @@
 {
   "generated_by": "python3 tools/scripts/native_build.py profiles",
-  "definition_sha256": "f7035b85df4cc5921fac59a491a0296c188cd78dab7551fb991d719047299735",
+  "definition_sha256": "dc97e9583a03f6de80b2549f538daae6f156a301b4ae1220e9b086141748d38b",
   "profiles": [
     {
       "target": "aarch64-apple-darwin",

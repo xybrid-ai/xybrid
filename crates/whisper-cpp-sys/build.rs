@@ -16,7 +16,10 @@
 //!     Nothing is generated at configure time, so `cc::Build` is sufficient —
 //!     and running whisper's CMake would pull in `ggml/` as a subdirectory.
 //!   - Headers and archives come from `DEP_LLAMA_SRC` / `DEP_LLAMA_ROOT`,
-//!     forwarded by `xybrid-llama-sys` because it declares `links = "llama"`.
+//!     forwarded by `xybrid-llama-sys` because it declares `links = "llama"`,
+//!     and so does the ggml link line, `DEP_LLAMA_GGML_LINK_LIBS`: the ggml
+//!     archives of that build's profile (a GPU backend included) and the
+//!     libraries they need, resolved from its `native-build.json`.
 //!   - [`assert_no_bundled_ggml`] fails the build if a ggml source file ever
 //!     reaches the compile. The compatibility this crate relies on is
 //!     *incidental* (whisper v1.9.2 targets ggml 0.18.1 and merely happens to
@@ -219,6 +222,10 @@ fn compile_whisper_cpp() {
     // to right, and cargo emits a dependency's link flags before its
     // dependents', so xybrid-llama-sys's `-lggml` lands too early to satisfy
     // whisper's references. Getting the order wrong is a link failure on Linux.
+    // The archives, their order and the platform libraries after them (the
+    // C++ runtime, Apple's frameworks, the Vulkan loader) come from
+    // xybrid-llama-sys's `DEP_LLAMA_GGML_LINK_LIBS`, so they always match the
+    // ggml it built, GPU backend included.
     //
     // The `-bundle` modifier is load-bearing. Repeating an archive is free for
     // an executable or a cdylib, because ld only pulls members that resolve a
@@ -237,10 +244,34 @@ fn compile_whisper_cpp() {
         llama_root.display()
     );
     println!("cargo:rustc-link-search=native={}", llama_root.display());
-    println!("cargo:rustc-link-lib=static:-bundle=ggml");
-    println!("cargo:rustc-link-lib=static:-bundle=ggml-base");
-    println!("cargo:rustc-link-lib=static:-bundle=ggml-cpu");
-    emit_platform_deps();
+    for library in ggml_link_libs() {
+        println!("cargo:rustc-link-lib={library}");
+    }
+}
+
+/// The ggml link line `xybrid-llama-sys` publishes as
+/// `DEP_LLAMA_GGML_LINK_LIBS`, comma-separated `kind=name` entries in link
+/// order, as `cargo:rustc-link-lib` values. Its static archives become
+/// `static:-bundle=`: whisper.cpp only re-orders them, and xybrid-llama-sys
+/// already bundles the one copy a staticlib may carry.
+fn ggml_link_libs() -> Vec<String> {
+    let line = env::var("DEP_LLAMA_GGML_LINK_LIBS").unwrap_or_else(|_| {
+        fail(
+            "xybrid-whisper-sys: no ggml link line",
+            &[
+                "DEP_LLAMA_GGML_LINK_LIBS is unset, so xybrid-llama-sys did not publish".into(),
+                "the ggml archives whisper.cpp links against. Build both crates from".into(),
+                "the same xybrid release.".into(),
+            ],
+        )
+    });
+    line.split(',')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| match entry.strip_prefix("static=") {
+            Some(archive) => format!("static:-bundle={archive}"),
+            None => entry.to_string(),
+        })
+        .collect()
 }
 
 /// Whether to build whisper.cpp's Core ML encoder: the `coreml` feature, on
@@ -278,39 +309,6 @@ fn compile_coreml_encoder(manifest_dir: &Path, whisper_dir: &Path) {
 
     println!("cargo:rustc-link-lib=framework=CoreML");
     println!("cargo:rustc-link-lib=framework=Foundation");
-}
-
-/// Re-emit the platform libraries and frameworks that ggml's own object files
-/// reference.
-///
-/// Same ordering problem as the ggml archives above, one level down: ggml-cpu
-/// calls into Accelerate (`vDSP_*`) on Apple platforms and libstdc++ elsewhere.
-/// `xybrid-llama-sys` already emits these, but its flags land before ours, so
-/// the ggml archives we re-emit would have nothing after them to resolve
-/// against. Must stay in sync with `emit_link_and_wrapper` in
-/// `crates/llama-cpp-sys/build.rs`.
-fn emit_platform_deps() {
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    match target_os.as_str() {
-        "android" => {
-            println!("cargo:rustc-link-lib=c++_shared");
-            println!("cargo:rustc-link-lib=log");
-        }
-        "linux" => {
-            println!("cargo:rustc-link-lib=stdc++");
-            println!("cargo:rustc-link-lib=pthread");
-        }
-        "macos" | "ios" => {
-            println!("cargo:rustc-link-lib=c++");
-            println!("cargo:rustc-link-lib=framework=Accelerate");
-            println!("cargo:rustc-link-lib=framework=Metal");
-            println!("cargo:rustc-link-lib=framework=Foundation");
-            println!("cargo:rustc-link-lib=framework=MetalKit");
-            println!("cargo:rustc-link-lib=static:-bundle=ggml-metal");
-        }
-        // Windows link deps are handled by llama.cpp's cmake export.
-        _ => {}
-    }
 }
 
 /// Read `project("whisper.cpp" VERSION x.y.z)` out of the vendored

@@ -177,8 +177,9 @@ module that `bindings/kotlin/bazel/jni/ggml_cpu_backend.cpp` loads at startup
 `//bazel/ggml:android_arm64_cpu_variants` platform, which only the AAR builds
 for — the Flutter arm64 cdylib keeps the static `//:llama`, because its
 precompiled package carries a single `.so`. Any new target that picks a llama
-build must select on `//bazel/ggml:cpu_variants_enabled` too, or the AAR would
-link two ggml copies. The shipped variant list lives in
+build must do it through `llama_backend()` (`//bazel:llama.bzl`), which selects
+on `//bazel/ggml:cpu_variants_enabled` among the lanes, or the AAR would link
+two ggml copies. The shipped variant list lives in
 `bazel/ggml/android.bzl` and must match the loader's (the `build-android.yml`
 gate fails otherwise). Two rules_foreign_cc traps are handled there:
 Android is configured as `CMAKE_SYSTEM_NAME=Linux`, so a CMake hook
@@ -291,12 +292,18 @@ follow-up; see `crates/zzz-sys/README.md`).
 archive, shared CMake option, system library or published slice is
 declared.** It lists the static archives each feature links in link order,
 which ones upstream installs and which xybrid stages from the build tree, the
-CMake options every build sets, the system libraries upstream links, and the
-published target and feature-set matrix. Cargo's build script reads it
-(`native_build.rs`), and so do the publisher's slice check, the release
-readiness check (`llamacpp_update.py`) and the decision conformance stager,
-through `tools/scripts/native_build.py`. Toolchain settings (CPU baselines,
-the NDK, Xcode, the MSVC CRT) stay in each build system.
+CMake options every build sets, the system libraries upstream links, the
+published target and feature-set matrix, and the features each Bazel platform
+builds. Cargo's build script reads it (`native_build.rs`) and hands the ggml
+link line to whisper.cpp and transcribe.cpp as `DEP_LLAMA_GGML_LINK_LIBS`.
+Bazel loads it through the watched `@llama_native_build` repository rule, and
+`//bazel:llama.bzl` derives every `//:llama*` target's CMake options,
+`out_static_libs`, staging script and vision platforms from it, plus the one
+backend select (`llama_backend()`) every target linking ggml uses. The
+publisher's slice check, the release readiness check (`llamacpp_update.py`)
+and the decision conformance stager read it through
+`tools/scripts/native_build.py`. Toolchain settings (CPU baselines, the NDK,
+Xcode, the MSVC CRT, CMake system names) stay in each build system.
 
 - **Edit the definition, not a consumer.** A new upstream archive is one
   entry; regenerate `crates/llama-cpp-sys/tests/native-build-profiles.json`
