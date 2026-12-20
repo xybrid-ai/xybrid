@@ -5,10 +5,11 @@ The definition is the reviewed record of how xybrid builds llama.cpp: the
 static archives a build links, in link order, which of them upstream installs
 and which xybrid stages itself, the CMake options every build shares, the
 system libraries upstream links, and the published platform matrix. Cargo's
-build script reads it through crates/llama-cpp-sys/native_build.rs; this
-module reads and validates it for the prebuilt publisher, the release
-readiness check and the decision conformance stager, and
-native_build_drift.py compares it with upstream's own CMake link model.
+build script reads it through crates/llama-cpp-sys/native_build.rs and Bazel
+through //bazel:llama.bzl; this module reads and validates it for the
+prebuilt publisher, the release readiness check and the decision conformance
+stager, and native_build_drift.py compares it with upstream's own CMake link
+model.
 
 A profile is the definition resolved for one OS and one set of features:
 
@@ -439,8 +440,9 @@ def load(path: Path = DEFINITION) -> Definition:
 # --------------------------------------------------------------------------
 # Resolution: an OS and a set of features to what a build configures, links
 # and stages. Every rule is a filter over the definition, in its order.
-# crates/llama-cpp-sys/native_build.rs implements the same rules for Cargo;
-# both are checked against the published profiles in PROFILES.
+# crates/llama-cpp-sys/native_build.rs implements the same rules for Cargo,
+# //bazel:llama.bzl for Bazel; Python and Rust are both checked against the
+# published profiles in PROFILES.
 # --------------------------------------------------------------------------
 
 def archive_file(definition: Definition, archive: Archive, names: str = "unix", stem: str | None = None) -> str:

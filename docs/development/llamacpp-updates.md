@@ -43,11 +43,10 @@ still requires the complete matrix.
 
 SDK builds disable llama.cpp's application and CLI tools and enable standalone
 mtmd for vision. Static vision builds also stage and link upstream's internal
-`vendor-hash` archive. Cargo, the native publisher and the decision
-conformance stager take that dependency from `native-build.json`; Bazel still
-lists it in `BUILD.bazel`. An incomplete prebuilt slice falls back to a source
-build. The native dependency check below reports a new dependency of that kind
-before anything compiles.
+`vendor-hash` archive. Cargo, Bazel, the native publisher and the decision
+conformance stager all take that dependency from `native-build.json`. An
+incomplete prebuilt slice falls back to a source build. The native dependency
+check below reports a new dependency of that kind before anything compiles.
 
 ## Native dependency check
 
@@ -59,13 +58,21 @@ target and feature-set matrix. `tools/scripts/native_build.py` reads and
 validates it. Toolchain settings (CPU baselines, the NDK, Xcode, the MSVC CRT,
 sysroots) stay in each build system.
 
-The definition reaches every Cargo-side consumer from one edit:
+The definition reaches every consumer from one edit:
 
 - Cargo's build script (`native_build.rs`) sets the CMake options from it,
   stages the archives upstream does not install, links every archive of the
   build's profile in order with the system libraries, and checks a prebuilt
-  slice for exactly those archives. It also publishes the ggml link line to
-  whisper.cpp and transcribe.cpp as `DEP_LLAMA_GGML_LINK_LIBS`.
+  slice for exactly those archives. It also publishes the ggml link line as
+  `DEP_LLAMA_GGML_LINK_LIBS`, which whisper.cpp's and transcribe.cpp's build
+  scripts re-emit after their own archives, so they link the same ggml,
+  backend included.
+- Bazel loads it into `@llama_native_build` with a watched repository rule.
+  `//bazel:llama.bzl` derives the `//:llama*` targets' CMake options, their
+  `out_static_libs` (named by each toolchain's rule), the staging script and
+  the vision platforms, and `llama_backend()` is the one select by which
+  every target that links ggml picks the CPU, Metal, Vulkan or Android
+  variant build.
 - `natives-push.sh` refuses to publish a slice with an archive missing, empty
   or not a static archive (`native_build.py check-slice`).
 - The release readiness check requires a manifest row for every slice the
