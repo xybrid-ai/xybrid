@@ -574,6 +574,10 @@ class ReleaseTests(unittest.TestCase):
         fixtures = Path(__file__).resolve().parent / "fixtures/native_build/v1.2.0"
         observed = [json.loads(path.read_text()) for path in sorted(fixtures.glob("*.json"))]
         differences = drift.check(native_build.load(), observed)
+        # An edit to the definition in the checkout, so that staging it would
+        # change the commit: staging the committed copy would change nothing.
+        definition = self.root / update.SYS / "native-build.json"
+        definition.write_text(definition.read_text() + "\n")
         pr = self.open_update_pr(report={"probed": [item["profile"] for item in observed],
                                          "differences": [row.as_dict() for row in differences]})
         self.assertIn("--draft", pr["args"])
