@@ -1,0 +1,97 @@
+tools/conformance/decision/stage_native.py
+  s_f2ab0c01a54e84::t_b2ed3982a5fae7 16-18,26
+  s_f2ab0c01a54e84::t_cea349cfcb5b27 20-25,27,37
+.github/workflows/build-natives.yml
+  s_f2ab0c01a54e84::t_52ddab2733725c 33-34
+crates/llama-cpp-sys/tests/native-build-profiles.json
+  s_f2ab0c01a54e84::t_08057c7580cbbf 3
+  s_f2ab0c01a54e84::t_a09de9352541aa 8-10,12,17-21,26-28,30,35-39,44-46,48,53-57,63-64,66,71-75,81-82,84,89-93,99-100,102,107-111,116-118,120,125-129,135-136,138,143-147,153-154,156,161-165,171-172,174,179-183
+  s_f2ab0c01a54e84::t_4066859cfa0fbf 1-2,4-7,11,13-16,22-25,29,31-34,40-43,47,49-52,58-62,65,67-70,76-80,83,85-88,94-98,101,103-106,112-115,119,121-124,130-134,137,139-142,148-152,155,157-160,166-170,173,175-178,184-186
+AGENTS.md
+  s_f2ab0c01a54e84::t_cedd7cca0803ed 332-336
+  s_f2ab0c01a54e84::t_d9f970d9617069 288-311
+tools/scripts/natives-fingerprint.sh
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 46-48,52-53,122
+crates/llama-cpp-sys/build.rs
+  s_f2ab0c01a54e84::t_0e9ba345315e91 724-730,734-735,741-756,758,761,764
+  s_f2ab0c01a54e84::t_5c7d140fee61d4 968,971
+  s_f2ab0c01a54e84::t_20e83354aa5b19 1081-1082
+  s_f2ab0c01a54e84::t_ebdcf8f8d5bb61 680-691
+  s_f2ab0c01a54e84::t_7f2ce02f302cee 609,618-619,627-628
+  s_f2ab0c01a54e84::t_9b7c16aab188b7 1106-1107
+  s_f2ab0c01a54e84::t_07f12b0d4ff8ce 660-661
+  s_f2ab0c01a54e84::t_eb871ca4dae882 518-522,530-540,542-546
+  s_f2ab0c01a54e84::t_f4ec830048b592 924-925,927-931,933,935-938
+  s_f2ab0c01a54e84::t_4eb917be8812f6 275,289
+  s_f2ab0c01a54e84::t_6783c18b663da2 1141-1142
+  s_f2ab0c01a54e84::t_2b233b2f22fea7 1299
+  s_f2ab0c01a54e84::t_6b627248b1c6f1 1151-1155,1157-1161,1163-1167,1173,1175-1176
+  s_f2ab0c01a54e84::t_61a07f8d13beff 1318,1342
+  s_f2ab0c01a54e84::t_d06302f17f76cf 33-48,54
+  s_f2ab0c01a54e84::t_bdc58e79e9593d 305
+  s_f2ab0c01a54e84::t_fc802c117440bc 1030-1031,1036-1039
+  s_f2ab0c01a54e84::t_5e522caa63ebfd 68-69
+  s_f2ab0c01a54e84::t_5984db32a18533 877-878
+  s_f2ab0c01a54e84::t_9a626cd0df7dc2 812-816,818,821
+  s_f2ab0c01a54e84::t_2a9d72c2b81764 779-780,791-795
+  s_f2ab0c01a54e84::t_04660e604e98b3 1286
+  s_f2ab0c01a54e84::t_29254a01476a32 865-866,870-876,879-903
+  s_f2ab0c01a54e84::t_28f45410e05458 1549-1550,1552
+  s_f2ab0c01a54e84::t_18ed7498f5b63e 541,796-799
+  s_f2ab0c01a54e84::t_05ea8e73391a0c 953
+  s_f2ab0c01a54e84::t_5a7ca7fd50bbaf 55,904
+tools/scripts/ci_gate.py
+  s_f2ab0c01a54e84::t_52ddab2733725c 210,394-395
+docs/development/llamacpp-updates.md
+  s_f2ab0c01a54e84::t_b3ed00f4512159 46-49,62-81,135-138
+crates/llama-cpp-sys/Cargo.toml
+  s_f2ab0c01a54e84::t_c77e29f7685feb 65-73
+crates/llama-cpp-sys/native_build.rs
+  s_f2ab0c01a54e84::t_5948a741cb422c 1-119,123-204,206-211,215-235,240-255,258-261,263-265,271-362
+  s_f2ab0c01a54e84::t_18ed7498f5b63e 236-239
+  s_f2ab0c01a54e84::t_c77e29f7685feb 120-122,205,212-214,256-257,262,266-270
+tools/scripts/native_build.py
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 29,500,502,545-551,556,597
+  s_f2ab0c01a54e84::t_cea349cfcb5b27 151,153-155,440,444,466-467
+  s_f2ab0c01a54e84::t_4066859cfa0fbf 7-11,49-51,251-272,400-405,436-437,513
+  s_f2ab0c01a54e84::t_a09de9352541aa 534-544
+tools/scripts/natives-push.sh
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 40-49
+tools/scripts/natives-manifest.sh
+  s_f2ab0c01a54e84::t_b5b1b600c32eb1 11-14,23,90-92,96-97,110-113,120-121,156-158
+tools/scripts/llamacpp_update.py
+  s_f2ab0c01a54e84::t_5f097e830bc506 81-90,383-391,393-395,409,413-414,450
+tools/scripts/tests/test_llamacpp_update.py
+  s_f2ab0c01a54e84::t_3cb67f3f55b8b6 19
+  s_f2ab0c01a54e84::t_5f097e830bc506 60-61,120,123-125
+  s_f2ab0c01a54e84::t_242043afadbd1b 520-541
+tools/scripts/tests/test_native_build.py
+  s_f2ab0c01a54e84::t_96118fe77c0e00 111-125,198-207,250-254
+  s_f2ab0c01a54e84::t_0b1dd34568fa6c 255
+crates/llama-cpp-sys/native-build.json
+  s_f2ab0c01a54e84::t_08057c7580cbbf 5-6
+crates/llama-cpp-sys/tests/native_build.rs
+  s_f2ab0c01a54e84::t_7bec935faf3ce6 216-218,221
+  s_f2ab0c01a54e84::t_f2f8f0773e936c 1-66,73-158,163-193,200-215,219-220,222-239
+  s_f2ab0c01a54e84::t_18ed7498f5b63e 67-72,159-162,194-199
+tools/scripts/tests/test_natives_push.py
+  s_f2ab0c01a54e84::t_c45d577186cc04 52,79-86,88-95,98-112
+Cargo.lock
+  s_f2ab0c01a54e84::t_afe050cc44c187 6651-6652
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "078f3d8ab63c2912540ff6a3b94bb2e37689dec0",
+  "prompts": {},
+  "sessions": {
+    "s_f2ab0c01a54e84": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "585b831d-3730-465e-ae65-e6a866a0850f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
