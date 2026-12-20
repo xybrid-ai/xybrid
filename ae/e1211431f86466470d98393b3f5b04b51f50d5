@@ -4,12 +4,16 @@ crates/zzz-sys/natives-manifest.json
   s_33f5e18570f04e::t_5b303f4f97c934 4,10-12,29-45,51-53,72-88,94-96,116-258
 tools/scripts/tests/test_zzz_pull.py
   s_33f5e18570f04e::t_63eef2463da9c9 32-52,58,201,432-433,435-436,438-439,445-446,448-449,453-458
+  s_33f5e18570f04e::t_e1cda92361748f 263,326
+  s_33f5e18570f04e::t_fad1764ca112a0 265
 tools/scripts/tests/test_zzz_sdk_stage.py
   s_ae223208da9d23::t_c21d3b64b4e5fb 89,91-99,216-243
 tools/scripts/zzz_sdk_stage.md
   s_ae223208da9d23::t_e99429fd62e8ed 5-8,11-12
 tools/scripts/zzz_sdk_stage.py
   s_ae223208da9d23::t_19d10c5a7814c3 454
+crates/zzz-sys/zzz_pull.py
+  s_33f5e18570f04e::t_e1cda92361748f 37,44,50
 ---
 {
   "schema_version": "authorship/3.0.0",
