@@ -173,7 +173,9 @@ def derive_preview_version(version: str, commit: str, run_id: str, channel: str 
         raise MavenError(f"commit {commit!r} is not a full 40-character lowercase hex SHA")
     if not re.fullmatch(r"[0-9]+", str(run_id)):
         raise MavenError(f"run id {run_id!r} is not numeric")
-    preview = f"{version}-dev.{commit[:12]}.{run_id}"
+    # A release candidate on master (0.25.0-rc.1) previews as its numeric core.
+    core = re.match(r"[0-9]+\.[0-9]+\.[0-9]+", version).group(0)
+    preview = f"{core}-dev.{commit[:12]}.{run_id}"
     validate_version("preview", preview)
     return preview
 

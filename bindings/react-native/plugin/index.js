@@ -252,9 +252,11 @@ function injectIntoBlock(text, outer, options) {
 }
 
 // Repository modes that make Gradle use only the settings repositories.
-// The mode is the first RepositoriesMode value after `repositoriesMode`, on its
-// line or across lines (`repositoriesMode.set(\n RepositoriesMode.X\n)`).
-const REPOSITORIES_MODE = /\brepositoriesMode\b[^;]*?\bRepositoriesMode\s*\.\s*([A-Z_]+)/;
+// Each assignment's mode is the first mode constant after `repositoriesMode`,
+// qualified or imported bare, on its line or across lines
+// (`repositoriesMode.set(\n RepositoriesMode.X\n)`). Gradle applies the last.
+const REPOSITORIES_MODE =
+  /\brepositoriesMode\b[^;]*?\b(?:RepositoriesMode\s*\.\s*)?(PREFER_PROJECT|PREFER_SETTINGS|FAIL_ON_PROJECT_REPOS)\b/g;
 const SETTINGS_ONLY_MODES = new Set(['PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
 
 // Where the settings script puts project dependency repositories:
@@ -267,8 +269,9 @@ function settingsRepositoryMode(contents) {
   const masked = maskComments(contents);
   const block = findBlock(masked, 'dependencyResolutionManagement');
   if (!block) return 'none';
-  const mode = REPOSITORIES_MODE.exec(masked.slice(block.open, block.close));
-  return mode && SETTINGS_ONLY_MODES.has(mode[1]) ? 'settings' : 'project';
+  const modes = [...masked.slice(block.open, block.close).matchAll(REPOSITORIES_MODE)];
+  const last = modes[modes.length - 1];
+  return last && SETTINGS_ONLY_MODES.has(last[1]) ? 'settings' : 'project';
 }
 
 // True when the repositories block inside `outerName { }` already lists every
@@ -288,6 +291,16 @@ function injectSettingsRepositories(contents, options) {
   const dependencies = findBlock(maskComments(text), 'dependencyResolutionManagement');
   if (!dependencies) return { text, mode: 'none' };
   return { text: injectIntoBlock(text, dependencies, options), mode: settingsRepositoryMode(text) };
+}
+
+// Index of the `{` that opens allprojects' repositories block, found through
+// comments and other declarations, or -1.
+function allprojectsRepositoriesOpen(contents) {
+  const masked = maskComments(contents);
+  const allprojects = findBlock(masked, 'allprojects');
+  if (!allprojects) return -1;
+  const repositories = findBlock(masked, 'repositories', allprojects.open + 1, allprojects.close);
+  return repositories ? repositories.open : -1;
 }
 
 function injectProjectRepositories(contents, options) {
@@ -475,6 +488,7 @@ module.exports.injectProjectRepositories = injectProjectRepositories;
 module.exports.injectSettingsRepositories = injectSettingsRepositories;
 module.exports.settingsRepositoryMode = settingsRepositoryMode;
 module.exports.projectRepositoriesFor = projectRepositoriesFor;
+module.exports.allprojectsRepositoriesOpen = allprojectsRepositoriesOpen;
 module.exports.reconcileWrittenScripts = reconcileWrittenScripts;
 module.exports.applyGradleProperties = applyGradleProperties;
 module.exports.mavenBlock = mavenBlock;

@@ -372,6 +372,10 @@ test('PREFER_PROJECT puts the repository in settings and in allprojects', () => 
     'repositoriesMode = RepositoriesMode.PREFER_SETTINGS',
     'repositoriesMode.set(\n    RepositoriesMode.FAIL_ON_PROJECT_REPOS\n  )',
     'repositoriesMode\n    .set(RepositoriesMode . PREFER_SETTINGS)',
+    // Kotlin scripts can import the constant.
+    'repositoriesMode.set(FAIL_ON_PROJECT_REPOS)',
+    // Gradle applies the last assignment.
+    'repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n  repositoriesMode.set(FAIL_ON_PROJECT_REPOS)',
   ]) {
     assert.equal(
       plugin.settingsRepositoryMode(`dependencyResolutionManagement {\n  ${declaration}\n  repositories { google() }\n}\n`),
@@ -387,6 +391,12 @@ test('PREFER_PROJECT puts the repository in settings and in allprojects', () => 
   assert.equal(strict.buildGradle, BUILD_GRADLE);
   assert.equal(
     plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  // repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n'),
+    'project',
+  );
+  assert.equal(
+    plugin.settingsRepositoryMode(
+      'dependencyResolutionManagement {\n  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n  repositoriesMode = RepositoriesMode.PREFER_PROJECT\n}\n',
+    ),
     'project',
   );
   assert.equal(plugin.settingsRepositoryMode('// dependencyResolutionManagement {}\nrootProject.name = "x"\n'), 'none');
@@ -477,4 +487,33 @@ test('the example keeps mavenLocal() first when finalized reconciliation adds re
     assert.equal((state.buildGradle.match(/mavenLocal\(\)/g) || []).length, 1);
     assertGradleScriptIntact(state.buildGradle);
   });
+});
+
+test('the example keeps its mavenLocal() line when a later mod puts a comment before repositories', () => {
+  withProjectRoot((root) => {
+    const commentBeforeRepositories = (cfg) => {
+      cfg.modResults.contents = cfg.modResults.contents.replace(
+        /allprojects \{\n/,
+        'allprojects {\n  // host note\n  ext.answer = 42\n',
+      );
+      return cfg;
+    };
+    const dev = loadDevPlugin();
+    // Registered first, so Expo runs it after the example's own project mod.
+    const config = dev({ mods: { project: [commentBeforeRepositories] } });
+    const state = run(config, { projectRoot: root, settingsGradle: 'rootProject.name = "example"\n' });
+    assert.match(state.buildGradle, /\/\/ host note\n {2}ext\.answer = 42\n {2}repositories \{\n {6}mavenLocal\(\)/);
+    assert.equal((state.buildGradle.match(/mavenLocal\(\)/g) || []).length, 1);
+    const allprojects = state.buildGradle.slice(state.buildGradle.indexOf('allprojects'));
+    assert.ok(allprojects.indexOf('mavenLocal()') < allprojects.indexOf('maven.xybrid.dev/releases'));
+    assertGradleScriptIntact(state.buildGradle);
+  });
+  // No allprojects repositories block at all: the file is left alone.
+  const dev = loadDevPlugin();
+  const line = '  mavenLocal() // @xybrid/react-native example: working-tree SDK first\n';
+  const state = run(dev(fresh(), { repositories: false }), {
+    settingsGradle: 'rootProject.name = "example"\n',
+    buildGradle: `buildscript {\n${line}}\n`,
+  });
+  assert.equal(state.buildGradle, `buildscript {\n${line}}\n`);
 });

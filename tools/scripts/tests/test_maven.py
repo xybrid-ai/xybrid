@@ -217,8 +217,13 @@ class VersionAndPathTests(unittest.TestCase):
         )
         with self.assertRaises(maven.MavenError):
             maven.derive_preview_version("0.25.0", "abc", "1")
+        # A release candidate on master previews as its numeric core.
+        self.assertEqual(
+            maven.derive_preview_version("0.25.0-rc.1", COMMIT, "7"),
+            "0.25.0-dev.abcdef123456.7",
+        )
         with self.assertRaises(maven.MavenError):
-            maven.derive_preview_version("0.25.0-rc.1", COMMIT, "1")
+            maven.derive_preview_version("0.25.0-dev.abcdef123456.1", COMMIT, "1")
 
     def test_repository_paths_reject_traversal_absolute_and_backslashes(self):
         for path in ("../x", "a/../../x", "/abs", "a\\b", "a//b", "a/./b", ""):
