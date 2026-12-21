@@ -1,0 +1,41 @@
+docs/development/maven-distribution.md
+  s_5267834c36f9a1::t_2d65fa2d746a78 254-257
+  s_5267834c36f9a1::t_0709871cb344e6 82-85,90-93,96-97
+.github/workflows/release-publish.yml
+  s_5267834c36f9a1::t_0709871cb344e6 602-606,819-823,825-843,850-852,854,861-862,864-872
+tools/scripts/tests/test_release_publish.py
+  s_5267834c36f9a1::t_6136e47e8321b7 174-217
+bindings/react-native/example/plugins/withXybridDevAndroid.js
+  s_5267834c36f9a1::t_56c67113e65429 23-25,53-67
+tools/scripts/tests/test_maven_integration.py
+  s_5267834c36f9a1::t_8a5b1368afa1ae 513-522,528
+  s_5267834c36f9a1::t_5e7807431e1ac2 450-512,523-527,529-544
+bindings/react-native/plugin/index.js
+  s_5267834c36f9a1::t_56c67113e65429 16-18,31-32,255-258,264-265,270-271,305-307,322-333,336-339,342,345,349-355,363-368,477
+bindings/react-native/README.md
+  s_5267834c36f9a1::t_2d65fa2d746a78 106-110
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_5267834c36f9a1::t_2d65fa2d746a78 40
+tools/scripts/tests/test_maven.py
+  s_5267834c36f9a1::t_c8d3152cc4d164 862-864,868-876
+bindings/react-native/tests/expo-plugin.test.mjs
+  s_5267834c36f9a1::t_c0833ff23072dd 271-272,274,277-280,282,354,363-368,371-387,461-479
+  s_5267834c36f9a1::t_08b43ac650a8ed 270
+  s_5267834c36f9a1::t_f075e99e80916b 480
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "339a25fc2ee6abf716af4b3fa05ef60f69f596aa",
+  "prompts": {},
+  "sessions": {
+    "s_5267834c36f9a1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c57c0524-30ec-4057-be60-5697d2f4911e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
