@@ -100,7 +100,7 @@
     "llama.cpp": {
       "kind": "git",
       "repository": "https://github.com/ggml-org/llama.cpp",
-      "revision": "1579b02545274244eb159d204218d8dfab37baf0",
+      "revision": "7b923e60af99239b876f33c192b736623ab573cf",
       "license": "MIT",
       "license_evidence": "LICENSE",
       "submodule": "vendor/llama-cpp",
@@ -278,15 +278,15 @@
       "environment": "convert",
       "settings": {
         "command": "vendor/llama-cpp/convert_hf_to_gguf.py Qwen3.5-0.8B --no-mtp --outtype f16 --model-name Qwen3.5-0.8B",
-        "llama.cpp": "1579b02545274244eb159d204218d8dfab37baf0",
+        "llama.cpp": "7b923e60af99239b876f33c192b736623ab573cf",
         "embedded_chat_template": "templates/qwen3.5.jinja"
       }
     },
     "qwen3.5-0.8b-q4km-cf": {
       "files": {
         "Qwen3.5-0.8B-Q4_K_M.gguf": {
-          "sha256": "1a359e5caec49df203a9a199d45c9ad854540bb804f50b0452f692b91494bf76",
-          "size": 534701728
+          "sha256": "003ba6bb4fde6312f78a29d529de1b74bafe9cdb49e82026e844a9b8db04c405",
+          "size": 534707168
         }
       },
       "inputs": [
@@ -300,10 +300,10 @@
       "settings": {
         "command": "llama-quantize Qwen3.5-0.8B-F16.gguf Qwen3.5-0.8B-Q4_K_M.gguf Q4_K_M",
         "build": "cmake Release, static, GGML_NATIVE=OFF, -ffp-contract=off, CPU only (no Metal, BLAS or OpenMP)",
-        "llama.cpp": "1579b02545274244eb159d204218d8dfab37baf0",
+        "llama.cpp": "7b923e60af99239b876f33c192b736623ab573cf",
         "embedded_chat_template": "templates/qwen3.5.jinja",
         "reproduced_on": [
-          "macOS arm64 (AppleClang 15.0)"
+          "macOS arm64 (Apple clang 21.0)"
         ]
       }
     }

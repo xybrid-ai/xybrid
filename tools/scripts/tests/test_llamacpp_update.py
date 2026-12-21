@@ -573,7 +573,12 @@ class ReleaseTests(unittest.TestCase):
         drift = update.scripts_module("native_build_drift")
         fixtures = Path(__file__).resolve().parent / "fixtures/native_build/v1.2.0"
         observed = [json.loads(path.read_text()) for path in sorted(fixtures.glob("*.json"))]
-        differences = drift.check(native_build.load(), observed)
+        # The definition before v1.2.0, which lacked what v1.2.0 links.
+        raw = json.loads(native_build.DEFINITION.read_text())
+        added = {"vendor-wuffs", "ggml-vulkan-shaderc-combined", "ggml-vulkan-shaderc-build"}
+        for key in ("archives", "external_builds"):
+            raw[key] = [entry for entry in raw[key] if entry["name"] not in added]
+        differences = drift.check(native_build.parse(json.dumps(raw).encode()), observed)
         # An edit to the definition in the checkout, so that staging it would
         # change the commit: staging the committed copy would change nothing.
         definition = self.root / update.SYS / "native-build.json"

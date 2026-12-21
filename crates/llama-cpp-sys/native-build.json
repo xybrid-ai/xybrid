@@ -45,7 +45,9 @@
     {"name": "ggml-metal", "requires": ["metal"], "ggml": true, "build_dir": "ggml/src/ggml-metal", "install": "upstream"},
     {"name": "ggml-vulkan", "requires": ["vulkan"], "ggml": true, "build_dir": "ggml/src/ggml-vulkan", "install": "upstream"},
     {"name": "ggml-base", "ggml": true, "build_dir": "ggml/src", "install": "upstream"},
-    {"name": "vendor-hash", "requires": ["vision"], "build_dir": "vendor/hash", "install": "stage", "note": "mtmd links it, but upstream does not install it."}
+    {"name": "ggml-vulkan-shaderc-combined", "requires": ["vulkan"], "ggml": true, "imported": "shaderc_combined", "build_dir": "vk-shaderc/lib/Release", "install": "upstream", "note": "Shaderc, which compiles the Vulkan shaders at run time. Upstream's nested project builds it as shaderc_combined and installs it under this name."},
+    {"name": "vendor-hash", "requires": ["vision"], "build_dir": "vendor/hash", "install": "stage", "note": "mtmd links it, but upstream does not install it."},
+    {"name": "vendor-wuffs", "requires": ["vision"], "build_dir": "vendor/wuffs", "install": "stage", "note": "mtmd decodes images with it, but upstream does not install it."}
   ],
   "system_libraries": [
     {"name": "dl", "os": ["linux", "android"]},
@@ -58,7 +60,8 @@
     {"framework": "MetalKit", "requires": ["metal"]}
   ],
   "external_builds": [
-    {"name": "vulkan-shaders-gen", "requires": ["vulkan"], "note": "Host tool that generates the Vulkan shaders, a nested CMake project."}
+    {"name": "vulkan-shaders-gen", "requires": ["vulkan"], "note": "Host tool that generates the Vulkan shaders, a nested CMake project."},
+    {"name": "ggml-vulkan-shaderc-build", "requires": ["vulkan"], "note": "Builds Shaderc, a nested CMake project. It downloads glslang, SPIRV-Tools and SPIRV-Headers unless GGML_VULKAN_SHADERC_SOURCE_DIR names a prepared tree."}
   ],
   "feature_sets": {
     "base": {"features": []},

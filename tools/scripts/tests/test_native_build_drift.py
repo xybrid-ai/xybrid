@@ -1,8 +1,9 @@
 """native_build_drift.py: upstream link-model drift, found before llama.cpp compiles.
 
 fixtures/native_build/<version>/<host>-<feature set>.json are observed link
-models of real upstream trees: v1.1.1 is the pinned release, v1.2.0 the update
-that broke the Cargo and Bazel links (#932) after a 55-minute Apple build.
+models of real upstream trees: v1.2.0 is the pinned release, v1.1.1 the one
+before it. v1.2.0 broke the Cargo and Bazel links (#932) after a 55-minute
+Apple build; the definition before it shows how the check reports that.
 Regenerate one with the tree checked out at that version:
 
     python3 tools/scripts/native_build_drift.py --source <llama.cpp> \\
@@ -41,6 +42,15 @@ def definition_with(edit) -> native_build.Definition:
     return native_build.parse(json.dumps(raw).encode())
 
 
+V1_2_0_ENTRIES = {"ggml-vulkan-shaderc-combined", "vendor-wuffs", "ggml-vulkan-shaderc-build"}
+
+
+def v1_1_1_definition(raw: dict) -> None:
+    """The committed definition without what v1.2.0 added: v1.1.1's definition."""
+    for key in ("archives", "external_builds"):
+        raw[key] = [entry for entry in raw[key] if entry["name"] not in V1_2_0_ENTRIES]
+
+
 def v1_2_0_definition(raw: dict) -> None:
     """The one edit that describes v1.2.0: the drift report's candidate entries."""
     names = [archive["name"] for archive in raw["archives"]]
@@ -52,6 +62,12 @@ def v1_2_0_definition(raw: dict) -> None:
     raw["external_builds"].append({"name": "ggml-vulkan-shaderc-build", "requires": ["vulkan"]})
 
 
+def without_notes(raw: dict) -> dict:
+    return {key: [{k: v for k, v in entry.items() if k != "note"} for entry in value]
+            if isinstance(value, list) and value and isinstance(value[0], dict) else value
+            for key, value in raw.items()}
+
+
 def rows(differences) -> list[tuple]:
     return [(row.feature, row.category, row.subject, row.change) for row in differences]
 
@@ -61,13 +77,13 @@ class UpstreamFixtureTests(unittest.TestCase):
         self.definition = native_build.load()
 
     def test_the_pinned_upstream_matches_the_definition_on_linux_and_macos(self):
-        models = observed("v1.1.1")
+        models = observed("v1.2.0")
         self.assertEqual({model["profile"] for model in models}, {
             "linux/base", "linux/vision", "linux/vulkan", "linux/vision-vulkan", "macos/base", "macos/vision"})
         self.assertEqual(drift.check(self.definition, models), [])
 
     def test_v1_2_0_reports_wuffs_and_shaderc_by_feature(self):
-        differences = drift.check(self.definition, observed("v1.2.0"))
+        differences = drift.check(definition_with(v1_1_1_definition), observed("v1.2.0"))
         self.assertEqual(rows(differences), [
             ("vision", "manually staged archive", "vendor-wuffs", "added"),
             ("vulkan", "external build", "ggml-vulkan-shaderc-build", "added"),
@@ -84,10 +100,19 @@ class UpstreamFixtureTests(unittest.TestCase):
         self.assertEqual(external.suggestion, {"name": "ggml-vulkan-shaderc-build", "requires": ["vulkan"]})
 
     def test_one_definition_edit_resolves_the_v1_2_0_drift(self):
-        self.assertEqual(drift.check(definition_with(v1_2_0_definition), observed("v1.2.0")), [])
+        # The report's candidate entries, applied to v1.1.1's definition, are
+        # what the committed definition holds (its notes aside).
+        def edit(raw: dict) -> None:
+            v1_1_1_definition(raw)
+            v1_2_0_definition(raw)
+        raw = json.loads(native_build.DEFINITION.read_text())
+        edited = copy.deepcopy(raw)
+        edit(edited)
+        self.assertEqual(without_notes(edited), without_notes(raw))
+        self.assertEqual(drift.check(definition_with(edit), observed("v1.2.0")), [])
 
-    def test_the_v1_2_0_definition_would_flag_the_pinned_upstream(self):
-        differences = drift.check(definition_with(v1_2_0_definition), observed("v1.1.1"))
+    def test_the_definition_flags_the_previous_upstream(self):
+        differences = drift.check(self.definition, observed("v1.1.1"))
         self.assertEqual({(row.subject, row.change) for row in differences}, {
             ("vendor-wuffs", "no longer linked"),
             ("ggml-vulkan-shaderc-combined", "no longer linked"),
@@ -100,12 +125,13 @@ class UpstreamFixtureTests(unittest.TestCase):
         for names in (("linux-vision", "linux-vision-vulkan"), ("macos-vision",), ("linux-vision",)):
             with self.subTest(profiles=names):
                 models = [json.loads((FIXTURES / "v1.2.0" / f"{name}.json").read_text()) for name in names]
-                wuffs = next(row for row in drift.check(self.definition, models) if row.subject == "vendor-wuffs")
+                before = definition_with(v1_1_1_definition)
+                wuffs = next(row for row in drift.check(before, models) if row.subject == "vendor-wuffs")
                 self.assertEqual(wuffs.feature, "vision")
                 self.assertEqual(wuffs.suggestion["requires"], ["vision"])
 
     def test_an_imported_archive_that_moves_is_reported(self):
-        definition = definition_with(v1_2_0_definition)
+        definition = self.definition
         model = json.loads((FIXTURES / "v1.2.0/linux-vulkan.json").read_text())
         item = next(item for item in model["link"] if item["kind"] == "imported")
         item["path"] = "vk-shaderc/lib/RelWithDebInfo/libshaderc_combined.a"
@@ -115,9 +141,14 @@ class UpstreamFixtureTests(unittest.TestCase):
     def test_the_cli_compares_saved_models_and_writes_both_reports(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
+            before = directory / "native-build.json"
+            raw = json.loads(native_build.DEFINITION.read_text())
+            v1_1_1_definition(raw)
+            before.write_text(json.dumps(raw))
             stdout = io.StringIO()
             with redirect_stdout(stdout):
-                status = drift.main(["--observed", *map(str, sorted((FIXTURES / "v1.2.0").glob("*.json"))),
+                status = drift.main(["--definition", str(before),
+                                     "--observed", *map(str, sorted((FIXTURES / "v1.2.0").glob("*.json"))),
                                      "--report-json", str(directory / "report.json"),
                                      "--report-markdown", str(directory / "report.md")])
             self.assertEqual(status, 1)
@@ -128,7 +159,7 @@ class UpstreamFixtureTests(unittest.TestCase):
             self.assertIn("| vision | manually staged archive `vendor-wuffs` added", markdown)
             self.assertIn('{"name": "vendor-wuffs", "requires": ["vision"]', markdown)
             with redirect_stdout(io.StringIO()):
-                self.assertEqual(drift.main(["--observed", *map(str, (FIXTURES / "v1.1.1").glob("*.json"))]), 0)
+                self.assertEqual(drift.main(["--observed", *map(str, (FIXTURES / "v1.2.0").glob("*.json"))]), 0)
 
 
 class CompareTests(unittest.TestCase):
@@ -140,7 +171,7 @@ class CompareTests(unittest.TestCase):
 
     def setUp(self):
         self.definition = native_build.load()
-        self.model = json.loads((FIXTURES / "v1.1.1/linux-vision.json").read_text())
+        self.model = json.loads((FIXTURES / "v1.2.0/linux-vision.json").read_text())
 
     def differences(self, edit=None, definition=None):
         model = copy.deepcopy(self.model)
@@ -199,8 +230,8 @@ class CompareTests(unittest.TestCase):
         ])
 
     def test_an_external_build_that_no_longer_runs(self):
-        model = json.loads((FIXTURES / "v1.1.1/linux-vulkan.json").read_text())
-        model["external_builds"] = []
+        model = json.loads((FIXTURES / "v1.2.0/linux-vulkan.json").read_text())
+        model["external_builds"].remove("vulkan-shaders-gen")
         self.assertEqual(rows(drift.check(self.definition, [model])),
                          [("vulkan", "external build", "vulkan-shaders-gen", "no longer run")])
 

@@ -21,6 +21,7 @@ load(
     "llama_static_libs",
 )
 load("//bazel/ggml:android.bzl", "ANDROID_ARM64_CPU_VARIANTS", "ANDROID_ARM64_GGML_LIBS")
+load("//bazel/vulkan:shaderc.bzl", "SHADERC_SOURCES", "SHADERC_SOURCE_DIR")
 
 # Kitten is opt-in and consumes a privately staged, verified static archive.
 #
@@ -372,14 +373,16 @@ _VULKAN_FEATURES = llama_feature_set("linux", "vision-vulkan")
 
 # ggml's Vulkan backend, used by the Linux GPU lane (//:llama_vulkan).
 #
-# The three Vulkan_* pins matter as much as GGML_VULKAN itself. ggml's
-# ggml-vulkan/CMakeLists.txt opens with
-# `find_package(Vulkan COMPONENTS glslc REQUIRED)`, and under the hermetic
-# toolchain CMAKE_SYSROOT points at hermetic-llvm's sysroot — so FindVulkan's
-# find_path/find_library would search that sysroot and miss the SDK payload the
-# exec machine has under /usr. A pre-set cache variable short-circuits find_*
-# entirely, and cache_entries is exactly `-D<var>=<value>`, so pinning the three
-# results FindVulkan would otherwise compute makes discovery a non-issue.
+# The two Vulkan_* pins matter as much as GGML_VULKAN itself. ggml's
+# ggml-vulkan/CMakeLists.txt opens with `find_package(Vulkan REQUIRED)`, and
+# under the hermetic toolchain CMAKE_SYSROOT points at hermetic-llvm's sysroot —
+# so FindVulkan's find_path/find_library would search that sysroot and miss the
+# SDK payload the exec machine has under /usr. A pre-set cache variable
+# short-circuits find_* entirely, and cache_entries is exactly
+# `-D<var>=<value>`, so pinning the results FindVulkan would otherwise compute
+# makes discovery a non-issue. (Before llama.cpp v1.2.0 it also needed glslc and
+# SPIRV-Headers from the machine; shaders now compile at run time through
+# Shaderc, which ships its own SPIR-V headers.)
 #
 # INCLUDE DIR: deliberately NOT /usr/include, even though that is where
 # `apt-get install libvulkan-dev` puts vulkan/ (and where FindVulkan would land).
@@ -408,13 +411,16 @@ _VULKAN_INCLUDE_DIR = "/opt/xybrid-vulkan-include"
 # for the static C++ runtime archives.
 _VULKAN_LIBRARY = "$$EXT_BUILD_ROOT/$(execpath //bazel/vulkan:libvulkan.so)"
 
+# SHADERC. Upstream's nested ggml-vulkan-shaderc-build project would download
+# Shaderc, glslang, SPIRV-Tools and SPIRV-Headers while the action runs. It
+# takes a prepared tree instead through GGML_VULKAN_SHADERC_SOURCE_DIR, and
+# @llama_vulkan_shaderc is that tree, fetched with the SHA-256s llama.cpp pins
+# (//bazel/vulkan:shaderc_sources.bzl). It reaches the action as build_data, at
+# its execroot path (//bazel/vulkan:shaderc.bzl).
 _VULKAN_CMAKE_FLAGS = {
     "Vulkan_INCLUDE_DIR": _VULKAN_INCLUDE_DIR,
     "Vulkan_LIBRARY": _VULKAN_LIBRARY,
-    # glslc is executed, never linked or included, so it has neither hazard and
-    # comes straight from the exec machine.
-    "Vulkan_GLSLC_EXECUTABLE": "/usr/bin/glslc",
-    "SPIRV-Headers_DIR": "$$EXT_BUILD_ROOT/bazel/vulkan",
+    "GGML_VULKAN_SHADERC_SOURCE_DIR": SHADERC_SOURCE_DIR,
 }
 
 # The static C++ runtime archives the linux and windows-gnu lanes hand to cmake
@@ -699,31 +705,35 @@ cmake(
 # LOCAL while the rest of the graph still executes on RBE.
 #
 # WHY LOCAL. The RBE exec image is bare `ubuntu:22.04` (hermetic-llvm's
-# rbe.bzl exec_properties), which carries no glslc, no Vulkan headers and no
-# host compiler. ggml's Vulkan build needs all three on the EXEC machine:
+# rbe.bzl exec_properties), which carries no Vulkan headers, no host compiler
+# and no Python. ggml's Vulkan build needs all three on the EXEC machine:
 #
-#   1. `find_package(Vulkan COMPONENTS glslc REQUIRED)` — headers + loader +
-#      the glslc binary (pinned via _VULKAN_CMAKE_FLAGS rather than searched).
+#   1. `find_package(Vulkan REQUIRED)` — headers + loader (pinned via
+#      _VULKAN_CMAKE_FLAGS rather than searched).
 #   2. `vulkan-shaders-gen`, a nested CMake ExternalProject built for the HOST
-#      and then run to compile the .comp shaders. Under rfcc CMAKE_SYSTEM_NAME
-#      is toolchain-set, so cmake takes its CMAKE_CROSSCOMPILING branch and
-#      `detect_host_compiler()` looks for gcc/clang on PATH.
+#      and then run to generate the shader variant tables. Under rfcc
+#      CMAKE_SYSTEM_NAME is toolchain-set, so cmake takes its
+#      CMAKE_CROSSCOMPILING branch and `detect_host_compiler()` looks for
+#      gcc/clang on PATH.
+#   3. Shaderc, a second nested project built with the target toolchain from
+#      @llama_vulkan_shaderc. glslang and SPIRV-Tools generate sources with
+#      python3 while they build.
 #
 # So the exec machine is the GitHub runner with .github/actions/setup-vulkan-sdk
-# applied (apt: glslc + libvulkan-dev), not an RBE worker. `no-remote-exec`
-# pins the spawn; unlike //:llama_metal no exec_compatible_with is needed —
-# both the runner and the RBE exec platform are linux/x86_64, so the tools
-# resolved for either platform run here.
+# applied (apt: libvulkan-dev), not an RBE worker. `no-remote-exec` pins the
+# spawn; unlike //:llama_metal no exec_compatible_with is needed — both the
+# runner and the RBE exec platform are linux/x86_64, so the tools resolved for
+# either platform run here.
 #
 # Not hermetic, by the same reasoning as //:llama_metal's Xcode dependency: a
-# hermetic lane would have to ship glslc (no shaderc/glslang module exists in
-# the BCR today), the Vulkan headers and a host cc as action inputs. Worth
-# doing only if this needs to build on RBE.
+# hermetic lane would have to ship the Vulkan headers, a host cc and Python as
+# action inputs. Worth doing only if this needs to build on RBE.
 cmake(
     name = "llama_vulkan",
-    build_data = ["//bazel/vulkan:SPIRV-HeadersConfig.cmake"],
-    # rfcc sanitizes PATH; /usr/bin is where the apt payload's glslc and the
-    # runner's gcc (for vulkan-shaders-gen) live.
+    # Shaderc's sources; GGML_VULKAN_SHADERC_SOURCE_DIR points at them.
+    build_data = [SHADERC_SOURCES],
+    # rfcc sanitizes PATH; /usr/bin is where the runner's gcc (for
+    # vulkan-shaders-gen) and python3 (for glslang and SPIRV-Tools) live.
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin"},
     cache_entries = _BAZEL_CMAKE | llama_cmake_options("linux", _VULKAN_FEATURES) | _LINUX_TOOLCHAIN | _VULKAN_CMAKE_FLAGS,
     # The C++ runtime archives the linux arm needs, plus the loader stub that

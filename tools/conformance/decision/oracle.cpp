@@ -45,7 +45,7 @@
 #include "llama.h"
 #include "log.h"
 #include "speculative.h"
-#include "src/llama-ext.h" // staging API: llama_model_n_devices
+#include "src/llama-ext.h" // staging API: llama_model_n_devices, llama_n_spans_max
 
 // written by identity.cmake: "XYBRID_ORACLE_IDENTITY " followed by the identity JSON
 extern "C" const char xybrid_oracle_identity[];
@@ -1011,6 +1011,10 @@ int cmd_run(int argc, char ** argv) {
     // llama-server fails to start when init() throws: no request is answered
     try {
         m.decision.init(m.model);
+        // set by load_model right after init(); fill_task_joint() refuses a prompt with more spans
+        if (m.ctx != nullptr) {
+            m.decision.n_spans_max = llama_n_spans_max(m.ctx);
+        }
     } catch (...) {
         w.key("load");
         w.begin_object();
