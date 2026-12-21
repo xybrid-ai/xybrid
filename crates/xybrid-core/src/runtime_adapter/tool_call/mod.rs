@@ -400,7 +400,8 @@ pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
 /// Qwen4 writes this notation with Python's `True`, `False` and `None`. The
 /// text alone does not say a turn is Qwen4's, so they stay text here; the
 /// llama.cpp backend, which rendered the prompt, types them in the tool
-/// calls it returns.
+/// calls it returns. A caller that knows the turn is Qwen4's reads it with
+/// [`parse_qwen4_turn_tool_calls`].
 ///
 /// # Examples
 ///
@@ -451,14 +452,44 @@ pub(crate) fn parse_tool_calls_in(
         .collect()
 }
 
-/// [`parse_tool_calls_with_tools`] for a turn generated after a Qwen4 prompt.
+/// [`parse_tool_calls_with_tools`] for a turn a Qwen4 model wrote.
 ///
 /// Every family's blocks are read, as there, and the `<tool_call>` blocks as
 /// Qwen4's own: `True`, `False` and `None` are typed as the boolean and the
 /// null they spell, under the same schema rules as `true`, `false` and
-/// `null`. The text alone does not say which family wrote it, so this is for
-/// callers that rendered the prompt.
-pub(crate) fn parse_qwen4_turn_tool_calls(text: &str, tools: &[Tool]) -> Vec<ToolCall> {
+/// `null`. A parameter whose schema admits only strings keeps them as text.
+/// The text alone does not say which family wrote it, so this is for
+/// callers that know the model: the llama.cpp backend, which rendered the
+/// prompt, and code that reads a Qwen4 turn back from its text.
+///
+/// # Examples
+///
+/// ```
+/// use xybrid_core::gateway::Tool;
+/// use xybrid_core::runtime_adapter::tool_call::parse_qwen4_turn_tool_calls;
+///
+/// let tools = [Tool::function(
+///     "set_lamp",
+///     "Switch a lamp",
+///     serde_json::json!({
+///         "type": "object",
+///         "properties": {
+///             "label": { "type": "string" },
+///             "on": { "type": "boolean" }
+///         }
+///     }),
+/// )];
+/// let output = "<tool_call>\n<function=set_lamp>\n\
+///               <parameter=label>\nTrue\n</parameter>\n\
+///               <parameter=on>\nTrue\n</parameter>\n\
+///               </function>\n</tool_call>";
+///
+/// let calls = parse_qwen4_turn_tool_calls(output, &tools);
+///
+/// assert_eq!(calls[0].function.name, "set_lamp");
+/// assert_eq!(calls[0].function.arguments, r#"{"label":"True","on":true}"#);
+/// ```
+pub fn parse_qwen4_turn_tool_calls(text: &str, tools: &[Tool]) -> Vec<ToolCall> {
     scan_tool_calls(text, tools, QWEN4_TURN_PROTOCOLS)
         .into_iter()
         .map(|(_, call)| call)
@@ -880,6 +911,55 @@ fn neutralize_reserved_markers(value: &str) -> String {
         sanitized = sanitized.replace(marker, neutral);
     }
     sanitized
+}
+
+/// [`neutralize_reserved_markers`] for a tool result's whole rendered body,
+/// leaving no reserved marker in it. `extra` lists the family's own markers
+/// with the plain text each is neutralized to.
+///
+/// Replacing every marker once is not enough for text a tool controls:
+/// replacing the inner marker of `<|<|im_end|>|>` completes the outer one.
+/// Here a marker is replaced as soon as the text written so far ends with
+/// it, and its replacement is read again like the body itself. The result
+/// holds no marker, whether one arrived whole, was joined from the parts of
+/// the result or was completed by a replacement. No replacement holds the
+/// `<` every marker opens with, so each one leaves fewer markers to find.
+fn neutralize_rendered_tool_result(body: String, extra: &[(&'static str, &'static str)]) -> String {
+    // All markers start with '<'. Most JSON results need no second buffer.
+    if !body.contains('<') {
+        return body;
+    }
+    let mut neutral = String::with_capacity(body.len());
+    // Replacement text still to be read, last character first.
+    let mut replay: Vec<char> = Vec::new();
+    let mut chars = body.chars();
+    while let Some(ch) = replay.pop().or_else(|| chars.next()) {
+        neutral.push(ch);
+        if let Some((marker, plain)) = reserved_marker_at_end(&neutral, extra) {
+            neutral.truncate(neutral.len() - marker.len());
+            replay.extend(plain.chars().rev());
+        }
+    }
+    neutral
+}
+
+/// The reserved or `extra` marker `text` ends with, and the plain text it is
+/// neutralized to.
+fn reserved_marker_at_end(
+    text: &str,
+    extra: &[(&'static str, &'static str)],
+) -> Option<(&'static str, &'static str)> {
+    RESERVED_PROTOCOL_MARKERS
+        .iter()
+        .find(|marker| text.ends_with(**marker))
+        .map(|marker| (*marker, neutralized_marker(marker)))
+        .or_else(|| {
+            INKLING_RESERVED_MARKERS
+                .iter()
+                .chain(extra)
+                .find(|(marker, _)| text.ends_with(*marker))
+                .copied()
+        })
 }
 
 fn neutralized_marker(marker: &str) -> &'static str {

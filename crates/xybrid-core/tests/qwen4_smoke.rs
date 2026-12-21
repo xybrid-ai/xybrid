@@ -1,6 +1,8 @@
 //! Qwen4 smoke tests on real weights.
 //!
-//! Every test skips unless `XYBRID_QWEN4_GGUF` names a Qwen4-35B-A3B GGUF.
+//! Text tests skip unless `XYBRID_QWEN4_GGUF` names a Qwen4-35B-A3B GGUF.
+//! The image test takes a local `VisionLanguage` bundle with
+//! `model_metadata.json`, the GGUF and its matching vision projector.
 //! The smallest published quantization is 23 GB, so the model is not an
 //! `integration-tests` fixture: `download.sh --all` does not fetch it and
 //! `XYBRID_REQUIRE_MODELS` does not ask for it.
@@ -8,6 +10,8 @@
 //! ```text
 //! XYBRID_QWEN4_GGUF=/models/Qwen4-35B-A3B-Q4_K_M.gguf \
 //!   cargo test -p xybrid-core --features llm-llamacpp --test qwen4_smoke -- --nocapture
+//! XYBRID_QWEN4_VL_DIR=/models/qwen4-35b-a3b-vl \
+//!   cargo test -p xybrid-core --features llm-llamacpp-vision --test qwen4_smoke qwen4_vision
 //! ```
 
 #![cfg(feature = "llm-llamacpp")]
@@ -19,7 +23,7 @@ use xybrid_core::{
     execution::{ModelMetadata, TemplateExecutor},
     gateway::{Tool, ToolCall},
     ir::{Envelope, EnvelopeKind, MessageRole, ToolCallResult},
-    runtime_adapter::{GenerationConfig, PartialToken},
+    runtime_adapter::{tool_call::parse_tool_calls, GenerationConfig, PartialToken},
 };
 
 /// Names the GGUF these tests run.
@@ -179,6 +183,26 @@ fn weather_result(call: &ToolCall, temperature_c: i64, condition: &str) -> ToolC
 
 fn arguments(call: &ToolCall) -> serde_json::Value {
     serde_json::from_str(&call.function.arguments).expect("call arguments are JSON")
+}
+
+/// One call of `function` for `city`, in the notation Qwen4 writes.
+fn city_call(function: &str, city: &str) -> String {
+    format!(
+        "<tool_call>\n<function={function}>\n<parameter=city>\n{city}\n</parameter>\n</function>\n</tool_call>"
+    )
+}
+
+/// The number `answer` gives `label`: the first one after it, on the first
+/// line that names it and has one.
+fn number_after(answer: &str, label: &str) -> Option<i64> {
+    answer.lines().find_map(|line| {
+        let after = &line[line.find(label)? + label.len()..];
+        after
+            .split(|ch: char| !ch.is_ascii_digit())
+            .find(|digits| !digits.is_empty())?
+            .parse()
+            .ok()
+    })
 }
 
 /// With thinking off the template tells the model so and closes the think
@@ -478,80 +502,106 @@ fn qwen4_calls_a_tool_with_thinking_on_and_streams_the_answer() {
     );
 }
 
-/// A question that needs two lookups. The model may write both calls in one
-/// turn or one at a time; either way each call it wrote is answered from its
-/// own result, with the results sent back last call first.
+/// Two calls in one turn, their results sent back last call first: each
+/// result reaches the call it names, and the model pairs it with that call's
+/// city.
+///
+/// The prior turn is given, not generated (other tests cover the model
+/// writing calls), so the continuation always carries two results. The
+/// results name no city: only their order in the prompt pairs them with the
+/// calls.
 #[test]
-fn qwen4_answers_each_call_of_a_turn_from_its_result() {
+fn qwen4_pairs_each_result_of_a_turn_with_its_call() {
     let Some((_slot, gguf)) = qwen4_gguf() else {
         return;
     };
     let metadata = metadata(&gguf, false, None);
     let mut executor = executor(&gguf);
-    let asked = "What's the weather in Paris and in Lyon? Call get_weather for both cities.";
+    let asked = "What is the temperature in Paris and in Lyon right now? Look both up with \
+                 get_weather, then answer with one line per city, written exactly as \
+                 `City: N°C`.";
     let config = GenerationConfig::greedy()
         .with_max_tokens(512)
         .with_tools([weather_tool()]);
+    let prior = format!(
+        "{}{}",
+        city_call("get_weather", "Paris"),
+        city_call("get_weather", "Lyon")
+    );
+    let calls = parse_tool_calls(&prior);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    // Lyon's result first: each names the call it answers.
+    let results = [
+        weather_result(&calls[1], 14, "rain"),
+        weather_result(&calls[0], 21, "sunny"),
+    ];
 
-    let first = executor
-        .execute(&metadata, &question(asked), Some(&config))
-        .expect("tool-bearing Qwen4 turn succeeds");
-    let calls = tool_calls(&first);
-    eprintln!("call turn: {:?} -> {calls:?}", text(&first));
-
-    assert!(!calls.is_empty(), "{:?}", text(&first));
-    let cities: Vec<String> = calls
-        .iter()
-        .map(|call| {
-            arguments(call)["city"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string()
-        })
-        .collect();
-    for (call, city) in calls.iter().zip(&cities) {
-        assert_eq!(call.function.name, "get_weather");
-        assert!(["Paris", "Lyon"].contains(&city.as_str()), "{cities:?}");
-    }
-    if calls.len() == 1 {
-        eprintln!("the model wrote one call for the turn: the continuation answers that one");
-    }
-
-    // Results arrive last call first; each names the call it answers.
-    let temperature = |city: &str| if city == "Paris" { 21 } else { 14 };
-    let results: Vec<ToolCallResult> = calls
-        .iter()
-        .zip(&cities)
-        .rev()
-        .map(|(call, city)| weather_result(call, temperature(city), "clear"))
-        .collect();
     let answer = executor
         .execute(
             &metadata,
-            &Envelope::tool_results(asked, text(&first), &results),
+            &Envelope::tool_results(asked, prior.as_str(), &results),
             Some(&config),
         )
         .expect("Qwen4 tool continuation succeeds");
-    let follow_up = tool_calls(&answer);
-    eprintln!("answer turn: {:?} -> {follow_up:?}", text(&answer));
+    let stated = text(&answer);
+    eprintln!("answer turn: {stated:?} -> {:?}", tool_calls(&answer));
 
-    // The model has every result it asked for: it states each one, or goes on
-    // to the city it has not looked up yet. It never asks again for one it has.
-    for city in &cities {
-        assert!(
-            !follow_up
-                .iter()
-                .any(|call| arguments(call)["city"] == city.as_str()),
-            "asked again for {city}: {:?}",
-            text(&answer)
-        );
-        assert!(
-            !follow_up.is_empty() || text(&answer).contains(&temperature(city).to_string()),
-            "{city}'s result is missing from the answer: {:?}",
-            text(&answer)
-        );
-    }
-    assert!(!text(&answer).contains("think>"), "{:?}", text(&answer));
+    assert!(tool_calls(&answer).is_empty(), "{stated:?}");
+    assert_eq!(number_after(stated, "Paris"), Some(21), "{stated:?}");
+    assert_eq!(number_after(stated, "Lyon"), Some(14), "{stated:?}");
+    assert!(!stated.contains("think>"), "{stated:?}");
+    assert_eq!(
+        answer.metadata.get("finish_reason").map(String::as_str),
+        Some("stop")
+    );
+}
+
+/// A tool may return a JSON array. The model reads the array the tool
+/// returned: three readings, not their digits run together.
+#[test]
+fn qwen4_reads_an_array_result_as_the_array_it_is() {
+    let Some((_slot, gguf)) = qwen4_gguf() else {
+        return;
+    };
+    let metadata = metadata(&gguf, false, None);
+    let mut executor = executor(&gguf);
+    let readings = Tool::function(
+        "get_hourly_temperatures",
+        "Get the latest hourly temperature readings for a city, in °C",
+        serde_json::json!({
+            "type": "object",
+            "properties": {"city": {"type": "string", "description": "City name"}},
+            "required": ["city"]
+        }),
+    );
+    let asked = "Look up the hourly temperatures in Paris with get_hourly_temperatures, then \
+                 answer with two lines, written exactly as `Readings: N` (how many readings \
+                 came back) and `Highest: N°C`.";
+    let config = GenerationConfig::greedy()
+        .with_max_tokens(512)
+        .with_tools([readings]);
+    let prior = city_call("get_hourly_temperatures", "Paris");
+    let calls = parse_tool_calls(&prior);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let result = ToolCallResult {
+        call_id: calls[0].id.clone(),
+        name: calls[0].function.name.clone(),
+        content: serde_json::json!([18, 21, 19]),
+    };
+
+    let answer = executor
+        .execute(
+            &metadata,
+            &Envelope::tool_results(asked, prior.as_str(), &[result]),
+            Some(&config),
+        )
+        .expect("Qwen4 tool continuation succeeds");
+    let stated = text(&answer);
+    eprintln!("answer turn: {stated:?} -> {:?}", tool_calls(&answer));
+
+    assert!(tool_calls(&answer).is_empty(), "{stated:?}");
+    assert_eq!(number_after(stated, "Readings"), Some(3), "{stated:?}");
+    assert_eq!(number_after(stated, "Highest"), Some(21), "{stated:?}");
 }
 
 /// Qwen4 writes argument values as text, and a boolean the way Python does
@@ -611,6 +661,58 @@ fn qwen4_tool_arguments_follow_their_schema_types() {
         // The model spells the flag `True`; the call carries the boolean.
         if let Some(vibrate) = arguments.get("vibrate") {
             assert_eq!(*vibrate, serde_json::json!(true), "{path}: {arguments}");
+        }
+    }
+}
+
+/// Keep the prompt fixed and swap the pixels. A text-only answer or reuse
+/// of the previous image cannot give the correct order both times.
+#[cfg(feature = "llm-llamacpp-vision")]
+#[test]
+fn qwen4_vision_reads_both_sides_of_an_image() {
+    let Some(dir) = std::env::var_os("XYBRID_QWEN4_VL_DIR").map(PathBuf::from) else {
+        eprintln!("Skipping test: set XYBRID_QWEN4_VL_DIR to a Qwen4 vision bundle");
+        return;
+    };
+    let _slot = ONE_MODEL_AT_A_TIME
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let file = std::fs::read(dir.join("model_metadata.json")).expect("read Qwen4 vision metadata");
+    let metadata: ModelMetadata =
+        serde_json::from_slice(&file).expect("parse Qwen4 vision metadata");
+    metadata.validate().expect("valid Qwen4 vision metadata");
+    let mut executor =
+        TemplateExecutor::with_base_path(dir.to_str().expect("UTF-8 model directory"));
+    let config = GenerationConfig::greedy().with_max_tokens(32);
+    let prompt =
+        "Read the color at the middle of the left edge and at the middle of the right edge. \
+                  Reply with just two colors, in left to right order.";
+    let blue = image::Rgb([0u8, 0, 255]);
+    let yellow = image::Rgb([255u8, 255, 0]);
+    for (left, right, expected) in [
+        (blue, yellow, ["blue", "yellow"]),
+        (yellow, blue, ["yellow", "blue"]),
+    ] {
+        let pixels = image::RgbImage::from_fn(448, 448, |x, _| if x < 224 { left } else { right });
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        pixels
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .expect("encode PNG");
+        let image = Envelope::image(encoded.into_inner(), "png").expect("valid PNG");
+        let input = Envelope::user_message(prompt, vec![image]).expect("image and text");
+        let batch = executor
+            .execute(&metadata, &input, Some(&config))
+            .expect("Qwen4 image inference");
+        let (tokens, streamed) = stream(&mut executor, &metadata, &input, None, &config);
+        assert_eq!(streamed_text(&tokens).trim(), text(&streamed).trim());
+        for answer in [text(&batch), text(&streamed)] {
+            eprintln!("image {expected:?} -> {answer:?}");
+            let lower = answer.to_ascii_lowercase();
+            let colors: Vec<_> = lower
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .filter(|s| matches!(*s, "blue" | "yellow"))
+                .collect();
+            assert_eq!(colors, expected, "{answer:?}");
         }
     }
 }
