@@ -58,7 +58,8 @@ const LLAMA_CPP_REPO: &str = "https://github.com/ggml-org/llama.cpp";
 // .gitmodules / `git submodule status`. The fallback clone below uses this
 // exact commit so consumers without submodule support (e.g. Flutter pub
 // cache git deps, crates.io tarballs) get a reproducible build instead of
-// upstream HEAD.
+// upstream HEAD. A clone left in OUT_DIR by an earlier build is reused only
+// when it is checked out at this commit; any other is cloned again.
 const LLAMA_CPP_COMMIT: &str = "7b923e60af99239b876f33c192b736623ab573cf";
 
 fn main() {
@@ -1651,8 +1652,18 @@ fn clone_pinned_commit(out_dir: &Path) -> PathBuf {
             .unwrap_or(false)
     };
 
-    let already_initialized =
-        cloned.join(".git").exists() && cloned.join("CMakeLists.txt").exists();
+    // OUT_DIR outlives a pin move (same package version and features), so an
+    // earlier clone is reused only when it is checked out at the pinned commit.
+    // Any other checkout would build the old sources under the new pin's name.
+    let head = process::Command::new("git")
+        .args(["-C", &dir_str, "rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+    let already_initialized = cloned.join(".git").exists()
+        && cloned.join("CMakeLists.txt").exists()
+        && head.as_deref() == Some(LLAMA_CPP_COMMIT);
     let needs_clone = !already_initialized;
     if needs_clone && cloned.exists() {
         let _ = std::fs::remove_dir_all(&cloned);
