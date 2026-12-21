@@ -87,9 +87,11 @@ queue entries to pass required checks** on, and every group fails otherwise
   -f sha=<head> -f merge_action=merge_queue`, which also queues every open PR
   below it in the stack. `sha` pins only that PR's head, so first check that
   every PR below it is approved and green at its current head. The call
-  answers `pending` with a `uuid`;
-  `gh api repos/xybrid-ai/xybrid/pulls/<n>/merge-async/<uuid>` says
-  `enqueued` once they are in the queue.
+  answers `pending` with a `uuid`; poll
+  `gh api repos/xybrid-ai/xybrid/pulls/<n>/merge-async/<uuid>` while it says
+  `pending`. `enqueued` means the PRs are in the queue, not merged: the queue
+  can still remove them. Stop on any other status, or an error from either
+  call, and read its message before trying again.
 - **The coordinator holds the queue for a release.** Before master is merged
   into a `release/v*` branch, stop queueing and let the queue drain; queue
   nothing else until the release PR is queued, or it lands on a tree
