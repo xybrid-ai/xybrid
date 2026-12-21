@@ -1,0 +1,23 @@
+bindings/godot/README.md
+  s_12510e2e461237::t_75d6908faeb79e 30
+tools/scripts/build-godot.sh
+  s_12510e2e461237::t_60804493f07cae 74-76,79-90
+tools/scripts/tests/test_build_godot.py
+  s_12510e2e461237::t_bd3c8065f1d274 165-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "7f66b31217a584da2eb505fdbdbc488b1b2719e6",
+  "prompts": {},
+  "sessions": {
+    "s_12510e2e461237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e5f7902-db36-4813-9c5d-d8c4e7ef2585",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
