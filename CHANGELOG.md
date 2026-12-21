@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **llama.cpp:** update to [v1.2.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0) (commit `7b923e60af99239b876f33c192b736623ab573cf`).
+  Builds with image input now link Wuffs, which llama.cpp vendors to decode
+  images, in place of stb; the NOTICE files say so.
+- **Linux Vulkan builds compile Shaderc.** Since llama.cpp v1.2.0, ggml
+  compiles its Vulkan shaders at run time with Shaderc, built from source with
+  glslang, SPIRV-Tools and SPIRV-Headers. A Cargo build with
+  `XYBRID_LLAMA_CPP_VULKAN=1` needs Python 3 and network access to fetch them,
+  and no longer needs `glslc` or SPIRV-Headers; Bazel's `--config=linux-vulkan`
+  fetches them itself. See [Installation](docs/INSTALLATION.md). No Vulkan
+  package is published.
 
 ## [0.24.0] - 2026-12-16
 
