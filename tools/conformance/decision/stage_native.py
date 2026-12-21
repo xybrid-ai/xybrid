@@ -13,11 +13,18 @@ import tempfile
 
 import oracle
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import native_build  # noqa: E402
+
 TARGET = "x86_64-unknown-linux-gnu"
-ARCHIVES = (
-    "src/libllama.a", "ggml/src/libggml.a", "ggml/src/libggml-base.a",
-    "ggml/src/libggml-cpu.a", "tools/mtmd/libmtmd.a", "vendor/hash/libvendor-hash.a",
-)
+# The archives a Linux vision build links, from
+# crates/llama-cpp-sys/native-build.json: where llama.cpp's build tree holds
+# each, and the name Cargo links it by from the staged prefix. An archive the
+# definition gains reaches this stage with no edit here.
+ARCHIVES = {
+    f"{archive.build_dir}/{archive.build_file}": archive.file
+    for archive in native_build.resolve(native_build.load(), "linux", ["vision"]).archives
+}
 
 
 def inputs(build: Path, target: str) -> tuple[dict, dict[str, Path]]:
@@ -27,7 +34,7 @@ def inputs(build: Path, target: str) -> tuple[dict, dict[str, Path]]:
         raise ValueError("matched-engine staging currently requires Linux x86_64 GNU")
     if profile["build_type"] != "Release" or profile["backends"] != ["cpu"]:
         raise ValueError("matched-engine staging requires the official Release CPU build")
-    files = {f"{target}/lib/{Path(name).name}": build / "llama.cpp" / name for name in ARCHIVES}
+    files = {f"{target}/lib/{library}": build / "llama.cpp" / path for path, library in ARCHIVES.items()}
     source = Path(identity["llama_cpp_dir"])
     files.update({f"{target}/include/{name}": source / "include" / name for name in ("llama.h", "llama-cpp.h")})
     for name, path in files.items():

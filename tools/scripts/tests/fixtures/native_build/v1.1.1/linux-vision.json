@@ -1,0 +1,73 @@
+{
+  "profile": "linux/vision",
+  "host": "linux",
+  "feature_set": "vision",
+  "features": [
+    "vision"
+  ],
+  "schema": 1,
+  "cmake": "3.28.3",
+  "link": [
+    {
+      "kind": "archive",
+      "target": "mtmd",
+      "file": "libmtmd.a",
+      "build_dir": "tools/mtmd",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "llama",
+      "file": "libllama.a",
+      "build_dir": "src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml",
+      "file": "libggml.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=dl"
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-cpu",
+      "file": "libggml-cpu.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-base",
+      "file": "libggml-base.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=m"
+    },
+    {
+      "kind": "archive",
+      "target": "vendor-hash",
+      "file": "libvendor-hash.a",
+      "build_dir": "vendor/hash",
+      "install": []
+    }
+  ],
+  "external_builds": []
+}

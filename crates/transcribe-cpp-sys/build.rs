@@ -15,7 +15,9 @@
 //!     parsed out of that file ([`library_sources`]) so a submodule bump can
 //!     neither drop nor add a translation unit silently.
 //!   - Headers and archives come from `DEP_LLAMA_SRC` / `DEP_LLAMA_ROOT`,
-//!     forwarded by `xybrid-llama-sys` because it declares `links = "llama"`.
+//!     forwarded by `xybrid-llama-sys` because it declares `links = "llama"`,
+//!     and so does the ggml link line, `DEP_LLAMA_GGML_LINK_LIBS` (the ggml
+//!     archives of that build, a GPU backend included, and their libraries).
 //!   - [`library_sources`] checks that every source resolves inside `src/`.
 //!     The vendored `ggml/` cannot reach the compiler.
 //!
@@ -78,6 +80,8 @@ fn main() {
     println!("cargo:rerun-if-changed=wrapper.h");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=XYBRID_TRANSCRIBE_SYS_WORKSPACE_ROOT");
+    // Both change xybrid-llama-sys's ggml link line, which this script
+    // re-emits; rerun with it.
     println!("cargo:rerun-if-env-changed=XYBRID_LLAMA_CPP_VULKAN");
     println!("cargo:rerun-if-env-changed=VULKAN_SDK");
 
@@ -238,8 +242,10 @@ fn compile_transcribe_cpp() {
     // Re-emit the ggml archives AFTER libtranscribe for the same reason as
     // xybrid-whisper-sys: cargo emits a dependency's link flags before its
     // dependents', and GNU ld resolves static archives left to right. The
-    // `-bundle` modifier keeps a `staticlib` consumer from bundling a second
-    // copy of every ggml member.
+    // archives and the platform libraries after them come from
+    // xybrid-llama-sys's `DEP_LLAMA_GGML_LINK_LIBS`, so a Vulkan or Metal ggml
+    // brings its backend and loader along. The `-bundle` modifier keeps a
+    // `staticlib` consumer from bundling a second copy of every ggml member.
     println!(
         "cargo:rustc-link-search=native={}/lib",
         llama_root.display()
@@ -249,10 +255,9 @@ fn compile_transcribe_cpp() {
         llama_root.display()
     );
     println!("cargo:rustc-link-search=native={}", llama_root.display());
-    println!("cargo:rustc-link-lib=static:-bundle=ggml");
-    println!("cargo:rustc-link-lib=static:-bundle=ggml-base");
-    println!("cargo:rustc-link-lib=static:-bundle=ggml-cpu");
-    emit_platform_deps(&target_os);
+    for library in ggml_link_libs() {
+        println!("cargo:rustc-link-lib={library}");
+    }
 
     let ndk_root = env::var("DEP_LLAMA_NDK").ok();
     generate_bindings(&tc_dir, &out_dir, ndk_root.as_deref());
@@ -400,40 +405,29 @@ fn rewrite_for_stock_ggml(original: &Path, out: &Path) {
     });
 }
 
-/// Platform libraries ggml's and transcribe's objects reference, re-emitted
-/// after the archives. Match the backends linked by `xybrid-llama-sys`.
-fn emit_platform_deps(target_os: &str) {
-    match target_os {
-        "android" => {
-            println!("cargo:rustc-link-lib=c++_shared");
-            println!("cargo:rustc-link-lib=log");
-        }
-        "linux" => {
-            println!("cargo:rustc-link-lib=stdc++");
-            println!("cargo:rustc-link-lib=pthread");
-            // Cargo passes this same flag to xybrid-llama-sys. Its DEP_LLAMA_ROOT
-            // already supplies the archive search paths, including ggml-vulkan.
-            if matches!(env::var("XYBRID_LLAMA_CPP_VULKAN").as_deref(), Ok("1")) {
-                if let Some(sdk) = env::var_os("VULKAN_SDK") {
-                    let lib = PathBuf::from(sdk).join("lib");
-                    if lib.is_dir() {
-                        println!("cargo:rustc-link-search=native={}", lib.display());
-                    }
-                }
-                println!("cargo:rustc-link-lib=static:-bundle=ggml-vulkan");
-                println!("cargo:rustc-link-lib=vulkan");
-            }
-        }
-        "macos" | "ios" => {
-            println!("cargo:rustc-link-lib=c++");
-            println!("cargo:rustc-link-lib=framework=Accelerate");
-            println!("cargo:rustc-link-lib=framework=Metal");
-            println!("cargo:rustc-link-lib=framework=Foundation");
-            println!("cargo:rustc-link-lib=framework=MetalKit");
-            println!("cargo:rustc-link-lib=static:-bundle=ggml-metal");
-        }
-        _ => {}
-    }
+/// The ggml link line `xybrid-llama-sys` publishes as
+/// `DEP_LLAMA_GGML_LINK_LIBS`, comma-separated `kind=name` entries in link
+/// order, as `cargo:rustc-link-lib` values. Its static archives become
+/// `static:-bundle=`: transcribe.cpp only re-orders them, and xybrid-llama-sys
+/// already bundles the one copy a staticlib may carry.
+fn ggml_link_libs() -> Vec<String> {
+    let line = env::var("DEP_LLAMA_GGML_LINK_LIBS").unwrap_or_else(|_| {
+        fail(
+            "xybrid-transcribe-sys: no ggml link line",
+            &[
+                "DEP_LLAMA_GGML_LINK_LIBS is unset, so xybrid-llama-sys did not publish".into(),
+                "the ggml archives transcribe.cpp links against. Build both crates from".into(),
+                "the same xybrid release.".into(),
+            ],
+        )
+    });
+    line.split(',')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| match entry.strip_prefix("static=") {
+            Some(archive) => format!("static:-bundle={archive}"),
+            None => entry.to_string(),
+        })
+        .collect()
 }
 
 /// Generate the FFI surface from `wrapper.h` (`transcribe/extensions.h`).

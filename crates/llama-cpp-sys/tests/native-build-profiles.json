@@ -1,0 +1,186 @@
+{
+  "generated_by": "python3 tools/scripts/native_build.py profiles",
+  "definition_sha256": "dc97e9583a03f6de80b2549f538daae6f156a301b4ae1220e9b086141748d38b",
+  "profiles": [
+    {
+      "target": "aarch64-apple-darwin",
+      "feature_set": "base",
+      "features": ["metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "aarch64-apple-darwin",
+      "feature_set": "vision",
+      "features": ["vision", "metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "aarch64-apple-ios",
+      "feature_set": "base",
+      "features": ["metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "aarch64-apple-ios",
+      "feature_set": "vision",
+      "features": ["vision", "metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "aarch64-apple-ios-sim",
+      "feature_set": "base",
+      "features": ["metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "aarch64-apple-ios-sim",
+      "feature_set": "vision",
+      "features": ["vision", "metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "aarch64-linux-android",
+      "feature_set": "base",
+      "features": [],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF", "GGML_LLAMAFILE": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m"]
+    },
+    {
+      "target": "aarch64-linux-android",
+      "feature_set": "vision",
+      "features": ["vision"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON", "GGML_LLAMAFILE": "OFF"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m"]
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "feature_set": "base",
+      "features": [],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m", "dylib=pthread"]
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "feature_set": "vision",
+      "features": ["vision"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m", "dylib=pthread"]
+    },
+    {
+      "target": "armv7-linux-androideabi",
+      "feature_set": "base",
+      "features": [],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF", "GGML_LLAMAFILE": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m"]
+    },
+    {
+      "target": "armv7-linux-androideabi",
+      "feature_set": "vision",
+      "features": ["vision"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON", "GGML_LLAMAFILE": "OFF"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m"]
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "feature_set": "base",
+      "features": ["metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "feature_set": "vision",
+      "features": ["vision", "metal", "accelerate"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "ON", "GGML_ACCELERATE": "ON", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-metal.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-metal", "static=ggml-base", "dylib=m", "framework=Accelerate", "framework=Foundation", "framework=Metal", "framework=MetalKit"]
+    },
+    {
+      "target": "x86_64-linux-android",
+      "feature_set": "base",
+      "features": [],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF", "GGML_LLAMAFILE": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m"]
+    },
+    {
+      "target": "x86_64-linux-android",
+      "feature_set": "vision",
+      "features": ["vision"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON", "GGML_LLAMAFILE": "OFF"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m"]
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "feature_set": "base",
+      "features": [],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF"},
+      "archives": ["llama.lib", "ggml.lib", "ggml-cpu.lib", "ggml-base.lib"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base"]
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "feature_set": "vision",
+      "features": ["vision"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON"},
+      "archives": ["mtmd.lib", "llama.lib", "ggml.lib", "ggml-cpu.lib", "ggml-base.lib", "vendor-hash.lib"],
+      "staged": ["vendor-hash.lib"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base"]
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "feature_set": "base",
+      "features": [],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "OFF"},
+      "archives": ["libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a"],
+      "staged": [],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m", "dylib=pthread"]
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "feature_set": "vision",
+      "features": ["vision"],
+      "cmake": {"BUILD_SHARED_LIBS": "OFF", "CMAKE_INSTALL_LIBDIR": "lib", "LLAMA_BUILD_EXAMPLES": "OFF", "LLAMA_BUILD_TESTS": "OFF", "LLAMA_BUILD_APP": "OFF", "LLAMA_BUILD_TOOLS": "OFF", "LLAMA_BUILD_SERVER": "OFF", "LLAMA_BUILD_COMMON": "OFF", "LLAMA_SUBPROCESS": "OFF", "LLAMA_BUILD_IS_DEV": "OFF", "LLAMA_CURL": "OFF", "LLAMA_OPENSSL": "OFF", "GGML_OPENMP": "OFF", "GGML_NATIVE": "OFF", "GGML_METAL": "OFF", "GGML_ACCELERATE": "OFF", "GGML_BLAS": "OFF", "GGML_CUDA": "OFF", "GGML_VULKAN": "OFF", "LLAMA_BUILD_MTMD": "ON"},
+      "archives": ["libmtmd.a", "libllama.a", "libggml.a", "libggml-cpu.a", "libggml-base.a", "libvendor-hash.a"],
+      "staged": ["libvendor-hash.a"],
+      "ggml_link": ["static=ggml", "static=ggml-cpu", "static=ggml-base", "dylib=dl", "dylib=m", "dylib=pthread"]
+    }
+  ]
+}

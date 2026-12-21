@@ -62,3 +62,12 @@ ureq = { version = "2.9", default-features = false, features = ["tls"] }
 sha2 = "0.10"
 tar = "0.4"
 flate2 = "1"
+# Reads native-build.json, the build definition shared with Bazel and the
+# publisher (see native_build.rs).
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+# tests/native_build.rs compiles native_build.rs against the published profiles.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
