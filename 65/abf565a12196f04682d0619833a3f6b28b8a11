@@ -1,0 +1,21 @@
+integration-tests/fixtures/models/models.json
+  s_12510e2e461237::t_38bd1b9070fd92 1150
+integration-tests/fixtures/choice/provenance.json
+  s_12510e2e461237::t_38bd1b9070fd92 103,281,288-289,303,306
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "65abf565a12196f04682d0619833a3f6b28b8a11",
+  "prompts": {},
+  "sessions": {
+    "s_12510e2e461237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e5f7902-db36-4813-9c5d-d8c4e7ef2585",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
