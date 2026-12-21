@@ -39,7 +39,11 @@ class MatchedEngine(unittest.TestCase):
     def test_complete_stage_has_hashes_and_preserves_existing_destination(self):
         receipt = staging.stage(self.build, self.output, staging.TARGET)
         self.assertEqual(staging.verify(self.build, self.output, staging.TARGET), receipt)
-        self.assertEqual(len(receipt["files"]), 8)
+        # every archive a Linux vision build links (seven since llama.cpp v1.2.0
+        # added vendor-wuffs), plus llama.h and llama-cpp.h
+        self.assertEqual(len(staging.ARCHIVES), 7)
+        self.assertEqual(len(receipt["files"]), len(staging.ARCHIVES) + 2)
+        self.assertIn(f"{staging.TARGET}/lib/libvendor-wuffs.a", receipt["files"])
         with self.assertRaisesRegex(ValueError, "must not exist"):
             staging.stage(self.build, self.output, staging.TARGET)
 

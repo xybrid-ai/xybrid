@@ -2,30 +2,30 @@ Upstream decision oracle: third-party material
 
 This directory builds and links llama.cpp from vendor/llama-cpp, unmodified.
 Its own files repeat small parts of llama.cpp at commit
-1579b02545274244eb159d204218d8dfab37baf0:
+7b923e60af99239b876f33c192b736623ab573cf:
 
 - oracle.cpp mirrors server code it cannot call:
   - the prompt-size checks of a slot that cannot split its prompt, with their
     error messages (tools/server/server-context.cpp, update_slots, the
-    !slot.can_split() branch at line 4059);
+    !slot.can_split() branch at line 4082);
   - each prompt token's question group, which llama.cpp sets as the token's
     attention scope (tools/server/server-context.cpp, set_batch_decision,
-    line 549, called by update_slots at line 4475), and the outputs at the
+    line 549, called by update_slots at line 4499), and the outputs at the
     last token and at each packed question's answer (update_slots, line
-    4531);
+    4555);
   - the readout of each output's labels at its prompt position, and the max
     over each label group, in send_decision
-    (tools/server/server-context.cpp, line 2532);
+    (tools/server/server-context.cpp, line 2544);
   - the image-input refusal of the /v1/systemone handler
-    (tools/server/server-context.cpp, line 6522), and its split of a packed
+    (tools/server/server-context.cpp, line 6555), and its split of a packed
     task's scores among its questions, counting the task's tokens once
-    (line 6575);
+    (line 6608);
   - the exception-to-status mapping of ex_wrapper (tools/server/server.cpp,
-    line 64) and the status and type names of format_error_response
-    (tools/server/server-common.cpp, line 99);
+    line 76) and the status and type names of format_error_response
+    (tools/server/server-common.cpp, line 100);
   - the prompt head and question header fill_task_set packs with, to rebuild
     the texts it tokenized (tools/server/server-decision.cpp, D1_HEAD and
-    D1_HEADER, lines 1489 and 1490).
+    D1_HEADER, lines 1598 and 1599).
 - test_access.h repeats the signatures of private members of
   server_decision_context (tools/server/server-decision.h).
 
