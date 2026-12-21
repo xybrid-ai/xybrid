@@ -27,7 +27,7 @@ Windows machines also need the [x64 Visual C++ Redistributable](https://learn.mi
 Keep the notices with the addon and exported games. The addon’s `bin/` directory includes these files.
 
 - `xybrid-NOTICE.txt` contains Xybrid’s notice and Apache-2.0 license.
-- `NOTICE` contains the llama.cpp notices.
+- `NOTICE` contains the llama.cpp notices. A build with `XYBRID_LLAMA_CPP_VULKAN=1` appends the Shaderc, glslang, SPIRV-Tools and SPIRV-Headers licenses, which that build links.
 - [`MPL-2.0-NOTICE.txt`](MPL-2.0-NOTICE.txt) contains the MPL-2.0 license and versioned source links for godot-rust and `option-ext`.
 
 Linux and Windows exports include these files alongside the ONNX Runtime notices in `licenses/xybrid`. On macOS, look in `Xybrid Godot.framework/Resources`.
