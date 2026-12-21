@@ -1,0 +1,210 @@
+crates/llama-cpp-sys/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 65-73
+crates/xybrid/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 17
+bindings/web/package.json
+  s_12510e2e461237::t_9394da416e4ab3 3,58
+docs/content/docs/quickstart.zh.mdx
+  s_12510e2e461237::t_9394da416e4ab3 15,59,90,123,156,229
+bazel/native_build.bzl
+  s_12510e2e461237::t_9394da416e4ab3 1-38
+tools/scripts/tests/fixtures/native_build/v1.1.1/macos-vision.json
+  s_12510e2e461237::t_9394da416e4ab3 1-96
+tools/scripts/tests/fixtures/native_build/v1.2.0/macos-base.json
+  s_12510e2e461237::t_9394da416e4ab3 1-79
+tools/scripts/tests/test_llamacpp_update.py
+  s_12510e2e461237::t_9394da416e4ab3 19,60-61,120,123-125,134-138,525-611
+  s_12510e2e461237::t_55f370bc63b446 612
+tools/scripts/tests/test_natives_push.py
+  s_12510e2e461237::t_9394da416e4ab3 14-18,57,84-91,93-100,103-117
+.gitattributes
+  s_12510e2e461237::t_9394da416e4ab3 6-9,11-12
+bindings/unity/package.json
+  s_12510e2e461237::t_9394da416e4ab3 3
+crates/llama-cpp-sys/native-build.json
+  s_12510e2e461237::t_9394da416e4ab3 1-91
+MODULE.bazel
+  s_12510e2e461237::t_9394da416e4ab3 206-216
+bindings/web/src/version.ts
+  s_12510e2e461237::t_9394da416e4ab3 2
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-vulkan.json
+  s_12510e2e461237::t_9394da416e4ab3 1-72
+tools/scripts/tests/fixtures/native_build/v1.1.1/macos-base.json
+  s_12510e2e461237::t_9394da416e4ab3 1-79
+tools/scripts/natives-manifest.sh
+  s_12510e2e461237::t_9394da416e4ab3 11-14,23,90-92,96-97,110-113,120-121,156-158
+README.zh-CN.md
+  s_12510e2e461237::t_9394da416e4ab3 142,159,188,237
+bindings/flutter/rust/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 5
+.github/workflows/ci.yml
+  s_12510e2e461237::t_9394da416e4ab3 344-347,433-438
+bindings/python/xybrid/_bolt/__init__.py
+  s_12510e2e461237::t_9394da416e4ab3 4988
+tools/scripts/native_build_drift.py
+  s_12510e2e461237::t_9394da416e4ab3 1-680
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-base.json
+  s_12510e2e461237::t_9394da416e4ab3 1-55
+.github/workflows/test-zzz-apple.yml
+  s_12510e2e461237::t_9394da416e4ab3 77-80
+crates/xybrid-llama/BUILD.bazel
+  s_12510e2e461237::t_9394da416e4ab3 5,7-11,20,44
+crates/whisper-cpp-sys/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 49
+bindings/react-native/package.json
+  s_12510e2e461237::t_9394da416e4ab3 3,74
+crates/llama-cpp-sys/build.rs
+  s_12510e2e461237::t_9394da416e4ab3 33-48,54-55,68-69,275,289,305,518-522,530-549,612,621-622,630-631,663-664,683-694,727-733,737-738,744-759,761,764,767,782-783,794-802,815-819,821,824,868-869,873-907,927-941,943-965,979,994,997,1056-1057,1062-1065,1107-1108,1132-1133,1167-1168,1177-1181,1183-1187,1189-1193,1199,1201-1202,1312,1325,1344,1368,1575-1576,1578
+bindings/observability-js/src/version.ts
+  s_12510e2e461237::t_9394da416e4ab3 2
+docs/content/docs/(integration)/sdks/flutter.mdx
+  s_12510e2e461237::t_9394da416e4ab3 26
+docs/content/docs/quickstart.mdx
+  s_12510e2e461237::t_9394da416e4ab3 15,59,90,123,156,230
+bindings/flutter/CHANGELOG.md
+  s_12510e2e461237::t_9394da416e4ab3 5-6
+Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 26
+docs/sdk/PHONON.md
+  s_12510e2e461237::t_9394da416e4ab3 128-133
+Package.swift
+  s_12510e2e461237::t_9394da416e4ab3 13,40,45
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-vision.json
+  s_12510e2e461237::t_9394da416e4ab3 1-73
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-vision-vulkan.json
+  s_12510e2e461237::t_9394da416e4ab3 1-108
+tools/scripts/tests/test_ci_gate.py
+  s_12510e2e461237::t_9394da416e4ab3 24,297-317
+  s_12510e2e461237::t_0e70b193bbfe47 318
+bindings/kotlin/build.gradle.kts
+  s_12510e2e461237::t_9394da416e4ab3 8
+crates/llama-cpp-sys/BUILD.bazel
+  s_12510e2e461237::t_9394da416e4ab3 10-14,23-28,45,83-87,103,106
+bazel/ggml/BUILD.bazel
+  s_12510e2e461237::t_9394da416e4ab3 7-11
+bindings/flutter/README.md
+  s_12510e2e461237::t_9394da416e4ab3 18
+bindings/python/pyproject.toml
+  s_12510e2e461237::t_9394da416e4ab3 7
+docs/content/docs/(integration)/sdks/android.mdx
+  s_12510e2e461237::t_9394da416e4ab3 14
+BUILD.bazel
+  s_12510e2e461237::t_9394da416e4ab3 11-22,311-319,325-327,351,361-364,366-369,371,429-430,432-434,441,446-456,470-473,481,489,501-507,509,513-514,523,540,557-562,564-572,576,578-579,621-634,639-641,667,671-674,728,733-736,795-798,841,962-963
+docs/content/docs/(integration)/sdks/ios.zh.mdx
+  s_12510e2e461237::t_9394da416e4ab3 18
+tools/scripts/natives-push.sh
+  s_12510e2e461237::t_9394da416e4ab3 40-51,53-57
+docs/content/docs/(integration)/sdks/ios.mdx
+  s_12510e2e461237::t_9394da416e4ab3 18
+crates/xybrid-core/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 28-29,32-34
+.github/llamacpp-version.json
+  s_12510e2e461237::t_e458fad8989ff0 4
+bindings/kotlin/README.md
+  s_12510e2e461237::t_9394da416e4ab3 15
+.github/workflows/llamacpp-update.yml
+  s_12510e2e461237::t_9394da416e4ab3 76-85,102
+crates/transcribe-cpp-sys/build.rs
+  s_12510e2e461237::t_9394da416e4ab3 18-20,83-84,245-248,258-260,408-430
+bindings/apple/README.md
+  s_12510e2e461237::t_9394da416e4ab3 13,20
+bindings/react-native/android/build.gradle
+  s_12510e2e461237::t_9394da416e4ab3 62
+README.md
+  s_12510e2e461237::t_9394da416e4ab3 124,143,173,190,249
+tools/scripts/ci_gate.py
+  s_12510e2e461237::t_9394da416e4ab3 101-103,210,240-242,245-246,398-399
+tools/scripts/llamacpp_update.py
+  s_12510e2e461237::t_9394da416e4ab3 81-90,346-376,383,390-391,405-406,413,418-426,428-430,444,448-449,485,717-718,742
+bindings/flutter/pubspec.yaml
+  s_12510e2e461237::t_9394da416e4ab3 3
+crates/xybrid-sdk/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 17-18,43,48
+CHANGELOG.md
+  s_12510e2e461237::t_983d16aa99df7d 10-13
+  s_12510e2e461237::t_9394da416e4ab3 14-15
+tools/scripts/tests/fixtures/native_build/v1.2.0/macos-vision.json
+  s_12510e2e461237::t_9394da416e4ab3 1-103
+tools/scripts/tests/test_native_build_drift.py
+  s_12510e2e461237::t_9394da416e4ab3 1-407
+crates/xybrid-whisper/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 27
+crates/xybrid-llama/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 24
+bindings/apple/XybridFFI-Info.plist
+  s_12510e2e461237::t_9394da416e4ab3 10,12
+.github/workflows/test-zzz-android.yml
+  s_12510e2e461237::t_9394da416e4ab3 60-63
+crates/xybrid/README.md
+  s_12510e2e461237::t_9394da416e4ab3 9
+tools/scripts/natives-fingerprint.sh
+  s_12510e2e461237::t_9394da416e4ab3 46-48,52-53,122
+crates/llama-cpp-sys/tests/native_build.rs
+  s_12510e2e461237::t_9394da416e4ab3 1-239
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-vision.json
+  s_12510e2e461237::t_9394da416e4ab3 1-80
+tools/scripts/tests/fixtures/native_build/v1.2.0/linux-vulkan.json
+  s_12510e2e461237::t_9394da416e4ab3 1-84
+.github/workflows/build-natives.yml
+  s_12510e2e461237::t_9394da416e4ab3 33-34
+crates/whisper-cpp-sys/build.rs
+  s_12510e2e461237::t_9394da416e4ab3 19-22,225-228,247-274
+crates/llama-cpp-sys/tests/native-build-profiles.json
+  s_12510e2e461237::t_9394da416e4ab3 1-186
+bindings/unity/README.md
+  s_12510e2e461237::t_9394da416e4ab3 45,62
+crates/llama-cpp-sys/native_build.rs
+  s_12510e2e461237::t_9394da416e4ab3 1-362
+tools/conformance/decision/stage_native.py
+  s_12510e2e461237::t_9394da416e4ab3 16-18,20-27,37
+README.ja-JP.md
+  s_12510e2e461237::t_9394da416e4ab3 142,159,189,238
+docs/content/docs/(integration)/sdks/flutter.zh.mdx
+  s_12510e2e461237::t_9394da416e4ab3 26
+tools/scripts/tests/test_native_build.py
+  s_12510e2e461237::t_9394da416e4ab3 1-352
+crates/transcribe-cpp-sys/Cargo.toml
+  s_12510e2e461237::t_9394da416e4ab3 42-43
+bindings/observability-js/package.json
+  s_12510e2e461237::t_9394da416e4ab3 3
+crates/llama-cpp-sys/natives-manifest.txt
+  s_12510e2e461237::t_9394da416e4ab3 7-10,16-38
+docs/content/docs/(integration)/sdks/android.zh.mdx
+  s_12510e2e461237::t_9394da416e4ab3 14
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-vision-vulkan.json
+  s_12510e2e461237::t_9394da416e4ab3 1-89
+tools/scripts/tests/fixtures/native_build/v1.1.1/linux-base.json
+  s_12510e2e461237::t_9394da416e4ab3 1-55
+.github/workflows/README.md
+  s_12510e2e461237::t_9394da416e4ab3 391-395
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_12510e2e461237::t_9394da416e4ab3 17
+tools/scripts/native_build.py
+  s_12510e2e461237::t_9394da416e4ab3 1-638
+AGENTS.md
+  s_12510e2e461237::t_9394da416e4ab3 66-94,204-206,313-350,371-375
+docs/development/llamacpp-updates.md
+  s_12510e2e461237::t_9394da416e4ab3 24-33,56-137,152-155
+bazel/llama.bzl
+  s_12510e2e461237::t_9394da416e4ab3 1-121
+Cargo.lock
+  s_12510e2e461237::t_de2df8daa8bebd 2845,6486,6500,6507,6540,6613,6625,6636,6645,6651-6652,6660,6669,6690,6721,6732,6739,6748,6757,6765,6778
+bindings/flutter/example/pubspec.lock
+  s_12510e2e461237::t_2360b0e6158aad 422
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "361f2381d4aa23ea06ec30caa5a3817c0cbf9542",
+  "prompts": {},
+  "sessions": {
+    "s_12510e2e461237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e5f7902-db36-4813-9c5d-d8c4e7ef2585",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
