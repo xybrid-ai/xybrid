@@ -1,0 +1,20 @@
+crates/llama-cpp-sys/build.rs
+  s_12510e2e461237::t_b9e3db1e13a38f 61-62
+  s_12510e2e461237::t_f01e6de74ea865 1655-1666
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "c21768250b20f349acaa48f9cca20ab1a9e80b07",
+  "prompts": {},
+  "sessions": {
+    "s_12510e2e461237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e5f7902-db36-4813-9c5d-d8c4e7ef2585",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
