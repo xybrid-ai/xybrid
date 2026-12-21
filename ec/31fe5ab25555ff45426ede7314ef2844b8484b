@@ -1,0 +1,37 @@
+.bazelrc
+  s_12510e2e461237::t_829a1ed3f7a970 81-83
+.github/actions/setup-vulkan-sdk/action.yml
+  s_12510e2e461237::t_7b6da7fedb6a6b 2,37
+.github/workflows/bazel.yml
+  s_12510e2e461237::t_bb5b2343eba284 626-629,652,678,683-686
+BUILD.bazel
+  s_12510e2e461237::t_502ff34e4c197c 24,376-385,414-419,423,708-709,711-712,714-720,723-726,729-730,733-736
+CHANGELOG.md
+  s_12510e2e461237::t_dad9942ea3a389 13-21
+MODULE.bazel
+  s_12510e2e461237::t_1af3db1dbc66e7 217-228
+bazel/vulkan/shaderc.bzl
+  s_12510e2e461237::t_c6ea7d1111441e 1-11
+bazel/vulkan/shaderc_sources.bzl
+  s_12510e2e461237::t_89ca0432c32e0c 1-93
+docs/FEATURE_MATRIX.md
+  s_12510e2e461237::t_4c0b1458347d3d 66-67
+docs/INSTALLATION.md
+  s_12510e2e461237::t_2ff29547bf02f6 61-70,86-88,90-92,95,101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "ec31fe5ab25555ff45426ede7314ef2844b8484b",
+  "prompts": {},
+  "sessions": {
+    "s_12510e2e461237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e5f7902-db36-4813-9c5d-d8c4e7ef2585",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
