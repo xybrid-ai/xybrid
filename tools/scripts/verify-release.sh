@@ -300,12 +300,12 @@ test_maven() {
     # Kotlin releases through 0.23.0 are on Maven Central; later ones ship
     # from the Xybrid Maven repository (0.24.0 was never on Central).
     local repository
-    if python3 - "$VERSION" <<'PY'
-import re, sys
-core = tuple(int(part) for part in re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", sys.argv[1]).groups())
-sys.exit(0 if core <= (0, 23, 0) else 1)
-PY
-    then
+    if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+        DETAIL[maven]="cannot tell which registry serves version ${VERSION}"
+        return 1
+    fi
+    local major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
+    if (( major == 0 && (minor < 23 || (minor == 23 && patch == 0)) )); then
         repository="https://repo1.maven.org/maven2"
     else
         local base="${MAVEN_BASE_URL:-https://maven.xybrid.dev}"

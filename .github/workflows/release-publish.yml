@@ -598,8 +598,10 @@ jobs:
   # corrupt or mismatched bundle fails safely with recovery instructions.
   # Every job verifies signatures against the trusted public keys committed
   # at the release tag (tools/scripts/maven-signing-keys.asc), never against a
-  # workflow artifact, so `gh run rerun --failed` works at any later date and
-  # after the signing key is rotated.
+  # workflow artifact. Once the bundle is preserved, `gh run rerun --failed`
+  # works at any later date and after the signing key is rotated; before
+  # that, maven-sign and maven-preserve read 3-day artifacts, so a late
+  # recovery dispatches a fresh run for the tag instead.
   # =========================================================================
   maven-bundle:
     name: Stage Kotlin Maven repository

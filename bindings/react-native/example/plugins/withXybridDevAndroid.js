@@ -27,10 +27,15 @@ const LOCAL_REPOSITORY = 'mavenLocal() // @xybrid/react-native example: working-
 
 // Puts the example's mavenLocal() first in allprojects.repositories, removing
 // the line an earlier prebuild added so it never ends up behind the shared
-// plugin's managed repositories.
+// plugin's managed repositories. Code that follows the brace on its line
+// (`repositories { google() } }`) moves to the next line, out of the comment.
 function putMavenLocalFirst(contents) {
   const without = contents.replace(/^[ \t]*mavenLocal\(\) \/\/ @xybrid\/react-native example[^\n]*\n/m, '');
-  return without.replace(/allprojects\s*\{\s*repositories\s*\{/, (m) => `${m}\n      ${LOCAL_REPOSITORY}`);
+  return without.replace(/(allprojects\s*\{\s*repositories\s*\{)([^\n]*)/, (m, head, rest) =>
+    /^[ \t]*$/.test(rest)
+      ? `${head}\n      ${LOCAL_REPOSITORY}${rest}`
+      : `${head}\n      ${LOCAL_REPOSITORY}\n      ${rest.trimStart()}`,
+  );
 }
 
 module.exports = function withXybridDevAndroid(config, options) {

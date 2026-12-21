@@ -37,7 +37,7 @@ The React Native library declares no project repositories. Its Android dependenc
   }
   ```
 
-  The plugin writes the `https://maven.xybrid.dev/previews` repository (also filtered to `ai.xybrid`) and the `xybridKotlinPreview` Gradle property. Omit `preview` to install the stable release. With a manually managed `settings.gradle` (`dependencyResolutionManagement` / `PREFER_SETTINGS` / `FAIL_ON_PROJECT_REPOS`), the plugin adds the repository to settings instead of the project. React Native's own Gradle plugin can still declare project repositories on some versions; see the package README for the `FAIL_ON_PROJECT_REPOS` limitation.
+  The plugin writes the `https://maven.xybrid.dev/previews` repository (also filtered to `ai.xybrid`) and the `xybridKotlinPreview` Gradle property. Omit `preview` to install the stable release. With a manually managed `settings.gradle` (`dependencyResolutionManagement` in `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS` mode), the plugin adds the repository to settings instead of the project; in `PREFER_PROJECT` mode it adds it to both, because a project repositories block hides the settings ones. React Native's own Gradle plugin can still declare project repositories on some versions; see the package README for the `FAIL_ON_PROJECT_REPOS` limitation.
 
 - **Bare React Native**: add the filtered repository in `android/settings.gradle` (or your `settings.gradle.kts`) and set `minSdkVersion = 29` in the `ext` block of `android/build.gradle`:
 

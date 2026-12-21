@@ -1394,8 +1394,13 @@ def stage(
     for stale in (staging_dir / MANIFEST_NAME, staging_dir / MANIFEST_SIGNATURE):
         if stale.exists():
             stale.unlink()
+    # A signature goes together with its checksum sidecars, or validation
+    # would find sidecars of a deleted file.
     for relative in walk_repository(staging_dir):
-        if relative.startswith(expected_segment(channel, version) + "/") and relative.endswith(".asc"):
+        if not relative.startswith(expected_segment(channel, version) + "/"):
+            continue
+        base, _algorithm = split_checksum(PurePosixPath(relative).name)
+        if base.endswith(".asc"):
             (staging_dir / relative).unlink()
 
     has_material = _signing_material() is not None

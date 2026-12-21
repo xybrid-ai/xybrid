@@ -78,14 +78,25 @@ backup if available, or cut a new release — never hand-edit or overwrite
 published objects. Historical stable versions already in the bucket are
 preserved when metadata is merged.
 
+**Which retry to use depends on whether the bundle is preserved yet.**
+
+- *Before* (`maven-bundle`, `maven-sign` or `maven-preserve` failed): the
+  next job reads a workflow artifact the earlier job uploaded, kept for 3
+  days. `gh run rerun <run-id> --failed` reruns only the failed jobs, so it
+  works only while that artifact exists. After that, dispatch a fresh run for
+  the tag, `gh workflow run release-publish.yml --field tag=v<version>`, which
+  stages and signs again from the release zip.
+- *After* (`publish-kotlin`, `verify-kotlin-maven` or `publish-npm` failed):
+  every job reads the preserved bundle from the release and no workflow
+  artifact, so `gh run rerun <run-id> --failed` works at any later date.
+
 **Signatures verify against committed keys.** `tools/scripts/maven-signing-keys.asc`
 holds the public keys allowed to sign stable releases; `maven.py` verifies
 against it by default, and every release job reads it from the release tag.
-No job depends on a workflow artifact or on the private key to verify, so
-`gh run rerun <run-id> --failed` resumes a release at any later date, and a
-recovery after the signing key is rotated still verifies the preserved
-bundle. To rotate: add the new public key to the file in a reviewed pull
-request before the first release it signs, and keep retired keys in it.
+No job needs the private key or an exported key to verify, so a recovery long
+after the release, or after the signing key is rotated, still verifies the
+preserved bundle. To rotate: add the new public key to the file in a reviewed
+pull request before the first release it signs, and keep retired keys in it.
 
 ### Previews
 
@@ -230,11 +241,15 @@ package (`@xybrid/react-native` / `@xybrid/react-native/plugin` in `app.json`):
 
 The plugin sets `android.minSdkVersion=29`, adds the filtered stable and
 (optionally) preview repositories, writes the `xybridKotlinPreview` Gradle
-property, and is idempotent across repeated prebuilds. When
-`android/settings.gradle` already manages repositories
-(`dependencyResolutionManagement`, `PREFER_SETTINGS`,
-`FAIL_ON_PROJECT_REPOS`), it injects into settings; otherwise into
-`android/build.gradle`'s `allprojects.repositories`.
+property, and is idempotent across repeated prebuilds. It follows the
+repository mode of `android/settings.gradle`: with
+`dependencyResolutionManagement` in `PREFER_SETTINGS` or
+`FAIL_ON_PROJECT_REPOS` mode it injects into settings only; in
+`PREFER_PROJECT` mode (Gradle's default) into settings and into an existing
+`allprojects` repositories block; without `dependencyResolutionManagement`
+into `android/build.gradle`'s `allprojects.repositories`. A finalized mod
+checks the written scripts and repairs the placement when another plugin
+changed the settings script after it.
 
 For bare React Native, register the repository in `android/settings.gradle`
 and pass `-PxybridKotlinPreview=<exact-preview-version>` (validated by the

@@ -99,8 +99,13 @@ cd ios && pod install
   Removing the option again (or setting it to `null`) removes the
   `xybridKotlinPreview` line the plugin wrote and its previews repository on
   the next prebuild, so the app returns to the stable pin; a value you set in
-  `gradle.properties` yourself is left alone. With `settings.gradle` repository management (`dependencyResolutionManagement`,
-  `PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS`), the plugin injects into settings.
+  `gradle.properties` yourself is left alone. The plugin follows the
+  repository mode of `settings.gradle`: with `dependencyResolutionManagement`
+  in `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS` mode it injects into
+  settings only; in `PREFER_PROJECT` mode (Gradle's default) into settings and
+  into an existing `allprojects` repositories block, which would otherwise
+  hide the settings repositories; without `dependencyResolutionManagement`
+  into `android/build.gradle`'s `allprojects` repositories.
   React Native's own Gradle plugin may still declare project repositories on
   some versions; `PREFER_SETTINGS` works with the plugin, while
   `FAIL_ON_PROJECT_REPOS` can require configuring the React Native Gradle

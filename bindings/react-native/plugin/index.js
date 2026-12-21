@@ -10,10 +10,16 @@
 //     `xybridKotlinPreview` Gradle property. The committed production pin is
 //     never edited.
 //
-// It respects centralized repository management: when android/settings.gradle
-// already has dependencyResolutionManagement (including FAIL_ON_PROJECT_REPOS
-// and PREFER_SETTINGS), the repository goes there; otherwise it is added to
-// android/build.gradle's allprojects repositories. The edits are wrapped in
+// It follows the host's repository mode. With dependencyResolutionManagement
+// in PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS mode, the repository goes into
+// android/settings.gradle only. In PREFER_PROJECT mode (Gradle's default), a
+// project that declares repositories ignores the settings ones, so it goes
+// into settings and into an existing allprojects repositories block. Without
+// dependencyResolutionManagement it goes into android/build.gradle's
+// allprojects repositories. After every other mod has run, a finalized mod
+// checks the written files and repairs the placement if a later mod changed
+// the settings script's mode (Expo runs build.gradle mods before
+// settings.gradle mods by default). The edits are wrapped in
 // managed `//` comment markers (valid in Groovy and Kotlin DSL scripts), so
 // repeated prebuilds are idempotent, and a managed block left in the file the
 // plugin no longer targets is removed.
@@ -43,7 +49,7 @@ function loadConfigPlugins() {
   }
 }
 
-const { withGradleProperties, withProjectBuildGradle, withSettingsGradle } = loadConfigPlugins();
+const { withFinalizedMod, withGradleProperties, withProjectBuildGradle, withSettingsGradle } = loadConfigPlugins();
 
 const STABLE_REPOSITORY = 'https://maven.xybrid.dev/releases';
 const PREVIEW_REPOSITORY = 'https://maven.xybrid.dev/previews';
@@ -243,16 +249,38 @@ function injectIntoBlock(text, outer, options) {
   return `${text.slice(0, outer.close)}${block}${text.slice(outer.close)}`;
 }
 
-// True when the settings script manages dependency repositories itself.
-function settingsManagesRepositories(contents) {
-  return findBlock(maskComments(contents), 'dependencyResolutionManagement') !== null;
+// Repository modes that make Gradle use only the settings repositories.
+const SETTINGS_ONLY_MODE = /\brepositoriesMode\b[^\n;]*\b(?:PREFER_SETTINGS|FAIL_ON_PROJECT_REPOS)\b/;
+
+// Where the settings script puts project dependency repositories:
+//   'none'     no dependencyResolutionManagement; projects declare their own;
+//   'settings' PREFER_SETTINGS / FAIL_ON_PROJECT_REPOS: settings only;
+//   'project'  PREFER_PROJECT (explicit or Gradle's default): settings, unless
+//              a project declares repositories itself.
+function settingsRepositoryMode(contents) {
+  const masked = maskComments(contents);
+  const block = findBlock(masked, 'dependencyResolutionManagement');
+  if (!block) return 'none';
+  return SETTINGS_ONLY_MODE.test(masked.slice(block.open, block.close)) ? 'settings' : 'project';
+}
+
+// True when the repositories block inside `outerName { }` already lists every
+// repository the options ask for.
+function scopeHasRepositories(contents, outerName, options) {
+  const masked = maskComments(contents);
+  const outer = findBlock(masked, outerName);
+  if (!outer) return false;
+  const repositories = findBlock(masked, 'repositories', outer.open + 1, outer.close);
+  if (!repositories) return false;
+  const scope = masked.slice(repositories.open + 1, repositories.close);
+  return managedRepositoriesBlock(scope, options, '') === '';
 }
 
 function injectSettingsRepositories(contents, options) {
   const text = stripManagedBlock(contents);
   const dependencies = findBlock(maskComments(text), 'dependencyResolutionManagement');
-  if (!dependencies) return { text, injected: false };
-  return { text: injectIntoBlock(text, dependencies, options), injected: true };
+  if (!dependencies) return { text, mode: 'none' };
+  return { text: injectIntoBlock(text, dependencies, options), mode: settingsRepositoryMode(text) };
 }
 
 function injectProjectRepositories(contents, options) {
@@ -264,6 +292,21 @@ function injectProjectRepositories(contents, options) {
   if (!managed) return text;
   const block = `\nallprojects {\n${indent}repositories {\n${managed}\n${indent}}\n}\n`;
   return `${text.replace(/\s*$/, '')}\n${block}`;
+}
+
+// Adds the repositories to build.gradle for a settings script in `mode`. In
+// 'project' mode only an existing allprojects repositories block takes them:
+// a new one would make every project ignore the settings repositories.
+function projectRepositoriesFor(contents, options, mode) {
+  if (mode === 'settings') return stripManagedBlock(contents);
+  if (mode === 'project') {
+    const text = stripManagedBlock(contents);
+    const masked = maskComments(text);
+    const allprojects = findBlock(masked, 'allprojects');
+    if (!allprojects || !findBlock(masked, 'repositories', allprojects.open + 1, allprojects.close)) return text;
+    return injectIntoBlock(text, allprojects, options);
+  }
+  return injectProjectRepositories(contents, options);
 }
 
 function setGradleProperty(items, key, value) {
@@ -313,16 +356,42 @@ function applyGradleProperties(items, options) {
   applyPreviewProperty(items, options.preview);
 }
 
+function findScript(root, name) {
+  for (const file of [name, `${name}.kts`]) {
+    const candidate = path.join(root, file);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 // Reads android/settings.gradle(.kts) from disk for a project mod that runs
 // before the settings mod (Expo orders mods by first registration).
 function readSettingsFile(modRequest) {
   const root = modRequest && modRequest.platformProjectRoot;
-  if (!root) return null;
-  for (const name of ['settings.gradle', 'settings.gradle.kts']) {
-    const file = path.join(root, name);
-    if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
+  const file = root ? findScript(root, 'settings.gradle') : null;
+  return file ? fs.readFileSync(file, 'utf8') : null;
+}
+
+// Runs after every mod has written its file: when the settings script's final
+// mode needs repositories where none are, add them (and drop build.gradle's
+// block once settings owns them). A no-op when the mods already agree.
+function reconcileWrittenScripts(root, options) {
+  const settingsFile = findScript(root, 'settings.gradle');
+  const buildFile = findScript(root, 'build.gradle');
+  if (!settingsFile || !buildFile) return;
+  const settings = fs.readFileSync(settingsFile, 'utf8');
+  const build = fs.readFileSync(buildFile, 'utf8');
+  const mode = settingsRepositoryMode(settings);
+  if (mode !== 'none' && !scopeHasRepositories(settings, 'dependencyResolutionManagement', options)) {
+    fs.writeFileSync(settingsFile, injectSettingsRepositories(settings, options).text);
   }
-  return null;
+  let expected = build;
+  if (mode === 'settings') {
+    expected = stripManagedBlock(build);
+  } else if (!scopeHasRepositories(build, 'allprojects', options)) {
+    expected = projectRepositoriesFor(build, options, mode);
+  }
+  if (expected !== build) fs.writeFileSync(buildFile, expected);
 }
 
 function isGradleScript(modResults) {
@@ -331,8 +400,8 @@ function isGradleScript(modResults) {
 
 function withXybridAndroid(config, options) {
   const normalized = normalizeOptions(options);
-  // null until a mod knows whether settings.gradle owns the repositories.
-  const state = { settingsManaged: null };
+  // null until a mod knows the settings script's repository mode.
+  const state = { mode: null };
   config = withGradleProperties(config, (cfg) => {
     applyGradleProperties(cfg.modResults, normalized);
     return cfg;
@@ -350,20 +419,30 @@ function withXybridAndroid(config, options) {
     if (!isGradleScript(cfg.modResults)) return cfg;
     const result = injectSettingsRepositories(cfg.modResults.contents, normalized);
     cfg.modResults.contents = result.text;
-    state.settingsManaged = result.injected;
+    state.mode = result.mode;
     return cfg;
   });
   config = withProjectBuildGradle(config, (cfg) => {
     if (!isGradleScript(cfg.modResults)) return cfg;
-    if (state.settingsManaged === null) {
+    if (state.mode === null) {
       const settings = readSettingsFile(cfg.modRequest);
-      state.settingsManaged = settings !== null && settingsManagesRepositories(settings);
+      state.mode = settings === null ? 'none' : settingsRepositoryMode(settings);
     }
-    cfg.modResults.contents = state.settingsManaged
-      ? stripManagedBlock(cfg.modResults.contents)
-      : injectProjectRepositories(cfg.modResults.contents, normalized);
+    cfg.modResults.contents = projectRepositoriesFor(cfg.modResults.contents, normalized, state.mode);
     return cfg;
   });
+  // Older @expo/config-plugins without finalized mods keep the mod-time
+  // placement.
+  if (typeof withFinalizedMod === 'function') {
+    config = withFinalizedMod(config, [
+      'android',
+      async (cfg) => {
+        const root = cfg.modRequest && cfg.modRequest.platformProjectRoot;
+        if (root) reconcileWrittenScripts(root, normalized);
+        return cfg;
+      },
+    ]);
+  }
   return config;
 }
 
@@ -371,6 +450,8 @@ module.exports = withXybridAndroid;
 module.exports.normalizeOptions = normalizeOptions;
 module.exports.injectProjectRepositories = injectProjectRepositories;
 module.exports.injectSettingsRepositories = injectSettingsRepositories;
+module.exports.settingsRepositoryMode = settingsRepositoryMode;
+module.exports.reconcileWrittenScripts = reconcileWrittenScripts;
 module.exports.applyGradleProperties = applyGradleProperties;
 module.exports.mavenBlock = mavenBlock;
 module.exports.STABLE_REPOSITORY = STABLE_REPOSITORY;

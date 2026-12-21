@@ -486,6 +486,7 @@ class CoordinateTests(unittest.TestCase):
 
 
 class TrustedKeyTests(unittest.TestCase):
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
     def test_committed_keyring_holds_the_release_key_and_verifies_by_default(self):
         with maven.GpgHome() as home:
             home.import_file(maven.TRUSTED_SIGNING_KEYS)
@@ -512,6 +513,27 @@ class TrustedKeyTests(unittest.TestCase):
                     )
             self.assertEqual(list(root.rglob("*.asc")), [])
             self.assertFalse((work / "bundle.zip").exists())
+
+
+class RestageTests(unittest.TestCase):
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_signed_staging_can_be_signed_again(self):
+        repo, source_zip, public_key = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        segment = repo / maven.COORDINATE_PATH / STABLE_VERSION
+        self.assertTrue(list(segment.glob("*.asc.sha1")), "signatures carry checksum sidecars")
+        private, _public = test_signing_key()
+        bundle = repo.parent / "again.zip"
+        with mock.patch.dict(os.environ, {"GPG_PRIVATE_KEY": private, "GPG_PASSPHRASE": ""}, clear=False):
+            maven.stage(
+                "stable", STABLE_VERSION, staging_dir=repo, no_gradle=True, bundle_out=bundle,
+                commit=COMMIT, source_zip=source_zip, trusted_keys=public_key,
+            )
+        maven.validate_repository(
+            repo, "stable", STABLE_VERSION, public_key=public_key, check_manifest=True,
+            commit=COMMIT, source_zip=source_zip,
+        )
+        self.assertTrue(bundle.is_file())
 
 
 class GradleStagingTests(unittest.TestCase):

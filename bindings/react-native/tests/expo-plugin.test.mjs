@@ -3,6 +3,9 @@
 // records the mods the plugin wraps and runs them like Expo does.
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import Module from 'node:module';
 import { test } from 'node:test';
@@ -22,6 +25,7 @@ function makeFakeConfigPlugins() {
     withGradleProperties: (config, fn) => push(config, 'gradle', fn),
     withSettingsGradle: (config, fn) => push(config, 'settings', fn),
     withProjectBuildGradle: (config, fn) => push(config, 'project', fn),
+    withFinalizedMod: (config, [, fn]) => push(config, 'finalized', fn),
   };
 }
 
@@ -82,6 +86,8 @@ dependencyResolutionManagement {
 rootProject.name = 'example'
 `;
 
+// Runs the recorded mods like Expo: finalized mods last, after the scripts
+// are "written" to projectRoot (when given) so they can read them back.
 function run(
   config,
   { properties = [], buildGradle = BUILD_GRADLE, settingsGradle = SETTINGS_GRADLE, language = 'groovy', projectRoot } = {},
@@ -92,7 +98,9 @@ function run(
     settingsGradle,
   };
   const modRequest = projectRoot ? { platformProjectRoot: projectRoot } : {};
-  for (const [key, mods] of Object.entries(config.mods ?? {})) {
+  const entries = Object.entries(config.mods ?? {});
+  const ordered = [...entries.filter(([key]) => key !== 'finalized'), ...entries.filter(([key]) => key === 'finalized')];
+  for (const [key, mods] of ordered) {
     for (const mod of [...mods].reverse()) {
       if (key === 'gradle') {
         const cfg = { modRequest, modResults: state.properties };
@@ -102,14 +110,31 @@ function run(
         const cfg = { modRequest, modResults: { language, contents: state.settingsGradle } };
         mod(cfg);
         state.settingsGradle = cfg.modResults.contents;
-      } else {
+      } else if (key === 'project') {
         const cfg = { modRequest, modResults: { language, contents: state.buildGradle } };
         mod(cfg);
         state.buildGradle = cfg.modResults.contents;
+      } else if (projectRoot) {
+        writeFileSync(join(projectRoot, 'settings.gradle'), state.settingsGradle);
+        writeFileSync(join(projectRoot, 'build.gradle'), state.buildGradle);
+        mod({ modRequest });
+        state.settingsGradle = readFileSync(join(projectRoot, 'settings.gradle'), 'utf8');
+        state.buildGradle = readFileSync(join(projectRoot, 'build.gradle'), 'utf8');
+      } else {
+        mod({ modRequest });
       }
     }
   }
   return state;
+}
+
+function withProjectRoot(fn) {
+  const root = mkdtempSync(join(tmpdir(), 'xybrid-expo-plugin-'));
+  try {
+    return fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 // A Gradle script the plugin wrote must keep every brace outside comments
@@ -308,23 +333,75 @@ test('settings taking ownership removes the block an earlier prebuild put in bui
   assert.match(back.buildGradle, /maven\.xybrid\.dev\/releases/);
 });
 
-test('a project mod that runs before the settings mod reads settings.gradle from disk', async () => {
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const root = mkdtempSync(join(tmpdir(), 'xybrid-expo-plugin-'));
-  try {
+test('a project mod that runs before the settings mod reads settings.gradle from disk', () => {
+  withProjectRoot((root) => {
     writeFileSync(join(root, 'settings.gradle'), SETTINGS_GRADLE);
     // Another plugin registered a build.gradle mod first, so Expo runs the
     // project file before the settings file.
     const config = plugin({ mods: { project: [(cfg) => cfg] } });
-    assert.deepEqual(Object.keys(config.mods), ['project', 'gradle', 'settings']);
+    assert.deepEqual(Object.keys(config.mods), ['project', 'gradle', 'settings', 'finalized']);
     const state = run(config, { projectRoot: root });
     assert.match(state.settingsGradle, /dependencyResolutionManagement[\s\S]*maven\.xybrid\.dev\/releases/);
     assert.equal(state.buildGradle, BUILD_GRADLE);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+test('PREFER_PROJECT puts the repository in settings and in an existing allprojects block', () => {
+  for (const mode of ['', '  repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n']) {
+    const settingsGradle = `dependencyResolutionManagement {\n${mode}  repositories {\n    google()\n  }\n}\n`;
+    assert.equal(plugin.settingsRepositoryMode(settingsGradle), 'project');
+    // Projects that declare repositories ignore the settings ones.
+    const both = run(plugin(fresh()), { settingsGradle });
+    assert.match(both.settingsGradle, /maven\.xybrid\.dev\/releases/);
+    const allprojects = both.buildGradle.slice(both.buildGradle.indexOf('allprojects'));
+    assert.match(allprojects, /maven\.xybrid\.dev\/releases/);
+    // No allprojects repositories: settings serves every project, and a new
+    // project block would hide its other repositories.
+    const settingsOnly = run(plugin(fresh()), { settingsGradle, buildGradle: 'buildscript {\n}\n' });
+    assert.match(settingsOnly.settingsGradle, /maven\.xybrid\.dev\/releases/);
+    assert.equal(settingsOnly.buildGradle, 'buildscript {\n}\n');
   }
+  assert.equal(plugin.settingsRepositoryMode(SETTINGS_GRADLE), 'settings');
+  assert.equal(
+    plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  repositoriesMode = RepositoriesMode.PREFER_SETTINGS\n}\n'),
+    'settings',
+  );
+  assert.equal(
+    plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  // repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n'),
+    'project',
+  );
+  assert.equal(plugin.settingsRepositoryMode('// dependencyResolutionManagement {}\nrootProject.name = "x"\n'), 'none');
+});
+
+test('the finalized mod restores the repository when a later settings mod drops dependencyResolutionManagement', () => {
+  withProjectRoot((root) => {
+    writeFileSync(join(root, 'settings.gradle'), SETTINGS_GRADLE);
+    const dropManagement = (cfg) => {
+      const text = cfg.modResults.contents;
+      cfg.modResults.contents = text.slice(0, text.indexOf('dependencyResolutionManagement')) + text.slice(text.indexOf('rootProject.name'));
+      return cfg;
+    };
+    // Registered before the plugin, so Expo runs it after the plugin's
+    // settings mod; the project file still runs first.
+    const config = plugin({ mods: { project: [(cfg) => cfg], settings: [dropManagement] } });
+    const state = run(config, { projectRoot: root });
+    assert.doesNotMatch(state.settingsGradle, /dependencyResolutionManagement/);
+    const allprojects = state.buildGradle.slice(state.buildGradle.indexOf('allprojects'));
+    assert.match(allprojects, /maven\.xybrid\.dev\/releases/);
+    assertGradleScriptIntact(state.buildGradle);
+  });
+  withProjectRoot((root) => {
+    // A later settings mod switching to FAIL_ON_PROJECT_REPOS moves the
+    // repository out of build.gradle and into settings.
+    const addManagement = (cfg) => {
+      cfg.modResults.contents = `dependencyResolutionManagement {\n  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n  repositories {\n    google()\n  }\n}\n${cfg.modResults.contents}`;
+      return cfg;
+    };
+    const config = plugin({ mods: { settings: [addManagement] } });
+    const state = run(config, { projectRoot: root, settingsGradle: 'rootProject.name = "x"\n' });
+    assert.match(state.settingsGradle, /FAIL_ON_PROJECT_REPOS[\s\S]*maven\.xybrid\.dev\/releases/);
+    assert.equal(state.buildGradle, BUILD_GRADLE);
+  });
 });
 
 test('the example dev plugin keeps mavenLocal() ahead of the managed repositories', () => {
@@ -344,4 +421,21 @@ test('the example dev plugin keeps mavenLocal() ahead of the managed repositorie
     assert.equal((state.buildGradle.match(/mavenLocal\(\)/g) || []).length, 1);
     assertGradleScriptIntact(state.buildGradle);
   }
+});
+
+test('the example dev plugin keeps same-line Gradle code out of its comment', () => {
+  const dev = loadDevPlugin();
+  let buildGradle = 'allprojects { repositories { google() } }\n';
+  const outputs = [];
+  for (let i = 0; i < 3; i += 1) {
+    buildGradle = run(dev(fresh(), { repositories: false }), {
+      settingsGradle: 'rootProject.name = "example"\n',
+      buildGradle,
+    }).buildGradle;
+    outputs.push(buildGradle);
+    assertGradleScriptIntact(buildGradle);
+    assert.match(buildGradle, /mavenLocal\(\) \/\/ @xybrid\/react-native example: working-tree SDK first\n {6}google\(\) \} \}/);
+  }
+  assert.equal(outputs[1], outputs[0]);
+  assert.equal(outputs[2], outputs[0]);
 });
