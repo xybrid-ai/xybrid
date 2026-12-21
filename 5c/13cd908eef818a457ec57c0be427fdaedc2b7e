@@ -1,0 +1,33 @@
+docs/development/llamacpp-updates.md
+  s_12510e2e461237::t_4c9615834f1ced 132-143
+tools/scripts/tests/test_native_build_drift.py
+  s_12510e2e461237::t_7959ff8523538d 105-107,110,112
+  s_12510e2e461237::t_b33fb90bee6658 4-6,45-53,65-70,80,86,103-104,108-109,111,113-115,128-129,134,144-147,150-151,162,174,233-234
+tools/scripts/tests/test_llamacpp_update.py
+  s_12510e2e461237::t_7959ff8523538d 576-581
+crates/llama-cpp-sys/tests/native-build-profiles.json
+  s_12510e2e461237::t_72c41688a23737 3,19-20,37-38,55-56,73-74,91-92,109-110,127-128,145-146,163-164,181-182
+tools/scripts/tests/test_natives_push.py
+  s_12510e2e461237::t_9e113ad9575441 52,54
+crates/llama-cpp-sys/native-build.json
+  s_12510e2e461237::t_0c8f99a3f1c4bf 48-50,63-64
+tools/scripts/tests/test_native_build.py
+  s_12510e2e461237::t_3785d9189320aa 40-41,49,98,100-101,108,114,128-129
+  s_12510e2e461237::t_9e113ad9575441 147,231-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "5c13cd908eef818a457ec57c0be427fdaedc2b7e",
+  "prompts": {},
+  "sessions": {
+    "s_12510e2e461237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e5f7902-db36-4813-9c5d-d8c4e7ef2585",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
