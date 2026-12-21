@@ -63,11 +63,35 @@ queue entries to pass required checks** on, and every group fails otherwise
 
 - **Implementing agents own their change and getting its checks green.** When
   a PR is approved and green, report it ready to the coordinator and move on.
-- **One coordinator owns merging.** It queues ready PRs
-  (`gh pr merge <n> --squash`; with the queue required, gh queues it at the
-  back instead of merging), watches the queue, and decides the order. Agents
-  do not queue or merge their own PRs unless they are that coordinator. A
-  human maintainer merges the `Release v<version>` PR.
+- **One coordinator owns merging.** It queues ready PRs, watches the queue,
+  and decides the order. Agents do not queue or merge their own PRs unless
+  they are that coordinator. A human maintainer merges the
+  `Release v<version>` PR.
+- **Queue through the API, not `gh pr merge`.** gh joins a merge queue by
+  turning on auto-merge, which this repository has off, so `gh pr merge`
+  fails with "Auto merge is not allowed for this repository". Queue a PR at
+  the back, pinned to the head you checked:
+
+  ```bash
+  gh pr view <n> --json id,headRefOid
+  gh api graphql -f id=<id> -f head=<headRefOid> -f query='
+    mutation($id: ID!, $head: GitObjectID!) {
+      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+        mergeQueueEntry { position }
+      }
+    }'
+  ```
+
+  A stacked PR (one based on another open PR's branch) refuses that call.
+  Queue it with `gh api -X PUT repos/xybrid-ai/xybrid/pulls/<n>/merge-async
+  -f sha=<head> -f merge_action=merge_queue`, which also queues every open PR
+  below it in the stack. `sha` pins only that PR's head, so first check that
+  every PR below it is approved and green at its current head. The call
+  answers `pending` with a `uuid`; poll
+  `gh api repos/xybrid-ai/xybrid/pulls/<n>/merge-async/<uuid>` while it says
+  `pending`. `enqueued` means the PRs are in the queue, not merged: the queue
+  can still remove them. Stop on any other status, or an error from either
+  call, and read its message before trying again.
 - **The coordinator holds the queue for a release.** Before master is merged
   into a `release/v*` branch, stop queueing and let the queue drain; queue
   nothing else until the release PR is queued, or it lands on a tree
