@@ -36,7 +36,7 @@ For commercial licensing inquiries, contact: licensing@xybrid.dev
 Xybrid llama.cpp native bridge: third-party notices
 
 Production decision rendering compiles the following unmodified files from
-llama.cpp at commit 1579b02545274244eb159d204218d8dfab37baf0:
+llama.cpp at commit 7b923e60af99239b876f33c192b736623ab573cf:
 
   common/jinja/{lexer,parser,runtime,value,string}.cpp and their headers
   common/{json,unicode}.cpp and their headers
@@ -44,8 +44,15 @@ llama.cpp at commit 1579b02545274244eb159d204218d8dfab37baf0:
 
 The native engine and extended-batch evaluator also link llama.cpp and ggml
 from that pin. The renderer does not link the server or chat application.
+Builds with image input (mtmd) also link Wuffs, which llama.cpp vendors in
+vendor/wuffs to decode images.
 
-Redistributed native packages must include both license texts below. This
+Builds with ggml's Vulkan backend, which no published package ships, also link
+Shaderc, glslang, SPIRV-Tools and SPIRV-Headers. Their license texts are in
+licenses/LICENSE-shaderc of llama.cpp at that commit; a redistributed Vulkan
+build must include them as well.
+
+Redistributed native packages must include the license texts below. This
 NOTICE is included in the Rust source crate and is exported as a Bazel input
 through //crates/llama-cpp-sys:decision_notices for native package assembly.
 
@@ -100,3 +107,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+==============================================================================
+Wuffs (vendor/wuffs in llama.cpp)
+https://github.com/google/wuffs
+
+Wuffs is distributed under the terms of both the MIT license and the Apache
+License (Version 2.0). Xybrid redistributes it under the MIT license:
+
+MIT License
+
+Copyright 2023 The Wuffs Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
