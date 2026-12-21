@@ -13,8 +13,9 @@
 // It follows the host's repository mode. With dependencyResolutionManagement
 // in PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS mode, the repository goes into
 // android/settings.gradle only. In PREFER_PROJECT mode (Gradle's default), a
-// project that declares repositories ignores the settings ones, so it goes
-// into settings and into an existing allprojects repositories block. Without
+// project that declares repositories ignores the settings ones, and React
+// Native's Gradle plugin gives every project repositories, so it goes into
+// settings and into build.gradle's allprojects repositories. Without
 // dependencyResolutionManagement it goes into android/build.gradle's
 // allprojects repositories. After every other mod has run, a finalized mod
 // checks the written files and repairs the placement if a later mod changed
@@ -27,7 +28,8 @@
 // The preview property is reconciled too: the plugin marks the
 // `xybridKotlinPreview` line it writes, and removes that line again once the
 // preview option is dropped, so an existing project returns to the stable pin.
-// A value the host wrote itself (no marker) is left alone.
+// A value the host wrote itself (no marker) is left alone; if a preview option
+// replaced one, the marker records it and dropping the option restores it.
 //
 // Note: React Native's own Gradle plugin can still add project repositories
 // during configuration on some React Native versions; FAIL_ON_PROJECT_REPOS
@@ -250,18 +252,23 @@ function injectIntoBlock(text, outer, options) {
 }
 
 // Repository modes that make Gradle use only the settings repositories.
-const SETTINGS_ONLY_MODE = /\brepositoriesMode\b[^\n;]*\b(?:PREFER_SETTINGS|FAIL_ON_PROJECT_REPOS)\b/;
+// The mode is the first RepositoriesMode value after `repositoriesMode`, on its
+// line or across lines (`repositoriesMode.set(\n RepositoriesMode.X\n)`).
+const REPOSITORIES_MODE = /\brepositoriesMode\b[^;]*?\bRepositoriesMode\s*\.\s*([A-Z_]+)/;
+const SETTINGS_ONLY_MODES = new Set(['PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
 
 // Where the settings script puts project dependency repositories:
 //   'none'     no dependencyResolutionManagement; projects declare their own;
 //   'settings' PREFER_SETTINGS / FAIL_ON_PROJECT_REPOS: settings only;
 //   'project'  PREFER_PROJECT (explicit or Gradle's default): settings, unless
-//              a project declares repositories itself.
+//              a project declares repositories itself, which React Native's
+//              Gradle plugin does for every project.
 function settingsRepositoryMode(contents) {
   const masked = maskComments(contents);
   const block = findBlock(masked, 'dependencyResolutionManagement');
   if (!block) return 'none';
-  return SETTINGS_ONLY_MODE.test(masked.slice(block.open, block.close)) ? 'settings' : 'project';
+  const mode = REPOSITORIES_MODE.exec(masked.slice(block.open, block.close));
+  return mode && SETTINGS_ONLY_MODES.has(mode[1]) ? 'settings' : 'project';
 }
 
 // True when the repositories block inside `outerName { }` already lists every
@@ -295,17 +302,11 @@ function injectProjectRepositories(contents, options) {
 }
 
 // Adds the repositories to build.gradle for a settings script in `mode`. In
-// 'project' mode only an existing allprojects repositories block takes them:
-// a new one would make every project ignore the settings repositories.
+// 'project' mode they go into allprojects too: React Native's Gradle plugin
+// (DependencyUtils.configureRepositories) gives every project its own
+// repositories, and a project with any repository ignores the settings ones.
 function projectRepositoriesFor(contents, options, mode) {
   if (mode === 'settings') return stripManagedBlock(contents);
-  if (mode === 'project') {
-    const text = stripManagedBlock(contents);
-    const masked = maskComments(text);
-    const allprojects = findBlock(masked, 'allprojects');
-    if (!allprojects || !findBlock(masked, 'repositories', allprojects.open + 1, allprojects.close)) return text;
-    return injectIntoBlock(text, allprojects, options);
-  }
   return injectProjectRepositories(contents, options);
 }
 
@@ -318,23 +319,40 @@ function setGradleProperty(items, key, value) {
   }
 }
 
-function isPreviewOwnerComment(item) {
-  return item !== undefined && item.type === 'comment' && item.value.trim() === PREVIEW_OWNER_COMMENT;
+const HOST_VALUE_MARK = '; replaced host value ';
+
+// The owner comment, as { hostValue } (the value the host had set before the
+// plugin took the line over, or null), or null for any other item.
+function previewOwner(item) {
+  if (item === undefined || item.type !== 'comment') return null;
+  const value = item.value.trim();
+  if (value === PREVIEW_OWNER_COMMENT) return { hostValue: null };
+  if (value.startsWith(PREVIEW_OWNER_COMMENT + HOST_VALUE_MARK)) {
+    return { hostValue: value.slice((PREVIEW_OWNER_COMMENT + HOST_VALUE_MARK).length) };
+  }
+  return null;
 }
 
-// Writes the selected preview with its owner comment, or removes the line the
-// plugin wrote earlier once no preview is selected. A host-written
-// xybridKotlinPreview (no owner comment directly above it) is left alone.
+// Writes the selected preview with its owner comment, or undoes the plugin's
+// edit once no preview is selected: a line the plugin added is removed, and a
+// host value it replaced (recorded in the owner comment) comes back. A
+// host-written xybridKotlinPreview the plugin never took over is left alone.
 function applyPreviewProperty(items, preview) {
   const index = items.findIndex((item) => item.type === 'property' && item.key === PREVIEW_PROPERTY);
-  const owned = index > 0 && isPreviewOwnerComment(items[index - 1]);
+  const owner = index > 0 ? previewOwner(items[index - 1]) : null;
   // Drop owner comments that no longer sit above the property.
   for (let i = items.length - 1; i >= 0; i -= 1) {
-    if (isPreviewOwnerComment(items[i]) && !(owned && i === index - 1)) items.splice(i, 1);
+    if (previewOwner(items[i]) && !(owner && i === index - 1)) items.splice(i, 1);
   }
   const propertyIndex = items.findIndex((item) => item.type === 'property' && item.key === PREVIEW_PROPERTY);
   if (preview === null) {
-    if (owned) items.splice(propertyIndex - 1, 2);
+    if (!owner) return;
+    if (owner.hostValue === null) {
+      items.splice(propertyIndex - 1, 2);
+    } else {
+      items[propertyIndex].value = owner.hostValue;
+      items.splice(propertyIndex - 1, 1);
+    }
     return;
   }
   if (propertyIndex === -1) {
@@ -342,8 +360,13 @@ function applyPreviewProperty(items, preview) {
     items.push({ type: 'property', key: PREVIEW_PROPERTY, value: preview });
     return;
   }
+  if (!owner) {
+    const hostValue = items[propertyIndex].value;
+    items.splice(propertyIndex, 0, { type: 'comment', value: PREVIEW_OWNER_COMMENT + HOST_VALUE_MARK + hostValue });
+    items[propertyIndex + 1].value = preview;
+    return;
+  }
   items[propertyIndex].value = preview;
-  if (!owned) items.splice(propertyIndex, 0, { type: 'comment', value: PREVIEW_OWNER_COMMENT });
 }
 
 function applyGradleProperties(items, options) {
@@ -451,6 +474,7 @@ module.exports.normalizeOptions = normalizeOptions;
 module.exports.injectProjectRepositories = injectProjectRepositories;
 module.exports.injectSettingsRepositories = injectSettingsRepositories;
 module.exports.settingsRepositoryMode = settingsRepositoryMode;
+module.exports.projectRepositoriesFor = projectRepositoriesFor;
 module.exports.reconcileWrittenScripts = reconcileWrittenScripts;
 module.exports.applyGradleProperties = applyGradleProperties;
 module.exports.mavenBlock = mavenBlock;

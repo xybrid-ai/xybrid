@@ -447,5 +447,100 @@ dependencies {{
         self.assert_apk_has_all_abis(app)
 
 
+    def expo_plugin_build_gradle(self, base_url: str, mode: str) -> str:
+        """The root build.gradle the Expo plugin writes for a settings `mode`,
+        pointed at the local repository."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is required to run the Expo config plugin")
+        script = (
+            "const Module = require('module');"
+            "const load = Module._load;"
+            "Module._load = function (request, ...rest) {"
+            "  if (request === '@expo/config-plugins') return {};"
+            "  return load.call(this, request, ...rest);"
+            "};"
+            "const plugin = require(process.argv[1]);"
+            "process.stdout.write(plugin.projectRepositoriesFor('', plugin.normalizeOptions({}), process.argv[2]));"
+        )
+        result = subprocess.run(
+            [node, "-e", script, str(ROOT / "bindings" / "react-native" / "plugin"), mode],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
+        return result.stdout.replace("https://maven.xybrid.dev", base_url)
+
+    def test_prefer_project_with_react_native_project_repositories_resolves(self):
+        """React Native's Gradle plugin gives every project repositories, so in
+        PREFER_PROJECT mode Gradle ignores the settings repositories; the
+        plugin's allprojects block must still serve ai.xybrid."""
+        project = self.work / "prefer-project"
+        if project.exists():
+            shutil.rmtree(project)
+        (project / "app").mkdir(parents=True)
+        repository = f"{self.base_url}/{maven.CHANNEL_PREFIX['stable']}"
+        (project / "settings.gradle").write_text(
+            f"""dependencyResolutionManagement {{
+    repositories {{
+        maven {{
+            url = uri("{repository}")
+            content {{ includeGroup("ai.xybrid") }}
+        }}
+    }}
+}}
+rootProject.name = "prefer-project"
+include(":app")
+""",
+            encoding="utf-8",
+        )
+        # What DependencyUtils.configureRepositories adds to each project.
+        (project / "app" / "build.gradle").write_text(
+            f"""plugins {{ id 'java' }}
+repositories {{
+    mavenCentral {{ content {{ excludeGroup("ai.xybrid") }} }}
+}}
+configurations {{ xybrid }}
+dependencies {{ xybrid 'ai.xybrid:xybrid-kotlin:{STABLE_VERSION}' }}
+tasks.register('resolveXybrid') {{
+    doLast {{ println('XYBRID_RESOLVED=' + configurations.xybrid.resolve()*.name.join(',')) }}
+}}
+""",
+            encoding="utf-8",
+        )
+
+        # Its own Gradle home: a cached ai.xybrid resolution would hide the
+        # repository requests the other tests assert on.
+        environment = self.gradle_env()
+        gradle_home = self.work / "gradle-home-prefer-project"
+        (gradle_home / "wrapper").mkdir(parents=True, exist_ok=True)
+        dists = Path.home() / ".gradle" / "wrapper" / "dists"
+        if dists.is_dir() and not (gradle_home / "wrapper" / "dists").exists():
+            os.symlink(dists, gradle_home / "wrapper" / "dists")
+        environment["GRADLE_USER_HOME"] = str(gradle_home)
+
+        def resolve(root_build: str):
+            (project / "build.gradle").write_text(root_build, encoding="utf-8")
+            return subprocess.run(
+                [*self.gradle_prefix, "--no-daemon", "--console=plain", ":app:resolveXybrid"],
+                cwd=project,
+                env=environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+
+        # The model holds: with the repository in settings only, the
+        # project's own repositories hide it.
+        hidden = resolve("")
+        self.assertNotEqual(hidden.returncode, 0, "settings repositories unexpectedly served a project with its own")
+        build = self.expo_plugin_build_gradle(self.base_url, "project")
+        self.assertIn("allprojects", build)
+        result = resolve(build)
+        self.assertEqual(result.returncode, 0, result.stdout[-5000:])
+        self.assertIn(f"XYBRID_RESOLVED=xybrid-kotlin-{STABLE_VERSION}.aar", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

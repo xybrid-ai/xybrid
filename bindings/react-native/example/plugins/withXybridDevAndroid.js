@@ -20,7 +20,9 @@
 //
 // Pass `{"preview": "<exact-preview-version>"}` in app.json to test a published
 // Kotlin preview while keeping the local mavenLocal path for dev builds.
-const { withProjectBuildGradle } = require('@expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+const { withFinalizedMod, withProjectBuildGradle } = require('@expo/config-plugins');
 const withXybridAndroid = require('@xybrid/react-native/plugin');
 
 const LOCAL_REPOSITORY = 'mavenLocal() // @xybrid/react-native example: working-tree SDK first';
@@ -48,5 +50,20 @@ module.exports = function withXybridDevAndroid(config, options) {
     cfg.modResults.contents = putMavenLocalFirst(cfg.modResults.contents);
     return cfg;
   });
+  // The shared plugin's finalized mod can add repositories after every file
+  // mod has run; the same ordering puts mavenLocal() first again after it.
+  config = withFinalizedMod(config, [
+    'android',
+    async (cfg) => {
+      const root = cfg.modRequest && cfg.modRequest.platformProjectRoot;
+      const file = root ? path.join(root, 'build.gradle') : null;
+      if (file && fs.existsSync(file)) {
+        const contents = fs.readFileSync(file, 'utf8');
+        const reordered = putMavenLocalFirst(contents);
+        if (reordered !== contents) fs.writeFileSync(file, reordered);
+      }
+      return cfg;
+    },
+  ]);
   return withXybridAndroid(config, options);
 };

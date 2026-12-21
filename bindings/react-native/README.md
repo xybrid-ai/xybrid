@@ -103,9 +103,11 @@ cd ios && pod install
   repository mode of `settings.gradle`: with `dependencyResolutionManagement`
   in `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS` mode it injects into
   settings only; in `PREFER_PROJECT` mode (Gradle's default) into settings and
-  into an existing `allprojects` repositories block, which would otherwise
-  hide the settings repositories; without `dependencyResolutionManagement`
-  into `android/build.gradle`'s `allprojects` repositories.
+  into `android/build.gradle`'s `allprojects` repositories, because React
+  Native's Gradle plugin gives every project repositories of its own, which
+  hide the settings ones; without `dependencyResolutionManagement` into
+  `allprojects` only. Removing the `preview` option also gives back a
+  `xybridKotlinPreview` value you had set before the plugin replaced it.
   React Native's own Gradle plugin may still declare project repositories on
   some versions; `PREFER_SETTINGS` works with the plugin, while
   `FAIL_ON_PROJECT_REPOS` can require configuring the React Native Gradle

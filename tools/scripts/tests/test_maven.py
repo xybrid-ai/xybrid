@@ -859,14 +859,21 @@ class VerifyTests(unittest.TestCase):
 
         # Tamper with the served AAR: checksum verification fails.
         aar = served / "releases" / maven.COORDINATE_PATH / STABLE_VERSION / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}.aar"
-        aar.write_bytes(aar.read_bytes() + b"tampered")
-        with self.assertRaises(maven.MavenError):
+        original = aar.read_bytes()
+        aar.write_bytes(original + b"tampered")
+        with self.assertRaisesRegex(maven.MavenError, r"checksum mismatch for .*\.aar"):
             maven.verify_repository(
                 "stable", STABLE_VERSION, base_url=base_url, public_key=public_key, resolve=False
             )
-        # Missing artifact fails verification.
-        (served / "releases" / maven.COORDINATE_PATH / STABLE_VERSION / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}-sources.jar").unlink()
-        with self.assertRaises(maven.MavenError):
+        # Restore the AAR so the next failure can only come from the missing
+        # sources JAR.
+        aar.write_bytes(original)
+        maven.verify_repository(
+            "stable", STABLE_VERSION, base_url=base_url, public_key=public_key, resolve=False
+        )
+        sources = f"{maven.ARTIFACT_ID}-{STABLE_VERSION}-sources.jar"
+        (served / "releases" / maven.COORDINATE_PATH / STABLE_VERSION / sources).unlink()
+        with self.assertRaisesRegex(maven.MavenError, rf"missing published object: .*/{sources}$"):
             maven.verify_repository(
                 "stable", STABLE_VERSION, base_url=base_url, public_key=public_key, resolve=False
             )

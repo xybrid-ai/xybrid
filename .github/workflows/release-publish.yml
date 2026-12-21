@@ -599,9 +599,11 @@ jobs:
   # Every job verifies signatures against the trusted public keys committed
   # at the release tag (tools/scripts/maven-signing-keys.asc), never against a
   # workflow artifact. Once the bundle is preserved, `gh run rerun --failed`
-  # works at any later date and after the signing key is rotated; before
-  # that, maven-sign and maven-preserve read 3-day artifacts, so a late
-  # recovery dispatches a fresh run for the tag instead.
+  # needs no artifact and survives a signing-key rotation, but GitHub reruns
+  # a run only within 30 days. Before that, maven-sign and maven-preserve read
+  # 3-day artifacts. A later recovery dispatches a fresh run from the tag
+  # (`gh workflow run release-publish.yml --ref v<version> --field
+  # tag=v<version>`), which reuses a preserved bundle.
   # =========================================================================
   maven-bundle:
     name: Stage Kotlin Maven repository
@@ -814,16 +816,11 @@ jobs:
       contents: write   # upload the preserved bundle to the GitHub release
       actions: read     # download the bundle artifact
     steps:
-      - name: Download the signed bundle
-        if: needs.maven-bundle.outputs.exists != 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: maven-bundle
-          path: ${{ runner.temp }}/bundle
-
-      # No --clobber: an asset that appeared concurrently is never
-      # overwritten; the next attempt reuses it instead.
-      - name: Attach the bundle without overwriting an existing asset
+      # maven-bundle's answer can be stale: another run may have preserved
+      # the bundle since, and `gh run rerun --failed` keeps that answer.
+      # Ask the release again before downloading or uploading anything.
+      - name: Check the release for a preserved bundle again
+        id: recheck
         if: needs.maven-bundle.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -831,10 +828,48 @@ jobs:
           VERSION: ${{ needs.publish-release.outputs.version }}
         run: |
           set -euo pipefail
-          BUNDLE="$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"
+          if ! ASSETS="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"; then
+            echo "::error::Could not list the assets of release ${TAG}; retry the job."
+            exit 1
+          fi
+          if grep -Fxq "xybrid-maven-v${VERSION}.zip" <<<"$ASSETS"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::xybrid-maven-v${VERSION}.zip is already on release ${TAG}; reusing it."
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the signed bundle
+        if: needs.maven-bundle.outputs.exists != 'true' && steps.recheck.outputs.present != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-bundle
+          path: ${{ runner.temp }}/bundle
+
+      # No --clobber: an asset that appeared concurrently is never
+      # overwritten. If the upload loses that race, the asset another run
+      # attached is reused; publish-kotlin validates whichever bundle is
+      # preserved before anything reaches R2.
+      - name: Attach the bundle without overwriting an existing asset
+        if: needs.maven-bundle.outputs.exists != 'true' && steps.recheck.outputs.present != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.publish-release.outputs.tag }}
+          VERSION: ${{ needs.publish-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          ASSET="xybrid-maven-v${VERSION}.zip"
+          BUNDLE="$RUNNER_TEMP/bundle/${ASSET}"
           test -f "$BUNDLE"
-          gh release upload "$TAG" "$BUNDLE" --repo "$GITHUB_REPOSITORY"
-          echo "::notice::Attached xybrid-maven-v${VERSION}.zip to release ${TAG}."
+          if gh release upload "$TAG" "$BUNDLE" --repo "$GITHUB_REPOSITORY"; then
+            echo "::notice::Attached ${ASSET} to release ${TAG}."
+          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+              | grep -Fxq "$ASSET"; then
+            echo "::notice::Another run attached ${ASSET} to release ${TAG} first; reusing it."
+          else
+            echo "::error::Could not attach ${ASSET} to release ${TAG}; retry the job."
+            exit 1
+          fi
 
       - name: Reuse the preserved bundle
         if: needs.maven-bundle.outputs.exists == 'true'

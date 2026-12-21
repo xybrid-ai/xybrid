@@ -171,6 +171,50 @@ class PublishDependencyOrderTests(unittest.TestCase):
                     else:
                         self.assertIn(f"exists={exists}\n", recorded)
 
+    def test_preserve_reuses_a_bundle_another_run_attached(self):
+        preserve = steps(workflow_jobs()["maven-preserve"])
+        recheck = next(step for step in preserve if step.startswith("name: Check the release for a preserved bundle again\n"))
+        upload = next(step for step in preserve if step.startswith("name: Attach the bundle without overwriting"))
+        for step in preserve:
+            if "download-artifact" in step or step is upload:
+                self.assertIn("steps.recheck.outputs.present != 'true'", step_if(step))
+        # gh fakes: `release view` prints GH_ASSETS (or GH_VIEW_AFTER once an
+        # upload was tried); `release upload` exits GH_UPLOAD.
+        fake_gh = (
+            '#!/bin/sh\n'
+            'if [ "$2" = upload ]; then touch "$STATE/uploaded"; exit "$GH_UPLOAD"; fi\n'
+            'if [ -f "$STATE/uploaded" ]; then printf "%b" "$GH_VIEW_AFTER"; else printf "%b" "$GH_ASSETS"; fi\n'
+        )
+        def run(step, **env):
+            script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "gh").write_text(fake_gh)
+                (Path(directory) / "gh").chmod(0o755)
+                (Path(directory) / "bundle").mkdir()
+                (Path(directory) / "bundle" / "xybrid-maven-v1.0.0.zip").write_bytes(b"zip")
+                output = Path(directory) / "output"
+                output.write_text("")
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=directory, capture_output=True, text=True,
+                    env={"PATH": f"{directory}:/usr/bin:/bin", "TAG": "v1.0.0", "VERSION": "1.0.0",
+                         "GITHUB_REPOSITORY": "xybrid-ai/xybrid", "GITHUB_OUTPUT": str(output),
+                         "RUNNER_TEMP": directory, "STATE": directory, "GH_ASSETS": "", "GH_VIEW_AFTER": "",
+                         "GH_UPLOAD": "0", **env},
+                )
+                return result, output.read_text()
+        result, out = run(recheck, GH_ASSETS="xybrid-maven-v1.0.0.zip\\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("present=true\n", out)
+        result, out = run(recheck, GH_ASSETS="xybrid-android-v1.0.0.zip\\n")
+        self.assertIn("present=false\n", out)
+        # Upload lost the race to another run: reuse its asset.
+        result, _ = run(upload, GH_UPLOAD="1", GH_VIEW_AFTER="xybrid-maven-v1.0.0.zip\\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("reusing it", result.stdout)
+        # Upload failed and no asset exists: the job fails.
+        result, _ = run(upload, GH_UPLOAD="1")
+        self.assertNotEqual(result.returncode, 0)
+
     def test_local_dependencies_publish_before_their_consumers(self):
         workflow = WORKFLOW.read_text()
         order = re.findall(r"^\s+publish_crate ([a-z0-9-]+)\s*$", workflow, re.MULTILINE)

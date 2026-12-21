@@ -267,14 +267,19 @@ test('removing the preview option returns an existing project to stable', () => 
   // A preview the host set itself is not the plugin's to remove.
   const hostSet = [{ type: 'property', key: 'xybridKotlinPreview', value: preview }];
   const kept = run(plugin(fresh()), { settingsGradle, properties: hostSet });
-  assert.equal(kept.properties.find((p) => p.key === 'xybridKotlinPreview').value, preview);
-  // Selecting a preview over a host value takes ownership of the line.
+  assert.deepEqual(kept.properties.filter((p) => p.key === 'xybridKotlinPreview' || p.type === 'comment'), hostSet);
+  // Selecting a preview over a host value takes the line over, and dropping
+  // the option gives the host's value back.
   const other = '0.25.0-dev.abcdef123456.12';
-  const taken = run(plugin(fresh(), { preview: other }), { settingsGradle, properties: hostSet });
+  let taken = run(plugin(fresh(), { preview: other }), { settingsGradle, properties: hostSet });
   assert.equal(taken.properties.filter((p) => p.key === 'xybridKotlinPreview').length, 1);
   assert.equal(taken.properties.find((p) => p.key === 'xybridKotlinPreview').value, other);
+  // Switching previews keeps the recorded host value.
+  const third = '0.25.0-dev.abcdef123456.13';
+  taken = run(plugin(fresh(), { preview: third }), { settingsGradle, properties: taken.properties });
+  assert.equal(taken.properties.find((p) => p.key === 'xybridKotlinPreview').value, third);
   const released = run(plugin(fresh()), { settingsGradle, properties: taken.properties });
-  assert.equal(released.properties.some((p) => p.key === 'xybridKotlinPreview'), false);
+  assert.deepEqual(released.properties.filter((p) => p.key === 'xybridKotlinPreview' || p.type === 'comment'), hostSet);
 });
 
 test('strict settings repositories receive the filtered repository in settings', () => {
@@ -346,7 +351,7 @@ test('a project mod that runs before the settings mod reads settings.gradle from
   });
 });
 
-test('PREFER_PROJECT puts the repository in settings and in an existing allprojects block', () => {
+test('PREFER_PROJECT puts the repository in settings and in allprojects', () => {
   for (const mode of ['', '  repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n']) {
     const settingsGradle = `dependencyResolutionManagement {\n${mode}  repositories {\n    google()\n  }\n}\n`;
     assert.equal(plugin.settingsRepositoryMode(settingsGradle), 'project');
@@ -355,17 +360,31 @@ test('PREFER_PROJECT puts the repository in settings and in an existing allproje
     assert.match(both.settingsGradle, /maven\.xybrid\.dev\/releases/);
     const allprojects = both.buildGradle.slice(both.buildGradle.indexOf('allprojects'));
     assert.match(allprojects, /maven\.xybrid\.dev\/releases/);
-    // No allprojects repositories: settings serves every project, and a new
-    // project block would hide its other repositories.
-    const settingsOnly = run(plugin(fresh()), { settingsGradle, buildGradle: 'buildscript {\n}\n' });
-    assert.match(settingsOnly.settingsGradle, /maven\.xybrid\.dev\/releases/);
-    assert.equal(settingsOnly.buildGradle, 'buildscript {\n}\n');
+    // React Native's Gradle plugin gives every project repositories even
+    // without an allprojects block, so the plugin adds one.
+    const created = run(plugin(fresh()), { settingsGradle, buildGradle: 'buildscript {\n}\n' });
+    assert.match(created.settingsGradle, /maven\.xybrid\.dev\/releases/);
+    assert.match(created.buildGradle, /allprojects \{\n {4}repositories \{\n[\s\S]*maven\.xybrid\.dev\/releases/);
+    assertGradleScriptIntact(created.buildGradle);
   }
   assert.equal(plugin.settingsRepositoryMode(SETTINGS_GRADLE), 'settings');
-  assert.equal(
-    plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  repositoriesMode = RepositoriesMode.PREFER_SETTINGS\n}\n'),
-    'settings',
-  );
+  for (const declaration of [
+    'repositoriesMode = RepositoriesMode.PREFER_SETTINGS',
+    'repositoriesMode.set(\n    RepositoriesMode.FAIL_ON_PROJECT_REPOS\n  )',
+    'repositoriesMode\n    .set(RepositoriesMode . PREFER_SETTINGS)',
+  ]) {
+    assert.equal(
+      plugin.settingsRepositoryMode(`dependencyResolutionManagement {\n  ${declaration}\n  repositories { google() }\n}\n`),
+      'settings',
+      declaration,
+    );
+  }
+  // A multiline strict declaration keeps the repository out of build.gradle.
+  const strict = run(plugin(fresh()), {
+    settingsGradle: 'dependencyResolutionManagement {\n  repositoriesMode.set(\n    RepositoriesMode.FAIL_ON_PROJECT_REPOS\n  )\n  repositories {\n    google()\n  }\n}\n',
+  });
+  assert.match(strict.settingsGradle, /maven\.xybrid\.dev\/releases/);
+  assert.equal(strict.buildGradle, BUILD_GRADLE);
   assert.equal(
     plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  // repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n'),
     'project',
@@ -438,4 +457,24 @@ test('the example dev plugin keeps same-line Gradle code out of its comment', ()
   }
   assert.equal(outputs[1], outputs[0]);
   assert.equal(outputs[2], outputs[0]);
+});
+
+test('the example keeps mavenLocal() first when finalized reconciliation adds repositories', () => {
+  withProjectRoot((root) => {
+    writeFileSync(join(root, 'settings.gradle'), SETTINGS_GRADLE);
+    const dropManagement = (cfg) => {
+      const text = cfg.modResults.contents;
+      cfg.modResults.contents = text.slice(0, text.indexOf('dependencyResolutionManagement')) + text.slice(text.indexOf('rootProject.name'));
+      return cfg;
+    };
+    const dev = loadDevPlugin();
+    const config = dev({ mods: { project: [(cfg) => cfg], settings: [dropManagement] } });
+    const state = run(config, { projectRoot: root });
+    const allprojects = state.buildGradle.slice(state.buildGradle.indexOf('allprojects'));
+    const local = allprojects.indexOf('mavenLocal()');
+    assert.notEqual(local, -1);
+    assert.ok(local < allprojects.indexOf('maven.xybrid.dev/releases'), 'mavenLocal() first');
+    assert.equal((state.buildGradle.match(/mavenLocal\(\)/g) || []).length, 1);
+    assertGradleScriptIntact(state.buildGradle);
+  });
 });

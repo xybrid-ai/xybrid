@@ -79,16 +79,22 @@ published objects. Historical stable versions already in the bucket are
 preserved when metadata is merged.
 
 **Which retry to use depends on whether the bundle is preserved yet.**
+GitHub reruns jobs of an existing run only within 30 days of that run. A fresh
+run is always possible; dispatch it from the release tag, which the Flutter
+publication's OIDC token requires:
+`gh workflow run release-publish.yml --ref v<version> --field tag=v<version>`.
 
 - *Before* (`maven-bundle`, `maven-sign` or `maven-preserve` failed): the
   next job reads a workflow artifact the earlier job uploaded, kept for 3
   days. `gh run rerun <run-id> --failed` reruns only the failed jobs, so it
-  works only while that artifact exists. After that, dispatch a fresh run for
-  the tag, `gh workflow run release-publish.yml --field tag=v<version>`, which
-  stages and signs again from the release zip.
+  works only while that artifact exists; after that, dispatch a fresh run,
+  which stages and signs again from the release zip. A rerun of
+  `maven-preserve` first checks the release again, so it reuses a bundle
+  another run attached in the meantime.
 - *After* (`publish-kotlin`, `verify-kotlin-maven` or `publish-npm` failed):
   every job reads the preserved bundle from the release and no workflow
-  artifact, so `gh run rerun <run-id> --failed` works at any later date.
+  artifact, so `gh run rerun <run-id> --failed` works for the 30 days GitHub
+  allows; after that, a fresh dispatch reuses the preserved bundle.
 
 **Signatures verify against committed keys.** `tools/scripts/maven-signing-keys.asc`
 holds the public keys allowed to sign stable releases; `maven.py` verifies
@@ -245,8 +251,10 @@ property, and is idempotent across repeated prebuilds. It follows the
 repository mode of `android/settings.gradle`: with
 `dependencyResolutionManagement` in `PREFER_SETTINGS` or
 `FAIL_ON_PROJECT_REPOS` mode it injects into settings only; in
-`PREFER_PROJECT` mode (Gradle's default) into settings and into an existing
-`allprojects` repositories block; without `dependencyResolutionManagement`
+`PREFER_PROJECT` mode (Gradle's default) into settings and into
+`allprojects`, because React Native's Gradle plugin gives every project its
+own repositories, which hide the settings ones; without
+`dependencyResolutionManagement`
 into `android/build.gradle`'s `allprojects.repositories`. A finalized mod
 checks the written scripts and repairs the placement when another plugin
 changed the settings script after it.
