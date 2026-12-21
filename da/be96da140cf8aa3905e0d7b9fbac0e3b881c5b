@@ -1,0 +1,29 @@
+bindings/flutter/NOTICE
+  s_12510e2e461237::t_bf5c1b39a007b9 39,47-48,50-55,110-144
+bindings/kotlin/src/main/assets/xybrid/llama/NOTICE
+  s_12510e2e461237::t_41bfe32af6e34e 4,12-13,15-20,75-109
+bindings/python/NOTICE
+  s_12510e2e461237::t_410bb7911edab6 4,12-13,15-20,75-109
+bindings/react-native/NOTICE
+  s_12510e2e461237::t_e258c5f1fb68f0 4,12-13,15-20,75-109
+bindings/unity/NOTICE
+  s_12510e2e461237::t_2c9c0633e8432a 4,12-13,15-20,75-109
+crates/llama-cpp-sys/NOTICE
+  s_12510e2e461237::t_ca95bdea36a234 4,12-13,15-20,75-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "dabe96da140cf8aa3905e0d7b9fbac0e3b881c5b",
+  "prompts": {},
+  "sessions": {
+    "s_12510e2e461237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e5f7902-db36-4813-9c5d-d8c4e7ef2585",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
