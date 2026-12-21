@@ -49,9 +49,9 @@ class NativesPushTests(unittest.TestCase):
             if features in ("vision", "vision-vulkan"):
                 names.append("mtmd")
                 if include_hash:
-                    names.append("vendor-hash")
+                    names += ["vendor-hash", "vendor-wuffs"]
             if features in ("vulkan", "vision-vulkan"):
-                names.append("ggml-vulkan")
+                names += ["ggml-vulkan", "ggml-vulkan-shaderc-combined"]
             prefix, suffix = ("", ".lib") if "windows-msvc" in target else ("lib", ".a")
             for name in names:
                 (libraries / f"{prefix}{name}{suffix}").write_bytes(ARCHIVE)

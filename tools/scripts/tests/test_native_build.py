@@ -37,7 +37,8 @@ def shipped_archives(target: str, feature_set: str) -> set[str]:
     """The archives each published slice held before native-build.json existed.
 
     This is build.rs's former required_archives(): the base four, ggml-metal
-    on Apple, mtmd and vendor-hash with vision, MSVC naming on Windows.
+    on Apple, mtmd and vendor-hash with vision, MSVC naming on Windows. Vision
+    gained vendor-wuffs with llama.cpp v1.2.0.
     """
     windows = "windows" in target
     prefix, suffix = ("", ".lib") if windows else ("lib", ".a")
@@ -45,7 +46,7 @@ def shipped_archives(target: str, feature_set: str) -> set[str]:
     if "apple" in target:
         names.append("ggml-metal")
     if feature_set == "vision":
-        names += ["mtmd", "vendor-hash"]
+        names += ["mtmd", "vendor-hash", "vendor-wuffs"]
     return {f"{prefix}{name}{suffix}" for name in names}
 
 
@@ -94,22 +95,23 @@ class CommittedDefinitionTests(unittest.TestCase):
         self.assertEqual(android["GGML_LLAMAFILE"], "OFF")
         self.assertNotIn("GGML_LLAMAFILE", linux)
 
-    def test_vision_stages_the_hash_archive_upstream_does_not_install(self):
+    def test_vision_stages_the_archives_upstream_does_not_install(self):
         profile = native_build.published_profile(self.definition, "x86_64-pc-windows-msvc", "vision")
-        self.assertEqual([archive.file for archive in profile.archives if archive.staged], ["vendor-hash.lib"])
+        self.assertEqual([archive.file for archive in profile.archives if archive.staged],
+                         ["vendor-hash.lib", "vendor-wuffs.lib"])
         self.assertEqual(native_build.resolve(self.definition, "linux", ["vision"]).cmake[-1],
                          ("LLAMA_BUILD_MTMD", "ON"))
 
     def test_mingw_drops_the_prefix_inside_ggml_only(self):
         files = native_build.resolve(self.definition, "windows", ["vision"], "mingw").files
         self.assertEqual(files, ["libmtmd.a", "libllama.a", "ggml.a", "ggml-cpu.a", "ggml-base.a",
-                                 "libvendor-hash.a"])
+                                 "libvendor-hash.a", "libvendor-wuffs.a"])
 
     def test_shared_ggml_link_is_ordered_archives_then_system_libraries(self):
         profile = native_build.resolve(self.definition, "linux", ["vulkan"])
         self.assertEqual(profile.ggml_link, [
             "static=ggml", "static=ggml-cpu", "static=ggml-vulkan", "static=ggml-base",
-            "dylib=dl", "dylib=m", "dylib=pthread", "dylib=vulkan",
+            "static=ggml-vulkan-shaderc-combined", "dylib=dl", "dylib=m", "dylib=pthread", "dylib=vulkan",
         ])
 
     def test_vulkan_feature_sets_are_linux_only(self):
@@ -123,11 +125,8 @@ class CommittedDefinitionTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr.getvalue())
 
     def test_an_imported_archive_builds_under_its_stem_and_links_under_its_name(self):
-        raw = raw_definition()
-        raw["archives"].append({"name": "ggml-vulkan-shaderc-combined", "requires": ["vulkan"], "ggml": True,
-                                "imported": "shaderc_combined", "build_dir": "vk-shaderc/lib/Release",
-                                "install": "upstream"})
-        archive = native_build.resolve(parse(raw), "linux", ["vulkan"]).archives[-1]
+        archives = native_build.resolve(self.definition, "linux", ["vulkan"]).archives
+        archive = next(archive for archive in archives if archive.name == "ggml-vulkan-shaderc-combined")
         self.assertEqual((archive.file, archive.build_file),
                          ("libggml-vulkan-shaderc-combined.a", "libshaderc_combined.a"))
 
@@ -145,7 +144,7 @@ class SyntheticArchiveTests(unittest.TestCase):
                 profile = native_build.published_profile(definition, target, feature_set)
                 staged = [archive.name for archive in profile.archives if archive.staged]
                 if feature_set == "vision":
-                    self.assertEqual(staged, ["vendor-hash", "vendor-synthetic"])
+                    self.assertEqual(staged, ["vendor-hash", "vendor-wuffs", "vendor-synthetic"])
                 else:
                     self.assertEqual(staged, [])
         with tempfile.TemporaryDirectory() as temporary:
@@ -229,7 +228,8 @@ class SliceCheckTests(unittest.TestCase):
     def test_an_unpublished_but_supported_slice_is_checked(self):
         self.assertEqual(
             native_build.slice_problems(self.definition, self.slice, "x86_64-unknown-linux-gnu", "vision-vulkan"),
-            ["required archive libggml-vulkan.a is missing"])
+            ["required archive libggml-vulkan.a is missing",
+             "required archive libggml-vulkan-shaderc-combined.a is missing"])
 
 
 # A select arm keyed by a rules_rs platform: its triple and its value, a list

@@ -129,12 +129,18 @@ definition. `--report-markdown` writes the same report as a PR comment.
 
 The llama.cpp v1.2.0 update shows what it catches: vision gained the
 `vendor-wuffs` archive, which upstream does not install, and Vulkan gained
-`shaderc_combined`, which an ExternalProject builds and upstream installs as
-`libggml-vulkan-shaderc-combined.a`. Both broke the Cargo and Bazel links; the
-Apple job took 55 minutes to report them. The observed link models of v1.1.1
-and v1.2.0 are regression fixtures under
-`tools/scripts/tests/fixtures/native_build/`; `test_native_build_drift.py`
-says how to regenerate them.
+`shaderc_combined`, which an ExternalProject (`ggml-vulkan-shaderc-build`)
+builds and upstream installs as `libggml-vulkan-shaderc-combined.a`. Both broke
+the Cargo and Bazel links; the Apple job took 55 minutes to report them. The fix
+was three entries in `native-build.json`: Cargo, the publisher and the release
+check needed no code change. Bazel only had to supply the sources the nested
+Shaderc build would otherwise download: `@llama_vulkan_shaderc`
+(`bazel/vulkan/shaderc_sources.bzl`) fetches them from the pins upstream keeps
+in `ggml/src/ggml-vulkan/cmake/shaderc/sources.json`, and `//:llama_vulkan`
+passes the tree as `GGML_VULKAN_SHADERC_SOURCE_DIR`. The observed link models of
+v1.1.1 (the previous pin) and v1.2.0 (the current one) are regression fixtures
+under `tools/scripts/tests/fixtures/native_build/`;
+`test_native_build_drift.py` says how to regenerate them.
 
 The choice-conformance provenance pins the llama.cpp converter as well as the
 runtime submodule. An update will report that drift. Review its conversion
