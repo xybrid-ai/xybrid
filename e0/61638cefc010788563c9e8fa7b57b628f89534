@@ -1,0 +1,19 @@
+AGENTS.md
+  s_d768d7b63d73d5::t_32ee2018647fb6 90-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "e061638cefc010788563c9e8fa7b57b628f89534",
+  "prompts": {},
+  "sessions": {
+    "s_d768d7b63d73d5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2950d-a58d-7762-8b5e-911a465554ba",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
