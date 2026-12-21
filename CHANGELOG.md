@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **llama.cpp:** update to [v1.2.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0) (commit `7b923e60af99239b876f33c192b736623ab573cf`).
+
+## [0.24.0] - 2026-12-16
+
 ### Added
 
 - **Gradium's `phonon-13.3m-en`, `phonon-6.8m-en` and
@@ -56,8 +62,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged and ship no speech. See `docs/sdk/PHONON.md` (#921, #922).
 
 ### Changed
-
-- **llama.cpp:** update to [v1.2.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0) (commit `7b923e60af99239b876f33c192b736623ab573cf`).
 
 - **zzz speech engine:** update the pinned engine to `v0.1.0-rc.11`, the
   first engine release that loads `phonon-13.3m-en`, `phonon-6.8m-en` and

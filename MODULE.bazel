@@ -203,6 +203,17 @@ cargo_version(
     cargo_toml = "//:Cargo.toml",
 )
 
+# llama.cpp's build definition, crates/llama-cpp-sys/native-build.json, which
+# Cargo's build script reads too: //bazel:llama.bzl resolves the //:llama
+# targets' CMake options, archives and staging from it — see
+# //bazel:native_build.bzl.
+native_build = use_repo_rule("//bazel:native_build.bzl", "native_build_repository")
+
+native_build(
+    name = "llama_native_build",
+    definition = "//crates/llama-cpp-sys:native-build.json",
+)
+
 http_archive(
     name = "android_sdk_34",
     build_file_content = """

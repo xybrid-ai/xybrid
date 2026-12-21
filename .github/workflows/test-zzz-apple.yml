@@ -74,6 +74,10 @@ on:
       - 'crates/llama-cpp-sys/**'
       - '.github/llamacpp-version.json'
       - 'bazel/ggml/**'
+      # The llama.cpp targets' options, archives and backend select
+      # (from crates/llama-cpp-sys/native-build.json).
+      - 'bazel/llama.bzl'
+      - 'bazel/native_build.bzl'
       - 'bazel/ort_ios_sim.bzl'
       # The speech selects, the tts-zzz runtime and the library carrying it.
       - 'crates/xybrid-bolt/**'
