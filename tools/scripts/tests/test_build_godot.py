@@ -162,24 +162,6 @@ exit "$BUILD_STATUS"
                     # A second profile must work offline using the same package.
                     self.package.unlink(missing_ok=True)
 
-    def test_vulkan_build_appends_the_shaderc_licenses_to_the_exported_notice(self):
-        shaderc = self.root / "vendor/llama-cpp/licenses/LICENSE-shaderc"
-        shaderc.parent.mkdir(parents=True)
-        shaderc.write_text("shaderc licenses\n")
-        source = self.root / "target/debug" / LINUX_LIB
-        source.parent.mkdir(parents=True)
-        source.write_bytes(b"fixture")
-        result = self.build(source, XYBRID_LLAMA_CPP_VULKAN="1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        notice = (self.root / ADDON / "bin/NOTICE").read_text()
-        self.assertTrue(notice.startswith("notice\n"), notice)
-        self.assertIn("Shaderc, glslang, SPIRV-Tools and SPIRV-Headers", notice)
-        self.assertTrue(notice.endswith("\n\nshaderc licenses\n"), notice)
-        # Without Vulkan the staged NOTICE is the llama.cpp one, byte for byte.
-        result = self.build(source, XYBRID_LLAMA_CPP_VULKAN="0")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assert_notices(self.root / ADDON / "bin")
-
     def test_rejects_corrupt_cached_runtime_before_staging_new_profile(self):
         source = self.root / "target/debug" / LINUX_LIB
         source.parent.mkdir(parents=True)

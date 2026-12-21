@@ -71,23 +71,9 @@ sys.stdout.buffer.write(paths[0].encode("utf-8"))
 }
 
 # Keep the MPL source links in sync with Cargo.lock (test_build_godot.py).
-# A Vulkan build (XYBRID_LLAMA_CPP_VULKAN=1) links Shaderc, glslang,
-# SPIRV-Tools and SPIRV-Headers, whose licenses the llama.cpp NOTICE only
-# points at: append llama.cpp's copy of them, so the export list stays the same.
 stage_notices() {
   cat NOTICE LICENSE > "$1/xybrid-NOTICE.txt"
-  cp bindings/godot/MPL-2.0-NOTICE.txt "$1/"
-  if [ "${XYBRID_LLAMA_CPP_VULKAN:-0}" = 1 ]; then
-    {
-      cat crates/llama-cpp-sys/NOTICE
-      printf '\n%s\n%s\n\n' \
-        "==============================================================================" \
-        "Shaderc, glslang, SPIRV-Tools and SPIRV-Headers (licenses/LICENSE-shaderc in llama.cpp)"
-      cat vendor/llama-cpp/licenses/LICENSE-shaderc
-    } > "$1/NOTICE"
-  else
-    cp crates/llama-cpp-sys/NOTICE "$1/"
-  fi
+  cp crates/llama-cpp-sys/NOTICE bindings/godot/MPL-2.0-NOTICE.txt "$1/"
 }
 
 write_macos_info_plist() {
