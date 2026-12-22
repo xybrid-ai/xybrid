@@ -3,8 +3,8 @@ name: "CI: zzz Android AAR"
 
 # The release ships Phonon/Kitten TTS 2 speech in the Kotlin AAR's arm64-v8a
 # slice: release-prep.yml (build-android) builds the AAR with
-# --//:tts_zzz=true and gates it, and release-publish.yml (publish-kotlin)
-# repackages it through Gradle for Maven Central. This lane runs both paths
+# --//:tts_zzz=true and gates it, and release-publish.yml (maven-bundle)
+# repackages it through Gradle for the Xybrid Maven repository. This lane runs both paths
 # on master, before a release depends on them:
 #
 #   1. Bazel builds the default AAR and the speech AAR (RBE), and
@@ -278,7 +278,7 @@ jobs:
         if: steps.stage.outputs.staged == 'true' && steps.cache-ndk.outputs.cache-hit != 'true'
         run: sdkmanager --install "ndk;${{ env.NDK_VERSION }}"
 
-      # release-prep.yml's zip, then release-publish.yml's publish-kotlin
+      # release-prep.yml's zip, then release-publish.yml's maven-bundle
       # staging, Gradle build and gate, on the same bytes.
       - name: Replay the release zip and stage it for Gradle
         if: steps.stage.outputs.staged == 'true'

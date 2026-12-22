@@ -35,7 +35,7 @@
 [![Release][release-shield]][release-url]
 [![crates.io][crates-shield]][crates-url]
 [![pub.dev][pubdev-shield]][pubdev-url]
-[![Maven Central][maven-shield]][maven-url]
+[![Maven repository][maven-shield]][maven-url]
 [![npm][npm-shield]][npm-url]
 [![Swift Package Manager][spm-shield]][spm-url]
 <br>
@@ -70,8 +70,8 @@
 [crates-url]: https://crates.io/crates/xybrid
 [pubdev-shield]: https://img.shields.io/pub/v/xybrid_flutter?style=flat-square&label=pub.dev
 [pubdev-url]: https://pub.dev/packages/xybrid_flutter
-[maven-shield]: https://img.shields.io/maven-central/v/ai.xybrid/xybrid-kotlin?style=flat-square&label=Maven%20Central
-[maven-url]: https://central.sonatype.com/artifact/ai.xybrid/xybrid-kotlin
+[maven-shield]: https://img.shields.io/badge/Maven-maven.xybrid.dev-blue?style=flat-square
+[maven-url]: https://maven.xybrid.dev/releases/ai/xybrid/xybrid-kotlin/
 [npm-shield]: https://img.shields.io/npm/v/%40xybrid%2Freact-native?style=flat-square&label=npm&logo=npm
 [npm-url]: https://www.npmjs.com/package/@xybrid/react-native
 [spm-shield]: https://img.shields.io/badge/Swift_Package_Manager-compatible-F05138?style=flat-square&logo=swift&logoColor=white
@@ -136,6 +136,21 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ### Kotlin
 
+**Add the repository** in `settings.gradle.kts` (filtered to `ai.xybrid`, so unrelated dependencies are never resolved through Xybrid):
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.xybrid.dev/releases")
+            content { includeGroup("ai.xybrid") }
+        }
+    }
+}
+```
+
 **Install** in `build.gradle.kts`:
 
 ```gradle
@@ -143,6 +158,11 @@ dependencies {
     implementation("ai.xybrid:xybrid-kotlin:0.24.0")
 }
 ```
+
+Stable releases are signed and immutable. Manual previews live at
+`https://maven.xybrid.dev/previews` (unsigned, exact versions, kept 30 days).
+Maven Central holds the Kotlin SDK through 0.23.0; 0.24.0 was not published
+there, and future releases ship from the Xybrid repository.
 
 Releases 0.16.0 and later require Android 10 (API 29): set `minSdk = 29` or higher in your app's `defaultConfig`, or the build fails at the manifest merge.
 

@@ -77,6 +77,7 @@ WORKFLOW_FILES = frozenset(
         "gradle-wrapper-validation.yml",
         "llamacpp-update.yml",
         "release-dryrun.yml",
+        "release-maven-preview.yml",
         "release-notify.yml",
         "release-prep.yml",
         "release-publish.yml",

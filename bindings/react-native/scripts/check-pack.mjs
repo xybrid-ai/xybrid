@@ -31,6 +31,8 @@ const required = [
   'ios/xybrid_natives.rb',
   'ios/XybridSwift/Xybrid.swift',
   'ios/XybridSwift/xybrid_bolt.swift',
+  'app.plugin.js',
+  'plugin/index.js',
   'android/build.gradle',
   'android/src/main/AndroidManifest.xml',
   'android/src/main/java/ai/xybrid/reactnative/XybridModule.kt',

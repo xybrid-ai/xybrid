@@ -1,7 +1,15 @@
 // The Android half of @xybrid/react-native: a TurboModule (XybridModule.kt)
 // over the Kotlin SDK. The SDK — Kotlin classes plus libxybrid_bolt.so and the
-// ONNX Runtime — comes from the `ai.xybrid:xybrid-kotlin` AAR on Maven
-// Central, so nothing native is built or staged here.
+// ONNX Runtime — comes from the `ai.xybrid:xybrid-kotlin` AAR in the Xybrid
+// Maven repository, so nothing native is built or staged here.
+//
+// This library deliberately declares no project dependency repositories: the
+// host app owns repository registration (in settings.gradle or its root
+// build.gradle with a content filter for ai.xybrid). That keeps strict
+// RepositoriesMode.PREFER_SETTINGS / FAIL_ON_PROJECT_REPOS host projects
+// working and avoids resolving third-party dependencies through Xybrid's
+// repository. Use the opt-in Expo config plugin (`@xybrid/react-native/plugin`)
+// to add the filtered repository for Expo prebuilds.
 
 buildscript {
   ext.xybridExt = { name, fallback ->
@@ -47,9 +55,23 @@ android {
   }
 }
 
-repositories {
-  google()
-  mavenCentral()
+// Production pin (the literal below is kept in lockstep with the workspace
+// version by tools/scripts/version-sync.sh, `just bump-version`).
+//
+// Optional local preview override (`-PxybridKotlinPreview=...` or the
+// `xybridKotlinPreview` Gradle property / rootProject.ext entry written by the
+// Expo config plugin). It never edits the committed production pin and must
+// name one exact, immutable preview version.
+def xybridKotlinPreview = project.findProperty("xybridKotlinPreview") ?: xybridExt("xybridKotlinPreview", null)
+if (xybridKotlinPreview != null) {
+  def preview = xybridKotlinPreview.toString()
+  if (!(preview ==~ /^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9a-f]{12}\.[0-9]+$/)) {
+    throw new GradleException(
+      "xybridKotlinPreview must be an exact preview version matching " +
+      "<major>.<minor>.<patch>-dev.<12 lowercase hex commit>.<run-id>, got '${preview}'"
+    )
+  }
+  logger.lifecycle("Using Xybrid Kotlin preview ${preview}; the production pin stays unchanged.")
 }
 
 dependencies {
@@ -57,7 +79,11 @@ dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3"
 
-  // The Kotlin SDK. Kept in lockstep with the workspace version by
-  // tools/scripts/version-sync.sh (`just bump-version`).
-  implementation "ai.xybrid:xybrid-kotlin:0.24.0"
+  // The Kotlin SDK. Host apps register the filtered Xybrid Maven repository:
+  //   maven { url = uri("https://maven.xybrid.dev/releases"); content { includeGroup("ai.xybrid") } }
+  if (xybridKotlinPreview != null) {
+    implementation "ai.xybrid:xybrid-kotlin:${xybridKotlinPreview}"
+  } else {
+    implementation "ai.xybrid:xybrid-kotlin:0.24.0"
+  }
 }

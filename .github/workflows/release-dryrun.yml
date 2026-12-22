@@ -7,7 +7,7 @@ name: "Release: Dry-run"
 #   - version sync across every package manifest (branch name = target version)
 #   - changelog entries exist and contain no placeholders
 #   - flutter pub publish --dry-run (pub.dev validation)
-#   - Kotlin AAR/POM assembly (Maven Central required fields)
+#   - Kotlin AAR/POM/module/sources/Javadoc staging and local validation
 # It does NOT rebuild artifacts: release-prep.yml itself builds everything via
 # Bazel on the same release/** push, so build failures already surface there
 # pre-tag (and bazel.yml guards those targets on PRs/master).
@@ -170,15 +170,13 @@ jobs:
         run: flutter pub publish --dry-run
 
   #
-  # Kotlin dry-run — validates what Maven Central rejects packages over:
+  # Kotlin dry-run — validates the local Maven publication before tagging:
   #   - AAR assembles (bundleReleaseAar)
-  #   - POM has required fields: name, description, url, license, scm, developers
-  #     (generatePomFileForMavenPublication)
-  #   - sources jar builds (sourceReleaseJar)
-  # Skips signAllPublications (vanniktech plugin, requires real GPG key) and
-  # publishToMavenLocal (depends on the signed .asc artifact). A published-
-  # with-no-signature vs real-release divergence is accepted: the signing config
-  # itself is validated only at tag time.
+  #   - POM has the required metadata fields
+  #   - sources and javadoc jars are generated
+  #   - tools/scripts/maven.py validates the complete Maven staging layout
+  # Signing is validated by the release signing job; this dry run exercises the
+  # generated repository without touching R2 or production credentials.
   #
   kotlin-dryrun:
     name: Kotlin publish validation
@@ -200,7 +198,7 @@ jobs:
           packages: platform-tools
 
       # Use empty .so placeholders — we're validating the Gradle pipeline, not
-      # shipping binaries. Real Maven Central publish still needs build-android.
+      # shipping binaries. Real publication still needs build-android.
       - name: Create placeholder .so files
         run: |
           mkdir -p bindings/kotlin/libs/arm64-v8a
@@ -210,11 +208,11 @@ jobs:
           touch bindings/kotlin/libs/armeabi-v7a/libxybrid.so
           touch bindings/kotlin/libs/x86_64/libxybrid.so
 
-      - name: Assemble AAR + generate POM + sources jar
+      - name: Generate the staging Maven repository
         working-directory: bindings/kotlin
-        run: ./gradlew bundleReleaseAar generatePomFileForMavenPublication sourceReleaseJar
+        run: ./gradlew publishAllPublicationsToStagingRepository --console=plain
 
-      - name: Validate POM has Maven Central required fields
+      - name: Validate POM has required metadata fields
         working-directory: bindings/kotlin
         shell: bash
         run: |
@@ -231,7 +229,7 @@ jobs:
           MISSING=0
           for TAG in name description url licenses scm developers; do
             if ! grep -q "<${TAG}>" "$POM"; then
-              echo "ERROR: POM missing required tag <${TAG}> (Maven Central will reject)"
+              echo "ERROR: POM missing required tag <${TAG}>"
               MISSING=1
             fi
           done
@@ -239,7 +237,15 @@ jobs:
           if [ "$MISSING" -eq 1 ]; then
             exit 1
           fi
-          echo "POM has all Maven Central required fields."
+          echo "POM has all required fields."
+
+      - name: Validate the staged Maven repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(grep '^version = ' bindings/kotlin/build.gradle.kts | sed 's/version = "\(.*\)"/\1/')
+          python3 tools/scripts/maven.py validate --channel stable --version "$VERSION" \
+            --repo bindings/kotlin/build/maven-staging --allow-unsigned
 
   #
   # Rollup: fail the PR if any validation step failed.

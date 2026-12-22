@@ -1,70 +1,74 @@
 // Expo config plugin for building @xybrid/react-native from LOCAL repo source
-// in this monorepo. Applied via app.json `plugins`. Because `expo prebuild`
-// regenerates android/, these edits can't live in the generated files — they
-// have to be reapplied on every prebuild, which is what a config plugin is for.
+// in this monorepo. Applied via app.json `plugins`.
 //
-// It makes two edits:
+// It composes the package's opt-in plugin (API 29, filtered Xybrid Maven
+// repository, optional preview selection and idempotent prebuilds) with the
+// local-development touch this example needs: mavenLocal() first, so the app
+// links the Kotlin SDK published from working-tree source
+// (`./gradlew publishToMavenLocal` in bindings/kotlin) instead of a release.
 //
-// 1. Sets `android.minSdkVersion=29` in gradle.properties. The Kotlin SDK
-// requires Android 10 (API 29), and an app below that fails the manifest
-// merge. Expo feeds this property into the app's minSdk (it is what
-// expo-build-properties' `android.minSdkVersion` writes); doing it here keeps
-// the example free of an extra dependency. A higher value is left alone.
-//
-// 2. Inserts mavenLocal() first in the android repositories so the example
-// resolves `ai.xybrid:xybrid-kotlin` from the locally published AAR (built
-// from working-tree source) ahead of Maven Central — the example tracks
-// current source instead of the last release. A composite/project build can't
-// be used here because bindings/kotlin pins Gradle 8.13 / Kotlin 1.9.22 while
-// the Expo app is Gradle 9.x / Kotlin 2.x — incompatible in one build.
-// Publishing a local AAR keeps the kotlin module on its own toolchain.
+// A composite/project build can't be used here because bindings/kotlin pins
+// Gradle 8.13 / Kotlin 1.9.22 while the Expo app uses Gradle 9.x / Kotlin 2.x
+// — incompatible in one build. Publishing a local AAR keeps the kotlin module
+// on its own toolchain.
 //
 // Dev flow:
 //   bazel build -c opt //bindings/kotlin:xybrid_kotlin_aar
 //   (stage its jni/* into bindings/kotlin/libs/ — see bindings/kotlin/README.md)
 //   (cd bindings/kotlin && ./gradlew publishToMavenLocal)
-//   (cd bindings/react-native/example && npx expo run:android)
+//   (cd bindings/react-native/example && npm install && npx expo run:android)
 //
-// NOTE: no keepDebugSymbols workaround is needed — as of #287 the bolt .so is
-// a clean, 16KB-aligned linker output (no patchelf rewrite), so it survives
-// AGP's stripDebugSymbols. If a future change reintroduces a strip-fragile
-// .so, the symptom is a launch-time `dlopen failed: empty/missing
-// DT_HASH/DT_GNU_HASH` and the fix belongs in the bolt Android build, not here.
-const { withGradleProperties, withProjectBuildGradle } = require('@expo/config-plugins');
+// Pass `{"preview": "<exact-preview-version>"}` in app.json to test a published
+// Kotlin preview while keeping the local mavenLocal path for dev builds.
+const fs = require('fs');
+const path = require('path');
+const { withFinalizedMod, withProjectBuildGradle } = require('@expo/config-plugins');
+const withXybridAndroid = require('@xybrid/react-native/plugin');
 
-// Android 10, the floor of ai.xybrid:xybrid-kotlin (and so @xybrid/react-native).
-const XYBRID_MIN_SDK = 29;
-const MIN_SDK_PROPERTY = 'android.minSdkVersion';
+const LOCAL_REPOSITORY = 'mavenLocal() // @xybrid/react-native example: working-tree SDK first';
 
-function withXybridMinSdk(config) {
-  return withGradleProperties(config, (cfg) => {
-    const existing = cfg.modResults.find(
-      (item) => item.type === 'property' && item.key === MIN_SDK_PROPERTY,
-    );
-    if (!existing) {
-      cfg.modResults.push({
-        type: 'property',
-        key: MIN_SDK_PROPERTY,
-        value: String(XYBRID_MIN_SDK),
-      });
-    } else if (!(Number.parseInt(existing.value, 10) >= XYBRID_MIN_SDK)) {
-      existing.value = String(XYBRID_MIN_SDK);
-    }
-    return cfg;
-  });
+// Puts the example's mavenLocal() first in allprojects.repositories, removing
+// the line an earlier prebuild added so it never ends up behind the shared
+// plugin's managed repositories. The block is found through comments and other
+// declarations; when there is none, the file is left as it is, so an existing
+// mavenLocal() line is never dropped. Code that follows the brace on its line
+// (`repositories { google() } }`) moves to the next line, out of the comment.
+function putMavenLocalFirst(contents) {
+  const without = contents.replace(/^[ \t]*mavenLocal\(\) \/\/ @xybrid\/react-native example[^\n]*\n/m, '');
+  const open = withXybridAndroid.allprojectsRepositoriesOpen(without);
+  if (open === -1) return contents;
+  const head = without.slice(0, open + 1);
+  const rest = without.slice(open + 1);
+  const line = /^[^\n]*/.exec(rest)[0];
+  return /^[ \t]*$/.test(line)
+    ? `${head}\n      ${LOCAL_REPOSITORY}${rest}`
+    : `${head}\n      ${LOCAL_REPOSITORY}\n      ${rest.trimStart()}`;
 }
 
-module.exports = function withXybridDevAndroid(config) {
-  config = withXybridMinSdk(config);
-  return withProjectBuildGradle(config, (cfg) => {
+module.exports = function withXybridDevAndroid(config, options) {
+  // Expo runs the mods of one file last-registered first. Registering this
+  // edit before the shared plugin makes it run after the shared plugin has
+  // inserted its repositories, so mavenLocal() stays first and the
+  // locally-published xybrid-kotlin AAR wins on identical versions.
+  config = withProjectBuildGradle(config, (cfg) => {
     if (cfg.modResults.language !== 'groovy') return cfg;
-    if (cfg.modResults.contents.includes('mavenLocal()')) return cfg;
-    // Insert mavenLocal() as the first repository in allprojects so the
-    // locally-published xybrid-kotlin AAR wins on identical versions.
-    cfg.modResults.contents = cfg.modResults.contents.replace(
-      /allprojects\s*\{\s*repositories\s*\{/,
-      (m) => `${m}\n      mavenLocal()`,
-    );
+    cfg.modResults.contents = putMavenLocalFirst(cfg.modResults.contents);
     return cfg;
   });
+  // The shared plugin's finalized mod can add repositories after every file
+  // mod has run; the same ordering puts mavenLocal() first again after it.
+  config = withFinalizedMod(config, [
+    'android',
+    async (cfg) => {
+      const root = cfg.modRequest && cfg.modRequest.platformProjectRoot;
+      const file = root ? path.join(root, 'build.gradle') : null;
+      if (file && fs.existsSync(file)) {
+        const contents = fs.readFileSync(file, 'utf8');
+        const reordered = putMavenLocalFirst(contents);
+        if (reordered !== contents) fs.writeFileSync(file, reordered);
+      }
+      return cfg;
+    },
+  ]);
+  return withXybridAndroid(config, options);
 };
