@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.25.0
+
 ## 0.24.0
 
 * Added: custom native builds with `tts-zzz` can load Gradium's
