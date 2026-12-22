@@ -116,14 +116,18 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Removes the managed lines, from the begin marker's line through the end
-// marker's line and its line break: the exact inverse of every insertion.
+// Removes the managed lines, from a begin marker's line through the next end
+// marker's line and its line break: the exact inverse of every insertion. A
+// begin marker never pairs across another one, so a stray marker line in the
+// host's code cannot take the code after it along.
 function stripManagedBlock(text) {
+  const begin = `[ \\t]*${escapeRegExp(BEGIN_MARKER)}`;
   const pattern = new RegExp(
-    `(^|\\n)[ \\t]*${escapeRegExp(BEGIN_MARKER)}[^\\n]*\\n[\\s\\S]*?\\n[ \\t]*${escapeRegExp(END_MARKER)}` +
+    `(?<=^|\\n)${begin}[^\\n]*\\n(?:(?!${begin})[^\\n]*\\n)*?[ \\t]*${escapeRegExp(END_MARKER)}` +
       '[^\\r\\n]*(?:\\r?\\n|$)',
+    'g',
   );
-  return text.replace(pattern, '$1');
+  return text.replace(pattern, '');
 }
 
 // The script's line ending, so inserted lines match the lines around them.
@@ -507,19 +511,30 @@ function findBlock(lexed, name, outer = null) {
   return null;
 }
 
-// Inserts the lines of `insertion` (joined by \n) after the `{` at openIndex,
-// as whole lines in the script's line ending.
-function insertAfterBrace(text, openIndex, insertion, indent) {
+// Inserts the lines of `insertion` (joined by \n) after the `{` at openIndex
+// of a lexed script, as whole lines in the script's line ending: after the
+// brace's line when nothing but a comment follows the brace (or the closure's
+// parameters, `repositories { handler ->`), so stripping restores the line.
+function insertAfterBrace(text, lexed, openIndex, insertion, indent) {
   const eol = lineEnding(text);
   const lines = insertion.replace(/\n/g, eol);
-  const head = text.slice(0, openIndex + 1);
-  const rest = text.slice(openIndex + 1);
-  const lineEnd = /^[ \t]*\r?\n/.exec(rest);
-  if (lineEnd) return `${head}${lineEnd[0]}${lines}${eol}${rest.slice(lineEnd[0].length)}`;
+  const newline = text.indexOf('\n', openIndex);
+  const lineEnd = newline === -1 ? text.length : newline;
+  let onLine = lexed.tokens.filter((token) => token.start > openIndex && token.start < lineEnd && token.type !== 'nl');
+  let anchor = openIndex + 1;
+  const arrow = onLine.findIndex((token) => isPunct(token, '->'));
+  const parameter = (token) => token.type === 'word' || isPunct(token, ',') || isPunct(token, ':');
+  if (arrow !== -1 && onLine.slice(0, arrow).every(parameter)) {
+    anchor = onLine[arrow].end;
+    onLine = onLine.slice(arrow + 1);
+  }
+  if (onLine.length === 0 && newline !== -1) {
+    return `${text.slice(0, newline + 1)}${lines}${eol}${text.slice(newline + 1)}`;
+  }
   // Code follows the brace on its line (a one-line `repositories { google() }`):
   // move it to its own line so it never ends up after the end marker's
   // comment, indented like the block so later prebuilds produce the same text.
-  return `${head}${eol}${lines}${eol}${indent}${rest.replace(/^[ \t]*/, '')}`;
+  return `${text.slice(0, anchor)}${eol}${lines}${eol}${indent}${text.slice(anchor).replace(/^[ \t]*/, '')}`;
 }
 
 // Inserts the lines of `insertion` in front of the `}` at closeIndex: at the
@@ -563,7 +578,7 @@ function injectIntoBlock(text, lexed, outer, options) {
   if (repositories) {
     const indent = blockIndent(text, repositories.open, repositories.close);
     const managed = managedRepositoriesBlock(repositoryUrls(lexed.tokens, repositories), options, indent);
-    return managed ? insertAfterBrace(text, repositories.open, managed, indent) : text;
+    return managed ? insertAfterBrace(text, lexed, repositories.open, managed, indent) : text;
   }
   const managed = managedWrapper(['repositories'], options, blockIndent(text, outer.open, outer.close));
   return managed ? insertBeforeBrace(text, outer.close, managed) : text;
@@ -573,11 +588,21 @@ const REPOSITORIES_MODES = new Set(['PREFER_PROJECT', 'PREFER_SETTINGS', 'FAIL_O
 // Repository modes that make Gradle use only the settings repositories.
 const SETTINGS_ONLY_MODES = new Set(['PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
 // A line break does not end a statement after these, or before CONTINUES_BEFORE.
+// Tokens that also end complete lines (`x!!`, `as String?`, `Map<K, V>`) are
+// left out: a line read as ended too early only makes a value unreadable.
 const CONTINUES_AFTER = new Set([
-  '=', '.', '?.', ',', '(', '[', '+', '-', '*', '/', '%', '&&', '||', '?', ':', '?:', '->', '==', '!=',
-  '<', '>', '<=', '>=', '!', '+=', '-=', '*=', '/=', '%=', '..', '::',
+  '=', '.', '?.', ',', '(', '[', '+', '-', '*', '/', '%', '&&', '||', ':', '?:', '->', '==', '!=',
+  '<', '<=', '>=', '+=', '-=', '*=', '/=', '%=', '..', '::',
 ]);
 const CONTINUES_BEFORE = new Set(['.', '?.', '?:', '&&', '||']);
+
+// Whether the line ending after tokens[index] continues the expression. A
+// `*` after a `.` ends a wildcard import.
+function continuesAfter(tokens, index) {
+  const token = tokens[index];
+  if (token.type !== 'punct' || !CONTINUES_AFTER.has(token.value)) return false;
+  return !(token.value === '*' && isPunct(tokens[index - 1], '.'));
+}
 
 function modeScope(mode) {
   return SETTINGS_ONLY_MODES.has(mode) ? 'settings' : 'project';
@@ -626,7 +651,7 @@ function statementEnd(tokens, match, from, to) {
       while (before > from && tokens[before].type === 'nl') before -= 1;
       const after = tokens[skipLineBreaks(tokens, index, to)];
       const continues =
-        (tokens[before].type === 'punct' && CONTINUES_AFTER.has(tokens[before].value)) ||
+        continuesAfter(tokens, before) ||
         (after !== undefined && after.type === 'punct' && CONTINUES_BEFORE.has(after.value));
       if (!continues) return index;
     }
@@ -753,34 +778,53 @@ function statementHead(tokens, index, from) {
   if (before.type !== 'nl') return result(false);
   let previous = start - 1;
   while (previous >= from && tokens[previous].type === 'nl') previous -= 1;
-  return result(previous < from || !(tokens[previous].type === 'punct' && CONTINUES_AFTER.has(tokens[previous].value)));
+  return result(previous < from || !continuesAfter(tokens, previous));
 }
 
 const isKeyword = (token, value) => isWord(token, value) && !token.quoted;
 
-// Whether the word at index begins a statement that runs with the code around
-// it: not part of an expression, and not the braceless body of an if, else,
-// loop or when branch (`if (useMaven)\n    repositories { … }`).
-function beginsStatement(tokens, index) {
-  const head = statementHead(tokens, index, 0);
-  if (!head.starts) return false;
-  let before = head.start - 1;
+// Whether the statement starting at tokens[start] is the braceless body of an
+// if, else, loop or when branch (`if (useMaven)\n    repositories { … }`),
+// which runs only when that head lets it.
+function bracelessBody(tokens, start) {
+  let before = start - 1;
   while (before >= 0 && tokens[before].type === 'nl') before -= 1;
-  if (before < 0) return true;
+  if (before < 0) return false;
   const token = tokens[before];
-  if (isKeyword(token, 'else') || isKeyword(token, 'do') || isPunct(token, '->')) return false;
-  if (!isPunct(token, ')')) return true;
-  let depth = 0;
-  for (let at = before; at >= 0; at -= 1) {
-    if (isPunct(tokens[at], ')')) depth += 1;
-    if (isPunct(tokens[at], '(')) depth -= 1;
-    if (depth === 0) {
-      let word = at - 1;
-      while (word >= 0 && tokens[word].type === 'nl') word -= 1;
-      return !['if', 'for', 'while'].some((keyword) => isKeyword(tokens[word], keyword));
-    }
+  if (isKeyword(token, 'else') || isKeyword(token, 'do') || isPunct(token, '->')) return true;
+  if (!isPunct(token, ')')) return false;
+  const opener = openerOf(tokens, before);
+  let word = opener - 1;
+  while (word >= 0 && tokens[word].type === 'nl') word -= 1;
+  if (!['if', 'for', 'while'].some((keyword) => isKeyword(tokens[word], keyword))) return false;
+  // The `while (…)` that ends a `do { … }` loop has no body.
+  let end = word - 1;
+  while (end >= 0 && tokens[end].type === 'nl') end -= 1;
+  if (isKeyword(tokens[word], 'while') && isPunct(tokens[end], '}')) {
+    let head = openerOf(tokens, end) - 1;
+    while (head >= 0 && tokens[head].type === 'nl') head -= 1;
+    if (isKeyword(tokens[head], 'do')) return false;
   }
   return true;
+}
+
+// The index of the bracket opening the one that closes at tokens[close].
+function openerOf(tokens, close) {
+  let depth = 0;
+  for (let at = close; at >= 0; at -= 1) {
+    if (tokens[at].type !== 'punct') continue;
+    if ([')', ']', '}'].includes(tokens[at].value)) depth += 1;
+    if (['(', '[', '{'].includes(tokens[at].value)) depth -= 1;
+    if (depth === 0) return at;
+  }
+  return -1;
+}
+
+// Whether the word at index begins a statement that runs with the code around
+// it: not part of an expression, and not a braceless body.
+function beginsStatement(tokens, index) {
+  const head = statementHead(tokens, index, 0);
+  return head.starts && !bracelessBody(tokens, head.start);
 }
 
 // Reads the repositoriesMode assignments of a lexed settings script. The mode
@@ -839,6 +883,15 @@ function readRepositoryModes(tokens) {
             isWord(tokens[from + offset + 2], 'dependencyResolutionManagement'))),
     );
 
+  // Whether the statement holding the word at index runs in place within
+  // [from, …): it begins a statement, and unless it is the first statement of
+  // a braceless branch body (from), it is not one left over from a head
+  // whose body sits on a later line (`for (…)\n    if (…)\n        …`).
+  const inPlace = (index, from) => {
+    const head = statementHead(tokens, index, from);
+    return head.starts && (head.start <= from || !bracelessBody(tokens, head.start));
+  };
+
   // Code that does not run in place: it must not reach the mode, and a
   // `return` in it may leave the enclosing block with the current scopes.
   function elsewhere(from, to, current, escaped, closure = false) {
@@ -864,8 +917,8 @@ function readRepositoryModes(tokens) {
     let exhaustive = false;
     for (;;) {
       let after = branches[branches.length - 1].end;
-      if (isPunct(tokens[after], ';')) after += 1;
-      const elseIndex = skipLineBreaks(tokens, after, to);
+      while (after < to && (tokens[after].type === 'nl' || isPunct(tokens[after], ';'))) after += 1;
+      const elseIndex = after;
       if (!isKeyword(tokens[elseIndex], 'else')) break;
       const nextIf = skipLineBreaks(tokens, elseIndex + 1, to);
       const nextCondition = skipLineBreaks(tokens, nextIf + 1, to);
@@ -897,7 +950,7 @@ function readRepositoryModes(tokens) {
         token.type === 'word' && !token.quoted && !isPunct(tokens[index - 1], '.') && !isPunct(tokens[index - 1], '?.');
       // An `if` inside an expression (`x ?: if (…) …`) may not run; its parts
       // are read as the expression's below.
-      if (keyword && token.value === 'if' && statementHead(tokens, index, from).starts) {
+      if (keyword && token.value === 'if' && inPlace(index, from)) {
         const chain = ifChain(index, to, current);
         if (chain !== null) {
           current = chain.possible;
@@ -936,7 +989,7 @@ function readRepositoryModes(tokens) {
         }
       }
       if (keyword && (token.value === 'return' || token.value === 'throw')) {
-        const leaves = statementHead(tokens, index, from).starts;
+        const leaves = inPlace(index, from);
         if (token.value === 'return') escaped = union(escaped, current);
         // A return or throw inside an expression (`x ?: return`) may not run.
         if (leaves) return { possible: new Set(), escaped };
@@ -946,7 +999,7 @@ function readRepositoryModes(tokens) {
       if (isWord(token) && MODE_WORDS.has(token.value)) {
         const assignment = token.value === 'repositoriesMode' ? modeAssignment(tokens, match, index, to) : null;
         const head = statementHead(tokens, index, from);
-        if (assignment !== null && head.starts && head.qualified) {
+        if (assignment !== null && head.qualified && inPlace(index, from)) {
           if (assignment.scope === 'unknown') opaque = true;
           current = new Set([assignment.scope]);
           index = Math.max(assignment.end, index + 1);
@@ -961,7 +1014,7 @@ function readRepositoryModes(tokens) {
         const block = isWord(tokens[index - 1], 'dependencyResolutionManagement')
           ? statementHead(tokens, index - 1, from)
           : null;
-        if (token.value === '{' && block !== null && block.starts && block.qualified) {
+        if (token.value === '{' && block !== null && block.qualified && inPlace(index - 1, from)) {
           // A return inside the block leaves the block, not the script.
           const inner = sequence(index + 1, end, current);
           current = union(inner.possible, inner.escaped);
@@ -1057,12 +1110,15 @@ const shifted = (token, by) => ({ ...token, start: token.start + by, end: token.
 // Groovy slashy string opened earlier, for one).
 function assertEditKeepsCode(before, after, language, file) {
   if (before === after) return;
-  let prefix = 0;
-  while (prefix < before.length && before[prefix] === after[prefix]) prefix += 1;
+  const original = lexGradle(before, language).tokens;
+  let common = 0;
+  while (common < before.length && before[common] === after[common]) common += 1;
+  // Back to the end of the last token before the change, so the inserted
+  // span never starts inside a comment it happens to share a prefix with.
+  const prefix = original.reduce((end, token) => (token.end <= common ? Math.max(end, token.end) : end), 0);
   const limit = Math.min(before.length, after.length) - prefix;
   let suffix = 0;
   while (suffix < limit && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix += 1;
-  const original = lexGradle(before, language).tokens;
   const inserted = lexGradle(after.slice(prefix, after.length - suffix), language).tokens;
   const expected = [
     ...original.filter((token) => token.end <= prefix),

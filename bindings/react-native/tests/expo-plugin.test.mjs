@@ -1019,3 +1019,79 @@ test('an edit that would change how Groovy reads the script is refused', () => {
   assert.match(appended.slice(regex.length), /^\/\/ @xybrid\/react-native repositories begin\nallprojects \{\n {4}repositories \{\n {8}maven \{/);
   assert.equal(plugin.injectProjectRepositories(appended, plugin.normalizeOptions({})), appended);
 });
+
+test('a statement left over from a braceless head on an earlier line is not read as running', () => {
+  const set = (mode) => `repositoriesMode.set(RepositoriesMode.${mode})`;
+  const kotlin = [
+    `dependencyResolutionManagement {\n    if (ci)\n        if (strict)\n            ${set('FAIL_ON_PROJECT_REPOS')}\n}\n`,
+    `dependencyResolutionManagement {\n    if (strict)\n        for (i in 1..1)\n            ${set('FAIL_ON_PROJECT_REPOS')}\n}\n`,
+    `dependencyResolutionManagement {\n    while (n++ < 1)\n        if (strict)\n            ${set('FAIL_ON_PROJECT_REPOS')}\n}\n`,
+    // Lines that end in `?`, `!!` or `>` are complete statements.
+    `dependencyResolutionManagement {\n    val strict = System.getProperty("strict") as String?\n    if (strict == "true")\n        ${set('FAIL_ON_PROJECT_REPOS')}\n}\n`,
+    `dependencyResolutionManagement {\n    val home = System.getenv("HOME")!!\n    if (home.isEmpty())\n        ${set('FAIL_ON_PROJECT_REPOS')}\n}\n`,
+    `dependencyResolutionManagement {\n    val unused = if (strict)\n        ${set('FAIL_ON_PROJECT_REPOS')}\n    else Unit\n}\n`,
+  ];
+  for (const settings of kotlin) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings, null, 'kt'), /plugin option repositoriesMode/, settings);
+  }
+  const groovy = [
+    `dependencyResolutionManagement {\n    for (task in gradle.startParameter.taskNames)\n        if (task == 'looseRepos')\n            return\n    ${set('FAIL_ON_PROJECT_REPOS')}\n}\n`,
+    // A `;` line between a braceless branch and its else.
+    `dependencyResolutionManagement {\n    if (System.getProperty('strict'))\n        ${set('FAIL_ON_PROJECT_REPOS')}\n    ;\n    else\n        ${set('PREFER_PROJECT')}\n}\n`,
+  ];
+  for (const settings of groovy) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings), /plugin option repositoriesMode/, settings);
+  }
+  // A wildcard import and a do-while tail end their lines.
+  const strict = `dependencyResolutionManagement {\n    ${set('FAIL_ON_PROJECT_REPOS')}\n}\n`;
+  assert.equal(plugin.settingsRepositoryMode(`import java.util.*\n${strict}`, null, 'kt'), 'settings');
+  assert.equal(plugin.settingsRepositoryMode(`import org.gradle.api.initialization.resolve.*\n${strict}`), 'settings');
+  assert.equal(plugin.settingsRepositoryMode(`do { attempts++ } while (attempts < 3)\n${strict}`), 'settings');
+});
+
+test('comments and closure parameters on the brace line stay where they are', () => {
+  const options = plugin.normalizeOptions({});
+  // A comment as the block's first line.
+  for (const [settings, language] of [
+    ["dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories {\n        // mavenLocal()\n        google()\n    }\n}\n", 'groovy'],
+    ['dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories {\n        /* Required for CI */\n        google()\n    }\n}\n', 'kt'],
+  ]) {
+    const first = plugin.injectSettingsRepositories(settings, options, language).text;
+    assert.match(first, /repositories \{\n {8}\/\/ @xybrid\/react-native repositories begin/);
+    assert.equal(plugin.injectSettingsRepositories(first, options, language).text, first);
+    assert.equal(plugin.projectRepositoriesFor(first, options, 'settings'), settings);
+  }
+  const generated =
+    "allprojects {\n  repositories {\n// @generated begin vendor-maven - expo prebuild (DO NOT MODIFY) sync-abc\n    maven { url 'https://vendor.example/maven' }\n// @generated end vendor-maven\n    google()\n  }\n}\n";
+  const build = plugin.injectProjectRepositories(generated, options);
+  assert.equal(plugin.injectProjectRepositories(build, options), build);
+  assert.equal(plugin.projectRepositoriesFor(build, options, 'settings'), generated);
+  // A comment after the brace stays on the brace's line.
+  const commented =
+    'dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories { // order matters\n        google()\n    }\n}\n';
+  const once = plugin.injectSettingsRepositories(commented, options, 'kt').text;
+  assert.match(once, /repositories \{ \/\/ order matters\n {8}\/\/ @xybrid\/react-native repositories begin/);
+  assert.equal(plugin.injectSettingsRepositories(once, options, 'kt').text, once);
+  assert.equal(plugin.projectRepositoriesFor(once, options, 'settings'), commented);
+  // A closure's parameters stay first in the closure.
+  const handler =
+    "dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n    repositories { handler ->\n        handler.mavenCentral()\n    }\n}\n";
+  const withHandler = plugin.injectSettingsRepositories(handler, options).text;
+  assert.match(withHandler, /repositories \{ handler ->\n {8}\/\/ @xybrid\/react-native repositories begin/);
+  assert.equal(plugin.injectSettingsRepositories(withHandler, options).text, withHandler);
+  assert.equal(plugin.projectRepositoriesFor(withHandler, options, 'settings'), handler);
+  const oneLine = "allprojects { repositories { r -> r.google() } }\n";
+  const moved = plugin.injectProjectRepositories(oneLine, options);
+  assert.match(moved, /repositories \{ r ->\n {4}\/\/ @xybrid\/react-native repositories begin[\s\S]*end\n {4}r\.google\(\) \} \}\n$/);
+  assert.equal(plugin.injectProjectRepositories(moved, options), moved);
+});
+
+test('a stray begin marker never takes the code after it when the managed lines are stripped', () => {
+  const options = plugin.normalizeOptions({});
+  const buildGradle =
+    'buildscript {\n    // @xybrid/react-native repositories begin\n    repositories {\n        google()\n    }\n    dependencies {\n        classpath("com.android.tools.build:gradle")\n    }\n}\nallprojects {\n    repositories {\n        google()\n    }\n}\napply plugin: "com.facebook.react.rootproject"\n';
+  const first = plugin.injectProjectRepositories(buildGradle, options);
+  assert.equal(plugin.injectProjectRepositories(first, options), first);
+  assert.equal(plugin.projectRepositoriesFor(first, options, 'settings'), buildGradle);
+  assertGradleScriptIntact(first);
+});
