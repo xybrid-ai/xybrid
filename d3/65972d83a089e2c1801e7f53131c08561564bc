@@ -1,0 +1,24 @@
+bindings/react-native/tests/expo-plugin.test.mjs
+  s_b80badfb26e3d0::t_d68270e5d4e89b 1022-1097
+bindings/react-native/plugin/index.js
+  s_b80badfb26e3d0::t_b3d6bfb443f7c2 796-806,811-820
+  s_b80badfb26e3d0::t_7f4330e842e48b 591-592,594-595,599-606,654,781,786-790,792,794-795,821-829,886-894,920-921,953,992,1002,1017
+  s_b80badfb26e3d0::t_da3c06da498521 119-122,124,126,128,130,514-518,521-525,528-533,537,581,1113-1118
+  s_b80badfb26e3d0::t_4bd45064cd3114 526-527
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "d365972d83a089e2c1801e7f53131c08561564bc",
+  "prompts": {},
+  "sessions": {
+    "s_b80badfb26e3d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "75ef2696-91a7-461f-a163-f192db5b9af9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
