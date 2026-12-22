@@ -230,7 +230,7 @@ test('one-line repository blocks stay valid Gradle across prebuilds', () => {
     buildGradle,
   });
   assertGradleScriptIntact(state.buildGradle);
-  assert.match(state.buildGradle, /repositories end\n {8}google\(\); mavenCentral\(\) \} \}/);
+  assert.match(state.buildGradle, /repositories end\n {4}google\(\); mavenCentral\(\) \} \}/);
   for (let i = 0; i < 2; i += 1) {
     const again = run(plugin(fresh(), { preview: '0.25.0-dev.abcdef123456.5' }), {
       settingsGradle: 'rootProject.name = "x"\n',
@@ -244,7 +244,7 @@ test('one-line repository blocks stay valid Gradle across prebuilds', () => {
     settingsGradle: 'rootProject.name = "x"\n',
     buildGradle: state.buildGradle,
   });
-  assert.equal(off.buildGradle, `allprojects { repositories {\n        google(); mavenCentral() } }\n`);
+  assert.equal(off.buildGradle, `allprojects { repositories {\n    google(); mavenCentral() } }\n`);
   assertGradleScriptIntact(off.buildGradle);
 });
 
@@ -307,7 +307,10 @@ dependencyResolutionManagement {
 rootProject.name = "x"
 `;
   const state = run(plugin(fresh()), { settingsGradle: settings, buildGradle: 'allprojects { repositories { google() } }\n' });
-  assert.match(state.settingsGradle, /dependencyResolutionManagement \{\s*repositoriesMode\.set\(RepositoriesMode\.PREFER_SETTINGS\)\s*repositories \{/);
+  assert.match(
+    state.settingsGradle,
+    /dependencyResolutionManagement \{\s*repositoriesMode\.set\(RepositoriesMode\.PREFER_SETTINGS\)\s*\/\/ @xybrid\/react-native repositories begin\s*repositories \{/,
+  );
   assert.match(state.settingsGradle, /includeGroup\("ai\.xybrid"\)/);
   assert.doesNotMatch(state.buildGradle, /xybrid\.dev/);
 });
@@ -463,7 +466,7 @@ test('the example dev plugin keeps same-line Gradle code out of its comment', ()
     }).buildGradle;
     outputs.push(buildGradle);
     assertGradleScriptIntact(buildGradle);
-    assert.match(buildGradle, /mavenLocal\(\) \/\/ @xybrid\/react-native example: working-tree SDK first\n {6}google\(\) \} \}/);
+    assert.match(buildGradle, /mavenLocal\(\) \/\/ @xybrid\/react-native example: working-tree SDK first\n {4}google\(\) \} \}/);
   }
   assert.equal(outputs[1], outputs[0]);
   assert.equal(outputs[2], outputs[0]);
@@ -502,7 +505,7 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
     // Registered first, so Expo runs it after the example's own project mod.
     const config = dev({ mods: { project: [commentBeforeRepositories] } });
     const state = run(config, { projectRoot: root, settingsGradle: 'rootProject.name = "example"\n' });
-    assert.match(state.buildGradle, /\/\/ host note\n {2}ext\.answer = 42\n {2}repositories \{\n {6}mavenLocal\(\)/);
+    assert.match(state.buildGradle, /\/\/ host note\n {2}ext\.answer = 42\n {2}repositories \{\n {4}mavenLocal\(\)/);
     assert.equal((state.buildGradle.match(/mavenLocal\(\)/g) || []).length, 1);
     const allprojects = state.buildGradle.slice(state.buildGradle.indexOf('allprojects'));
     assert.ok(allprojects.indexOf('mavenLocal()') < allprojects.indexOf('maven.xybrid.dev/releases'));
@@ -542,7 +545,7 @@ test('mode constants and block names inside strings are not code', () => {
   const dev = loadDevPlugin();
   const local = run(dev(fresh(), { repositories: false }), { settingsGradle: 'rootProject.name = "x"\n', buildGradle });
   assert.match(local.buildGradle, /ext\.repositoryExample = "repositories \{ mavenCentral\(\) \}"\n/);
-  assert.match(local.buildGradle, /repositories \{\n {6}mavenLocal\(\)/);
+  assert.match(local.buildGradle, /repositories \{\n {8}mavenLocal\(\)/);
 });
 
 test('conditional repository modes that disagree need the repositoriesMode option', () => {
@@ -568,4 +571,451 @@ test('conditional repository modes that disagree need the repositoriesMode optio
     'settings',
   );
   assert.throws(() => plugin(fresh(), { repositoriesMode: 'STRICT' }), /repositoriesMode must be one of/);
+});
+
+test('every Groovy and Kotlin string form, and Kotlin nested comments, are skipped', () => {
+  const strict = (before) =>
+    `${before}\ndependencyResolutionManagement {\n  repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n  repositories {\n    google()\n  }\n}\n`;
+  for (const [before, language] of [
+    ['def hint = """A literal " character"""', 'groovy'],
+    ["def hint = '''It's a ' quote'''", 'groovy'],
+    ['def nested = "${ "\\"}" }"', 'groovy'],
+    ['def half = total / 2 / (count) // not a slashy string', 'groovy'],
+    ['/* see src/*.kt */', 'groovy'],
+    ['val path = """C:\\"""', 'kt'],
+    ['val quote = \'"\'', 'kt'],
+    ['val money = "${\'$\'}{price}"', 'kt'],
+    ['/* outer /* inner */ still a comment " */', 'kt'],
+  ]) {
+    const settings = strict(before);
+    assert.equal(plugin.settingsRepositoryMode(settings, null, language), 'settings', before);
+    const { text } = plugin.injectSettingsRepositories(settings, plugin.normalizeOptions({}), language);
+    assert.ok(text.startsWith(`${before}\n`), before);
+    assert.match(text, /repositories \{\n {4}\/\/ @xybrid\/react-native repositories begin/, before);
+    assertGradleScriptIntact(text.slice(before.length));
+  }
+  // Slashy strings are read, but a script that has one needs the option: the
+  // plugin then adds a block of its own at the end of the script.
+  for (const before of ['def quote = /"/', 'def pattern = $/ " ${"}"} /$']) {
+    const settings = strict(before);
+    assert.throws(() => plugin.settingsRepositoryMode(settings), /plugin option repositoriesMode/, before);
+    const options = plugin.normalizeOptions({ repositoriesMode: 'PREFER_SETTINGS' });
+    const { text } = plugin.injectSettingsRepositories(settings, options);
+    assert.ok(text.startsWith(settings.trimEnd()), before);
+    assert.match(text, /\n\/\/ @xybrid\/react-native repositories begin\ndependencyResolutionManagement \{\n {4}repositories \{\n {8}maven \{/);
+    assert.equal(plugin.injectSettingsRepositories(text, options).text, text);
+  }
+  // A Kotlin nested comment hides the whole block; the same text in Groovy
+  // ends the comment at the first `*/`.
+  const commented = '/* a /* b */ dependencyResolutionManagement { repositories { } } */\n';
+  assert.equal(plugin.settingsRepositoryMode(commented, null, 'kt'), 'none');
+  // A block name inside a triple-quoted string is not the real block.
+  for (const [declaration, language] of [
+    ['val example = """println("repositories { mavenCentral() }")"""', 'kt'],
+    ['def example = """println("repositories { mavenCentral() }")"""', 'groovy'],
+  ]) {
+    const buildGradle = `allprojects {\n    ${declaration}\n    repositories {\n        google()\n    }\n}\n`;
+    const text = plugin.injectProjectRepositories(buildGradle, plugin.normalizeOptions({}), language);
+    assert.ok(text.includes(`    ${declaration}\n    repositories {\n        // @xybrid/react-native repositories begin`), language);
+  }
+});
+
+test("Expo's generated build.gradle keeps its string braces and gets the repository once", () => {
+  const buildGradle = `buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+allprojects {
+    repositories {
+        maven {
+            // Android JSC is installed from npm
+            url(new File(['node', '--print', "require.resolve('jsc-android/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim(), '../dist'))
+        }
+        google()
+        mavenCentral()
+        maven { url 'https://www.jitpack.io' }
+    }
+}
+apply plugin: "expo-root-project"
+`;
+  let state = run(plugin(fresh()), { settingsGradle: 'rootProject.name = "x"\n', buildGradle });
+  for (let i = 0; i < 2; i += 1) {
+    state = run(plugin(fresh()), { settingsGradle: 'rootProject.name = "x"\n', buildGradle: state.buildGradle });
+  }
+  assert.match(state.buildGradle, /allprojects \{\n {4}repositories \{\n {8}\/\/ @xybrid\/react-native repositories begin/);
+  assert.equal((state.buildGradle.match(/maven\.xybrid\.dev\/releases/g) || []).length, 1);
+  assert.ok(state.buildGradle.includes("{ paths: [require.resolve('react-native/package.json')] }"));
+  // A repository already declared with a trailing slash or single quotes counts.
+  for (const declared of ["maven { url 'https://maven.xybrid.dev/releases/' }", 'maven { url = uri("https://maven.xybrid.dev/releases") }']) {
+    const existing = buildGradle.replace("maven { url 'https://www.jitpack.io' }", declared);
+    assert.equal(run(plugin(fresh()), { settingsGradle: 'rootProject.name = "x"\n', buildGradle: existing }).buildGradle, existing);
+  }
+});
+
+test('a later plain assignment settles the mode; a branch that can leave another mode needs the option', () => {
+  const settings = (body) => `dependencyResolutionManagement {\n${body}\n  repositories { google() }\n}\n`;
+  const set = (mode) => `repositoriesMode.set(RepositoriesMode.${mode})`;
+  const settled = {
+    // An earlier conditional assignment is replaced by the plain one after it.
+    'if (flag) {\n    PROJECT\n  }\n  SETTINGS': 'settings',
+    'if (flag) { STRICT } else { PROJECT }\n  SETTINGS': 'settings',
+    // Branches of an if / else if / else chain that agree.
+    'if (a) { STRICT } else if (b) { SETTINGS } else { STRICT }': 'settings',
+    'if (a) {\n    STRICT\n  }\n  else {\n    SETTINGS\n  }': 'settings',
+    'if (a) STRICT\n  else SETTINGS': 'settings',
+    // An if without an else that cannot change the scope.
+    'SETTINGS\n  if (a) { STRICT }': 'settings',
+    // Reads and unrelated ifs do not count.
+    'if (a) { println(repositoriesMode.get()) }\n  SETTINGS': 'settings',
+    'do { attempts++ } while (attempts < 3)\n  SETTINGS': 'settings',
+    // A thrown path fails the build; a return leaves only this block.
+    'if (a) {\n    PROJECT\n    throw new GradleException("unsupported")\n  }\n  SETTINGS': 'settings',
+    'SETTINGS\n  if (a) return\n  STRICT': 'settings',
+  };
+  const ambiguous = [
+    // No else: Gradle's default PREFER_PROJECT stays when the condition is false.
+    'if (useSettingsOnly) { SETTINGS }',
+    'if (a) { SETTINGS } else if (b) { STRICT }',
+    'SETTINGS\n  if (a) { PROJECT }',
+    'if (a) { STRICT } else { PROJECT }',
+    // Closures, loops and `when` may run any number of times.
+    'gradle.settingsEvaluated { SETTINGS }',
+    'flags.each { SETTINGS }',
+    'while (retry) SETTINGS',
+    'for (mode in modes)\n    SETTINGS',
+    // An assignment inside an expression may not run.
+    'useStrict && STRICT',
+    'useStrict &&\n    STRICT',
+    // A return in the block keeps the mode set before it.
+    'PROJECT\n  if (a) return\n  SETTINGS',
+  ];
+  const modes = { STRICT: 'FAIL_ON_PROJECT_REPOS', SETTINGS: 'PREFER_SETTINGS', PROJECT: 'PREFER_PROJECT' };
+  const expand = (body) => body.replace(/\b(STRICT|SETTINGS|PROJECT)\b/g, (name) => set(modes[name]));
+  for (const [body, scope] of Object.entries(settled)) {
+    assert.equal(plugin.settingsRepositoryMode(settings(`  ${expand(body)}`)), scope, body);
+  }
+  for (const body of ambiguous) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings(`  ${expand(body)}`)), /set the plugin option\s+repositoriesMode/i, body);
+    assert.equal(plugin.settingsRepositoryMode(settings(`  ${expand(body)}`), 'PREFER_SETTINGS'), 'settings', body);
+  }
+  assert.throws(
+    () => plugin.settingsRepositoryMode(settings(`  when (x) {\n    "a" -> ${set('PREFER_SETTINGS')}\n    else -> ${set('PREFER_PROJECT')}\n  }`), null, 'kt'),
+    /settings\.gradle\.kts sets repositoriesMode/,
+  );
+  // dependencyResolutionManagement reached as a property, outside any block.
+  assert.equal(plugin.settingsRepositoryMode(`dependencyResolutionManagement.${set('PREFER_SETTINGS')}\n`), 'settings');
+  // A top-level return ends the script, so the mode set before it can be final.
+  assert.throws(
+    () =>
+      plugin.settingsRepositoryMode(
+        `if (legacy) {\n  dependencyResolutionManagement.${set('PREFER_SETTINGS')}\n  return\n}\ndependencyResolutionManagement.${set('PREFER_PROJECT')}\n`,
+      ),
+    /set the plugin option\s+repositoriesMode/i,
+  );
+});
+
+test('a mode name passed to valueOf is read; a mode from a variable or expression needs the option', () => {
+  const settings = (value) => `dependencyResolutionManagement {\n  repositoriesMode.set(${value})\n}\n`;
+  for (const [value, language] of [
+    ['RepositoriesMode.valueOf("FAIL_ON_PROJECT_REPOS")', 'groovy'],
+    ["RepositoriesMode.valueOf('PREFER_SETTINGS')", 'groovy'],
+    ['RepositoriesMode.valueOf("FAIL_ON_PROJECT_REPOS")', 'kt'],
+    ['enumValueOf<RepositoriesMode>("PREFER_SETTINGS")', 'kt'],
+    ['org.gradle.api.initialization.resolve.RepositoriesMode.PREFER_SETTINGS', 'kt'],
+  ]) {
+    assert.equal(plugin.settingsRepositoryMode(settings(value), null, language), 'settings', value);
+  }
+  assert.equal(plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  repositoriesMode = RepositoriesMode.PREFER_SETTINGS\n}\n', null, 'kt'), 'settings');
+  assert.equal(plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  repositoriesMode.set RepositoriesMode.PREFER_SETTINGS\n}\n'), 'settings');
+  for (const value of [
+    'chosenMode',
+    'RepositoriesMode.valueOf(modeName)',
+    'RepositoriesMode.valueOf("${prefix}_SETTINGS")',
+    'strict ? RepositoriesMode.FAIL_ON_PROJECT_REPOS : RepositoriesMode.PREFER_PROJECT',
+    'Other.PREFER_SETTINGS',
+  ]) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings(value)), /set the plugin option\s+repositoriesMode/i, value);
+  }
+  assert.throws(
+    () => plugin.settingsRepositoryMode('dependencyResolutionManagement {\n  repositoriesMode.convention(RepositoriesMode.PREFER_SETTINGS)\n}\n'),
+    /repositoriesMode/,
+  );
+});
+
+test('the finalized mod honors the repositoriesMode option for conditional settings', () => {
+  const conditional =
+    'dependencyResolutionManagement {\n  if (useSettingsOnly) {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n  } else {\n    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n  }\n  repositories { google() }\n}\n';
+  withProjectRoot((root) => {
+    const state = run(plugin(fresh(), { repositoriesMode: 'FAIL_ON_PROJECT_REPOS' }), { settingsGradle: conditional, projectRoot: root });
+    assert.match(state.settingsGradle, /maven\.xybrid\.dev\/releases/);
+    assert.equal(state.buildGradle, BUILD_GRADLE);
+  });
+  withProjectRoot((root) => {
+    // A later settings mod drops the plugin's block: the finalized mod puts
+    // it back, still following the option.
+    const dropManaged = (cfg) => {
+      cfg.modResults.contents = cfg.modResults.contents.replace(/\n[ \t]*\/\/ @xybrid\/react-native repositories begin[\s\S]*?repositories end/, '');
+      return cfg;
+    };
+    const config = plugin({ mods: { settings: [dropManaged] } }, { repositoriesMode: 'PREFER_SETTINGS' });
+    const state = run(config, { settingsGradle: conditional, projectRoot: root });
+    assert.match(state.settingsGradle, /maven\.xybrid\.dev\/releases/);
+    assert.equal(state.buildGradle, BUILD_GRADLE);
+  });
+  withProjectRoot((root) => {
+    assert.throws(() => run(plugin(fresh()), { settingsGradle: conditional, projectRoot: root }), /repositoriesMode/);
+  });
+});
+
+test('Kotlin settings scripts are lexed as Kotlin on disk', () => {
+  withProjectRoot((root) => {
+    // In Groovy the backslash would escape the closing quotes and leave the
+    // rest of the script inside an unterminated string.
+    const settings =
+      'val windowsPath = """C:\\"""\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories {\n        google()\n    }\n}\n';
+    assert.throws(() => plugin.settingsRepositoryMode(settings), /plugin option repositoriesMode/);
+    writeFileSync(join(root, 'settings.gradle.kts'), settings);
+    writeFileSync(join(root, 'build.gradle'), BUILD_GRADLE);
+    plugin.reconcileWrittenScripts(root, plugin.normalizeOptions({}));
+    assert.match(readFileSync(join(root, 'settings.gradle.kts'), 'utf8'), /repositories \{\n {8}\/\/ @xybrid\/react-native repositories begin/);
+    assert.equal(readFileSync(join(root, 'build.gradle'), 'utf8'), BUILD_GRADLE);
+    // A project mod that runs before the settings mod reads the .kts file
+    // from disk with the same lexer.
+    const config = plugin({ mods: { project: [(cfg) => cfg] } });
+    delete config.mods.finalized;
+    const state = run(config, { projectRoot: root, settingsGradle: settings, language: 'kt' });
+    assert.equal(state.buildGradle, BUILD_GRADLE);
+  });
+});
+
+test('a mode set through the dependencyResolutionManagement property gets a settings block', () => {
+  const settings = 'dependencyResolutionManagement.repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\nrootProject.name = "x"\n';
+  const state = run(plugin(fresh()), { settingsGradle: settings });
+  assert.match(state.settingsGradle, /\n\/\/ @xybrid\/react-native repositories begin\ndependencyResolutionManagement \{\n {4}repositories \{\n {8}maven \{/);
+  assert.equal(state.buildGradle, BUILD_GRADLE);
+  assertGradleScriptIntact(state.settingsGradle);
+  const again = run(plugin(fresh()), { settingsGradle: state.settingsGradle });
+  assert.equal(again.settingsGradle, state.settingsGradle);
+});
+
+test('Groovy division, slashy strings and line continuations are lexed like Groovy', () => {
+  const strict = 'dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n';
+  const cases = [
+    // A division on a continued line, inside parentheses or after a
+    // backslash, followed by a `/` in a comment.
+    `def h = (a\n    / 2)\n${strict}// https://example.com/\n`,
+    `def t = 10 \\\n    / 2\n${strict}// a/b\n`,
+    // Unicode identifiers, currency symbols included, are words, so the `/`
+    // after one divides.
+    `def café = 9\ndef t = café / 3\n${strict}// a/b\n`,
+    `def cost€ = 9\ndef t = cost€ / 3\n${strict}// a/b\n`,
+    // A backslash line continuation inside a string with CRLF line ends.
+    `if (x) {\r\n    throw new GradleException("see \\\r\nhttps://example.com")\r\n}\r\n${strict.replace(/\n/g, '\r\n')}`,
+  ];
+  for (const settings of cases) {
+    assert.equal(plugin.settingsRepositoryMode(settings), 'settings', JSON.stringify(settings));
+  }
+  // Where a `/` could open a slashy string, Groovy closes it at whatever `/`
+  // comes next, Groovy 3 and 4 disagree on some forms, and a lone carriage
+  // return is a line break: the plugin asks for the option instead.
+  for (const settings of [
+    `def t = 10\n    / 2\n${strict}`,
+    `def r = 'x' ==~ $/^a$/$\n${strict}`,
+    `def d = /C:\\tools\\/\n${strict}`,
+    `println $/src/*.kt/$\n${strict}`,
+    `def releasePattern = $/^\\d+$$/$\n${strict}def previewPattern = $/^\\d+-dev/$\n`,
+    `def releasePattern = $/^\\d+$/$\n${strict}def previewPattern = $/^\\d+-dev$/$\n`,
+    `def y = yield / 2\n${strict}// a/b\n`,
+    `// settings\r${strict.replace(/\n/g, '\r')}`,
+  ]) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings), /cannot read for certain/, JSON.stringify(settings));
+  }
+  const buildGradle = 'allprojects {\n    println $/Using repositories { google() }/$\n    repositories {\n        google()\n    }\n}\n';
+  assert.equal(plugin.allprojectsRepositoriesOpen(buildGradle), buildGradle.lastIndexOf('repositories {') + 'repositories '.length);
+});
+
+test('Kotlin multi-dollar strings and backtick names are lexed like Kotlin', () => {
+  const strict = 'dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n';
+  for (const settings of [
+    `val hint = $$"""Gradle placeholders look like \${name"""\n${strict}`,
+    `val hint = $$"one $ and $\${x} and $$\${"}"}"\n${strict}`,
+    'dependencyResolutionManagement {\n    fun `return`() = Unit\n    `return`()\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n',
+  ]) {
+    assert.equal(plugin.settingsRepositoryMode(settings, null, 'kt'), 'settings', JSON.stringify(settings));
+  }
+});
+
+test('a mode the plugin cannot follow, or a block that may not run, needs the option', () => {
+  const set = 'repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)';
+  const kotlin = [
+    // An early return from the block can skip the assignment.
+    `dependencyResolutionManagement {\n    val strict = providers.gradleProperty("strict").orNull ?: return@dependencyResolutionManagement\n    ${set}\n}\n`,
+    `dependencyResolutionManagement {\n    when (providers.gradleProperty("s").orNull) { null -> return@dependencyResolutionManagement; else -> {} }\n    ${set}\n}\n`,
+    `dependencyResolutionManagement {\n    providers.gradleProperty("s").orNull?.let { return@dependencyResolutionManagement }\n    ${set}\n}\n`,
+    `dependencyResolutionManagement {\n    for (x in listOf(1)) { if (x == 1) return@dependencyResolutionManagement }\n    ${set}\n}\n`,
+    // The property reached through a scope function, an alias, a getter or
+    // an expression.
+    `dependencyResolutionManagement {\n    repositoriesMode.apply { set(RepositoriesMode.FAIL_ON_PROJECT_REPOS) }\n}\n`,
+    `dependencyResolutionManagement {\n    with(repositoriesMode) { set(RepositoriesMode.FAIL_ON_PROJECT_REPOS) }\n}\n`,
+    `dependencyResolutionManagement {\n    val mode = repositoriesMode\n    mode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n`,
+    `settings.getDependencyResolutionManagement().getRepositoriesMode().set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n`,
+    `dependencyResolutionManagement {\n    repositoriesMode!!.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n`,
+    `dependencyResolutionManagement {\n    (repositoriesMode).set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n`,
+    // A function that sets the mode when it is called.
+    `fun strict() { dependencyResolutionManagement.repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS) }\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n}\nstrict()\n`,
+    // A block that runs only when an expression lets it.
+    `providers.gradleProperty("lenient").orNull ?: dependencyResolutionManagement {\n    ${set}\n}\n`,
+  ];
+  for (const settings of kotlin) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings, null, 'kt'), /plugin option repositoriesMode/, JSON.stringify(settings));
+  }
+  const groovy = [
+    // A closure that runs later.
+    `gradle.settingsEvaluated { s -> s.dependencyResolutionManagement.${set} }\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n}\n`,
+    `System.getenv('XYBRID_STRICT') && dependencyResolutionManagement {\n    ${set}\n}\n`,
+    `if (System.getenv('L') == null) println('strict off'); else dependencyResolutionManagement { ${set} }\n`,
+    `dependencyResolutionManagement {\n    getRepositoriesMode().set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n`,
+    `dependencyResolutionManagement {\n    repositoriesMode.with { set(RepositoriesMode.FAIL_ON_PROJECT_REPOS) }\n}\n`,
+  ];
+  for (const settings of groovy) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings), /plugin option repositoriesMode/, JSON.stringify(settings));
+  }
+  // assign() is the Kotlin DSL's plain setter; a closure that returns early
+  // before the block does not affect it.
+  assert.equal(plugin.settingsRepositoryMode(`dependencyResolutionManagement {\n    repositoriesMode.assign(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n`, null, 'kt'), 'settings');
+  assert.equal(plugin.settingsRepositoryMode(`gradle.beforeProject { p -> if (p.name == 'x') return }\ndependencyResolutionManagement {\n    ${set}\n}\n`), 'settings');
+});
+
+test('the repositoriesMode option applies when settings sets the mode outside the file', () => {
+  // The mode comes from an applied script the plugin cannot read.
+  const settings = "apply from: 'gradle/repositories.gradle'\nrootProject.name = 'x'\n";
+  assert.equal(plugin.settingsRepositoryMode(settings), 'none');
+  assert.equal(plugin.settingsRepositoryMode(settings, 'PREFER_SETTINGS'), 'settings');
+  const state = run(plugin(fresh(), { repositoriesMode: 'PREFER_SETTINGS' }), { settingsGradle: settings });
+  assert.match(state.settingsGradle, /\n\/\/ @xybrid\/react-native repositories begin\ndependencyResolutionManagement \{\n {4}repositories \{\n {8}maven \{/);
+  assert.equal(state.buildGradle, BUILD_GRADLE);
+  const again = run(plugin(fresh(), { repositoriesMode: 'PREFER_SETTINGS' }), { settingsGradle: state.settingsGradle });
+  assert.equal(again.settingsGradle, state.settingsGradle);
+});
+
+test('a repositories block the plugin adds keeps the script indentation across prebuilds', () => {
+  const settings = "dependencyResolutionManagement {\n  versionCatalogs {\n    libs {\n      from(files('x.toml'))\n    }\n  }\n}\n";
+  const options = plugin.normalizeOptions({});
+  const first = plugin.injectSettingsRepositories(settings, options).text;
+  assert.match(first, /\n {4}\}\n {2}\}\n {2}\/\/ @xybrid\/react-native repositories begin\n {2}repositories \{\n {6}maven \{/);
+  // Stripping the managed lines gives the script back byte for byte.
+  assert.equal(plugin.projectRepositoriesFor(first, options, 'settings'), settings);
+  assert.equal(plugin.injectSettingsRepositories(first, options).text, first);
+});
+
+test('a triple-quoted string closes on the last three quotes of a run in Groovy too', () => {
+  const strict = 'dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n';
+  const settings =
+    `def readme = """Build "app"""" + """\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n}\n"""\n${strict}`;
+  assert.equal(plugin.settingsRepositoryMode(settings), 'settings');
+  assert.equal(plugin.settingsRepositoryMode(`def quip = '''say 'hi''''\n${strict}`), 'settings');
+  const { text } = plugin.injectSettingsRepositories(settings, plugin.normalizeOptions({}));
+  assert.ok(text.indexOf('maven.xybrid.dev') > text.lastIndexOf('"""'), 'repository added to the real block');
+});
+
+test('Kotlin backtick names never hide code or end a block early', () => {
+  const strict = 'dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n';
+  // "$`a\"b`" names the backtick identifier; the string goes on after it.
+  assert.equal(plugin.settingsRepositoryMode(`val \`a"b\` = "x"\nval s = "$\`a"b\`"\n${strict}`, null, 'kt'), 'settings');
+  const options = plugin.normalizeOptions({});
+  for (const name of ['a}', 'x{', 'q"']) {
+    const settings = `dependencyResolutionManagement {\n    val \`${name}\` = 1\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n`;
+    const first = plugin.injectSettingsRepositories(settings, options, 'kt').text;
+    assert.match(first, /\n {4}\/\/ @xybrid\/react-native repositories begin\n {4}repositories \{\n/, name);
+    assert.ok(first.indexOf('maven.xybrid.dev') > first.indexOf(`\`${name}\``), name);
+    assert.ok(first.trimEnd().endsWith('}'), name);
+    assert.equal(plugin.injectSettingsRepositories(first, options, 'kt').text, first, name);
+  }
+});
+
+test('edits keep CRLF line ends and trailing spaces, and stripping restores the script', () => {
+  const options = plugin.normalizeOptions({ preview: '0.25.0-dev.abcdef123456.8' });
+  const settings =
+    'dependencyResolutionManagement {\r\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\r\n    repositories {\r\n        google()\r\n    }\r\n}\r\n';
+  const first = plugin.injectSettingsRepositories(settings, options).text;
+  assert.doesNotMatch(first.replace(/\r\n/g, ''), /\n/, 'every inserted line ends in CRLF');
+  assert.equal(plugin.injectSettingsRepositories(first, options).text, first);
+  assert.equal(plugin.projectRepositoriesFor(first, options, 'settings'), settings);
+  for (const buildGradle of [
+    'allprojects {\n    repositories {   \n        google()\n    }\n}\n',
+    'allprojects {\r\n    repositories {\t\r\n        google()\r\n    }\r\n}\r\n',
+    'allprojects {\r\n    ext.answer = 42\r\n}\r\n',
+    'buildscript { }\r\n',
+  ]) {
+    const once = plugin.injectProjectRepositories(buildGradle, options);
+    assert.equal(plugin.injectProjectRepositories(once, options), once, JSON.stringify(buildGradle));
+    assert.equal(plugin.projectRepositoriesFor(once, options, 'settings'), buildGradle, JSON.stringify(buildGradle));
+    if (buildGradle.includes('\r\n')) assert.doesNotMatch(once.replace(/\r\n/g, ''), /\n/, JSON.stringify(buildGradle));
+  }
+});
+
+test('the repository never goes into a block behind a braceless if, else or loop', () => {
+  const options = plugin.normalizeOptions({});
+  const settings =
+    "dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    if (System.getenv('CI'))\n        repositories { maven { url 'https://ci-mirror.example/m2' } }\n    repositories {\n        google()\n    }\n}\n";
+  const text = plugin.injectSettingsRepositories(settings, options).text;
+  assert.ok(text.indexOf('maven.xybrid.dev') > text.indexOf('ci-mirror'), 'the unconditional block gets it');
+  assert.match(text, /\n {4}repositories \{\n {8}\/\/ @xybrid\/react-native repositories begin/);
+  const conditional =
+    "if (System.getenv('XY_CI')) dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n} else dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n";
+  assert.equal(plugin.settingsRepositoryMode(conditional), 'settings');
+  const added = plugin.injectSettingsRepositories(conditional, options).text;
+  assert.equal(added.slice(0, conditional.length), conditional);
+  assert.match(added.slice(conditional.length), /^\/\/ @xybrid\/react-native repositories begin\ndependencyResolutionManagement \{/);
+  assert.equal(plugin.injectSettingsRepositories(added, options).text, added);
+  const buildGradle = "allprojects {\n    if (project.hasProperty('mirror'))\n        repositories { maven { url 'https://mirror.example/m2' } }\n}\n";
+  const build = plugin.injectProjectRepositories(buildGradle, options);
+  assert.ok(build.indexOf('maven.xybrid.dev') > build.indexOf('mirror.example'));
+  assert.equal(plugin.projectRepositoriesFor(build, options, 'settings'), buildGradle);
+});
+
+test('a mode reached through an if expression, a template or a quoted name needs the option', () => {
+  const kotlin = [
+    'dependencyResolutionManagement {\n    providers.gradleProperty("o").orNull ?: if (System.getenv("CI") != null) {\n        repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    } else {\n        repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n    }\n}\n',
+    'dependencyResolutionManagement {\n    fun lockDown() = if (System.getenv("CI") != null) repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS) else Unit\n}\n',
+    'val note = "${dependencyResolutionManagement.repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)}"\n',
+  ];
+  for (const settings of kotlin) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings, null, 'kt'), /plugin option repositoriesMode/, settings);
+  }
+  const groovy = [
+    "dependencyResolutionManagement {\n    it.'repositoriesMode'.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n",
+    "dependencyResolutionManagement['repositoriesMode'].set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n",
+    "settings.'dependencyResolutionManagement' {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n",
+    'println "${dependencyResolutionManagement.repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)}"\n',
+  ];
+  for (const settings of groovy) {
+    assert.throws(() => plugin.settingsRepositoryMode(settings), /plugin option repositoriesMode/, settings);
+  }
+  // A plain string that only mentions the names is not code.
+  assert.equal(
+    plugin.settingsRepositoryMode('rootProject.name = "dependencyResolutionManagement { }"\nprintln("repositoriesMode is set below")\n'),
+    'none',
+  );
+});
+
+test('an edit that would change how Groovy reads the script is refused', () => {
+  // The division is valid only while no later `/` exists; the managed
+  // comments would turn it into a slashy string.
+  const settings =
+    "def heapMiB = Runtime.runtime.maxMemory()\n        / (1024 * 1024)\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories {\n        google()\n    }\n}\n";
+  assert.throws(() => plugin.settingsRepositoryMode(settings), /cannot read for certain/);
+  const options = plugin.normalizeOptions({ repositoriesMode: 'FAIL_ON_PROJECT_REPOS' });
+  assert.throws(() => plugin.injectSettingsRepositories(settings, options), /would change how Gradle reads/);
+  const buildGradle = "def t = 10\n    / 2\nallprojects {\n    repositories {\n        google()\n    }\n}\n";
+  assert.throws(() => plugin.injectProjectRepositories(buildGradle, plugin.normalizeOptions({})), /would change how Gradle reads/);
+  // A build script with a slashy string elsewhere gets a block of its own at
+  // the end instead of an edit inside code the plugin may misread.
+  const regex = "allprojects {\n    repositories {\n        google()\n    }\n}\ndef release = 'v1' ==~ /v\\d+/\n";
+  const appended = plugin.injectProjectRepositories(regex, plugin.normalizeOptions({}));
+  assert.equal(appended.slice(0, regex.length), regex);
+  assert.match(appended.slice(regex.length), /^\/\/ @xybrid\/react-native repositories begin\nallprojects \{\n {4}repositories \{\n {8}maven \{/);
+  assert.equal(plugin.injectProjectRepositories(appended, plugin.normalizeOptions({})), appended);
 });

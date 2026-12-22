@@ -257,10 +257,19 @@ own repositories, which hide the settings ones; without
 `dependencyResolutionManagement`
 into `android/build.gradle`'s `allprojects.repositories`. A finalized mod
 checks the written scripts and repairs the placement when another plugin
-changed the settings script after it. When `settings.gradle` sets
-`repositoriesMode` conditionally to modes that need different placement, the
-plugin cannot tell which applies and stops; its `repositoriesMode` option
-(`PREFER_PROJECT`, `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS`) settles it.
+changed the settings script after it. The plugin lexes the Groovy or Kotlin
+script (comments, every string form and `${…}` templates are skipped) and
+reads the plain `repositoriesMode` assignments in order, through
+straight-line code and `if`/`else` branches. When the mode is set any other
+way (a closure, loop, `when`, function, getter, alias or variable), or a
+branch or early return can leave a different mode, it stops rather than guess; its `repositoriesMode`
+option (`PREFER_PROJECT`, `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS`)
+settles it, and is also the way to name a mode set outside `settings.gradle`.
+A script with a Groovy slashy string, a `/` where one could start, or a lone
+carriage return is not read for certain: settings then needs the option, and
+the repository goes into a block of the plugin's own at the end of the file.
+Every edit is re-lexed, and one that would change how the original text reads
+is refused (`repositories: false` then leaves the scripts to the host).
 
 For bare React Native, register the repository in `android/settings.gradle`
 and pass `-PxybridKotlinPreview=<exact-preview-version>` (validated by the

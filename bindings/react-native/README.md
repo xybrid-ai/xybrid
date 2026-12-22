@@ -108,10 +108,23 @@ cd ios && pod install
   hide the settings ones; without `dependencyResolutionManagement` into
   `allprojects` only. Removing the `preview` option also gives back a
   `xybridKotlinPreview` value you had set before the plugin replaced it.
-  If `settings.gradle` sets `repositoriesMode` conditionally (`if (...) {
-  ... } else { ... }`) to modes that need different placement, the plugin
-  stops with an error; pass `{ "repositoriesMode": "PREFER_SETTINGS" }` (or the
-  mode your build uses) to tell it. React Native's own Gradle plugin adds
+  The plugin reads the mode from plain `repositoriesMode` assignments in
+  `settings.gradle` (or `settings.gradle.kts`), skipping comments and strings;
+  the last one that runs wins, as in Gradle. It follows straight-line code and
+  `if`/`else` branches only. When the mode is set any other way (in a closure,
+  loop, `when` or function, or through a getter, alias or variable), or a
+  branch or early return can leave a different mode, the plugin stops with an
+  error instead of guessing; pass `{ "repositoriesMode": "PREFER_SETTINGS" }`
+  (or the mode your build uses) to tell it. Pass it too when the mode is set
+  outside that file (an applied script or a settings plugin), which the plugin
+  cannot see, and when `settings.gradle` holds a Groovy slashy string
+  (`/…/`, `$/…/$`) or a `/` where one could start, whose reading can shift;
+  the plugin then adds a `dependencyResolutionManagement` block of its own at
+  the end of the file. Every edit sits between `// @xybrid/react-native
+  repositories` markers and is checked: if adding the repository would change
+  how Gradle reads the script, the plugin stops; add the filtered repository
+  yourself and pass `{ "repositories": false }`, which also makes the plugin
+  remove the blocks it added. React Native's own Gradle plugin adds
   project repositories during configuration, so use `PREFER_SETTINGS`, as in
   the example above: `FAIL_ON_PROJECT_REPOS` rejects those repositories and
   needs the React Native Gradle plugin's settings mode or a host workaround. Preview versions are not

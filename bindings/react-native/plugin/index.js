@@ -10,18 +10,28 @@
 //     `xybridKotlinPreview` Gradle property. The committed production pin is
 //     never edited.
 //
-// It follows the host's repository mode. With dependencyResolutionManagement
-// in PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS mode, the repository goes into
-// android/settings.gradle only. In PREFER_PROJECT mode (Gradle's default), a
-// project that declares repositories ignores the settings ones, and React
-// Native's Gradle plugin gives every project repositories, so it goes into
-// settings and into build.gradle's allprojects repositories. Without
+// It follows the host's repository mode. It lexes android/settings.gradle(.kts)
+// (lexGradle: comments, every Groovy and Kotlin string form and `${…}`
+// templates are not code) and reads its plain repositoriesMode assignments in
+// order, through straight-line code and if/else branches. When the mode is
+// reached any other way (a closure, loop, when, function, getter, alias or
+// variable), or a branch or early return can leave a different mode, it stops
+// and asks for the repositoriesMode option instead of guessing; so does a
+// script it cannot lex for certain (a Groovy slashy string, for one), which
+// gets a block of the plugin's own at its end. Every edit is re-lexed and
+// refused if it changes how the original text reads. With
+// dependencyResolutionManagement in PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS
+// mode, the repository goes into android/settings.gradle only. In
+// PREFER_PROJECT mode (Gradle's default), a project that declares
+// repositories ignores the settings ones, and React Native's Gradle plugin
+// gives every project repositories, so it goes into settings and into
+// build.gradle's allprojects repositories. Without
 // dependencyResolutionManagement it goes into android/build.gradle's
 // allprojects repositories. After every other mod has run, a finalized mod
 // checks the written files and repairs the placement if a later mod changed
 // the settings script's mode (Expo runs build.gradle mods before
-// settings.gradle mods by default). The edits are wrapped in
-// managed `//` comment markers (valid in Groovy and Kotlin DSL scripts), so
+// settings.gradle mods by default). The edits are wrapped in managed `//`
+// comment markers (valid in Groovy and Kotlin DSL scripts), so
 // repeated prebuilds are idempotent, and a managed block left in the file the
 // plugin no longer targets is removed.
 //
@@ -88,7 +98,8 @@ function normalizeOptions(options) {
   const repositoriesMode = opts.repositoriesMode === undefined ? null : opts.repositoriesMode;
   if (repositoriesMode !== null && !REPOSITORIES_MODES.has(repositoriesMode)) {
     throw new Error(
-      `withXybridAndroid: repositoriesMode must be one of ${[...REPOSITORIES_MODES].join(', ')}, got '${repositoriesMode}'`,
+      `withXybridAndroid: repositoriesMode must be one of ${[...REPOSITORIES_MODES].join(', ')}, ` +
+        `got '${repositoriesMode}'`,
     );
   }
   return {
@@ -105,52 +116,290 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Removes the managed block together with the line break in front of it, the
-// exact inverse of insertAfterBrace for a brace that ends its line.
+// Removes the managed lines, from the begin marker's line through the end
+// marker's line and its line break: the exact inverse of every insertion.
 function stripManagedBlock(text) {
   const pattern = new RegExp(
-    `(?:^|\\n)[ \\t]*${escapeRegExp(BEGIN_MARKER)}[^\\n]*\\n[\\s\\S]*?\\n[ \\t]*${escapeRegExp(END_MARKER)}[^\\n]*`,
+    `(^|\\n)[ \\t]*${escapeRegExp(BEGIN_MARKER)}[^\\n]*\\n[\\s\\S]*?\\n[ \\t]*${escapeRegExp(END_MARKER)}` +
+      '[^\\r\\n]*(?:\\r?\\n|$)',
   );
-  return text.replace(pattern, '');
+  return text.replace(pattern, '$1');
 }
 
-// Returns `text` with every line and block comment replaced by spaces (line
-// breaks kept), so searches cannot match commented-out code and every index
-// still points at the same character of the original text.
-function maskComments(text) {
-  let masked = '';
-  let quote = null;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    const next = text[index + 1];
-    if (quote) {
-      masked += char;
-      if (char === '\\' && index + 1 < text.length) {
-        masked += next;
+// The script's line ending, so inserted lines match the lines around them.
+const lineEnding = (text) => (text.includes('\r\n') ? '\r\n' : '\n');
+
+// Words after which a Groovy `/` opens a slashy string instead of dividing:
+// keywords that take an operand. Any other word ends an operand, as do string
+// literals and closing brackets (the rule of Groovy's own lexer).
+const SLASHY_AFTER = new Set([
+  'as', 'assert', 'case', 'def', 'default', 'do', 'else', 'final', 'for', 'if', 'in', 'instanceof',
+  'new', 'return', 'switch', 'throw', 'var', 'while', 'yield',
+]);
+// Multi-character operators, longest first; any other character is its own token.
+const OPERATORS = [
+  '==~', '...', '..<', '?.', '?:', '->', '::', '..', '==', '!=', '<=', '>=', '&&', '||', '++', '--', '+=', '-=', '*=',
+  '/=', '%=', '=~',
+];
+// Identifier characters of both languages: Unicode letters, digits and marks,
+// and, as in Java identifiers, currency symbols, connector punctuation and
+// format characters (but not a byte order mark).
+const WORD = /(?:(?!\uFEFF)[\p{L}\p{N}\p{M}\p{Sc}\p{Pc}\p{Cf}])+/uy;
+const IDENTIFIER_START = /[\p{L}_]/u;
+
+function slashyAllowed(previous) {
+  if (previous === null || previous.type === 'nl') return true;
+  if (previous.type === 'string') return false;
+  if (previous.type === 'word') return !previous.quoted && SLASHY_AFTER.has(previous.value);
+  return ![')', ']', '}', '++', '--'].includes(previous.value);
+}
+
+// Lexes a Gradle script, Groovy or (language 'kt') Kotlin, into
+//   code:   the text with every comment and string literal replaced by spaces
+//           (line breaks kept), so an index still points at the same
+//           character of the original text and a block name, brace or
+//           constant inside a comment or string is never read as code;
+//   tokens: the code's words ({ quoted } for a Kotlin `backtick` name, never
+//           a keyword), string literals ({ value } is the literal's text, or
+//           null when it interpolates), punctuation and line breaks;
+//   ambiguous: true when the reading rests on Groovy rules the plugin cannot
+//           be sure of: a /slashy/ or $/dollar-slashy/$ string, a `/` where
+//           Groovy could open one (it closes at whatever `/` comes next, so
+//           an edit can change the code before it), or a lone carriage return
+//           (a line break to both languages).
+// It follows both languages' lexers: '…', "…", triple-quoted strings (Kotlin
+// raw strings take no escapes; Kotlin $$"…" strings need $$ for a template),
+// Groovy /slashy/ and $/dollar-slashy/$ strings (a `/` opens one only where
+// Groovy's lexer allows it, and is a division when it cannot close),
+// `${…}` templates holding code and nested strings, backslash line
+// continuations, and Kotlin's nested block comments. A one-line literal left
+// open stops at its line end.
+function lexGradle(text, language = 'groovy') {
+  const kotlin = language === 'kt';
+  const { length } = text;
+  const code = text.split('');
+  const tokens = [];
+  let ambiguous = /\r(?!\n)/.test(text);
+  const blank = (from, to) => {
+    for (let index = from; index < to; index += 1) if (code[index] !== '\n') code[index] = ' ';
+  };
+  // Length of the line break at index (\n or \r\n), or 0.
+  const lineBreak = (index) => {
+    if (text[index] === '\n') return 1;
+    return text[index] === '\r' && text[index + 1] === '\n' ? 2 : 0;
+  };
+
+  function commentEnd(start) {
+    if (text[start + 1] === '/') {
+      const end = text.indexOf('\n', start);
+      return end === -1 ? length : end;
+    }
+    if (!kotlin) {
+      const end = text.indexOf('*/', start + 2);
+      return end === -1 ? length : end + 2;
+    }
+    let depth = 1;
+    let index = start + 2;
+    while (index < length && depth > 0) {
+      if (text[index] === '/' && text[index + 1] === '*') {
+        depth += 1;
+        index += 2;
+      } else if (text[index] === '*' && text[index + 1] === '/') {
+        depth -= 1;
+        index += 2;
+      } else {
         index += 1;
-      } else if (char === quote) {
-        quote = null;
       }
-      continue;
     }
-    if (char === '/' && next === '/') {
-      let end = text.indexOf('\n', index);
-      if (end === -1) end = text.length;
-      masked += ' '.repeat(end - index);
-      index = end - 1;
-      continue;
-    }
-    if (char === '/' && next === '*') {
-      let end = text.indexOf('*/', index + 2);
-      end = end === -1 ? text.length : end + 2;
-      masked += text.slice(index, end).replace(/[^\n]/g, ' ');
-      index = end - 1;
-      continue;
-    }
-    if (char === '"' || char === "'") quote = char;
-    masked += char;
+    return index;
   }
-  return masked;
+
+  // The index after a Kotlin `backtick` name opened at start, which cannot
+  // span lines (an unclosed one stops at its line end).
+  function backtickEnd(start) {
+    let index = start + 1;
+    while (index < length && text[index] !== '`' && !lineBreak(index) && text[index] !== '\r') index += 1;
+    return text[index] === '`' ? index + 1 : index;
+  }
+
+  // At a run of `$` in a string that takes templates (`dollars` of them open
+  // one), the index after the template it starts, or after the run when it
+  // starts none.
+  function skipDollars(index, dollars) {
+    let run = 0;
+    while (text[index + run] === '$') run += 1;
+    const last = index + run - 1;
+    if (run >= dollars && text[last + 1] === '{') return Math.min(scan(last + 2, false) + 1, length);
+    if (run >= dollars && IDENTIFIER_START.test(text[last + 1] || '')) return last + 1;
+    // Kotlin's "$`name`" names a backtick identifier.
+    if (kotlin && run >= dollars && text[last + 1] === '`') {
+      const close = backtickEnd(last + 1);
+      if (text[close - 1] === '`') return close;
+    }
+    return -(index + run);
+  }
+
+  // A '…', "…", '''…''' or """…""" literal whose first quote is at start.
+  function quoted(start, dollars = 1) {
+    const quote = text[start];
+    const triple = text[start + 1] === quote && text[start + 2] === quote;
+    const from = start + (triple ? 3 : 1);
+    const templates = quote === '"';
+    const escapes = !(kotlin && triple);
+    let interpolated = false;
+    let index = from;
+    while (index < length) {
+      const char = text[index];
+      if (escapes && char === '\\') {
+        index += 1 + Math.max(lineBreak(index + 1), 1);
+        continue;
+      }
+      if (templates && char === '$') {
+        const after = skipDollars(index, dollars);
+        if (after >= 0) interpolated = true;
+        index = Math.abs(after);
+        continue;
+      }
+      if (triple && text.startsWith(quote.repeat(3), index)) {
+        let end = index + 3;
+        // A closing triple quote is the last three quotes of a run, in both
+        // languages: """say "hi"""" is `say "hi"`.
+        while (text[end] === quote) end += 1;
+        return { end, value: interpolated ? null : text.slice(from, end - 3) };
+      }
+      if (!triple && char === quote) return { end: index + 1, value: interpolated ? null : text.slice(from, index) };
+      if (!triple && lineBreak(index)) return { end: index, value: null };
+      index += 1;
+    }
+    return { end: length, value: null };
+  }
+
+  // A Groovy /slashy/ (or $/dollar-slashy/$) string at start, or null when it
+  // cannot close, which makes Groovy read the `/` as a division. When the
+  // escapes leave it open, Groovy closes it at the escape's slash instead
+  // (`$/^\d+$/$`, `/a\/`).
+  function slashy(start, dollar) {
+    const from = start + (dollar ? 2 : 1);
+    for (const honorEscapes of [true, false]) {
+      let interpolated = false;
+      let index = from;
+      while (index < length) {
+        const char = text[index];
+        const escape = dollar
+          ? char === '$' && (text[index + 1] === '$' || text[index + 1] === '/')
+          : char === '\\' && text[index + 1] === '/';
+        if (escape && honorEscapes) {
+          index += 2;
+          continue;
+        }
+        if (dollar ? char === '/' && text[index + 1] === '$' : char === '/') {
+          return { end: index + (dollar ? 2 : 1), value: interpolated ? null : text.slice(from, index) };
+        }
+        if (char === '$' && !(dollar && text[index + 1] === '/')) {
+          const after = skipDollars(index, 1);
+          if (after >= 0) interpolated = true;
+          index = Math.abs(after);
+          continue;
+        }
+        index += 1;
+      }
+    }
+    return null;
+  }
+
+  // Scans code from start. At the top level (emit) it records tokens and runs
+  // to the end; inside a `${` template it returns the index of the `}` that
+  // closes the template.
+  function scan(start, emit) {
+    const open = [];
+    let previous = null;
+    const push = (token) => {
+      previous = token;
+      if (emit) tokens.push(token);
+    };
+    let index = start;
+    while (index < length) {
+      const char = text[index];
+      const next = text[index + 1];
+      if (char === '\n') {
+        const token = { type: 'nl', value: '\n', start: index, end: index + 1 };
+        // Groovy's lexer hides line breaks inside ( ) and [ ].
+        if (open.length > 0 && open[open.length - 1] !== '{') {
+          if (emit) tokens.push(token);
+        } else {
+          push(token);
+        }
+        index += 1;
+        continue;
+      }
+      if (!kotlin && char === '\\' && lineBreak(index + 1)) {
+        index += 1 + lineBreak(index + 1);
+        continue;
+      }
+      if (/\s/.test(char)) {
+        index += 1;
+        continue;
+      }
+      if (char === '/' && (next === '/' || next === '*')) {
+        const end = commentEnd(index);
+        blank(index, end);
+        index = end;
+        continue;
+      }
+      let literal = null;
+      if (char === '"' || char === "'") {
+        literal = quoted(index);
+      } else if (kotlin && char === '$') {
+        let run = 0;
+        while (text[index + run] === '$') run += 1;
+        if (text[index + run] === '"') literal = quoted(index + run, run);
+      } else if (!kotlin && char === '$' && next === '/') {
+        ambiguous = true;
+        literal = slashy(index, true);
+      } else if (!kotlin && char === '/' && slashyAllowed(previous)) {
+        ambiguous = true;
+        literal = slashy(index, false);
+      }
+      if (literal) {
+        blank(index, literal.end);
+        push({ type: 'string', value: literal.value, start: index, end: literal.end });
+        index = literal.end;
+        continue;
+      }
+      if (kotlin && char === '`') {
+        const end = backtickEnd(index);
+        const value = text.slice(index + 1, text[end - 1] === '`' ? end - 1 : end);
+        // Only the name's identifier characters stay in code, so a brace or
+        // quote in it is never read as one.
+        for (let at = index; at < end; at += 1) {
+          WORD.lastIndex = at;
+          if (text[at] === '`' || !WORD.test(text)) code[at] = ' ';
+        }
+        push({ type: 'word', value, quoted: true, start: index, end });
+        index = end;
+        continue;
+      }
+      WORD.lastIndex = index;
+      const word = WORD.exec(text);
+      if (word) {
+        push({ type: 'word', value: word[0], start: index, end: index + word[0].length });
+        index += word[0].length;
+        continue;
+      }
+      if (char === '(' || char === '[' || char === '{') open.push(char);
+      if (char === ')' || char === ']' || char === '}') {
+        if (char === '}' && !emit && open.length === 0) return index;
+        open.pop();
+      }
+      const operator = OPERATORS.find((candidate) => text.startsWith(candidate, index)) || char;
+      push({ type: 'punct', value: operator, start: index, end: index + operator.length });
+      index += operator.length;
+    }
+    return length;
+  }
+
+  scan(0, true);
+  return { code: code.join(''), tokens, ambiguous };
 }
 
 function mavenBlock(url, indent) {
@@ -164,46 +413,62 @@ function mavenBlock(url, indent) {
   ].join('\n');
 }
 
-// `scope` is the comment-masked body of the repositories block the managed
-// block goes into: a repository declared elsewhere in the file (buildscript,
-// pluginManagement, a comment) does not serve this scope's dependencies.
-function managedRepositoriesBlock(scope, options, indent) {
-  const blocks = [];
-  if (options.includeStable && !scope.includes(STABLE_REPOSITORY)) {
-    blocks.push(mavenBlock(STABLE_REPOSITORY, indent));
+const normalizeUrl = (value) => value.trim().replace(/\/+$/, '');
+
+// The URLs written as plain string literals inside `block` (a repository
+// declared elsewhere in the file, in a comment or through a template does not
+// count).
+function repositoryUrls(tokens, block) {
+  const urls = new Set();
+  for (const token of tokens) {
+    if (token.type === 'string' && token.value !== null && token.start > block.open && token.start < block.close) {
+      urls.add(normalizeUrl(token.value));
+    }
   }
-  if (options.includePreviewRepository && !scope.includes(PREVIEW_REPOSITORY)) {
-    blocks.push(mavenBlock(PREVIEW_REPOSITORY, indent));
-  }
-  if (blocks.length === 0) return '';
-  return [
-    `${indent}${BEGIN_MARKER}`,
-    ...blocks,
-    `${indent}${END_MARKER}`,
-  ].join('\n');
+  return urls;
 }
 
-// Finds the brace matching the `{` at openIndex in comment-masked text,
-// skipping string literals well enough for generated Gradle build scripts.
-function findMatchingBrace(masked, openIndex) {
+// The maven blocks the options ask for that `present` (the URLs the target
+// repositories block already declares) lacks.
+function repositoryBlocks(present, options, indent) {
+  const blocks = [];
+  if (options.includeStable && !present.has(STABLE_REPOSITORY)) {
+    blocks.push(mavenBlock(STABLE_REPOSITORY, indent));
+  }
+  if (options.includePreviewRepository && !present.has(PREVIEW_REPOSITORY)) {
+    blocks.push(mavenBlock(PREVIEW_REPOSITORY, indent));
+  }
+  return blocks;
+}
+
+// The lines between the markers, joined by \n, or '' when there are none.
+function managedLines(lines, indent) {
+  if (lines.length === 0) return '';
+  return [`${indent}${BEGIN_MARKER}`, ...lines, `${indent}${END_MARKER}`].join('\n');
+}
+
+function managedRepositoriesBlock(present, options, indent) {
+  return managedLines(repositoryBlocks(present, options, indent), indent);
+}
+
+// A new `names[0] { names[1] { …repositories… } }` block at indent, inside the
+// markers, so stripping removes the whole block and restores the script.
+function managedWrapper(names, options, indent) {
+  const level = (depth) => `${indent}${'    '.repeat(depth)}`;
+  const blocks = repositoryBlocks(new Set(), options, level(names.length));
+  if (blocks.length === 0) return '';
+  const opens = names.map((name, depth) => `${level(depth)}${name} {`);
+  const closes = names.map((_, depth) => `${level(depth)}}`).reverse();
+  return managedLines([...opens, ...blocks, ...closes], indent);
+}
+
+// Finds the brace matching the `{` at openIndex in lexed code (comments and
+// strings already blanked), or -1.
+function findMatchingBrace(code, openIndex) {
   let depth = 0;
-  let quote = null;
-  for (let index = openIndex; index < masked.length; index += 1) {
-    const char = masked[index];
-    if (quote) {
-      if (char === '\\') {
-        index += 1;
-      } else if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-    if (char === '{') depth += 1;
-    if (char === '}') {
+  for (let index = openIndex; index < code.length; index += 1) {
+    if (code[index] === '{') depth += 1;
+    if (code[index] === '}') {
       depth -= 1;
       if (depth === 0) return index;
     }
@@ -211,90 +476,534 @@ function findMatchingBrace(masked, openIndex) {
   return -1;
 }
 
-// Finds `name {` in the masked text between start and end and returns the
-// indexes of its braces, or null.
-function findBlock(masked, name, start = 0, end = masked.length) {
+// Finds `name {` in a lexed script (lexGradle) and returns the indexes of its
+// braces, or null: a block that begins a statement at the top level of the
+// script, or directly inside `outer` (not in a block nested in it, such as an
+// `afterEvaluate`, and not the braceless body of an `if`, `else` or loop).
+function findBlock(lexed, name, outer = null) {
+  const { code, tokens } = lexed;
+  const start = outer ? outer.open + 1 : 0;
+  const end = outer ? outer.close : code.length;
   const pattern = new RegExp(`\\b${name}\\s*\\{`, 'g');
   pattern.lastIndex = start;
-  const match = pattern.exec(masked);
-  if (!match || match.index >= end) return null;
-  const open = match.index + match[0].length - 1;
-  const close = findMatchingBrace(masked, open);
-  if (close === -1 || close > end) return null;
-  return { open, close };
+  let depth = 0;
+  let scanned = start;
+  for (let match = pattern.exec(code); match && match.index < end; match = pattern.exec(code)) {
+    for (; scanned < match.index; scanned += 1) {
+      if (code[scanned] === '{') depth += 1;
+      if (code[scanned] === '}') depth -= 1;
+    }
+    if (depth !== 0) continue;
+    const at = match.index;
+    const index = tokens.findIndex(
+      (token) => token.type === 'word' && (token.start === at || (token.quoted && token.start + 1 === at)),
+    );
+    if (index === -1 || !beginsStatement(tokens, index)) continue;
+    const open = match.index + match[0].length - 1;
+    const close = findMatchingBrace(code, open);
+    if (close === -1 || close > end) return null;
+    return { open, close };
+  }
+  return null;
 }
 
+// Inserts the lines of `insertion` (joined by \n) after the `{` at openIndex,
+// as whole lines in the script's line ending.
 function insertAfterBrace(text, openIndex, insertion, indent) {
+  const eol = lineEnding(text);
+  const lines = insertion.replace(/\n/g, eol);
+  const head = text.slice(0, openIndex + 1);
   const rest = text.slice(openIndex + 1);
-  if (/^[ \t]*(?:\r?\n|$)/.test(rest)) {
-    return `${text.slice(0, openIndex + 1)}\n${insertion}${rest}`;
-  }
+  const lineEnd = /^[ \t]*\r?\n/.exec(rest);
+  if (lineEnd) return `${head}${lineEnd[0]}${lines}${eol}${rest.slice(lineEnd[0].length)}`;
   // Code follows the brace on its line (a one-line `repositories { google() }`):
   // move it to its own line so it never ends up after the end marker's
   // comment, indented like the block so later prebuilds produce the same text.
-  return `${text.slice(0, openIndex + 1)}\n${insertion}\n${indent}${rest.replace(/^[ \t]*/, '')}`;
+  return `${head}${eol}${lines}${eol}${indent}${rest.replace(/^[ \t]*/, '')}`;
 }
 
-function blockIndent(text, open, close, fallback) {
-  const indentMatch = /\n([ \t]*)[^\s]/.exec(text.slice(open + 1, close));
-  return indentMatch ? indentMatch[1] : fallback;
-}
-
-// Like maskComments, and also blanks the contents of string literals (quotes
-// kept), so a block name, brace or mode constant inside a string is never
-// read as code. URL lookups use maskComments, since the URLs are strings.
-function maskCode(text) {
-  const masked = maskComments(text);
-  let out = '';
-  let quote = null;
-  for (let index = 0; index < masked.length; index += 1) {
-    const char = masked[index];
-    if (quote) {
-      if (char === '\\' && index + 1 < masked.length) {
-        out += masked[index + 1] === '\n' ? ' \n' : '  ';
-        index += 1;
-      } else if (char === quote) {
-        quote = null;
-        out += char;
-      } else {
-        out += char === '\n' ? '\n' : ' ';
-      }
-      continue;
-    }
-    if (char === '"' || char === "'") quote = char;
-    out += char;
+// Inserts the lines of `insertion` in front of the `}` at closeIndex: at the
+// start of its line when only indentation precedes it, else on a line of
+// their own before it (where the next prebuild finds the brace at a line
+// start and writes the same text).
+function insertBeforeBrace(text, closeIndex, insertion) {
+  const eol = lineEnding(text);
+  const lines = insertion.replace(/\n/g, eol);
+  const lineStart = text.lastIndexOf('\n', closeIndex - 1) + 1;
+  if (/^[ \t]*$/.test(text.slice(lineStart, closeIndex))) {
+    return `${text.slice(0, lineStart)}${lines}${eol}${text.slice(lineStart)}`;
   }
-  return out;
+  return `${text.slice(0, closeIndex)}${eol}${lines}${eol}${text.slice(closeIndex)}`;
+}
+
+// Appends a block as whole lines after the script's last line, so stripping
+// it gives the script back byte for byte.
+function appendBlock(text, block) {
+  if (!block) return text;
+  const eol = lineEnding(text);
+  const separator = text === '' || text.endsWith('\n') ? '' : eol;
+  return `${text}${separator}${block.replace(/\n/g, eol)}${eol}`;
+}
+
+// The indentation of the block's first line of code, or for an empty block,
+// one level (four spaces) deeper than the line that opens it, so a block the
+// plugin filled and later emptied again gets the same text back.
+function blockIndent(text, open, close) {
+  const indentMatch = /\n([ \t]*)[^\s]/.exec(text.slice(open + 1, close));
+  if (indentMatch) return indentMatch[1];
+  const lineStart = text.lastIndexOf('\n', open) + 1;
+  return `${/^[ \t]*/.exec(text.slice(lineStart, open))[0]}    `;
 }
 
 // Adds the managed repositories inside the `{ ... }` block at outer: into its
-// `repositories { }` when it has one, otherwise into a new one.
-function injectIntoBlock(text, outer, options) {
-  const repositories = findBlock(maskCode(text), 'repositories', outer.open + 1, outer.close);
+// own `repositories { }` when it has one, otherwise into a new one. `lexed`
+// is lexGradle(text).
+function injectIntoBlock(text, lexed, outer, options) {
+  const repositories = findBlock(lexed, 'repositories', outer);
   if (repositories) {
-    const indent = blockIndent(text, repositories.open, repositories.close, '        ');
-    const scope = maskComments(text).slice(repositories.open + 1, repositories.close);
-    const managed = managedRepositoriesBlock(scope, options, indent);
+    const indent = blockIndent(text, repositories.open, repositories.close);
+    const managed = managedRepositoriesBlock(repositoryUrls(lexed.tokens, repositories), options, indent);
     return managed ? insertAfterBrace(text, repositories.open, managed, indent) : text;
   }
-  const indent = blockIndent(text, outer.open, outer.close, '    ');
-  const managed = managedRepositoriesBlock('', options, `${indent}    `);
-  if (!managed) return text;
-  const block = `\n${indent}repositories {\n${managed}\n${indent}}\n`;
-  return `${text.slice(0, outer.close)}${block}${text.slice(outer.close)}`;
+  const managed = managedWrapper(['repositories'], options, blockIndent(text, outer.open, outer.close));
+  return managed ? insertBeforeBrace(text, outer.close, managed) : text;
 }
 
-// Each assignment's mode is the first mode constant after `repositoriesMode`,
-// qualified or imported bare, on its line or across lines
-// (`repositoriesMode.set(\n RepositoriesMode.X\n)`). Gradle applies the last.
-const REPOSITORIES_MODE =
-  /\brepositoriesMode\b[^;]*?\b(?:RepositoriesMode\s*\.\s*)?(PREFER_PROJECT|PREFER_SETTINGS|FAIL_ON_PROJECT_REPOS)\b/g;
 const REPOSITORIES_MODES = new Set(['PREFER_PROJECT', 'PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
 // Repository modes that make Gradle use only the settings repositories.
 const SETTINGS_ONLY_MODES = new Set(['PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
+// A line break does not end a statement after these, or before CONTINUES_BEFORE.
+const CONTINUES_AFTER = new Set([
+  '=', '.', '?.', ',', '(', '[', '+', '-', '*', '/', '%', '&&', '||', '?', ':', '?:', '->', '==', '!=',
+  '<', '>', '<=', '>=', '!', '+=', '-=', '*=', '/=', '%=', '..', '::',
+]);
+const CONTINUES_BEFORE = new Set(['.', '?.', '?:', '&&', '||']);
 
 function modeScope(mode) {
   return SETTINGS_ONLY_MODES.has(mode) ? 'settings' : 'project';
+}
+
+const isPunct = (token, value) => token !== undefined && token.type === 'punct' && token.value === value;
+const isWord = (token, value) =>
+  token !== undefined && token.type === 'word' && (value === undefined || token.value === value);
+const union = (a, b) => new Set([...a, ...b]);
+
+function skipLineBreaks(tokens, index, to) {
+  let next = index;
+  while (next < to && tokens[next].type === 'nl') next += 1;
+  return next;
+}
+
+// match[i] is the index of the bracket closing the one at i, or tokens.length.
+function bracketPairs(tokens) {
+  const match = new Array(tokens.length).fill(tokens.length);
+  const open = [];
+  tokens.forEach((token, index) => {
+    if (token.type !== 'punct') return;
+    if (token.value === '(' || token.value === '[' || token.value === '{') open.push(index);
+    else if ([')', ']', '}'].includes(token.value) && open.length > 0) match[open.pop()] = index;
+  });
+  return match;
+}
+
+// The end (exclusive) of the statement starting at from: a `;`, an `else`, a
+// bracket closing the enclosing block, or a line break that does not continue
+// the expression.
+function statementEnd(tokens, match, from, to) {
+  let index = from;
+  while (index < to) {
+    const token = tokens[index];
+    if (token.type === 'punct') {
+      if (token.value === '(' || token.value === '[' || token.value === '{') {
+        index = Math.min(match[index], to) + 1;
+        continue;
+      }
+      if ([')', ']', '}', ';'].includes(token.value)) return index;
+    }
+    if (index > from && isWord(token, 'else')) return index;
+    if (index > from && token.type === 'nl') {
+      let before = index - 1;
+      while (before > from && tokens[before].type === 'nl') before -= 1;
+      const after = tokens[skipLineBreaks(tokens, index, to)];
+      const continues =
+        (tokens[before].type === 'punct' && CONTINUES_AFTER.has(tokens[before].value)) ||
+        (after !== undefined && after.type === 'punct' && CONTINUES_BEFORE.has(after.value));
+      if (!continues) return index;
+    }
+    index += 1;
+  }
+  return Math.min(index, to);
+}
+
+// `a.b.c` as ['a', 'b', 'c'], or null.
+function dottedPath(items) {
+  if (items.length % 2 === 0) return null;
+  for (let index = 0; index < items.length; index += 1) {
+    if (index % 2 === 0 ? !isWord(items[index]) : !isPunct(items[index], '.')) return null;
+  }
+  return items.filter((_, index) => index % 2 === 0).map((token) => token.value);
+}
+
+const namesModeType = (path) => path !== null && path[path.length - 1] === 'RepositoriesMode';
+
+// The scope of an assigned value: a mode constant (qualified by
+// RepositoriesMode, or imported bare), or RepositoriesMode.valueOf("…") /
+// enumValueOf<RepositoriesMode>("…") with a literal name. Anything else (a
+// variable, a property, a conditional expression) is 'unknown'.
+function assignedScope(expression) {
+  let items = expression.filter((token) => token.type !== 'nl');
+  while (items.length >= 2 && isPunct(items[0], '(') && isPunct(items[items.length - 1], ')')) {
+    let depth = 0;
+    let closesAtEnd = true;
+    for (let index = 0; index < items.length - 1; index += 1) {
+      if (isPunct(items[index], '(')) depth += 1;
+      if (isPunct(items[index], ')')) depth -= 1;
+      if (depth === 0) closesAtEnd = false;
+    }
+    if (!closesAtEnd) break;
+    items = items.slice(1, -1);
+  }
+  const path = dottedPath(items);
+  if (path !== null) {
+    const name = path[path.length - 1];
+    const qualified = path.length === 1 || namesModeType(path.slice(0, -1));
+    return REPOSITORIES_MODES.has(name) && qualified ? modeScope(name) : 'unknown';
+  }
+  const count = items.length;
+  const call = count >= 4 && isPunct(items[count - 1], ')') && isPunct(items[count - 3], '(');
+  if (call && items[count - 2].type === 'string') {
+    const name = items[count - 2].value;
+    const callee = items.slice(0, count - 3);
+    const calleePath = dottedPath(callee);
+    const valueOf =
+      calleePath !== null &&
+      calleePath[calleePath.length - 1] === 'valueOf' &&
+      (calleePath.length === 1 || namesModeType(calleePath.slice(0, -1)));
+    const enumValueOf =
+      callee.length >= 4 &&
+      isWord(callee[0], 'enumValueOf') &&
+      isPunct(callee[1], '<') &&
+      isPunct(callee[callee.length - 1], '>') &&
+      namesModeType(dottedPath(callee.slice(2, -1)));
+    if ((valueOf || enumValueOf) && REPOSITORIES_MODES.has(name)) return modeScope(name);
+  }
+  return 'unknown';
+}
+
+// When the `repositoriesMode` word at index starts an assignment
+// (`repositoriesMode = …`, `.set(…)`, `.value(…)`, Groovy's `.set …`),
+// returns { end, scope }; null for a read such as `repositoriesMode.get()`.
+function modeAssignment(tokens, match, index, to) {
+  const next = skipLineBreaks(tokens, index + 1, to);
+  if (isPunct(tokens[next], '=')) {
+    const end = statementEnd(tokens, match, next + 1, to);
+    return { end, scope: assignedScope(tokens.slice(next + 1, end)) };
+  }
+  if (!isPunct(tokens[next], '.') && !isPunct(tokens[next], '?.')) return null;
+  const nameIndex = skipLineBreaks(tokens, next + 1, to);
+  const name = tokens[nameIndex];
+  if (!isWord(name) || !(MODE_SETTERS.has(name.value) || MODE_UNMODELED.has(name.value))) return null;
+  let end;
+  let expression;
+  if (isPunct(tokens[nameIndex + 1], '(')) {
+    const close = Math.min(match[nameIndex + 1], to);
+    end = Math.min(close + 1, to);
+    expression = tokens.slice(nameIndex + 2, close);
+  } else {
+    end = statementEnd(tokens, match, nameIndex + 1, to);
+    expression = tokens.slice(nameIndex + 1, end);
+  }
+  return { end, scope: MODE_UNMODELED.has(name.value) ? 'unknown' : assignedScope(expression) };
+}
+
+// Words through which a script reaches the mode, and the property calls that
+// only read it.
+const MODE_WORDS = new Set([
+  'repositoriesMode',
+  'getRepositoriesMode',
+  'setRepositoriesMode',
+  'getDependencyResolutionManagement',
+]);
+const MODE_READS = new Set(['get', 'getOrNull', 'orNull', 'getOrElse', 'isPresent', 'present']);
+const MODE_SETTERS = new Set(['set', 'value', 'assign']);
+// Property calls that change the mode in a way the plugin does not model.
+const MODE_UNMODELED = new Set(['convention', 'unset', 'unsetConvention']);
+// What may qualify a repositoriesMode assignment or a
+// dependencyResolutionManagement block the plugin follows.
+const QUALIFIERS = new Set(['settings', 'dependencyResolutionManagement', 'this', 'it']);
+
+// The words qualifying the word at index (`settings.dependencyResolutionManagement.`),
+// the index of the first, and whether they begin a statement, rather than
+// sitting inside an expression such as `strict && repositoriesMode…`.
+function statementHead(tokens, index, from) {
+  let start = index;
+  const qualifiers = [];
+  while (
+    start - 2 >= from &&
+    (isPunct(tokens[start - 1], '.') || isPunct(tokens[start - 1], '?.')) &&
+    isWord(tokens[start - 2])
+  ) {
+    qualifiers.push(tokens[start - 2].value);
+    start -= 2;
+  }
+  const result = (starts) => ({ starts, start, qualified: qualifiers.every((word) => QUALIFIERS.has(word)) });
+  if (start <= from) return result(true);
+  const before = tokens[start - 1];
+  if (before.type === 'punct') return result([';', '{', '}'].includes(before.value));
+  if (before.type !== 'nl') return result(false);
+  let previous = start - 1;
+  while (previous >= from && tokens[previous].type === 'nl') previous -= 1;
+  return result(previous < from || !(tokens[previous].type === 'punct' && CONTINUES_AFTER.has(tokens[previous].value)));
+}
+
+const isKeyword = (token, value) => isWord(token, value) && !token.quoted;
+
+// Whether the word at index begins a statement that runs with the code around
+// it: not part of an expression, and not the braceless body of an if, else,
+// loop or when branch (`if (useMaven)\n    repositories { … }`).
+function beginsStatement(tokens, index) {
+  const head = statementHead(tokens, index, 0);
+  if (!head.starts) return false;
+  let before = head.start - 1;
+  while (before >= 0 && tokens[before].type === 'nl') before -= 1;
+  if (before < 0) return true;
+  const token = tokens[before];
+  if (isKeyword(token, 'else') || isKeyword(token, 'do') || isPunct(token, '->')) return false;
+  if (!isPunct(token, ')')) return true;
+  let depth = 0;
+  for (let at = before; at >= 0; at -= 1) {
+    if (isPunct(tokens[at], ')')) depth += 1;
+    if (isPunct(tokens[at], '(')) depth -= 1;
+    if (depth === 0) {
+      let word = at - 1;
+      while (word >= 0 && tokens[word].type === 'nl') word -= 1;
+      return !['if', 'for', 'while'].some((keyword) => isKeyword(tokens[word], keyword));
+    }
+  }
+  return true;
+}
+
+// Reads the repositoriesMode assignments of a lexed settings script. The mode
+// is followed only through code that runs in place, once, in order: the top
+// level, a dependencyResolutionManagement block that begins a statement, and
+// the branches of if / else if / else chains. There an assignment that
+// begins a statement replaces the possible scopes, a chain yields its
+// branches' outcomes (plus the incoming scopes when it has no final else),
+// a `return` keeps the scopes it leaves with, and a `throw` drops its path
+// (the build fails). Anything else that reaches the mode makes the result
+// opaque: an assignment inside an expression, a closure, a lambda, a loop, a
+// when / switch or a try block (which may run later, repeatedly or not at
+// all), a getter, an alias, a scope function, or a value the plugin cannot
+// read. Returns { opaque, scopes }.
+function readRepositoryModes(tokens) {
+  const match = bracketPairs(tokens);
+  let opaque = false;
+
+  // `repositoriesMode.get()` and the like only read the mode.
+  const isRead = (index, to) => {
+    const dot = skipLineBreaks(tokens, index + 1, to);
+    const name = tokens[skipLineBreaks(tokens, dot + 1, to)];
+    return (isPunct(tokens[dot], '.') || isPunct(tokens[dot], '?.')) && isWord(name) && MODE_READS.has(name.value);
+  };
+  const reachesMode = (from, to) => {
+    for (let index = from; index < to; index += 1) {
+      const token = tokens[index];
+      if (!isWord(token) || !MODE_WORDS.has(token.value)) continue;
+      if (!(token.value === 'repositoriesMode' && isRead(index, to))) return true;
+    }
+    return false;
+  };
+  const close = (index, to) => Math.min(match[index], to);
+  const opener = [];
+  match.forEach((end, start) => {
+    if (end < tokens.length) opener[end] = start;
+  });
+  // A `{` that opens a loop, try, when or switch body rather than a closure.
+  const opensControlBody = (index) => {
+    const before = tokens[index - 1];
+    if (['do', 'try', 'finally', 'else', 'when'].some((word) => isKeyword(before, word))) return true;
+    if (!isPunct(before, ')') || opener[index - 1] === undefined) return false;
+    const head = tokens[opener[index - 1] - 1];
+    return ['for', 'while', 'catch', 'switch', 'when', 'synchronized'].some((word) => isKeyword(head, word));
+  };
+  // Whether a `return` in [from, to) can leave the enclosing in-place code:
+  // any return in a loop, try, when, switch or parenthesized expression; in a
+  // closure only `return@dependencyResolutionManagement` (a plain return
+  // leaves just the closure).
+  const canReturn = (from, to, closure) =>
+    tokens.slice(from, to).some(
+      (token, offset) =>
+        isKeyword(token, 'return') &&
+        (!closure ||
+          (isPunct(tokens[from + offset + 1], '@') &&
+            isWord(tokens[from + offset + 2], 'dependencyResolutionManagement'))),
+    );
+
+  // Code that does not run in place: it must not reach the mode, and a
+  // `return` in it may leave the enclosing block with the current scopes.
+  function elsewhere(from, to, current, escaped, closure = false) {
+    if (reachesMode(from, to)) opaque = true;
+    return canReturn(from, to, closure) ? union(escaped, current) : escaped;
+  }
+
+  function branch(from, to, possible) {
+    const start = skipLineBreaks(tokens, from, to);
+    if (isPunct(tokens[start], '{')) {
+      const end = close(start, to);
+      return { end: end + 1, ...sequence(start + 1, end, possible) };
+    }
+    const end = statementEnd(tokens, match, start, to);
+    return { end, ...sequence(start, end, possible) };
+  }
+
+  function ifChain(index, to, possible) {
+    const condition = skipLineBreaks(tokens, index + 1, to);
+    if (!isPunct(tokens[condition], '(')) return null;
+    let escaped = elsewhere(condition + 1, close(condition, to), possible, new Set());
+    const branches = [branch(close(condition, to) + 1, to, possible)];
+    let exhaustive = false;
+    for (;;) {
+      let after = branches[branches.length - 1].end;
+      if (isPunct(tokens[after], ';')) after += 1;
+      const elseIndex = skipLineBreaks(tokens, after, to);
+      if (!isKeyword(tokens[elseIndex], 'else')) break;
+      const nextIf = skipLineBreaks(tokens, elseIndex + 1, to);
+      const nextCondition = skipLineBreaks(tokens, nextIf + 1, to);
+      if (isKeyword(tokens[nextIf], 'if') && isPunct(tokens[nextCondition], '(')) {
+        escaped = elsewhere(nextCondition + 1, close(nextCondition, to), possible, escaped);
+        branches.push(branch(close(nextCondition, to) + 1, to, possible));
+        continue;
+      }
+      branches.push(branch(elseIndex + 1, to, possible));
+      exhaustive = true;
+      break;
+    }
+    return {
+      end: branches[branches.length - 1].end,
+      possible: branches.map((item) => item.possible).reduce(union, exhaustive ? new Set() : possible),
+      escaped: branches.map((item) => item.escaped).reduce(union, escaped),
+    };
+  }
+
+  // Runs [from, to) in place from `possible`: { possible, escaped }, where
+  // `escaped` holds the scopes of paths that returned early.
+  function sequence(from, to, possible) {
+    let current = possible;
+    let escaped = new Set();
+    let index = from;
+    while (index < to) {
+      const token = tokens[index];
+      const keyword =
+        token.type === 'word' && !token.quoted && !isPunct(tokens[index - 1], '.') && !isPunct(tokens[index - 1], '?.');
+      // An `if` inside an expression (`x ?: if (…) …`) may not run; its parts
+      // are read as the expression's below.
+      if (keyword && token.value === 'if' && statementHead(tokens, index, from).starts) {
+        const chain = ifChain(index, to, current);
+        if (chain !== null) {
+          current = chain.possible;
+          escaped = union(escaped, chain.escaped);
+          index = chain.end;
+          continue;
+        }
+      }
+      if (keyword && ['while', 'for', 'do'].includes(token.value)) {
+        // A braceless loop body: `for (mode in modes) repositoriesMode.set(…)`.
+        let bodyStart = index + 1;
+        if (token.value !== 'do') {
+          const condition = skipLineBreaks(tokens, index + 1, to);
+          if (isPunct(tokens[condition], '(')) {
+            escaped = elsewhere(condition + 1, close(condition, to), current, escaped);
+            bodyStart = close(condition, to) + 1;
+          } else {
+            bodyStart = -1;
+          }
+          // The `while (…)` that ends a `do { … }` loop has no body.
+          let before = index - 1;
+          while (before > from && tokens[before].type === 'nl') before -= 1;
+          const doLoop =
+            isPunct(tokens[before], '}') && opener[before] !== undefined && isKeyword(tokens[opener[before] - 1], 'do');
+          if (token.value === 'while' && doLoop && bodyStart !== -1) {
+            index = bodyStart;
+            continue;
+          }
+        }
+        const body = bodyStart === -1 ? -1 : skipLineBreaks(tokens, bodyStart, to);
+        if (body !== -1 && !isPunct(tokens[body], '{')) {
+          const end = statementEnd(tokens, match, body, to);
+          escaped = elsewhere(body, end, current, escaped);
+          index = Math.max(end, index + 1);
+          continue;
+        }
+      }
+      if (keyword && (token.value === 'return' || token.value === 'throw')) {
+        const leaves = statementHead(tokens, index, from).starts;
+        if (token.value === 'return') escaped = union(escaped, current);
+        // A return or throw inside an expression (`x ?: return`) may not run.
+        if (leaves) return { possible: new Set(), escaped };
+        index += 1;
+        continue;
+      }
+      if (isWord(token) && MODE_WORDS.has(token.value)) {
+        const assignment = token.value === 'repositoriesMode' ? modeAssignment(tokens, match, index, to) : null;
+        const head = statementHead(tokens, index, from);
+        if (assignment !== null && head.starts && head.qualified) {
+          if (assignment.scope === 'unknown') opaque = true;
+          current = new Set([assignment.scope]);
+          index = Math.max(assignment.end, index + 1);
+          continue;
+        }
+        if (!(token.value === 'repositoriesMode' && isRead(index, to))) opaque = true;
+        index += 1;
+        continue;
+      }
+      if (token.type === 'punct' && ['{', '(', '['].includes(token.value)) {
+        const end = close(index, to);
+        const block = isWord(tokens[index - 1], 'dependencyResolutionManagement')
+          ? statementHead(tokens, index - 1, from)
+          : null;
+        if (token.value === '{' && block !== null && block.starts && block.qualified) {
+          // A return inside the block leaves the block, not the script.
+          const inner = sequence(index + 1, end, current);
+          current = union(inner.possible, inner.escaped);
+        } else {
+          const closure = token.value === '{' && !opensControlBody(index);
+          escaped = elsewhere(index + 1, end, current, escaped, closure);
+        }
+        index = end + 1;
+        continue;
+      }
+      index += 1;
+    }
+    return { possible: current, escaped };
+  }
+
+  const outcome = sequence(0, tokens.length, new Set(['project']));
+  return { opaque, scopes: union(outcome.possible, outcome.escaped) };
+}
+
+const scriptName = (base, language) => (language === 'kt' ? `${base}.kts` : base);
+
+function unsettledMode(language, reason) {
+  return new Error(
+    `withXybridAndroid: android/${scriptName('settings.gradle', language)} ${reason}, so the plugin cannot tell ` +
+      'where the Xybrid repository must go. Set the plugin option repositoriesMode to the mode your build uses ' +
+      '(PREFER_PROJECT, PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS).',
+  );
+}
+
+const MODE_NAMES = new Set([...MODE_WORDS, 'dependencyResolutionManagement']);
+const MENTIONS_MODE = /dependencyResolutionManagement|repositoriesMode/i;
+
+// Whether a string literal may reach the mode as code: a template (its code
+// runs), or a name Groovy reads as a property or method (`it.'repositoriesMode'`,
+// `settings['dependencyResolutionManagement']`, a string that is just the name).
+function stringReachesMode(tokens, contents) {
+  return tokens.some((token, index) => {
+    if (token.type !== 'string' || !MENTIONS_MODE.test(contents.slice(token.start, token.end))) return false;
+    if (token.value === null || MODE_NAMES.has(token.value.trim())) return true;
+    const before = tokens[index - 1];
+    return before !== undefined && before.type === 'punct' && ['.', '?.', '[', '&', '@', '::'].includes(before.value);
+  });
 }
 
 // Where the settings script puts project dependency repositories:
@@ -304,79 +1013,128 @@ function modeScope(mode) {
 //              a project declares repositories itself, which React Native's
 //              Gradle plugin does for every project.
 // `override`, the plugin's repositoriesMode option, replaces what the script
-// says. Assignments inside nested blocks (`if (x) { ... } else { ... }`) that
-// disagree cannot be resolved from the text, so they need that option.
-function settingsRepositoryMode(contents, override = null) {
-  const code = maskCode(contents);
-  const block = findBlock(code, 'dependencyResolutionManagement');
-  if (!block) return 'none';
+// says. Otherwise the script's plain repositoriesMode assignments decide, read
+// in order (Gradle applies the last one that runs) through straight-line code
+// and if/else branches. When the mode is reached any other way (a closure,
+// loop, when or switch, function, scope function, string template, getter,
+// alias or variable), a branch or early return can leave a different mode, or
+// the lexer cannot read the script for certain, the plugin stops and asks for
+// the option rather than guess.
+function settingsRepositoryMode(contents, override = null, language = 'groovy') {
   if (override !== null) return modeScope(override);
-  const body = code.slice(block.open + 1, block.close);
-  const assignments = [...body.matchAll(REPOSITORIES_MODE)].map((match) => {
-    const before = body.slice(0, match.index);
-    const depth = (before.match(/\{/g) || []).length - (before.match(/\}/g) || []).length;
-    return { scope: modeScope(match[1]), nested: depth > 0 };
-  });
-  if (assignments.length === 0) return 'project';
-  const scopes = new Set(assignments.map((assignment) => assignment.scope));
-  if (scopes.size > 1 && assignments.some((assignment) => assignment.nested)) {
-    throw new Error(
-      'withXybridAndroid: android/settings.gradle sets repositoriesMode conditionally to modes that need ' +
-        'different repository placement, so the plugin cannot tell which applies. Set the plugin option ' +
-        'repositoriesMode to the mode your build uses (PREFER_PROJECT, PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS).',
+  if (!/dependencyResolutionManagement/i.test(contents)) return 'none';
+  const lexed = lexGradle(contents, language);
+  if (lexed.ambiguous) {
+    throw unsettledMode(
+      language,
+      'uses syntax the plugin cannot read for certain (a Groovy slashy string, a "/" where one could start, or ' +
+        'a lone carriage return)',
     );
   }
-  return assignments[assignments.length - 1].scope;
+  if (!stringReachesMode(lexed.tokens, contents)) {
+    if (!/dependencyResolutionManagement/i.test(lexed.code)) return 'none';
+    const { opaque, scopes } = readRepositoryModes(lexed.tokens);
+    if (!opaque && scopes.size === 1 && !scopes.has('unknown')) return [...scopes][0];
+  }
+  throw unsettledMode(
+    language,
+    'sets repositoriesMode in a way the plugin cannot settle from the script (conditionally, inside a closure, ' +
+      'loop, function or string template, or through a getter, alias or variable)',
+  );
 }
 
-// True when the repositories block inside `outerName { }` already lists every
-// repository the options ask for.
-function scopeHasRepositories(contents, outerName, options) {
-  const code = maskCode(contents);
-  const outer = findBlock(code, outerName);
+const sameToken = (a, b) =>
+  a.type === b.type &&
+  a.value === b.value &&
+  a.start === b.start &&
+  a.end === b.end &&
+  Boolean(a.quoted) === Boolean(b.quoted);
+const shifted = (token, by) => ({ ...token, start: token.start + by, end: token.end + by });
+
+// Throws unless `after`, the plugin's edit of `before`, lexes as before's
+// tokens with the inserted text's own tokens between them: an edit must not
+// change how any character of the script reads (a `/` it adds can close a
+// Groovy slashy string opened earlier, for one).
+function assertEditKeepsCode(before, after, language, file) {
+  if (before === after) return;
+  let prefix = 0;
+  while (prefix < before.length && before[prefix] === after[prefix]) prefix += 1;
+  const limit = Math.min(before.length, after.length) - prefix;
+  let suffix = 0;
+  while (suffix < limit && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix += 1;
+  const original = lexGradle(before, language).tokens;
+  const inserted = lexGradle(after.slice(prefix, after.length - suffix), language).tokens;
+  const expected = [
+    ...original.filter((token) => token.end <= prefix),
+    ...inserted.map((token) => shifted(token, prefix)),
+    ...original
+      .filter((token) => token.start >= before.length - suffix)
+      .map((token) => shifted(token, after.length - before.length)),
+  ];
+  const actual = lexGradle(after, language).tokens;
+  if (actual.length === expected.length && actual.every((token, index) => sameToken(token, expected[index]))) return;
+  throw new Error(
+    `withXybridAndroid: adding the Xybrid repository to android/${file} would change how Gradle reads the code ` +
+      'around it (a Groovy slashy string or a "/" that the added lines would close, for example). Add the ' +
+      'repository yourself and set the plugin option repositories to false.',
+  );
+}
+
+// True when the repositories block inside the top-level `outerName { }`
+// already lists every repository the options ask for.
+function scopeHasRepositories(contents, outerName, options, language = 'groovy') {
+  const lexed = lexGradle(contents, language);
+  const outer = findBlock(lexed, outerName);
   if (!outer) return false;
-  const repositories = findBlock(code, 'repositories', outer.open + 1, outer.close);
+  const repositories = findBlock(lexed, 'repositories', outer);
   if (!repositories) return false;
-  const scope = maskComments(contents).slice(repositories.open + 1, repositories.close);
-  return managedRepositoriesBlock(scope, options, '') === '';
+  return managedRepositoriesBlock(repositoryUrls(lexed.tokens, repositories), options, '') === '';
 }
 
-function injectSettingsRepositories(contents, options) {
+// Adds the repositories to the block `name` the lexed script declares, or to a
+// new block of that name at the end. A script the lexer cannot read for
+// certain always gets the new block, rather than an edit inside code the
+// plugin may misread (repositories in two blocks add up).
+function injectRepositories(text, name, options, language, file) {
+  const lexed = lexGradle(text, language);
+  const outer = lexed.ambiguous ? null : findBlock(lexed, name);
+  const edited = outer
+    ? injectIntoBlock(text, lexed, outer, options)
+    : appendBlock(text, managedWrapper([name, 'repositories'], options, ''));
+  assertEditKeepsCode(text, edited, language, file);
+  return edited;
+}
+
+function injectSettingsRepositories(contents, options, language = 'groovy') {
   const text = stripManagedBlock(contents);
-  const dependencies = findBlock(maskCode(text), 'dependencyResolutionManagement');
-  if (!dependencies) return { text, mode: 'none' };
-  const mode = settingsRepositoryMode(text, options.repositoriesMode);
-  return { text: injectIntoBlock(text, dependencies, options), mode };
+  const mode = settingsRepositoryMode(text, options.repositoriesMode, language);
+  if (mode === 'none') return { text, mode };
+  const file = scriptName('settings.gradle', language);
+  return { text: injectRepositories(text, 'dependencyResolutionManagement', options, language, file), mode };
 }
 
-// Index of the `{` that opens allprojects' repositories block, found through
-// comments, strings and other declarations, or -1.
-function allprojectsRepositoriesOpen(contents) {
-  const masked = maskCode(contents);
-  const allprojects = findBlock(masked, 'allprojects');
+// Index of the `{` that opens allprojects' own repositories block, found
+// through comments, strings and other declarations, or -1.
+function allprojectsRepositoriesOpen(contents, language = 'groovy') {
+  const lexed = lexGradle(contents, language);
+  const allprojects = findBlock(lexed, 'allprojects');
   if (!allprojects) return -1;
-  const repositories = findBlock(masked, 'repositories', allprojects.open + 1, allprojects.close);
+  const repositories = findBlock(lexed, 'repositories', allprojects);
   return repositories ? repositories.open : -1;
 }
 
-function injectProjectRepositories(contents, options) {
+function injectProjectRepositories(contents, options, language = 'groovy') {
   const text = stripManagedBlock(contents);
-  const allprojects = findBlock(maskCode(text), 'allprojects');
-  if (allprojects) return injectIntoBlock(text, allprojects, options);
-  const indent = '    ';
-  const managed = managedRepositoriesBlock('', options, `${indent}    `);
-  if (!managed) return text;
-  const block = `\nallprojects {\n${indent}repositories {\n${managed}\n${indent}}\n}\n`;
-  return `${text.replace(/\s*$/, '')}\n${block}`;
+  return injectRepositories(text, 'allprojects', options, language, scriptName('build.gradle', language));
 }
 
 // Adds the repositories to build.gradle for a settings script in `mode`. In
 // 'project' mode they go into allprojects too: React Native's Gradle plugin
 // (DependencyUtils.configureRepositories) gives every project its own
 // repositories, and a project with any repository ignores the settings ones.
-function projectRepositoriesFor(contents, options, mode) {
+function projectRepositoriesFor(contents, options, mode, language = 'groovy') {
   if (mode === 'settings') return stripManagedBlock(contents);
-  return injectProjectRepositories(contents, options);
+  return injectProjectRepositories(contents, options, language);
 }
 
 function setGradleProperty(items, key, value) {
@@ -456,12 +1214,16 @@ function findScript(root, name) {
   return null;
 }
 
+const fileLanguage = (file) => (file.endsWith('.kts') ? 'kt' : 'groovy');
+const scriptLanguage = (modResults) => (modResults.language === 'kt' ? 'kt' : 'groovy');
+
 // Reads android/settings.gradle(.kts) from disk for a project mod that runs
-// before the settings mod (Expo orders mods by first registration).
+// before the settings mod (Expo orders mods by first registration), as
+// { contents, language }, or null.
 function readSettingsFile(modRequest) {
   const root = modRequest && modRequest.platformProjectRoot;
   const file = root ? findScript(root, 'settings.gradle') : null;
-  return file ? fs.readFileSync(file, 'utf8') : null;
+  return file ? { contents: fs.readFileSync(file, 'utf8'), language: fileLanguage(file) } : null;
 }
 
 // Runs after every mod has written its file: when the settings script's final
@@ -471,17 +1233,19 @@ function reconcileWrittenScripts(root, options) {
   const settingsFile = findScript(root, 'settings.gradle');
   const buildFile = findScript(root, 'build.gradle');
   if (!settingsFile || !buildFile) return;
+  const settingsLanguage = fileLanguage(settingsFile);
+  const buildLanguage = fileLanguage(buildFile);
   const settings = fs.readFileSync(settingsFile, 'utf8');
   const build = fs.readFileSync(buildFile, 'utf8');
-  const mode = settingsRepositoryMode(settings, options.repositoriesMode);
-  if (mode !== 'none' && !scopeHasRepositories(settings, 'dependencyResolutionManagement', options)) {
-    fs.writeFileSync(settingsFile, injectSettingsRepositories(settings, options).text);
+  const mode = settingsRepositoryMode(settings, options.repositoriesMode, settingsLanguage);
+  if (mode !== 'none' && !scopeHasRepositories(settings, 'dependencyResolutionManagement', options, settingsLanguage)) {
+    fs.writeFileSync(settingsFile, injectSettingsRepositories(settings, options, settingsLanguage).text);
   }
   let expected = build;
   if (mode === 'settings') {
     expected = stripManagedBlock(build);
-  } else if (!scopeHasRepositories(build, 'allprojects', options)) {
-    expected = projectRepositoriesFor(build, options, mode);
+  } else if (!scopeHasRepositories(build, 'allprojects', options, buildLanguage)) {
+    expected = projectRepositoriesFor(build, options, mode, buildLanguage);
   }
   if (expected !== build) fs.writeFileSync(buildFile, expected);
 }
@@ -509,7 +1273,7 @@ function withXybridAndroid(config, options) {
   }
   config = withSettingsGradle(config, (cfg) => {
     if (!isGradleScript(cfg.modResults)) return cfg;
-    const result = injectSettingsRepositories(cfg.modResults.contents, normalized);
+    const result = injectSettingsRepositories(cfg.modResults.contents, normalized, scriptLanguage(cfg.modResults));
     cfg.modResults.contents = result.text;
     state.mode = result.mode;
     return cfg;
@@ -518,9 +1282,17 @@ function withXybridAndroid(config, options) {
     if (!isGradleScript(cfg.modResults)) return cfg;
     if (state.mode === null) {
       const settings = readSettingsFile(cfg.modRequest);
-      state.mode = settings === null ? 'none' : settingsRepositoryMode(settings, normalized.repositoriesMode);
+      state.mode =
+        settings === null
+          ? 'none'
+          : settingsRepositoryMode(settings.contents, normalized.repositoriesMode, settings.language);
     }
-    cfg.modResults.contents = projectRepositoriesFor(cfg.modResults.contents, normalized, state.mode);
+    cfg.modResults.contents = projectRepositoriesFor(
+      cfg.modResults.contents,
+      normalized,
+      state.mode,
+      scriptLanguage(cfg.modResults),
+    );
     return cfg;
   });
   // Older @expo/config-plugins without finalized mods keep the mod-time
@@ -548,5 +1320,6 @@ module.exports.allprojectsRepositoriesOpen = allprojectsRepositoriesOpen;
 module.exports.reconcileWrittenScripts = reconcileWrittenScripts;
 module.exports.applyGradleProperties = applyGradleProperties;
 module.exports.mavenBlock = mavenBlock;
+module.exports.lexGradle = lexGradle;
 module.exports.STABLE_REPOSITORY = STABLE_REPOSITORY;
 module.exports.PREVIEW_REPOSITORY = PREVIEW_REPOSITORY;

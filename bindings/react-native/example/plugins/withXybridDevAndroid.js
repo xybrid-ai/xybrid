@@ -40,9 +40,15 @@ function putMavenLocalFirst(contents) {
   const head = without.slice(0, open + 1);
   const rest = without.slice(open + 1);
   const line = /^[^\n]*/.exec(rest)[0];
+  // Indent like the block's first line, or one level deeper than the line
+  // that opens it when the block is empty or written on one line.
+  const next = /\n([ \t]*)(\S)/.exec(rest);
+  const indent = /^[ \t]*$/.test(line) && next && next[2] !== '}'
+    ? next[1]
+    : `${/^[ \t]*/.exec(head.slice(head.lastIndexOf('\n') + 1))[0]}    `;
   return /^[ \t]*$/.test(line)
-    ? `${head}\n      ${LOCAL_REPOSITORY}${rest}`
-    : `${head}\n      ${LOCAL_REPOSITORY}\n      ${rest.trimStart()}`;
+    ? `${head}\n${indent}${LOCAL_REPOSITORY}${rest}`
+    : `${head}\n${indent}${LOCAL_REPOSITORY}\n${indent}${rest.trimStart()}`;
 }
 
 module.exports = function withXybridDevAndroid(config, options) {
