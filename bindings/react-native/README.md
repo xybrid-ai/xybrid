@@ -46,7 +46,7 @@ cd ios && pod install
 
   ```groovy
   dependencyResolutionManagement {
-      repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+      repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
       repositories {
           google()
           mavenCentral()
@@ -108,10 +108,13 @@ cd ios && pod install
   hide the settings ones; without `dependencyResolutionManagement` into
   `allprojects` only. Removing the `preview` option also gives back a
   `xybridKotlinPreview` value you had set before the plugin replaced it.
-  React Native's own Gradle plugin may still declare project repositories on
-  some versions; `PREFER_SETTINGS` works with the plugin, while
-  `FAIL_ON_PROJECT_REPOS` can require configuring the React Native Gradle
-  plugin's settings mode or a host workaround. Preview versions are not
+  If `settings.gradle` sets `repositoriesMode` conditionally (`if (...) {
+  ... } else { ... }`) to modes that need different placement, the plugin
+  stops with an error; pass `{ "repositoriesMode": "PREFER_SETTINGS" }` (or the
+  mode your build uses) to tell it. React Native's own Gradle plugin adds
+  project repositories during configuration, so use `PREFER_SETTINGS`, as in
+  the example above: `FAIL_ON_PROJECT_REPOS` rejects those repositories and
+  needs the React Native Gradle plugin's settings mode or a host workaround. Preview versions are not
   discoverable through shared metadata; use the coordinates printed by the
   preview workflow run. The currently published npm package is release 0.20.0.
 

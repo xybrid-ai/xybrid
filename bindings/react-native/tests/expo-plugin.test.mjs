@@ -517,3 +517,55 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
   });
   assert.equal(state.buildGradle, `buildscript {\n${line}}\n`);
 });
+
+test('mode constants and block names inside strings are not code', () => {
+  const settings = (body) => `dependencyResolutionManagement {\n${body}\n  repositories { google() }\n}\n`;
+  assert.equal(
+    plugin.settingsRepositoryMode(
+      settings('  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n  println("repositoriesMode = RepositoriesMode.PREFER_PROJECT")'),
+    ),
+    'settings',
+  );
+  assert.equal(
+    plugin.settingsRepositoryMode('rootProject.name = "dependencyResolutionManagement { }"\n'),
+    'none',
+  );
+  // A quoted `repositories {` before the real block is skipped.
+  const buildGradle =
+    'allprojects {\n    ext.repositoryExample = "repositories { mavenCentral() }"\n    repositories { google(); mavenCentral() }\n}\n';
+  const state = run(plugin(fresh()), { settingsGradle: 'rootProject.name = "x"\n', buildGradle });
+  assert.match(state.buildGradle, /ext\.repositoryExample = "repositories \{ mavenCentral\(\) \}"\n/);
+  assert.match(state.buildGradle, /repositories \{\n {8}\/\/ @xybrid\/react-native repositories begin/);
+  assertGradleScriptIntact(state.buildGradle);
+  assert.equal(plugin.allprojectsRepositoriesOpen(buildGradle), buildGradle.lastIndexOf('repositories {') + 'repositories '.length);
+  // The example's helper leaves the string alone too.
+  const dev = loadDevPlugin();
+  const local = run(dev(fresh(), { repositories: false }), { settingsGradle: 'rootProject.name = "x"\n', buildGradle });
+  assert.match(local.buildGradle, /ext\.repositoryExample = "repositories \{ mavenCentral\(\) \}"\n/);
+  assert.match(local.buildGradle, /repositories \{\n {6}mavenLocal\(\)/);
+});
+
+test('conditional repository modes that disagree need the repositoriesMode option', () => {
+  const conditional =
+    'dependencyResolutionManagement {\n  if (useSettingsOnly) {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n  } else {\n    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n  }\n  repositories { google() }\n}\n';
+  assert.throws(() => plugin.settingsRepositoryMode(conditional), /set the plugin option\s+repositoriesMode/i);
+  assert.throws(() => run(plugin(fresh()), { settingsGradle: conditional }), /repositoriesMode/);
+  assert.equal(plugin.settingsRepositoryMode(conditional, 'FAIL_ON_PROJECT_REPOS'), 'settings');
+  const strict = run(plugin(fresh(), { repositoriesMode: 'FAIL_ON_PROJECT_REPOS' }), { settingsGradle: conditional });
+  assert.match(strict.settingsGradle, /maven\.xybrid\.dev\/releases/);
+  assert.equal(strict.buildGradle, BUILD_GRADLE);
+  const project = run(plugin(fresh(), { repositoriesMode: 'PREFER_PROJECT' }), { settingsGradle: conditional });
+  assert.match(project.buildGradle.slice(project.buildGradle.indexOf('allprojects')), /maven\.xybrid\.dev\/releases/);
+  // Conditional branches that agree, and straight-line reassignments, need no option.
+  assert.equal(
+    plugin.settingsRepositoryMode(conditional.replace('PREFER_PROJECT', 'PREFER_SETTINGS')),
+    'settings',
+  );
+  assert.equal(
+    plugin.settingsRepositoryMode(
+      'dependencyResolutionManagement {\n  repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)\n  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n}\n',
+    ),
+    'settings',
+  );
+  assert.throws(() => plugin(fresh(), { repositoriesMode: 'STRICT' }), /repositoriesMode must be one of/);
+});

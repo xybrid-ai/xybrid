@@ -85,7 +85,14 @@ function normalizeOptions(options) {
     throw new Error('withXybridAndroid: minSdkVersion must be an integer');
   }
   const previewRepository = opts.includePreviewRepository === undefined ? preview !== null : Boolean(opts.includePreviewRepository);
+  const repositoriesMode = opts.repositoriesMode === undefined ? null : opts.repositoriesMode;
+  if (repositoriesMode !== null && !REPOSITORIES_MODES.has(repositoriesMode)) {
+    throw new Error(
+      `withXybridAndroid: repositoriesMode must be one of ${[...REPOSITORIES_MODES].join(', ')}, got '${repositoriesMode}'`,
+    );
+  }
   return {
+    repositoriesMode,
     preview,
     minSdkVersion: Math.max(MIN_SDK, requestedMinSdk),
     repositories: opts.repositories !== false,
@@ -233,14 +240,40 @@ function blockIndent(text, open, close, fallback) {
   return indentMatch ? indentMatch[1] : fallback;
 }
 
+// Like maskComments, and also blanks the contents of string literals (quotes
+// kept), so a block name, brace or mode constant inside a string is never
+// read as code. URL lookups use maskComments, since the URLs are strings.
+function maskCode(text) {
+  const masked = maskComments(text);
+  let out = '';
+  let quote = null;
+  for (let index = 0; index < masked.length; index += 1) {
+    const char = masked[index];
+    if (quote) {
+      if (char === '\\' && index + 1 < masked.length) {
+        out += masked[index + 1] === '\n' ? ' \n' : '  ';
+        index += 1;
+      } else if (char === quote) {
+        quote = null;
+        out += char;
+      } else {
+        out += char === '\n' ? '\n' : ' ';
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    out += char;
+  }
+  return out;
+}
+
 // Adds the managed repositories inside the `{ ... }` block at outer: into its
 // `repositories { }` when it has one, otherwise into a new one.
 function injectIntoBlock(text, outer, options) {
-  const masked = maskComments(text);
-  const repositories = findBlock(masked, 'repositories', outer.open + 1, outer.close);
+  const repositories = findBlock(maskCode(text), 'repositories', outer.open + 1, outer.close);
   if (repositories) {
     const indent = blockIndent(text, repositories.open, repositories.close, '        ');
-    const scope = masked.slice(repositories.open + 1, repositories.close);
+    const scope = maskComments(text).slice(repositories.open + 1, repositories.close);
     const managed = managedRepositoriesBlock(scope, options, indent);
     return managed ? insertAfterBrace(text, repositories.open, managed, indent) : text;
   }
@@ -251,13 +284,18 @@ function injectIntoBlock(text, outer, options) {
   return `${text.slice(0, outer.close)}${block}${text.slice(outer.close)}`;
 }
 
-// Repository modes that make Gradle use only the settings repositories.
 // Each assignment's mode is the first mode constant after `repositoriesMode`,
 // qualified or imported bare, on its line or across lines
 // (`repositoriesMode.set(\n RepositoriesMode.X\n)`). Gradle applies the last.
 const REPOSITORIES_MODE =
   /\brepositoriesMode\b[^;]*?\b(?:RepositoriesMode\s*\.\s*)?(PREFER_PROJECT|PREFER_SETTINGS|FAIL_ON_PROJECT_REPOS)\b/g;
+const REPOSITORIES_MODES = new Set(['PREFER_PROJECT', 'PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
+// Repository modes that make Gradle use only the settings repositories.
 const SETTINGS_ONLY_MODES = new Set(['PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
+
+function modeScope(mode) {
+  return SETTINGS_ONLY_MODES.has(mode) ? 'settings' : 'project';
+}
 
 // Where the settings script puts project dependency repositories:
 //   'none'     no dependencyResolutionManagement; projects declare their own;
@@ -265,38 +303,56 @@ const SETTINGS_ONLY_MODES = new Set(['PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']
 //   'project'  PREFER_PROJECT (explicit or Gradle's default): settings, unless
 //              a project declares repositories itself, which React Native's
 //              Gradle plugin does for every project.
-function settingsRepositoryMode(contents) {
-  const masked = maskComments(contents);
-  const block = findBlock(masked, 'dependencyResolutionManagement');
+// `override`, the plugin's repositoriesMode option, replaces what the script
+// says. Assignments inside nested blocks (`if (x) { ... } else { ... }`) that
+// disagree cannot be resolved from the text, so they need that option.
+function settingsRepositoryMode(contents, override = null) {
+  const code = maskCode(contents);
+  const block = findBlock(code, 'dependencyResolutionManagement');
   if (!block) return 'none';
-  const modes = [...masked.slice(block.open, block.close).matchAll(REPOSITORIES_MODE)];
-  const last = modes[modes.length - 1];
-  return last && SETTINGS_ONLY_MODES.has(last[1]) ? 'settings' : 'project';
+  if (override !== null) return modeScope(override);
+  const body = code.slice(block.open + 1, block.close);
+  const assignments = [...body.matchAll(REPOSITORIES_MODE)].map((match) => {
+    const before = body.slice(0, match.index);
+    const depth = (before.match(/\{/g) || []).length - (before.match(/\}/g) || []).length;
+    return { scope: modeScope(match[1]), nested: depth > 0 };
+  });
+  if (assignments.length === 0) return 'project';
+  const scopes = new Set(assignments.map((assignment) => assignment.scope));
+  if (scopes.size > 1 && assignments.some((assignment) => assignment.nested)) {
+    throw new Error(
+      'withXybridAndroid: android/settings.gradle sets repositoriesMode conditionally to modes that need ' +
+        'different repository placement, so the plugin cannot tell which applies. Set the plugin option ' +
+        'repositoriesMode to the mode your build uses (PREFER_PROJECT, PREFER_SETTINGS or FAIL_ON_PROJECT_REPOS).',
+    );
+  }
+  return assignments[assignments.length - 1].scope;
 }
 
 // True when the repositories block inside `outerName { }` already lists every
 // repository the options ask for.
 function scopeHasRepositories(contents, outerName, options) {
-  const masked = maskComments(contents);
-  const outer = findBlock(masked, outerName);
+  const code = maskCode(contents);
+  const outer = findBlock(code, outerName);
   if (!outer) return false;
-  const repositories = findBlock(masked, 'repositories', outer.open + 1, outer.close);
+  const repositories = findBlock(code, 'repositories', outer.open + 1, outer.close);
   if (!repositories) return false;
-  const scope = masked.slice(repositories.open + 1, repositories.close);
+  const scope = maskComments(contents).slice(repositories.open + 1, repositories.close);
   return managedRepositoriesBlock(scope, options, '') === '';
 }
 
 function injectSettingsRepositories(contents, options) {
   const text = stripManagedBlock(contents);
-  const dependencies = findBlock(maskComments(text), 'dependencyResolutionManagement');
+  const dependencies = findBlock(maskCode(text), 'dependencyResolutionManagement');
   if (!dependencies) return { text, mode: 'none' };
-  return { text: injectIntoBlock(text, dependencies, options), mode: settingsRepositoryMode(text) };
+  const mode = settingsRepositoryMode(text, options.repositoriesMode);
+  return { text: injectIntoBlock(text, dependencies, options), mode };
 }
 
 // Index of the `{` that opens allprojects' repositories block, found through
-// comments and other declarations, or -1.
+// comments, strings and other declarations, or -1.
 function allprojectsRepositoriesOpen(contents) {
-  const masked = maskComments(contents);
+  const masked = maskCode(contents);
   const allprojects = findBlock(masked, 'allprojects');
   if (!allprojects) return -1;
   const repositories = findBlock(masked, 'repositories', allprojects.open + 1, allprojects.close);
@@ -305,7 +361,7 @@ function allprojectsRepositoriesOpen(contents) {
 
 function injectProjectRepositories(contents, options) {
   const text = stripManagedBlock(contents);
-  const allprojects = findBlock(maskComments(text), 'allprojects');
+  const allprojects = findBlock(maskCode(text), 'allprojects');
   if (allprojects) return injectIntoBlock(text, allprojects, options);
   const indent = '    ';
   const managed = managedRepositoriesBlock('', options, `${indent}    `);
@@ -417,7 +473,7 @@ function reconcileWrittenScripts(root, options) {
   if (!settingsFile || !buildFile) return;
   const settings = fs.readFileSync(settingsFile, 'utf8');
   const build = fs.readFileSync(buildFile, 'utf8');
-  const mode = settingsRepositoryMode(settings);
+  const mode = settingsRepositoryMode(settings, options.repositoriesMode);
   if (mode !== 'none' && !scopeHasRepositories(settings, 'dependencyResolutionManagement', options)) {
     fs.writeFileSync(settingsFile, injectSettingsRepositories(settings, options).text);
   }
@@ -462,7 +518,7 @@ function withXybridAndroid(config, options) {
     if (!isGradleScript(cfg.modResults)) return cfg;
     if (state.mode === null) {
       const settings = readSettingsFile(cfg.modRequest);
-      state.mode = settings === null ? 'none' : settingsRepositoryMode(settings);
+      state.mode = settings === null ? 'none' : settingsRepositoryMode(settings, normalized.repositoriesMode);
     }
     cfg.modResults.contents = projectRepositoriesFor(cfg.modResults.contents, normalized, state.mode);
     return cfg;

@@ -37,13 +37,13 @@ The React Native library declares no project repositories. Its Android dependenc
   }
   ```
 
-  The plugin writes the `https://maven.xybrid.dev/previews` repository (also filtered to `ai.xybrid`) and the `xybridKotlinPreview` Gradle property. Omit `preview` to install the stable release. With a manually managed `settings.gradle` (`dependencyResolutionManagement` in `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS` mode), the plugin adds the repository to settings instead of the project; in `PREFER_PROJECT` mode it adds it to both, because React Native's Gradle plugin gives every project repositories of its own, which hide the settings ones. React Native's own Gradle plugin can still declare project repositories on some versions; see the package README for the `FAIL_ON_PROJECT_REPOS` limitation.
+  The plugin writes the `https://maven.xybrid.dev/previews` repository (also filtered to `ai.xybrid`) and the `xybridKotlinPreview` Gradle property. Omit `preview` to install the stable release. With a manually managed `settings.gradle` (`dependencyResolutionManagement` in `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS` mode), the plugin adds the repository to settings instead of the project; in `PREFER_PROJECT` mode it adds it to both, because React Native's Gradle plugin gives every project repositories of its own, which hide the settings ones. React Native's own Gradle plugin adds project repositories during configuration, so use `PREFER_SETTINGS` rather than `FAIL_ON_PROJECT_REPOS`, which rejects them. If `settings.gradle` sets `repositoriesMode` conditionally, pass the plugin option `repositoriesMode` (`PREFER_PROJECT`, `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS`).
 
 - **Bare React Native**: add the filtered repository in `android/settings.gradle` (or your `settings.gradle.kts`) and set `minSdkVersion = 29` in the `ext` block of `android/build.gradle`:
 
   ```groovy
   dependencyResolutionManagement {
-      repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+      repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
       repositories {
           google()
           mavenCentral()

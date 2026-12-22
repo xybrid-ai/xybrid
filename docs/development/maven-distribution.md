@@ -257,14 +257,17 @@ own repositories, which hide the settings ones; without
 `dependencyResolutionManagement`
 into `android/build.gradle`'s `allprojects.repositories`. A finalized mod
 checks the written scripts and repairs the placement when another plugin
-changed the settings script after it.
+changed the settings script after it. When `settings.gradle` sets
+`repositoriesMode` conditionally to modes that need different placement, the
+plugin cannot tell which applies and stops; its `repositoriesMode` option
+(`PREFER_PROJECT`, `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS`) settles it.
 
 For bare React Native, register the repository in `android/settings.gradle`
 and pass `-PxybridKotlinPreview=<exact-preview-version>` (validated by the
-library, production pin untouched) to test a preview. React Native's own
-Gradle plugin may still declare project repositories on some versions, so
-`FAIL_ON_PROJECT_REPOS` can require the host/RN plugin's settings configuration;
-`PREFER_SETTINGS` works with the plugin's settings injection. See
+library, production pin untouched) to test a preview. Use `PREFER_SETTINGS`:
+React Native's own Gradle plugin adds project repositories during
+configuration, which `FAIL_ON_PROJECT_REPOS` rejects unless the host/RN plugin's
+settings configuration avoids them. See
 `bindings/react-native/README.md`.
 
 The current npm package is release **0.20.0**; 0.24.0 is not available on npm.
