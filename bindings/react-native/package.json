@@ -71,7 +71,7 @@
     "typescript": "^5.9.3"
   },
   "xybrid": {
-    "iosXcframeworkSha256": "666aa9a78dcae5ff33a684536f2cdb66a9fc708b687fc493b426bfda806e5937"
+    "iosXcframeworkSha256": "67f47b21580347b41cbe2fec55c97f113c7785c96f6db7dde7995244ab9f145b"
   },
   "codegenConfig": {
     "name": "RNXybridSpec",
