@@ -511,14 +511,28 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
     assert.ok(allprojects.indexOf('mavenLocal()') < allprojects.indexOf('maven.xybrid.dev/releases'));
     assertGradleScriptIntact(state.buildGradle);
   });
-  // No allprojects repositories block at all: the file is left alone.
+  // No allprojects repositories block at all (with repositories: false the
+  // shared plugin removes the one it added, the example's line with it): the
+  // example stops rather than let the app build against a released SDK.
   const dev = loadDevPlugin();
   const line = '  mavenLocal() // @xybrid/react-native example: working-tree SDK first\n';
-  const state = run(dev(fresh(), { repositories: false }), {
-    settingsGradle: 'rootProject.name = "example"\n',
-    buildGradle: `buildscript {\n${line}}\n`,
-  });
-  assert.equal(state.buildGradle, `buildscript {\n${line}}\n`);
+  assert.throws(
+    () =>
+      run(dev(fresh(), { repositories: false }), {
+        settingsGradle: 'rootProject.name = "example"\n',
+        buildGradle: `buildscript {\n${line}}\n`,
+      }),
+    /withXybridDevAndroid: android\/build\.gradle has no allprojects \{ repositories \{ \} \} block for mavenLocal\(\)/,
+  );
+  const created = run(dev(fresh()), { settingsGradle: 'rootProject.name = "example"\n', buildGradle: '' });
+  assert.throws(
+    () =>
+      run(dev(fresh(), { repositories: false }), {
+        settingsGradle: 'rootProject.name = "example"\n',
+        buildGradle: created.buildGradle,
+      }),
+    /released Xybrid SDK/,
+  );
 });
 
 test('mode constants and block names inside strings are not code', () => {
@@ -1094,4 +1108,50 @@ test('a stray begin marker never takes the code after it when the managed lines 
   assert.equal(plugin.injectProjectRepositories(first, options), first);
   assert.equal(plugin.projectRepositoriesFor(first, options, 'settings'), buildGradle);
   assertGradleScriptIntact(first);
+});
+
+test('a block comment that runs on from the brace line never holds the repository', () => {
+  const options = plugin.normalizeOptions({});
+  const isCode = (text, language) =>
+    plugin
+      .lexGradle(text, language)
+      .tokens.some((token) => token.type === 'string' && token.value === plugin.STABLE_REPOSITORY);
+  for (const [buildGradle, language] of [
+    ['allprojects {\n    repositories { /* note\n       continued */\n        google()\n    }\n}\n', 'groovy'],
+    ['allprojects {\n    repositories { /* outer /* nested */\n       still a comment */\n        google()\n    }\n}\n', 'kt'],
+  ]) {
+    const first = plugin.injectProjectRepositories(buildGradle, options, language);
+    assert.ok(isCode(first, language), first);
+    assert.equal(plugin.injectProjectRepositories(first, options, language), first);
+    assert.ok(plugin.projectRepositoriesFor(first, options, 'settings').includes('google()'));
+  }
+});
+
+test('a return that sets the mode, or a loop body on its own line that returns, needs the option', () => {
+  const kotlin =
+    'dependencyResolutionManagement {\n    repositories { google() }\n    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n    return@dependencyResolutionManagement repositoriesMode.set(\n        RepositoriesMode.PREFER_PROJECT\n    )\n}\n';
+  assert.throws(() => plugin.settingsRepositoryMode(kotlin, null, 'kt'), /plugin option repositoriesMode/);
+  // A bare return keeps the mode it leaves with.
+  const bare =
+    'dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n    if (offline) return@dependencyResolutionManagement\n    repositories { google() }\n}\n';
+  assert.equal(plugin.settingsRepositoryMode(bare, null, 'kt'), 'settings');
+  for (const loop of ['for (x in [1])', 'while (attempts++ < 1)']) {
+    const groovy = `dependencyResolutionManagement {\n    repositories { google() }\n}\n${loop}\n{\n    return\n}\ndependencyResolutionManagement.repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n`;
+    assert.throws(() => plugin.settingsRepositoryMode(groovy), /plugin option repositoriesMode/, loop);
+  }
+});
+
+test('a block the plugin would add after a return that leaves the script is refused', () => {
+  // Slashy string: the plugin appends its own block, which the return skips.
+  const settings =
+    "def tag = /v1/\ndependencyResolutionManagement {\n    repositories { google() }\n}\nif (System.getenv('SKIP')) return\n";
+  const options = plugin.normalizeOptions({ repositoriesMode: 'PREFER_SETTINGS' });
+  assert.throws(() => plugin.injectSettingsRepositories(settings, options), /can return before its last line/);
+  const buildGradle = "if (System.getenv('SKIP')) {\n    return\n}\napply plugin: 'com.facebook.react.rootproject'\n";
+  assert.throws(() => plugin.injectProjectRepositories(buildGradle, plugin.normalizeOptions({})), /can return before its last line/);
+  // A return in a function or closure leaves only that.
+  const local = "def flavor() { return 'x' }\next.pick = { -> return 1 }\napply plugin: 'com.facebook.react.rootproject'\n";
+  const appended = plugin.injectProjectRepositories(local, plugin.normalizeOptions({}));
+  assert.equal(appended.slice(0, local.length), local);
+  assert.match(appended, /maven\.xybrid\.dev\/releases/);
 });

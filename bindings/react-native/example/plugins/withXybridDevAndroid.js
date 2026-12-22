@@ -30,13 +30,20 @@ const LOCAL_REPOSITORY = 'mavenLocal() // @xybrid/react-native example: working-
 // Puts the example's mavenLocal() first in allprojects.repositories, removing
 // the line an earlier prebuild added so it never ends up behind the shared
 // plugin's managed repositories. The block is found through comments and other
-// declarations; when there is none, the file is left as it is, so an existing
-// mavenLocal() line is never dropped. Code that follows the brace on its line
+// declarations; when there is none (the shared plugin removed the block it had
+// added, with this line in it), the plugin stops rather than let the app build
+// against a released SDK. Code that follows the brace on its line
 // (`repositories { google() } }`) moves to the next line, out of the comment.
 function putMavenLocalFirst(contents) {
   const without = contents.replace(/^[ \t]*mavenLocal\(\) \/\/ @xybrid\/react-native example[^\n]*\n/m, '');
   const open = withXybridAndroid.allprojectsRepositoriesOpen(without);
-  if (open === -1) return contents;
+  if (open === -1) {
+    throw new Error(
+      'withXybridDevAndroid: android/build.gradle has no allprojects { repositories { } } block for mavenLocal(), ' +
+        'so the app would build against a released Xybrid SDK instead of the working-tree one. Add the block, ' +
+        'or remove this plugin from app.json.',
+    );
+  }
   const head = without.slice(0, open + 1);
   const rest = without.slice(open + 1);
   const line = /^[^\n]*/.exec(rest)[0];

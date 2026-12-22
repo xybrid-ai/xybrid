@@ -116,13 +116,16 @@ cd ios && pod install
   branch or early return can leave a different mode, the plugin stops with an
   error instead of guessing; pass `{ "repositoriesMode": "PREFER_SETTINGS" }`
   (or the mode your build uses) to tell it. Pass it too when the mode is set
-  outside that file (an applied script or a settings plugin), which the plugin
-  cannot see, and when `settings.gradle` holds a Groovy slashy string
+  outside that file (an applied script or a settings plugin): the plugin
+  cannot see that mode and gives no error, so with no
+  `dependencyResolutionManagement` in `settings.gradle` it adds the repository
+  to the project only. Pass it as well when `settings.gradle` holds a Groovy slashy string
   (`/…/`, `$/…/$`) or a `/` where one could start, whose reading can shift;
   the plugin then adds a `dependencyResolutionManagement` block of its own at
   the end of the file. Every edit sits between `// @xybrid/react-native
   repositories` markers and is checked: if adding the repository would change
-  how Gradle reads the script, the plugin stops; add the filtered repository
+  how Gradle reads the script, or a block the plugin adds at the end of a
+  script could be skipped by a `return` before it, the plugin stops; add the filtered repository
   yourself and pass `{ "repositories": false }`, which also makes the plugin
   remove the blocks it added. React Native's own Gradle plugin adds
   project repositories during configuration, so use `PREFER_SETTINGS`, as in

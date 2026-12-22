@@ -183,6 +183,8 @@ function lexGradle(text, language = 'groovy') {
   const { length } = text;
   const code = text.split('');
   const tokens = [];
+  // [start, end) of every comment, which `code` blanks.
+  const comments = [];
   let ambiguous = /\r(?!\n)/.test(text);
   const blank = (from, to) => {
     for (let index = from; index < to; index += 1) if (code[index] !== '\n') code[index] = ' ';
@@ -346,6 +348,7 @@ function lexGradle(text, language = 'groovy') {
       }
       if (char === '/' && (next === '/' || next === '*')) {
         const end = commentEnd(index);
+        comments.push([index, end]);
         blank(index, end);
         index = end;
         continue;
@@ -403,7 +406,7 @@ function lexGradle(text, language = 'groovy') {
   }
 
   scan(0, true);
-  return { code: code.join(''), tokens, ambiguous };
+  return { code: code.join(''), tokens, ambiguous, comments };
 }
 
 function mavenBlock(url, indent) {
@@ -513,8 +516,9 @@ function findBlock(lexed, name, outer = null) {
 
 // Inserts the lines of `insertion` (joined by \n) after the `{` at openIndex
 // of a lexed script, as whole lines in the script's line ending: after the
-// brace's line when nothing but a comment follows the brace (or the closure's
-// parameters, `repositories { handler ->`), so stripping restores the line.
+// brace's line when nothing but a comment that ends on it follows the brace
+// (or the closure's parameters, `repositories { handler ->`), so stripping
+// restores the line.
 function insertAfterBrace(text, lexed, openIndex, insertion, indent) {
   const eol = lineEnding(text);
   const lines = insertion.replace(/\n/g, eol);
@@ -528,12 +532,16 @@ function insertAfterBrace(text, lexed, openIndex, insertion, indent) {
     anchor = onLine[arrow].end;
     onLine = onLine.slice(arrow + 1);
   }
-  if (onLine.length === 0 && newline !== -1) {
+  // A block comment that runs on past the line (`repositories { /* note`)
+  // would hold lines added after the line break.
+  const commentRunsOn = lexed.comments.some(([start, end]) => start < newline && end > newline);
+  if (onLine.length === 0 && newline !== -1 && !commentRunsOn) {
     return `${text.slice(0, newline + 1)}${lines}${eol}${text.slice(newline + 1)}`;
   }
-  // Code follows the brace on its line (a one-line `repositories { google() }`):
-  // move it to its own line so it never ends up after the end marker's
-  // comment, indented like the block so later prebuilds produce the same text.
+  // Code or a comment that runs on follows the brace on its line (a one-line
+  // `repositories { google() }`): move it to its own line so it never ends up
+  // after the end marker's comment or around the added lines, indented like
+  // the block so later prebuilds produce the same text.
   return `${text.slice(0, anchor)}${eol}${lines}${eol}${indent}${text.slice(anchor).replace(/^[ \t]*/, '')}`;
 }
 
@@ -552,7 +560,9 @@ function insertBeforeBrace(text, closeIndex, insertion) {
 }
 
 // Appends a block as whole lines after the script's last line, so stripping
-// it gives the script back byte for byte.
+// it gives the script back byte for byte. A script without a final line break
+// gets one first and keeps it: the block then ends in a line break too, so
+// code another plugin appends later never lands in the end marker's comment.
 function appendBlock(text, block) {
   if (!block) return text;
   const eol = lineEnding(text);
@@ -838,7 +848,8 @@ function beginsStatement(tokens, index) {
 // opaque: an assignment inside an expression, a closure, a lambda, a loop, a
 // when / switch or a try block (which may run later, repeatedly or not at
 // all), a getter, an alias, a scope function, or a value the plugin cannot
-// read. Returns { opaque, scopes }.
+// read. Returns { opaque, scopes, returns }, where `returns` says whether
+// a path can return from the script before its end.
 function readRepositoryModes(tokens) {
   const match = bracketPairs(tokens);
   let opaque = false;
@@ -863,11 +874,16 @@ function readRepositoryModes(tokens) {
     if (end < tokens.length) opener[end] = start;
   });
   // A `{` that opens a loop, try, when or switch body rather than a closure.
+  // The brace may start a line of its own (`for (x in xs)\n{`).
   const opensControlBody = (index) => {
-    const before = tokens[index - 1];
+    let at = index - 1;
+    while (at >= 0 && tokens[at].type === 'nl') at -= 1;
+    const before = tokens[at];
     if (['do', 'try', 'finally', 'else', 'when'].some((word) => isKeyword(before, word))) return true;
-    if (!isPunct(before, ')') || opener[index - 1] === undefined) return false;
-    const head = tokens[opener[index - 1] - 1];
+    if (!isPunct(before, ')') || opener[at] === undefined) return false;
+    let word = opener[at] - 1;
+    while (word >= 0 && tokens[word].type === 'nl') word -= 1;
+    const head = tokens[word];
     return ['for', 'while', 'catch', 'switch', 'when', 'synchronized'].some((word) => isKeyword(head, word));
   };
   // Whether a `return` in [from, to) can leave the enclosing in-place code:
@@ -990,7 +1006,13 @@ function readRepositoryModes(tokens) {
       }
       if (keyword && (token.value === 'return' || token.value === 'throw')) {
         const leaves = inPlace(index, from);
-        if (token.value === 'return') escaped = union(escaped, current);
+        if (token.value === 'return') {
+          // `return repositoriesMode.set(…)` changes the mode on its way out.
+          const value = tokens[index + 1];
+          const bare = value === undefined || value.type === 'nl' || isPunct(value, ';') || isPunct(value, '}');
+          if (!bare && reachesMode(index + 1, statementEnd(tokens, match, index + 1, to))) opaque = true;
+          escaped = union(escaped, current);
+        }
         // A return or throw inside an expression (`x ?: return`) may not run.
         if (leaves) return { possible: new Set(), escaped };
         index += 1;
@@ -1031,7 +1053,7 @@ function readRepositoryModes(tokens) {
   }
 
   const outcome = sequence(0, tokens.length, new Set(['project']));
-  return { opaque, scopes: union(outcome.possible, outcome.escaped) };
+  return { opaque, scopes: union(outcome.possible, outcome.escaped), returns: outcome.escaped.size > 0 };
 }
 
 const scriptName = (base, language) => (language === 'kt' ? `${base}.kts` : base);
@@ -1147,6 +1169,14 @@ function scopeHasRepositories(contents, outerName, options, language = 'groovy')
   return managedRepositoriesBlock(repositoryUrls(lexed.tokens, repositories), options, '') === '';
 }
 
+// Whether the script can return before its last line, where a block added at
+// the end would never run: a return that leaves the script, or in a script
+// the lexer cannot read for certain, the word `return` anywhere.
+function mayReturnEarly(text, lexed) {
+  if (lexed.ambiguous) return /\breturn\b/.test(text);
+  return readRepositoryModes(lexed.tokens).returns;
+}
+
 // Adds the repositories to the block `name` the lexed script declares, or to a
 // new block of that name at the end. A script the lexer cannot read for
 // certain always gets the new block, rather than an edit inside code the
@@ -1154,9 +1184,14 @@ function scopeHasRepositories(contents, outerName, options, language = 'groovy')
 function injectRepositories(text, name, options, language, file) {
   const lexed = lexGradle(text, language);
   const outer = lexed.ambiguous ? null : findBlock(lexed, name);
-  const edited = outer
-    ? injectIntoBlock(text, lexed, outer, options)
-    : appendBlock(text, managedWrapper([name, 'repositories'], options, ''));
+  const block = outer ? '' : managedWrapper([name, 'repositories'], options, '');
+  if (block && mayReturnEarly(text, lexed)) {
+    throw new Error(
+      `withXybridAndroid: android/${file} can return before its last line, so a ${name} block the plugin adds ` +
+        'at the end might never run. Add the repository yourself and set the plugin option repositories to false.',
+    );
+  }
+  const edited = outer ? injectIntoBlock(text, lexed, outer, options) : appendBlock(text, block);
   assertEditKeepsCode(text, edited, language, file);
   return edited;
 }
