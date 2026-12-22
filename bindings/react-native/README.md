@@ -124,7 +124,9 @@ cd ios && pod install
   the plugin then adds a `dependencyResolutionManagement` block of its own at
   the end of the file. Every edit sits between `// @xybrid/react-native
   repositories` markers and is checked: if adding the repository would change
-  how Gradle reads the script, or a `return` before the edit could skip it
+  how Gradle reads the script (a closure parameter list the plugin cannot
+  read for certain, or a Groovy lambda or closure on the next line that would
+  join the added block, for example), or a `return` before the edit could skip it
   (one above the `dependencyResolutionManagement` or `allprojects` block, or
   above a block the plugin adds at the end of a script), the plugin stops; add
   the filtered repository yourself and pass `{ "repositories": false }`, which

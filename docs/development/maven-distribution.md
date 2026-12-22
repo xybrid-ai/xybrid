@@ -271,7 +271,9 @@ and gives no error, so with no `dependencyResolutionManagement` in
 A script with a Groovy slashy string, a `/` where one could start, or a lone
 carriage return is not read for certain: settings then needs the option, and
 the repository goes into a block of the plugin's own at the end of the file.
-Every edit is re-lexed, and one that would change how the original text reads,
+Every edit is re-lexed, and one that would change how the original text reads
+(including a closure parameter list the plugin cannot read for certain, or a
+Groovy lambda or closure on the next line that would join the added block),
 or one a `return` before it could skip (above the `dependencyResolutionManagement`
 or `allprojects` block, or above a block added at the end of the script), is
 refused (`repositories: false` then leaves the scripts to the host). A

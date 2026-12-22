@@ -119,11 +119,12 @@ function run(
         mod(cfg);
         state.buildGradle = cfg.modResults.contents;
       } else if (projectRoot) {
-        writeFileSync(join(projectRoot, 'settings.gradle'), state.settingsGradle);
-        writeFileSync(join(projectRoot, 'build.gradle'), state.buildGradle);
+        const extension = language === 'kt' ? '.kts' : '';
+        writeFileSync(join(projectRoot, `settings.gradle${extension}`), state.settingsGradle);
+        writeFileSync(join(projectRoot, `build.gradle${extension}`), state.buildGradle);
         finalized.push(Promise.resolve(mod({ modRequest })));
-        state.settingsGradle = readFileSync(join(projectRoot, 'settings.gradle'), 'utf8');
-        state.buildGradle = readFileSync(join(projectRoot, 'build.gradle'), 'utf8');
+        state.settingsGradle = readFileSync(join(projectRoot, `settings.gradle${extension}`), 'utf8');
+        state.buildGradle = readFileSync(join(projectRoot, `build.gradle${extension}`), 'utf8');
       } else {
         finalized.push(Promise.resolve(mod({ modRequest })));
       }
@@ -1395,4 +1396,316 @@ test('the example keeps a CRLF build.gradle the same across prebuilds', async ()
   assert.doesNotMatch(outputs[0].replace(/\r\n/g, ''), /\n/, 'every line ends in CRLF');
   assert.equal((outputs[0].match(/mavenLocal\(\)/g) || []).length, 1);
   assert.match(outputs[0], /repositories \{\r\n {4}mavenLocal\(\)/);
+});
+
+test('a closure parameter list is read with the language grammar, and a statement is never taken for one', () => {
+  const options = plugin.normalizeOptions({});
+  const first = (text) => text.slice(text.indexOf('{') + 1, text.indexOf('// @xybrid/react-native repositories begin')).trim();
+  // Groovy reads these as the closure's parameters (checked against
+  // Groovy's own parser): the repositories go after the arrow.
+  for (const parameters of [
+    "String s = 'a' ->",
+    'a = x.y ->',
+    'a = { it } ->',
+    'a = [1, 2] ->',
+    'x.y z ->',
+    '@Deprecated String s ->',
+    "@SuppressWarnings('x') String s ->",
+    'final String... a ->',
+    'int[] a ->',
+    'Map<String,List<String>>m->',
+    'List<? extends Number> l ->',
+    'a,\n    b ->',
+    'var ->',
+    'def var ->',
+    'in ->',
+    'final\n    Project p ->',
+    "@SuppressWarnings('unused')\n    Project p ->",
+    'static final String x ->',
+    'public String x ->',
+    'def ... rest ->',
+    '->',
+  ]) {
+    const buildGradle = `allprojects {\n    ${parameters}\n    println 'body'\n}\n`;
+    const build = plugin.injectProjectRepositories(buildGradle, options);
+    assert.equal(first(build), parameters.trim(), build);
+    assert.equal(plugin.projectRepositoriesFor(build, options, 'settings'), buildGradle);
+  }
+  // Statements, which Groovy reads as the closure's code: the repositories
+  // go first, before them. A member assignment of a lambda stays whole.
+  for (const statement of [
+    'ext.id = (String x) -> x',
+    "apply plugin: 'java'",
+    'def x = 1',
+    'List<String> l = []',
+    'it.ext.x = 1',
+    "println 'x'",
+    '[1, 2].each { }',
+    '(x).foo()',
+    '-1',
+  ]) {
+    const buildGradle = `allprojects {\n    ${statement}\n}\n`;
+    const build = plugin.injectProjectRepositories(buildGradle, options);
+    assert.equal(first(build), '', build);
+    assert.ok(build.includes(`// @xybrid/react-native repositories end\n    ${statement}\n}`), build);
+  }
+  // Kotlin: a declaration is code (a function type's arrow is not a
+  // parameter list's), and lambda parameters keep the repositories after them.
+  const declaration = 'allprojects {\n    val pick: (String) -> String = { it }\n}\n';
+  const kotlin = plugin.injectProjectRepositories(declaration, options, 'kt');
+  assert.ok(kotlin.startsWith('allprojects {\n    // @xybrid/react-native repositories begin\n'), kotlin);
+  assert.ok(kotlin.includes('// @xybrid/react-native repositories end\n    val pick: (String) -> String = { it }\n'), kotlin);
+  // Kotlin tries no parameter list in a closure that starts with an annotation.
+  const annotated = 'allprojects {\n    @Suppress("DEPRECATION")\n    buildDir = file("out")\n}\n';
+  assert.ok(
+    plugin.injectProjectRepositories(annotated, options, 'kt').includes('repositories end\n    @Suppress("DEPRECATION")\n'),
+  );
+  for (const parameters of ['p ->', '(a, b) ->', 'a: Int, b ->', '_, x, ->', 'x: Map.Entry<String, List<Int>>? ->', '`my p` ->']) {
+    const buildGradle = `allprojects {\n    ${parameters}\n    println(1)\n}\n`;
+    const build = plugin.injectProjectRepositories(buildGradle, options, 'kt');
+    assert.equal(first(build), parameters, build);
+    assert.equal(plugin.projectRepositoriesFor(build, options, 'settings', 'kt'), buildGradle);
+  }
+  // Forms whose reading the plugin does not follow stop it when an arrow
+  // follows: a Groovy default value beyond a one-line chain of names,
+  // literals, calls and brackets (the first three are statements with a
+  // lambda, the next three parameter lists), and a Kotlin function-typed
+  // parameter.
+  for (const [buildGradle, language] of [
+    ["allprojects {\n    def report = c ? null : () -> logger.lifecycle('x')\n}\n", 'groovy'],
+    ['allprojects {\n    def f = c ?: () -> 1\n}\n', 'groovy'],
+    ['allprojects {\n    def f = (String x) -> x\n}\n', 'groovy'],
+    ['allprojects {\n    counts = new HashMap<String, Integer>() -> println counts\n}\n', 'groovy'],
+    ['allprojects {\n    a = x\n        ? 1 : 2 -> a\n}\n', 'groovy'],
+    ['allprojects {\n    a = 1 +\n        2 -> a\n}\n', 'groovy'],
+    ['allprojects {\n    a = (1, 2) -> a\n}\n', 'groovy'],
+    ['allprojects {\n    a = foo(1) -> a\n}\n', 'groovy'],
+    ['allprojects {\n    a = foo (x) -> x\n}\n', 'groovy'],
+    ['allprojects {\n    a = -() -> 1\n}\n', 'groovy'],
+    ['allprojects {\n    def f = x in () -> 1\n}\n', 'groovy'],
+    ['allprojects {\n    f: (Int) -> Int -> f(1)\n}\n', 'kt'],
+  ]) {
+    assert.throws(
+      () => plugin.injectProjectRepositories(buildGradle, options, language),
+      /closure parameter list the plugin cannot read for certain/,
+      buildGradle,
+    );
+  }
+});
+
+test('Groovy would pass a lambda or closure that starts the next line to the added block, so the plugin stops', () => {
+  const options = plugin.normalizeOptions({});
+  for (const code of ['(a, b) -> a', '() -> 1', '{ println 1 }']) {
+    assert.throws(
+      () => plugin.injectProjectRepositories(`allprojects {\n    ${code}\n}\n`, options),
+      /a closure or lambda that Groovy would pass to the added block/,
+      code,
+    );
+    assert.throws(
+      () => plugin.injectProjectRepositories(`allprojects {\n    repositories {\n        ${code}\n    }\n}\n`, options),
+      /would change how Gradle reads the code/,
+      code,
+    );
+  }
+  // Kotlin never passes a lambda on the next line to a call.
+  assert.match(plugin.injectProjectRepositories('allprojects {\n    (a, b) -> a\n}\n', options, 'kt'), /maven\.xybrid\.dev/);
+});
+
+test('a bare Kotlin return in a lambda counts, one in a function does not', () => {
+  const options = plugin.normalizeOptions({});
+  for (const script of [
+    'listOf(1).forEach { return }\n',
+    'run { if (System.getenv("CI") == null) return }\n',
+    'listOf(1).forEach { return@run }\n',
+  ]) {
+    assert.throws(() => plugin.injectProjectRepositories(script, options, 'kt'), /can return before its last line/, script);
+  }
+  const settings = plugin.normalizeOptions({ repositoriesMode: 'PREFER_SETTINGS' });
+  assert.throws(
+    () =>
+      plugin.injectSettingsRepositories(
+        'listOf(1).forEach { return }\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n}\n',
+        settings,
+        'kt',
+      ),
+    /can return before its dependencyResolutionManagement block/,
+  );
+  for (const script of [
+    'fun helper(): String { return "x" }\n',
+    'fun <T> List<T>.firstOr(): T? { return firstOrNull() }\n',
+    'fun String?.orBlank(): String { return this ?: "" }\n',
+    'fun f(\n    a: Int,\n): Map<String, Int> {\n    return mapOf()\n}\n',
+    'fun f() { listOf(1).forEach { return } }\n',
+    'fun f(): Int = run { return 1 }\n',
+    'fun <T : Any> pick(a: T): T where T : Comparable<T> { return a }\n',
+    'fun handler(): (String) -> Unit { return { println(it) } }\n',
+    'subprojects(fun Project.() { if (name == "skip") return })\n',
+    'val g = fun(x: Int): Int { return x }\n',
+    'val r = object : Runnable { override fun run() { return } }\n',
+    'listOf(1).forEach { return@forEach }\n',
+    'run outer@ { listOf(1).forEach { return@outer } }\n',
+    'tasks.register<Delete>("cleanAll") { if (true) return@register }\n',
+    'tasks.withType<JavaCompile> { if (true) return@withType }\n',
+  ]) {
+    const build = plugin.injectProjectRepositories(script, options, 'kt');
+    assert.ok(build.startsWith(script), script);
+    assert.match(build, /\/\/ @xybrid\/react-native repositories begin\nallprojects \{\n/, script);
+  }
+  // A Groovy closure's return always leaves just the closure.
+  assert.match(plugin.injectProjectRepositories('[1].each { return }\n', options), /maven\.xybrid\.dev/);
+  // A call that starts a statement is not a function, whatever its name, and
+  // a return in a string template counts: the repositories go in a block of
+  // the plugin's own, first.
+  for (const statement of [
+    'get("x") { return@allprojects }',
+    'set(true) { return@allprojects }',
+    'logger.info("p ${if (name.isEmpty()) return@allprojects else name}")',
+  ]) {
+    const build = plugin.injectProjectRepositories(
+      `allprojects {\n    ${statement}\n    repositories {\n        google()\n    }\n}\n`,
+      options,
+      'kt',
+    );
+    assert.ok(build.startsWith('allprojects {\n    // @xybrid/react-native repositories begin\n'), build);
+  }
+  assert.throws(
+    () => plugin.injectProjectRepositories('println("${if (true) return else 1}")\n', options, 'kt'),
+    /can return before its last line/,
+  );
+});
+
+test('the example removes only its own mavenLocal() line and goes after a parameter list', async () => {
+  const dev = loadDevPlugin();
+  const line = 'mavenLocal() // @xybrid/react-native example: working-tree SDK first';
+  // The same text in a block comment and a string is the host's.
+  const buildGradle =
+    `allprojects {\n    /*\n${line}\n    */\n    def note = """\n${line}\n"""\n    repositories { r ->\n        google()\n    }\n}\n`;
+  let current = buildGradle;
+  const outputs = [];
+  for (let i = 0; i < 3; i += 1) {
+    current = run(dev(fresh(), { repositories: false }), { settingsGradle: 'rootProject.name = "x"\n', buildGradle: current }).buildGradle;
+    outputs.push(current);
+  }
+  assert.equal(outputs[1], outputs[0]);
+  assert.equal(outputs[2], outputs[0]);
+  assert.ok(outputs[0].startsWith(`allprojects {\n    /*\n${line}\n    */\n    def note = """\n${line}\n"""\n`), outputs[0]);
+  assert.match(outputs[0], /repositories \{ r ->\n {8}mavenLocal\(\) \/\/ @xybrid\/react-native example: working-tree SDK first\n {8}google\(\)/);
+  assert.equal(outputs[0].split(line).length - 1, 3);
+  // Where the line cannot go first without changing how Groovy reads the
+  // block, the project pass leaves the file alone and the finalized pass
+  // stops.
+  const attached = 'allprojects {\n    repositories {\n        { println 1 }\n        google()\n    }\n}\n';
+  const pending = [];
+  withProjectRoot((root) => {
+    const state = run(loadDevPlugin()(fresh(), { repositories: false }), {
+      projectRoot: root,
+      settingsGradle: 'rootProject.name = "x"\n',
+      buildGradle: attached,
+    });
+    pending.push(state.finalized);
+  });
+  assert.equal(run(dev(fresh(), { repositories: false }), { settingsGradle: 'rootProject.name = "x"\n', buildGradle: attached }).buildGradle, attached);
+  await assert.rejects(pending[0], /cannot take mavenLocal\(\) first in allprojects\.repositories/);
+});
+
+test('the example puts mavenLocal() first in settings when settings owns the repositories', async () => {
+  const settingsGradle =
+    "dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n    repositories {\n        google()\n    }\n}\nrootProject.name = 'example'\n";
+  // No allprojects repositories block: Gradle uses the settings ones.
+  const buildGradle = "apply plugin: 'base'\n";
+  const outputs = [];
+  const finalized = [];
+  withProjectRoot((root) => {
+    let settings = settingsGradle;
+    for (let i = 0; i < 3; i += 1) {
+      const state = run(loadDevPlugin()(fresh()), { projectRoot: root, settingsGradle: settings, buildGradle });
+      finalized.push(state.finalized);
+      outputs.push(state);
+      settings = state.settingsGradle;
+    }
+  });
+  await Promise.all(finalized);
+  const [state] = outputs;
+  assert.equal(outputs[1].settingsGradle, state.settingsGradle);
+  assert.equal(outputs[2].settingsGradle, state.settingsGradle);
+  assert.equal(state.buildGradle, buildGradle);
+  const repositories = state.settingsGradle.slice(state.settingsGradle.indexOf('repositories {'));
+  const local = repositories.indexOf('mavenLocal()');
+  assert.notEqual(local, -1, state.settingsGradle);
+  assert.ok(local < repositories.indexOf('maven.xybrid.dev/releases'), 'mavenLocal() first');
+  assert.equal((state.settingsGradle.match(/mavenLocal\(\)/g) || []).length, 1);
+  assertGradleScriptIntact(state.settingsGradle);
+  // Once the project owns the repositories again, the settings line goes.
+  const project = run(loadDevPlugin()(fresh(), { repositoriesMode: 'PREFER_PROJECT' }), {
+    settingsGradle: state.settingsGradle.replace('PREFER_SETTINGS', 'PREFER_PROJECT'),
+    buildGradle: BUILD_GRADLE,
+  });
+  assert.doesNotMatch(project.settingsGradle, /mavenLocal/);
+  assert.match(project.buildGradle, /repositories \{\n {4}mavenLocal\(\)/);
+  // Settings that owns the repositories but has no block for the line stops
+  // the finalized pass, whatever build.gradle holds.
+  const pending = [];
+  withProjectRoot((root) => {
+    pending.push(
+      run(loadDevPlugin()(fresh(), { repositories: false }), {
+        projectRoot: root,
+        settingsGradle: 'dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n}\n',
+        buildGradle: BUILD_GRADLE,
+      }).finalized,
+    );
+  });
+  await assert.rejects(
+    pending[0],
+    /android\/settings\.gradle has no dependencyResolutionManagement \{ repositories \{ \} \} block for mavenLocal\(\)/,
+  );
+});
+
+test('the example takes its line out of the build script when settings owns the repositories', async () => {
+  const settingsGradle =
+    "dependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n    repositories {\n        google()\n    }\n}\n";
+  const line = '        mavenLocal() // @xybrid/react-native example: working-tree SDK first\n';
+  const pending = [];
+  const states = [];
+  for (const [language, settings, build] of [
+    ['groovy', settingsGradle, `allprojects {\n    repositories {\n${line}        google()\n    }\n}\n`],
+    [
+      'kt',
+      settingsGradle,
+      `allprojects {\n    repositories {\n${line}        google()\n    }\n}\n`,
+    ],
+  ]) {
+    withProjectRoot((root) => {
+      // The settings script is on disk from an earlier prebuild, so the
+      // build script's mod, which runs first, reads its mode.
+      writeFileSync(join(root, language === 'kt' ? 'settings.gradle.kts' : 'settings.gradle'), settings);
+      const state = run(loadDevPlugin()(fresh(), { repositories: false }), {
+        projectRoot: root,
+        language,
+        settingsGradle: settings,
+        buildGradle: build,
+      });
+      pending.push(state.finalized);
+      states.push(state);
+    });
+  }
+  await Promise.all(pending);
+  for (const state of states) {
+    assert.doesNotMatch(state.buildGradle, /mavenLocal/, state.buildGradle);
+    assert.match(state.settingsGradle, /repositories \{\n {8}mavenLocal\(\) \/\/ @xybrid\/react-native example/);
+  }
+});
+
+test('the example stops on a settings mode it cannot read even when the shared plugin leaves the scripts alone', () => {
+  const settingsGradle =
+    "def mode = RepositoriesMode.PREFER_SETTINGS\ndependencyResolutionManagement {\n    repositoriesMode.set(mode)\n    repositories {\n        google()\n    }\n}\n";
+  assert.throws(
+    () => run(loadDevPlugin()(fresh(), { repositories: false }), { settingsGradle, buildGradle: BUILD_GRADLE }),
+    /set the plugin option repositoriesMode/i,
+  );
+  // The option settles it.
+  const state = run(loadDevPlugin()(fresh(), { repositories: false, repositoriesMode: 'PREFER_SETTINGS' }), {
+    settingsGradle,
+    buildGradle: BUILD_GRADLE,
+  });
+  assert.match(state.settingsGradle, /repositories \{\n {8}mavenLocal\(\)/);
 });

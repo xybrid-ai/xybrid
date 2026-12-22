@@ -6,6 +6,10 @@
 // local-development touch this example needs: mavenLocal() first, so the app
 // links the Kotlin SDK published from working-tree source
 // (`./gradlew publishToMavenLocal` in bindings/kotlin) instead of a release.
+// It goes first in allprojects.repositories, or in settings.gradle's
+// dependencyResolutionManagement.repositories when settings owns the
+// repositories (PREFER_SETTINGS, FAIL_ON_PROJECT_REPOS), where Gradle ignores
+// project repositories.
 //
 // A composite/project build can't be used here because bindings/kotlin pins
 // Gradle 8.13 / Kotlin 1.9.22 while the Expo app uses Gradle 9.x / Kotlin 2.x
@@ -22,33 +26,83 @@
 // Kotlin preview while keeping the local mavenLocal path for dev builds.
 const fs = require('fs');
 const path = require('path');
-const { withFinalizedMod, withProjectBuildGradle } = require('@expo/config-plugins');
+const { withFinalizedMod, withProjectBuildGradle, withSettingsGradle } = require('@expo/config-plugins');
 const withXybridAndroid = require('@xybrid/react-native/plugin');
 
 const LOCAL_REPOSITORY = 'mavenLocal() // @xybrid/react-native example: working-tree SDK first';
+const LOCAL_LINE = /^[ \t]*mavenLocal\(\) \/\/ @xybrid\/react-native example[^\n]*\n/gm;
 
-// Puts the example's mavenLocal() first in allprojects.repositories, removing
-// the line an earlier prebuild added so it never ends up behind the shared
-// plugin's managed repositories. The block is found through comments and other
-// declarations. When there is none, the file is left as it is, unless
-// `required`: the finalized pass, after the shared plugin has added every block
-// it will, stops rather than let the app build against a released SDK (the
-// shared plugin removes a block it added, with this line in it, once it no
-// longer manages repositories). Code that follows the brace on its line
-// (`repositories { google() } }`) moves to the next line, out of the comment.
-function putMavenLocalFirst(contents, required) {
-  const without = contents.replace(/^[ \t]*mavenLocal\(\) \/\/ @xybrid\/react-native example[^\n]*\n/m, '');
-  const open = withXybridAndroid.allprojectsRepositoriesOpen(without);
-  if (open === -1) {
+const scriptLanguage = (file) => (file.endsWith('.kts') ? 'kt' : 'groovy');
+
+// android/<name> or android/<name>.kts, or null.
+function findScript(root, name) {
+  for (const file of [name, `${name}.kts`]) {
+    const candidate = path.join(root, file);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+// Removes the line an earlier prebuild added, where it is code: the same
+// text in a comment or a string is the host's and stays.
+function withoutLocalRepository(contents, language) {
+  const code = new Set(
+    withXybridAndroid
+      .lexGradle(contents, language)
+      .tokens.filter((token) => token.type === 'word' && token.value === 'mavenLocal')
+      .map((token) => token.start),
+  );
+  return contents.replace(LOCAL_LINE, (line, offset) => (code.has(offset + line.indexOf('mavenLocal')) ? '' : line));
+}
+
+// Where Gradle takes this app's dependency repositories from: 'settings' when
+// the settings script's dependencyResolutionManagement makes them settings
+// only (PREFER_SETTINGS, FAIL_ON_PROJECT_REPOS), otherwise 'project'. A mode
+// the plugin cannot settle throws the shared plugin's error, which asks for
+// the repositoriesMode option.
+function repositoriesScope(settings, options) {
+  if (settings === null) return 'project';
+  const { repositoriesMode } = withXybridAndroid.normalizeOptions(options);
+  const mode = withXybridAndroid.settingsRepositoryMode(settings.contents, repositoriesMode, settings.language);
+  return mode === 'settings' ? 'settings' : 'project';
+}
+
+// Puts the example's mavenLocal() first in the repositories block of `block`
+// (allprojects in the build script, or dependencyResolutionManagement in the
+// settings script when settings owns the repositories), removing the line an
+// earlier prebuild added so it never ends up behind the shared plugin's
+// managed repositories. The block is found through comments and other
+// declarations, and the line goes after a closure parameter list
+// (`repositories { r ->`). When there is no block, or the line cannot be
+// added without changing how Gradle reads the script, the file is left as it
+// is, unless `required`: the finalized pass, after the shared plugin has
+// added every block it will, stops rather than let the app build against a
+// released SDK (the shared plugin removes a block it added, with this line in
+// it, once it no longer manages repositories). Code that follows the brace
+// on its line (`repositories { google() } }`) moves to the next line, out of
+// the comment.
+function putMavenLocalFirst(contents, language, block, file, required) {
+  const without = withoutLocalRepository(contents, language);
+  const start = withXybridAndroid.repositoriesBody(without, block, language);
+  if (start === -1 || start === null) {
     if (!required) return contents;
+    const reason =
+      start === -1
+        ? `has no ${block} { repositories { } } block for mavenLocal()`
+        : `cannot take mavenLocal() first in ${block}.repositories without possibly changing how Gradle reads ` +
+          'the script (it holds a Groovy slashy string, or code Gradle would join to the added line)';
+    const remedy =
+      start === -1
+        ? 'Add mavenLocal() first in that block yourself, or remove this plugin from app.json.'
+        : 'Use @xybrid/react-native/plugin in app.json instead of this plugin and add mavenLocal() first in that ' +
+          'block yourself.';
     throw new Error(
-      'withXybridDevAndroid: android/build.gradle has no allprojects { repositories { } } block for mavenLocal(), ' +
-        'so the app would build against a released Xybrid SDK instead of the working-tree one. Add the block, ' +
-        'or remove this plugin from app.json.',
+      `withXybridDevAndroid: android/${file} ${reason}, so the app would build against a released Xybrid SDK ` +
+        `instead of the working-tree one. ${remedy}`,
     );
   }
-  const head = without.slice(0, open + 1);
-  const rest = without.slice(open + 1);
+  const head = without.slice(0, start);
+  const rest = without.slice(start);
   // Lines keep the script's line ending (CRLF on a Windows checkout).
   const eol = without.includes('\r\n') ? '\r\n' : '\n';
   const line = /^[^\n]*/.exec(rest)[0];
@@ -64,27 +118,78 @@ function putMavenLocalFirst(contents, required) {
     : `${head}${eol}${indent}${LOCAL_REPOSITORY}${eol}${indent}${rest.trimStart()}`;
 }
 
+// The settings script as { contents, language }, or null.
+function readSettings(root) {
+  const file = root ? findScript(root, 'settings.gradle') : null;
+  return file ? { contents: fs.readFileSync(file, 'utf8'), language: scriptLanguage(file) } : null;
+}
+
 module.exports = function withXybridDevAndroid(config, options) {
-  // Expo runs the mods of one file last-registered first. Registering this
-  // edit before the shared plugin makes it run after the shared plugin has
+  // Expo runs the mods of one file last-registered first. Registering these
+  // edits before the shared plugin makes them run after the shared plugin has
   // inserted its repositories, so mavenLocal() stays first and the
-  // locally-published xybrid-kotlin AAR wins on identical versions.
+  // locally-published xybrid-kotlin AAR wins on identical versions. The build
+  // script's mod runs before the settings one (Expo runs files in the order a
+  // mod for them was first registered), so it reads the settings from disk.
   config = withProjectBuildGradle(config, (cfg) => {
-    if (cfg.modResults.language !== 'groovy') return cfg;
-    cfg.modResults.contents = putMavenLocalFirst(cfg.modResults.contents, false);
+    const language = cfg.modResults.language === 'kt' ? 'kt' : 'groovy';
+    const file = language === 'kt' ? 'build.gradle.kts' : 'build.gradle';
+    const { contents } = cfg.modResults;
+    const root = cfg.modRequest && cfg.modRequest.platformProjectRoot;
+    cfg.modResults.contents =
+      repositoriesScope(readSettings(root), options) === 'settings'
+        ? withoutLocalRepository(contents, language)
+        : putMavenLocalFirst(contents, language, 'allprojects', file, false);
+    return cfg;
+  });
+  // When settings owns the repositories, Gradle ignores the project ones (and
+  // FAIL_ON_PROJECT_REPOS rejects them), so mavenLocal() goes first in
+  // dependencyResolutionManagement.repositories instead; otherwise a line an
+  // earlier prebuild put there comes out.
+  config = withSettingsGradle(config, (cfg) => {
+    const language = cfg.modResults.language === 'kt' ? 'kt' : 'groovy';
+    const file = language === 'kt' ? 'settings.gradle.kts' : 'settings.gradle';
+    const { contents } = cfg.modResults;
+    cfg.modResults.contents =
+      repositoriesScope({ contents, language }, options) === 'settings'
+        ? putMavenLocalFirst(contents, language, 'dependencyResolutionManagement', file, false)
+        : withoutLocalRepository(contents, language);
     return cfg;
   });
   // The shared plugin's finalized mod can add repositories after every file
-  // mod has run; the same ordering puts mavenLocal() first again after it.
+  // mod has run; the same ordering puts mavenLocal() first again after it,
+  // in the script whose repositories Gradle uses, and takes it out of the
+  // other.
   config = withFinalizedMod(config, [
     'android',
     async (cfg) => {
       const root = cfg.modRequest && cfg.modRequest.platformProjectRoot;
-      const file = root ? path.join(root, 'build.gradle') : null;
-      if (file && fs.existsSync(file)) {
-        const contents = fs.readFileSync(file, 'utf8');
-        const reordered = putMavenLocalFirst(contents, true);
-        if (reordered !== contents) fs.writeFileSync(file, reordered);
+      if (!root) return cfg;
+      const settingsFile = findScript(root, 'settings.gradle');
+      const settings = readSettings(root);
+      const scope = repositoriesScope(settings, options);
+      if (settings !== null) {
+        const edited =
+          scope === 'settings'
+            ? putMavenLocalFirst(
+                settings.contents,
+                settings.language,
+                'dependencyResolutionManagement',
+                path.basename(settingsFile),
+                true,
+              )
+            : withoutLocalRepository(settings.contents, settings.language);
+        if (edited !== settings.contents) fs.writeFileSync(settingsFile, edited);
+      }
+      const buildFile = findScript(root, 'build.gradle');
+      if (buildFile !== null) {
+        const build = fs.readFileSync(buildFile, 'utf8');
+        const language = scriptLanguage(buildFile);
+        const edited =
+          scope === 'settings'
+            ? withoutLocalRepository(build, language)
+            : putMavenLocalFirst(build, language, 'allprojects', path.basename(buildFile), true);
+        if (edited !== build) fs.writeFileSync(buildFile, edited);
       }
       return cfg;
     },

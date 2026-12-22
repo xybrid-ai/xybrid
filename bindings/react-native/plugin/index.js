@@ -527,29 +527,315 @@ function findBlock(lexed, name, outer = null) {
   return null;
 }
 
-// Punctuation a closure's parameter list may hold (types, generics,
-// annotations, default values, Kotlin destructuring).
-const PARAMETER_PUNCT = new Set([',', '.', '?.', '<', '>', '[', ']', '?', ':', '@', '=', '(', ')', '*', '&']);
+// Words that cannot name a closure parameter: Groovy's reserved words and
+// Kotlin's hard keywords.
+const GROOVY_RESERVED = new Set([
+  'assert', 'break', 'case', 'catch', 'class', 'const', 'continue', 'default', 'do', 'else', 'enum', 'extends',
+  'false', 'finally', 'for', 'goto', 'if', 'implements', 'import', 'instanceof', 'interface', 'new', 'null',
+  'package', 'return', 'super', 'switch', 'this', 'throw', 'throws', 'true', 'try', 'while',
+]);
+const KOTLIN_HARD_KEYWORDS = new Set([
+  'as', 'break', 'class', 'continue', 'do', 'else', 'false', 'for', 'fun', 'if', 'in', 'interface', 'is', 'null',
+  'object', 'package', 'return', 'super', 'this', 'throw', 'true', 'try', 'typealias', 'typeof', 'val', 'var',
+  'when', 'while',
+]);
+// Modifiers Groovy takes before a closure parameter.
+const GROOVY_MODIFIERS = new Set([
+  'def', 'var', 'final', 'public', 'protected', 'private', 'static', 'abstract', 'strictfp', 'transient',
+  'volatile', 'native', 'synchronized',
+]);
 
-// The index of the `->` that ends the parameter list of the closure whose
-// `{` is tokens[open], or -1 when it has none: `{ p ->`, `{ Project p ->`,
-// `{ a,\n b ->`, `{\n    p ->`, `{ (a, b) ->`, `{ Map<String, String> m ->`.
-// A line break ends the list unless a `,` comes before it or the arrow after.
-function closureArrow(tokens, open) {
-  let continued = true;
-  for (let index = open + 1; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.type === 'nl') {
-      if (continued) continue;
-      let next = index;
-      while (next < tokens.length && tokens[next].type === 'nl') next += 1;
-      return isPunct(tokens[next], '->') ? next : -1;
+// Where the parameter list of the closure whose `{` is tokens[open] ends:
+// the index of its `->`, -1 when the closure has none, or null when the
+// plugin cannot tell. Both languages read the start of a closure as
+// parameters whenever it fits their grammar, so this follows it:
+//   Groovy  `{ p ->`, `{ Project p ->`, `{ org.gradle.api.Project p ->`,
+//           `{ Map<String, ?> m ->`, `{ final String... a ->`, `{ @A int[] a ->`,
+//           `{ a,\n b ->`, `{ p\n ->`, `{ a = 1, b = [x] ->` (a default value);
+//   Kotlin  `{ p ->`, `{ a: Int, b ->`, `{ (k, v): Map.Entry<K, V> ->`, `{ _, x, ->`.
+// Code that cannot start a parameter list starts the closure's code:
+// `ext.id = (String x) -> x`, `(a, b) -> a` (a Groovy lambda), `println x`,
+// Kotlin `val pick: (String) -> String = { it }` or `@Suppress("x") foo()`.
+// The plugin does not follow Groovy's expression grammar, so a default
+// value other than a one-line chain of names, literals, calls and brackets
+// (`a = c ? null : () -> 1` is a statement), and any form it does not
+// model, read as parameters only if an arrow follows in the closure: null
+// then, -1 when no arrow does. A Kotlin function type in a parameter is null.
+function closureArrow(tokens, open, language = 'groovy') {
+  const kotlin = language === 'kt';
+  const UNSURE = null;
+  const FAIL = false;
+  // A form the plugin does not model: parameters only if an arrow follows.
+  const SOFT = 'soft';
+  let at = open + 1;
+  const skipBreaks = () => {
+    while (at < tokens.length && tokens[at].type === 'nl') at += 1;
+  };
+  const nextCode = (index) => {
+    let next = index;
+    while (next < tokens.length && tokens[next].type === 'nl') next += 1;
+    return next;
+  };
+  // Whether a `->` outside brackets follows tokens[from] in the closure.
+  const arrowLater = (from) => {
+    let depth = 0;
+    for (let index = from; index < tokens.length; index += 1) {
+      const token = tokens[index];
+      if (token.type !== 'punct') continue;
+      if (['(', '[', '{'].includes(token.value)) depth += 1;
+      else if ([')', ']', '}'].includes(token.value) && (depth -= 1) < 0) return false;
+      else if (depth === 0 && token.value === '->') return true;
     }
-    if (isPunct(token, '->')) return index;
-    if (token.type === 'punct' && !PARAMETER_PUNCT.has(token.value)) return -1;
-    continued = isPunct(token, ',');
+    return false;
+  };
+  // Groovy takes line breaks after the `{` or a `,` and before the `->`
+  // only; Kotlin anywhere in the list.
+  const lineBreakBeforeArrow = () => {
+    if (tokens[at] === undefined || tokens[at].type !== 'nl') return;
+    const resume = at;
+    skipBreaks();
+    if (!kotlin && !isPunct(tokens[at], '->')) at = resume;
+  };
+  const name = (token) =>
+    token !== undefined &&
+    token.type === 'word' &&
+    (kotlin ? !KOTLIN_HARD_KEYWORDS.has(token.value) || token.quoted : !token.quoted && !GROOVY_RESERVED.has(token.value));
+  // Skips the balanced `(…)` at tokens[at].
+  const skipParens = () => {
+    let depth = 0;
+    for (; at < tokens.length; at += 1) {
+      if (isPunct(tokens[at], '(')) depth += 1;
+      if (isPunct(tokens[at], ')') && (depth -= 1) === 0) {
+        at += 1;
+        return true;
+      }
+    }
+    return false;
+  };
+  // Type arguments `<…>`: names, `.`, `,`, `?`, `*`, `[]`, nested `<…>`,
+  // `extends` / `super` (Groovy) and `in` / `out` (Kotlin), line breaks.
+  const typeArguments = () => {
+    let depth = 0;
+    for (; at < tokens.length; at += 1) {
+      const token = tokens[at];
+      if (token.type === 'nl') continue;
+      if (isPunct(token, '<')) depth += 1;
+      else if (isPunct(token, '>')) {
+        depth -= 1;
+        if (depth === 0) {
+          at += 1;
+          return true;
+        }
+      } else if (token.type === 'word') {
+        if (!token.quoted && !['extends', 'super', 'in', 'out'].includes(token.value) && !name(token)) return SOFT;
+      } else if (!(token.type === 'punct' && ['.', ',', '?', '*', '[', ']'].includes(token.value))) {
+        if (kotlin && token.type === 'punct' && ['(', ')', '->'].includes(token.value)) return UNSURE;
+        return SOFT;
+      }
+    }
+    return SOFT;
+  };
+  // A type: a dotted name with type arguments, then Groovy `[]` dimensions or
+  // Kotlin `?` marks. A Kotlin function or parenthesized type is unsure.
+  const type = () => {
+    if (kotlin) {
+      if (isWord(tokens[at], 'suspend') && !tokens[at].quoted) {
+        at += 1;
+        skipBreaks();
+      }
+      if (isPunct(tokens[at], '(')) return UNSURE;
+    }
+    for (;;) {
+      if (!name(tokens[at])) return FAIL;
+      at += 1;
+      if (isPunct(tokens[at], '<')) {
+        const args = typeArguments();
+        if (args !== true) return args;
+      }
+      if (!isPunct(tokens[at], '.')) break;
+      at += 1;
+    }
+    if (kotlin) {
+      while (isPunct(tokens[at], '?')) at += 1;
+    } else {
+      while (isPunct(tokens[at], '[') && isPunct(tokens[at + 1], ']')) at += 2;
+    }
+    return true;
+  };
+  // A Groovy default value, up to a `,` or the `->` outside brackets: true
+  // for a one-line dotted chain of names and literals with `[…]` / `{…}`
+  // parts (`'a'`, `x.y`, `[1, 2]`, `{ it }`); anything else is an expression
+  // the plugin does not read (an operator, a command expression, a line
+  // break, or a `(…)` before the arrow, which may hold a lambda's
+  // parameters: `a = foo (x) -> x`, `a = -() -> 1`) and decides nothing by
+  // itself.
+  const defaultValue = () => {
+    const first = at;
+    let depth = 0;
+    let simple = true;
+    let last = null;
+    for (; at < tokens.length; at += 1) {
+      const token = tokens[at];
+      if (token.type === 'nl') {
+        if (depth > 0) continue;
+        if (isPunct(tokens[nextCode(at)], '->')) break;
+        return SOFT;
+      }
+      if (depth === 0 && token.type !== 'punct') {
+        // Two operands in a row: a command expression (`foo bar`, `x in y`).
+        if (last !== null && last.type !== 'punct') simple = false;
+      }
+      if (token.type === 'punct') {
+        if (['(', '[', '{'].includes(token.value)) {
+          depth += 1;
+        } else if ([')', ']', '}'].includes(token.value)) {
+          if ((depth -= 1) < 0) return FAIL;
+        } else if (depth === 0) {
+          if (token.value === '->' || token.value === ',') break;
+          if (token.value === ';') return FAIL;
+          const unary = at === first && ['-', '+', '!', '~'].includes(token.value);
+          if (!unary && !['.', '?.'].includes(token.value)) simple = false;
+        }
+      }
+      if (depth === 0 || (depth === 1 && token.type === 'punct' && ['(', '[', '{'].includes(token.value))) last = token;
+    }
+    if (at >= tokens.length || at === first) return FAIL;
+    return simple && !isPunct(last, ')') ? true : SOFT;
+  };
+  const groovyParameter = () => {
+    for (;;) {
+      if (isPunct(tokens[at], '@')) {
+        at += 1;
+        if (!name(tokens[at])) return SOFT;
+        at += 1;
+        while (isPunct(tokens[at], '.') && name(tokens[at + 1])) at += 2;
+        const resume = at;
+        skipBreaks();
+        if (isPunct(tokens[at], '(')) {
+          if (!skipParens()) return SOFT;
+        } else {
+          at = resume;
+        }
+        skipBreaks();
+        continue;
+      }
+      const token = tokens[at];
+      if (isWord(token) && !token.quoted && GROOVY_MODIFIERS.has(token.value)) {
+        // A modifier's word names the parameter when nothing else does: `var ->`.
+        const next = tokens[nextCode(at + 1)];
+        if (isPunct(next, '->') || isPunct(next, ',') || isPunct(next, '=')) break;
+        at += 1;
+        skipBreaks();
+        continue;
+      }
+      break;
+    }
+    // [type] ['...'] name: a lone name is the parameter's; a type needs one.
+    if (isPunct(tokens[at], '...')) {
+      at += 1;
+      if (!name(tokens[at])) return FAIL;
+      at += 1;
+    } else {
+      const start = at;
+      const typed = type();
+      if (typed !== true) return typed;
+      const simple = at === start + 1;
+      if (isPunct(tokens[at], '...')) {
+        at += 1;
+        if (!name(tokens[at])) return FAIL;
+        at += 1;
+      } else if (name(tokens[at])) {
+        at += 1;
+      } else if (!simple) {
+        return FAIL;
+      }
+    }
+    const resume = at;
+    skipBreaks();
+    if (isPunct(tokens[at], '=')) {
+      at += 1;
+      skipBreaks();
+      return defaultValue();
+    }
+    at = resume;
+    return true;
+  };
+  // Kotlin tries a parameter list only when the closure starts with a name
+  // or a `(` (destructuring), and reads it as one when the grammar fits.
+  const kotlinParameter = () => {
+    if (isPunct(tokens[at], '(')) {
+      at += 1;
+      for (;;) {
+        skipBreaks();
+        if (isPunct(tokens[at], ')')) break;
+        if (!name(tokens[at])) return FAIL;
+        at += 1;
+        skipBreaks();
+        if (isPunct(tokens[at], ':')) {
+          at += 1;
+          skipBreaks();
+          const typed = type();
+          if (typed !== true) return typed;
+          skipBreaks();
+        }
+        if (isPunct(tokens[at], ',')) at += 1;
+        else if (!isPunct(tokens[at], ')')) return FAIL;
+      }
+      at += 1;
+    } else if (name(tokens[at])) {
+      at += 1;
+    } else {
+      return FAIL;
+    }
+    skipBreaks();
+    if (isPunct(tokens[at], ':')) {
+      at += 1;
+      skipBreaks();
+      const typed = type();
+      return typed === FAIL ? SOFT : typed;
+    }
+    return true;
+  };
+
+  skipBreaks();
+  if (isPunct(tokens[at], '->')) return at;
+  for (;;) {
+    const parameter = kotlin ? kotlinParameter() : groovyParameter();
+    if (parameter === UNSURE) return UNSURE;
+    if (parameter === SOFT) return arrowLater(at) ? UNSURE : -1;
+    if (parameter !== true) return -1;
+    lineBreakBeforeArrow();
+    if (isPunct(tokens[at], '->')) return at;
+    if (!isPunct(tokens[at], ',')) return -1;
+    at += 1;
+    skipBreaks();
+    // Kotlin takes a trailing comma.
+    if (kotlin && isPunct(tokens[at], '->')) return at;
   }
-  return -1;
+}
+
+// Tokens a Groovy statement can start with that never join the line before.
+const GROOVY_STATEMENT_PUNCT = new Set(['(', '[', '-', '+', '!', '~', '++', '--', '@', ';', '}']);
+
+// Whether Groovy would join the code starting at tokens[index] to a call
+// that ends on the line before it, as the added lines do: a closure
+// (`{ … }`) or a lambda (`(a, b) -> …`) becomes the call's last argument, and
+// a binary operator continues its expression.
+function groovyAttaches(tokens, index) {
+  const token = tokens[index];
+  if (token === undefined || token.type !== 'punct') return false;
+  if (!GROOVY_STATEMENT_PUNCT.has(token.value)) return true;
+  if (token.value !== '(') return false;
+  let depth = 0;
+  for (let at = index; at < tokens.length; at += 1) {
+    if (isPunct(tokens[at], '(')) depth += 1;
+    if (isPunct(tokens[at], ')') && (depth -= 1) === 0) {
+      let next = at + 1;
+      while (next < tokens.length && tokens[next].type === 'nl') next += 1;
+      return isPunct(tokens[next], '->');
+    }
+  }
+  return false;
 }
 
 // Inserts the lines of `insertion` (joined by \n) after the `{` at openIndex
@@ -557,17 +843,18 @@ function closureArrow(tokens, open) {
 // (`repositories { handler ->`), as whole lines in the script's line ending:
 // after that line when nothing but a comment that ends on it follows, so
 // stripping restores the line. Returns null where Groovy would read the
-// code after the added lines differently: a `{` there would become a second
-// closure argument of the added block.
+// code after the added lines differently, or where the closure's parameter
+// list cannot be read for certain.
 function insertAfterBrace(text, lexed, openIndex, insertion, indent) {
   const eol = lineEnding(text);
   const lines = insertion.replace(/\n/g, eol);
   const { tokens } = lexed;
   const open = tokens.findIndex((token) => token.start === openIndex);
-  const arrow = open === -1 ? -1 : closureArrow(tokens, open);
+  const arrow = open === -1 ? -1 : closureArrow(tokens, open, lexed.language);
+  if (arrow === null) return null;
   const anchor = arrow === -1 ? openIndex + 1 : tokens[arrow].end;
-  const first = tokens.find((token) => token.start >= anchor && token.type !== 'nl');
-  if (lexed.language !== 'kt' && isPunct(first, '{')) return null;
+  const firstIndex = tokens.findIndex((token) => token.start >= anchor && token.type !== 'nl');
+  if (lexed.language !== 'kt' && groovyAttaches(tokens, firstIndex)) return null;
   const newline = text.indexOf('\n', anchor);
   const lineEnd = newline === -1 ? text.length : newline;
   const onLine = tokens.filter((token) => token.start >= anchor && token.start < lineEnd && token.type !== 'nl');
@@ -612,7 +899,7 @@ function blockIndent(text, open, close) {
 // lexGradle(text). Returns null when the edit cannot be made safely.
 function injectIntoBlock(text, lexed, outer, options) {
   const repositories = findBlock(lexed, 'repositories', outer);
-  if (repositories && !returnsBefore(lexed, outer.open, repositories.open)) {
+  if (repositories && !returnsBefore(text, lexed, outer.open, repositories.open)) {
     const indent = blockIndent(text, repositories.open, repositories.close);
     const managed = managedRepositoriesBlock(repositoryUrls(lexed.tokens, repositories), options, indent);
     return managed ? insertAfterBrace(text, lexed, repositories.open, managed, indent) : text;
@@ -954,10 +1241,15 @@ function readRepositoryModes(tokens, language = 'groovy', range = null) {
   };
   // Whether the `->` at tokens[at] ends the parameter list of the closure
   // that encloses it (`{ drm ->`, `{ ->`), so what follows starts its body.
-  // (Only a closure has parameters; an if or loop body does not.)
+  // (Only a closure has parameters; an if or loop body does not.) A list the
+  // plugin cannot read for certain counts, so a return after it counts too,
+  // and leaves the mode unsettled.
   const parameterArrow = (at) => {
     const brace = enclosingBrace(at);
-    return brace !== -1 && closureArrow(tokens, brace) === at && opensClosure(brace);
+    if (brace === -1 || !opensClosure(brace)) return false;
+    const arrow = closureArrow(tokens, brace, language);
+    if (arrow === null) opaque = true;
+    return arrow === null || arrow === at;
   };
   // Whether the word at `at` ends a plain dotted name that starts a statement
   // (`afterEvaluate`, `gradle.beforeProject`).
@@ -1008,20 +1300,70 @@ function readRepositoryModes(tokens, language = 'groovy', range = null) {
     let at = previousCode(index);
     if (isPunct(tokens[at], '@')) at = previousCode(at);
     else if (isPunct(tokens[at], ')') && opener[at] !== undefined) at = previousCode(opener[at]);
+    // Type arguments: `register<Copy>("x") {`, `withType<JavaCompile> {`.
+    if (isPunct(tokens[at], '>')) at = beforeAngles(at);
     return isWord(tokens[at]) ? tokens[at].value : null;
   };
   const labelsOf = (labels, index) => {
     const label = closureLabel(index);
     return new Set(label === null ? labels : [...labels, label]);
   };
+  // The token before the `<…>` that the `>` at tokens[at] closes, or -1.
+  const beforeAngles = (at) => {
+    let depth = 0;
+    for (let index = at; index >= 0; index -= 1) {
+      if (isPunct(tokens[index], '>')) depth += 1;
+      if (isPunct(tokens[index], '<') && (depth -= 1) === 0) return previousCode(index);
+    }
+    return -1;
+  };
+  // The end (exclusive) of the Kotlin function declared by the `fun` at
+  // tokens[index], within [index, to), or -1 when it is not one (`fun
+  // interface`): its value parameters, then a return type, a `where` clause
+  // and a block or `=` expression body. Named, extension (`fun <T> A<T>.f(`),
+  // anonymous (`fun(x: Int)`, `fun Project.()`) and local functions alike.
+  const functionEnd = (index, to) => {
+    let at = index + 1;
+    let angles = 0;
+    for (; at < to; at += 1) {
+      const token = tokens[at];
+      if (isPunct(token, '<')) angles += 1;
+      else if (isPunct(token, '>')) angles -= 1;
+      else if (isPunct(token, '(') && angles === 0) break;
+      else if (token.type === 'punct' && ['{', '}', '=', ';'].includes(token.value)) return -1;
+    }
+    if (at >= to) return -1;
+    at = close(at, to) + 1;
+    let depth = 0;
+    for (; at < to; at += 1) {
+      const token = tokens[at];
+      if (token.type !== 'punct') continue;
+      if (['(', '[', '<'].includes(token.value)) depth += 1;
+      else if ([')', ']', '>'].includes(token.value)) depth -= 1;
+      else if (depth === 0 && token.value === '{') return close(at, to) + 1;
+      else if (depth === 0 && token.value === '=') return statementEnd(tokens, match, at + 1, to);
+      else if (['}', ';'].includes(token.value)) return at;
+    }
+    return to;
+  };
+  const isFunction = (index) => kotlin && isKeyword(tokens[index], 'fun') && !isPunct(tokens[index - 1], '.');
   // Whether a `return` in [from, to) can leave the enclosing in-place code:
   // any return in an if, loop, try, when or switch body or a parenthesized
-  // expression; inside closures (`labels` names them), only a
-  // `return@name` to a closure outside them (a plain return leaves just the
-  // closure).
+  // expression. Inside closures (`labels` names them), a Groovy return
+  // leaves just the closure, as does a Kotlin `return@name` to one of them;
+  // a bare Kotlin return in a lambda leaves the code around it (an inline
+  // lambda's caller) or is refused by the compiler, so it counts. Nothing in
+  // a Kotlin function can leave the script.
   function canReturn(from, to, labels) {
     for (let index = from; index < to; index += 1) {
       const token = tokens[index];
+      if (isFunction(index)) {
+        const end = functionEnd(index, to);
+        if (end !== -1) {
+          index = end - 1;
+          continue;
+        }
+      }
       if (isPunct(token, '{') && opensClosure(index)) {
         const end = close(index, to);
         if (canReturn(index + 1, end, labelsOf(labels || [], index))) return true;
@@ -1030,9 +1372,11 @@ function readRepositoryModes(tokens, language = 'groovy', range = null) {
       }
       if (!isKeyword(token, 'return')) continue;
       if (labels === null) return true;
-      if (isPunct(tokens[index + 1], '@') && isWord(tokens[index + 2]) && !labels.has(tokens[index + 2].value)) {
-        return true;
+      if (!isPunct(tokens[index + 1], '@')) {
+        if (kotlin) return true;
+        continue;
       }
+      if (!isWord(tokens[index + 2]) || !labels.has(tokens[index + 2].value)) return true;
     }
     return false;
   }
@@ -1139,6 +1483,16 @@ function readRepositoryModes(tokens, language = 'groovy', range = null) {
           const end = statementEnd(tokens, match, body, to);
           escaped = elsewhere(body, end, current, escaped);
           index = Math.max(end, index + 1);
+          continue;
+        }
+      }
+      if (isFunction(index)) {
+        // A function's code runs only when it is called, and its returns
+        // leave the function.
+        const end = functionEnd(index, to);
+        if (end !== -1) {
+          if (reachesMode(index + 1, end)) opaque = true;
+          index = end;
           continue;
         }
       }
@@ -1309,18 +1663,43 @@ function scopeHasRepositories(contents, outerName, options, language = 'groovy')
   return managedRepositoriesBlock(repositoryUrls(lexed.tokens, repositories), options, '') === '';
 }
 
+// Whether a string template among tokens[from, to) of `text` holds code with
+// a `return` (`"${if (skip) return@allprojects else name}"`). The lexer
+// skips template code, so the return analysis cannot see it: such a return
+// counts wherever it is.
+function templateReturns(text, tokens, from, to) {
+  for (let index = from; index < to; index += 1) {
+    const token = tokens[index];
+    if (token.type !== 'string' || token.value !== null) continue;
+    const raw = text.slice(token.start, token.end);
+    for (let at = raw.indexOf('${'); at !== -1; at = raw.indexOf('${', at + 2)) {
+      let depth = 0;
+      let end = at + 1;
+      for (; end < raw.length; end += 1) {
+        if (raw[end] === '{') depth += 1;
+        else if (raw[end] === '}' && (depth -= 1) === 0) break;
+      }
+      if (/\breturn\b/.test(raw.slice(at + 2, end))) return true;
+    }
+  }
+  return false;
+}
+
 // Whether the script can return before its last line, where a block added at
 // the end would never run: a return that leaves the script, or in a script
 // the lexer cannot read for certain, the word `return` anywhere.
 function mayReturnEarly(text, lexed) {
   if (lexed.ambiguous) return /\breturn\b/.test(text);
-  return readRepositoryModes(lexed.tokens, lexed.language).returns;
+  return (
+    readRepositoryModes(lexed.tokens, lexed.language).returns ||
+    templateReturns(text, lexed.tokens, 0, lexed.tokens.length)
+  );
 }
 
-// Whether code between the characters `from` and `to` of a lexed script (a
+// Whether code between the characters `from` and `to` of a lexed `text` (a
 // block's body up to a statement in it, or the script up to a block) can
 // return before reaching `to`.
-function returnsBefore(lexed, from, to) {
+function returnsBefore(text, lexed, from, to) {
   const { tokens } = lexed;
   const first = from < 0 ? 0 : tokens.findIndex((token) => token.start > from);
   let last = tokens.findIndex((token) => token.start >= to);
@@ -1330,13 +1709,15 @@ function returnsBefore(lexed, from, to) {
     (token.type === 'word' && !isKeyword(token, 'return')) || isPunct(token, '.') || isPunct(token, '?.');
   while (last > first && name(tokens[last - 1])) last -= 1;
   if (first === -1 || first >= last) return false;
-  return readRepositoryModes(tokens, lexed.language, [first, last]).returns;
+  return readRepositoryModes(tokens, lexed.language, [first, last]).returns || templateReturns(text, tokens, first, last);
 }
 
 function editRefused(file) {
   return new Error(
     `withXybridAndroid: adding the Xybrid repository to android/${file} would change how Gradle reads the code ` +
-      'around it (a Groovy slashy string or a "/" that the added lines would close, for example). Add the ' +
+      'around it (a Groovy slashy string or a "/" that the added lines would close, a closure or lambda that ' +
+      'Groovy would pass to the added block, or a closure parameter list the plugin cannot read for certain, ' +
+      'for example). Add the ' +
       'repository yourself and set the plugin option repositories to false.',
   );
 }
@@ -1355,7 +1736,7 @@ function injectRepositories(text, name, options, language, file) {
         'at the end might never run. Add the repository yourself and set the plugin option repositories to false.',
     );
   }
-  if (outer && returnsBefore(lexed, -1, outer.open)) {
+  if (outer && returnsBefore(text, lexed, -1, outer.open)) {
     throw new Error(
       `withXybridAndroid: android/${file} can return before its ${name} block, so the repository the plugin adds ` +
         'there might never run. Add the repository yourself and set the plugin option repositories to false.',
@@ -1383,6 +1764,27 @@ function allprojectsRepositoriesOpen(contents, language = 'groovy') {
   if (!allprojects) return -1;
   const repositories = findBlock(lexed, 'repositories', allprojects);
   return repositories ? repositories.open : -1;
+}
+
+// Where code starts in the repositories block of the script's `block`
+// (allprojects, dependencyResolutionManagement): just after its `{`, or after
+// its closure parameter list (`repositories { r ->`). -1 when the script has
+// no such block; null when a line added there could change how Gradle reads
+// the script: it cannot be lexed for certain, the parameter list cannot be
+// read for certain, or Groovy would join the code after the line to it.
+function repositoriesBody(contents, block, language = 'groovy') {
+  const lexed = lexGradle(contents, language);
+  if (lexed.ambiguous) return null;
+  const outer = findBlock(lexed, block);
+  const repositories = outer && findBlock(lexed, 'repositories', outer);
+  if (!repositories) return -1;
+  const { tokens } = lexed;
+  const open = tokens.findIndex((token) => token.start === repositories.open);
+  const arrow = closureArrow(tokens, open, language);
+  if (arrow === null) return null;
+  const anchor = arrow === -1 ? repositories.open + 1 : tokens[arrow].end;
+  const first = tokens.findIndex((token) => token.start >= anchor && token.type !== 'nl');
+  return language !== 'kt' && groovyAttaches(tokens, first) ? null : anchor;
 }
 
 function injectProjectRepositories(contents, options, language = 'groovy') {
@@ -1581,6 +1983,7 @@ module.exports.injectSettingsRepositories = injectSettingsRepositories;
 module.exports.settingsRepositoryMode = settingsRepositoryMode;
 module.exports.projectRepositoriesFor = projectRepositoriesFor;
 module.exports.allprojectsRepositoriesOpen = allprojectsRepositoriesOpen;
+module.exports.repositoriesBody = repositoriesBody;
 module.exports.reconcileWrittenScripts = reconcileWrittenScripts;
 module.exports.applyGradleProperties = applyGradleProperties;
 module.exports.mavenBlock = mavenBlock;
