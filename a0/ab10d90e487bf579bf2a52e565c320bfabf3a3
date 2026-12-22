@@ -1,0 +1,28 @@
+bindings/react-native/plugin/index.js
+  s_5267834c36f9a1::t_0b6e5c7aabdcdc 88-93,95,243-269,273,276,292-293,296-299,306-311,313-329,335-336,338,340,346,348-349,353,355,364,476,521
+bindings/react-native/tests/expo-plugin.test.mjs
+  s_5267834c36f9a1::t_54bac7f13f187f 520-571
+bindings/react-native/README.md
+  s_5267834c36f9a1::t_ec89b3d4537687 49,111-117
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_5267834c36f9a1::t_6a580b11ded193 40
+  s_5267834c36f9a1::t_ec89b3d4537687 46
+docs/development/maven-distribution.md
+  s_5267834c36f9a1::t_ec89b3d4537687 260-263,267-270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "a0ab10d90e487bf579bf2a52e565c320bfabf3a3",
+  "prompts": {},
+  "sessions": {
+    "s_5267834c36f9a1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c57c0524-30ec-4057-be60-5697d2f4911e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
