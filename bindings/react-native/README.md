@@ -124,10 +124,13 @@ cd ios && pod install
   the plugin then adds a `dependencyResolutionManagement` block of its own at
   the end of the file. Every edit sits between `// @xybrid/react-native
   repositories` markers and is checked: if adding the repository would change
-  how Gradle reads the script, or a block the plugin adds at the end of a
-  script could be skipped by a `return` before it, the plugin stops; add the filtered repository
-  yourself and pass `{ "repositories": false }`, which also makes the plugin
-  remove the blocks it added. React Native's own Gradle plugin adds
+  how Gradle reads the script, or a `return` before the edit could skip it
+  (one above the `dependencyResolutionManagement` or `allprojects` block, or
+  above a block the plugin adds at the end of a script), the plugin stops; add
+  the filtered repository yourself and pass `{ "repositories": false }`, which
+  also makes the plugin remove the blocks it added. When a `return` inside that
+  block comes before its `repositories` block, the plugin puts a
+  `repositories` block of its own first in the block instead. React Native's own Gradle plugin adds
   project repositories during configuration, so use `PREFER_SETTINGS`, as in
   the example above: `FAIL_ON_PROJECT_REPOS` rejects those repositories and
   needs the React Native Gradle plugin's settings mode or a host workaround. Preview versions are not

@@ -272,8 +272,12 @@ A script with a Groovy slashy string, a `/` where one could start, or a lone
 carriage return is not read for certain: settings then needs the option, and
 the repository goes into a block of the plugin's own at the end of the file.
 Every edit is re-lexed, and one that would change how the original text reads,
-or a block added at the end of a script that can return before it, is refused
-(`repositories: false` then leaves the scripts to the host).
+or one a `return` before it could skip (above the `dependencyResolutionManagement`
+or `allprojects` block, or above a block added at the end of the script), is
+refused (`repositories: false` then leaves the scripts to the host). A
+`repositories` block that a `return` inside its enclosing block could skip
+is left alone: the plugin puts a `repositories` block of its own first in that
+block instead. Only markers that lex as comments are stripped.
 
 For bare React Native, register the repository in `android/settings.gradle`
 and pass `-PxybridKotlinPreview=<exact-preview-version>` (validated by the

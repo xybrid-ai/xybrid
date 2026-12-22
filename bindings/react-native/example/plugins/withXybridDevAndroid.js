@@ -30,14 +30,17 @@ const LOCAL_REPOSITORY = 'mavenLocal() // @xybrid/react-native example: working-
 // Puts the example's mavenLocal() first in allprojects.repositories, removing
 // the line an earlier prebuild added so it never ends up behind the shared
 // plugin's managed repositories. The block is found through comments and other
-// declarations; when there is none (the shared plugin removed the block it had
-// added, with this line in it), the plugin stops rather than let the app build
-// against a released SDK. Code that follows the brace on its line
+// declarations. When there is none, the file is left as it is, unless
+// `required`: the finalized pass, after the shared plugin has added every block
+// it will, stops rather than let the app build against a released SDK (the
+// shared plugin removes a block it added, with this line in it, once it no
+// longer manages repositories). Code that follows the brace on its line
 // (`repositories { google() } }`) moves to the next line, out of the comment.
-function putMavenLocalFirst(contents) {
+function putMavenLocalFirst(contents, required) {
   const without = contents.replace(/^[ \t]*mavenLocal\(\) \/\/ @xybrid\/react-native example[^\n]*\n/m, '');
   const open = withXybridAndroid.allprojectsRepositoriesOpen(without);
   if (open === -1) {
+    if (!required) return contents;
     throw new Error(
       'withXybridDevAndroid: android/build.gradle has no allprojects { repositories { } } block for mavenLocal(), ' +
         'so the app would build against a released Xybrid SDK instead of the working-tree one. Add the block, ' +
@@ -46,16 +49,19 @@ function putMavenLocalFirst(contents) {
   }
   const head = without.slice(0, open + 1);
   const rest = without.slice(open + 1);
+  // Lines keep the script's line ending (CRLF on a Windows checkout).
+  const eol = without.includes('\r\n') ? '\r\n' : '\n';
   const line = /^[^\n]*/.exec(rest)[0];
+  const blank = /^[ \t]*\r?$/.test(line);
   // Indent like the block's first line, or one level deeper than the line
   // that opens it when the block is empty or written on one line.
   const next = /\n([ \t]*)(\S)/.exec(rest);
-  const indent = /^[ \t]*$/.test(line) && next && next[2] !== '}'
+  const indent = blank && next && next[2] !== '}'
     ? next[1]
     : `${/^[ \t]*/.exec(head.slice(head.lastIndexOf('\n') + 1))[0]}    `;
-  return /^[ \t]*$/.test(line)
-    ? `${head}\n${indent}${LOCAL_REPOSITORY}${rest}`
-    : `${head}\n${indent}${LOCAL_REPOSITORY}\n${indent}${rest.trimStart()}`;
+  return blank
+    ? `${head}${eol}${indent}${LOCAL_REPOSITORY}${rest}`
+    : `${head}${eol}${indent}${LOCAL_REPOSITORY}${eol}${indent}${rest.trimStart()}`;
 }
 
 module.exports = function withXybridDevAndroid(config, options) {
@@ -65,7 +71,7 @@ module.exports = function withXybridDevAndroid(config, options) {
   // locally-published xybrid-kotlin AAR wins on identical versions.
   config = withProjectBuildGradle(config, (cfg) => {
     if (cfg.modResults.language !== 'groovy') return cfg;
-    cfg.modResults.contents = putMavenLocalFirst(cfg.modResults.contents);
+    cfg.modResults.contents = putMavenLocalFirst(cfg.modResults.contents, false);
     return cfg;
   });
   // The shared plugin's finalized mod can add repositories after every file
@@ -77,7 +83,7 @@ module.exports = function withXybridDevAndroid(config, options) {
       const file = root ? path.join(root, 'build.gradle') : null;
       if (file && fs.existsSync(file)) {
         const contents = fs.readFileSync(file, 'utf8');
-        const reordered = putMavenLocalFirst(contents);
+        const reordered = putMavenLocalFirst(contents, true);
         if (reordered !== contents) fs.writeFileSync(file, reordered);
       }
       return cfg;

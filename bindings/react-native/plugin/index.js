@@ -117,17 +117,27 @@ function escapeRegExp(value) {
 }
 
 // Removes the managed lines, from a begin marker's line through the next end
-// marker's line and its line break: the exact inverse of every insertion. A
-// begin marker never pairs across another one, so a stray marker line in the
+// marker's line and its line break, where both markers are comments (marker
+// text inside a host string stays). That undoes every insertion byte for
+// byte, except that code or a block comment the plugin moved off a brace's
+// line (`repositories { google() }`) keeps its own line, and a script that
+// had no final line break keeps the one an appended block gave it. A begin
+// marker never pairs across another one, so a stray marker line in the
 // host's code cannot take the code after it along.
-function stripManagedBlock(text) {
+function stripManagedBlock(text, language = 'groovy') {
   const begin = `[ \\t]*${escapeRegExp(BEGIN_MARKER)}`;
   const pattern = new RegExp(
     `(?<=^|\\n)${begin}[^\\n]*\\n(?:(?!${begin})[^\\n]*\\n)*?[ \\t]*${escapeRegExp(END_MARKER)}` +
       '[^\\r\\n]*(?:\\r?\\n|$)',
     'g',
   );
-  return text.replace(pattern, '');
+  if (!text.includes(BEGIN_MARKER)) return text;
+  const comments = new Set(lexGradle(text, language).comments.map(([start]) => start));
+  return text.replace(pattern, (region, offset) => {
+    const opening = offset + region.indexOf(BEGIN_MARKER);
+    const closing = offset + region.lastIndexOf(END_MARKER);
+    return comments.has(opening) && comments.has(closing) ? '' : region;
+  });
 }
 
 // The script's line ending, so inserted lines match the lines around them.
@@ -406,7 +416,7 @@ function lexGradle(text, language = 'groovy') {
   }
 
   scan(0, true);
-  return { code: code.join(''), tokens, ambiguous, comments };
+  return { code: code.join(''), tokens, ambiguous, comments, language: kotlin ? 'kt' : 'groovy' };
 }
 
 function mavenBlock(url, indent) {
@@ -491,7 +501,10 @@ function findBlock(lexed, name, outer = null) {
   const { code, tokens } = lexed;
   const start = outer ? outer.open + 1 : 0;
   const end = outer ? outer.close : code.length;
-  const pattern = new RegExp(`\\b${name}\\s*\\{`, 'g');
+  // Groovy attaches a `{` on the next line to the call; Kotlin never runs a
+  // lambda that starts a line of its own.
+  const gap = lexed.language === 'kt' ? '[ \\t]*' : '\\s*';
+  const pattern = new RegExp(`\\b${name}${gap}\\{`, 'g');
   pattern.lastIndex = start;
   let depth = 0;
   let scanned = start;
@@ -514,24 +527,50 @@ function findBlock(lexed, name, outer = null) {
   return null;
 }
 
+// Punctuation a closure's parameter list may hold (types, generics,
+// annotations, default values, Kotlin destructuring).
+const PARAMETER_PUNCT = new Set([',', '.', '?.', '<', '>', '[', ']', '?', ':', '@', '=', '(', ')', '*', '&']);
+
+// The index of the `->` that ends the parameter list of the closure whose
+// `{` is tokens[open], or -1 when it has none: `{ p ->`, `{ Project p ->`,
+// `{ a,\n b ->`, `{\n    p ->`, `{ (a, b) ->`, `{ Map<String, String> m ->`.
+// A line break ends the list unless a `,` comes before it or the arrow after.
+function closureArrow(tokens, open) {
+  let continued = true;
+  for (let index = open + 1; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.type === 'nl') {
+      if (continued) continue;
+      let next = index;
+      while (next < tokens.length && tokens[next].type === 'nl') next += 1;
+      return isPunct(tokens[next], '->') ? next : -1;
+    }
+    if (isPunct(token, '->')) return index;
+    if (token.type === 'punct' && !PARAMETER_PUNCT.has(token.value)) return -1;
+    continued = isPunct(token, ',');
+  }
+  return -1;
+}
+
 // Inserts the lines of `insertion` (joined by \n) after the `{` at openIndex
-// of a lexed script, as whole lines in the script's line ending: after the
-// brace's line when nothing but a comment that ends on it follows the brace
-// (or the closure's parameters, `repositories { handler ->`), so stripping
-// restores the line.
+// of a lexed script, or after the closure's parameter list
+// (`repositories { handler ->`), as whole lines in the script's line ending:
+// after that line when nothing but a comment that ends on it follows, so
+// stripping restores the line. Returns null where Groovy would read the
+// code after the added lines differently: a `{` there would become a second
+// closure argument of the added block.
 function insertAfterBrace(text, lexed, openIndex, insertion, indent) {
   const eol = lineEnding(text);
   const lines = insertion.replace(/\n/g, eol);
-  const newline = text.indexOf('\n', openIndex);
+  const { tokens } = lexed;
+  const open = tokens.findIndex((token) => token.start === openIndex);
+  const arrow = open === -1 ? -1 : closureArrow(tokens, open);
+  const anchor = arrow === -1 ? openIndex + 1 : tokens[arrow].end;
+  const first = tokens.find((token) => token.start >= anchor && token.type !== 'nl');
+  if (lexed.language !== 'kt' && isPunct(first, '{')) return null;
+  const newline = text.indexOf('\n', anchor);
   const lineEnd = newline === -1 ? text.length : newline;
-  let onLine = lexed.tokens.filter((token) => token.start > openIndex && token.start < lineEnd && token.type !== 'nl');
-  let anchor = openIndex + 1;
-  const arrow = onLine.findIndex((token) => isPunct(token, '->'));
-  const parameter = (token) => token.type === 'word' || isPunct(token, ',') || isPunct(token, ':');
-  if (arrow !== -1 && onLine.slice(0, arrow).every(parameter)) {
-    anchor = onLine[arrow].end;
-    onLine = onLine.slice(arrow + 1);
-  }
+  const onLine = tokens.filter((token) => token.start >= anchor && token.start < lineEnd && token.type !== 'nl');
   // A block comment that runs on past the line (`repositories { /* note`)
   // would hold lines added after the line break.
   const commentRunsOn = lexed.comments.some(([start, end]) => start < newline && end > newline);
@@ -543,20 +582,6 @@ function insertAfterBrace(text, lexed, openIndex, insertion, indent) {
   // after the end marker's comment or around the added lines, indented like
   // the block so later prebuilds produce the same text.
   return `${text.slice(0, anchor)}${eol}${lines}${eol}${indent}${text.slice(anchor).replace(/^[ \t]*/, '')}`;
-}
-
-// Inserts the lines of `insertion` in front of the `}` at closeIndex: at the
-// start of its line when only indentation precedes it, else on a line of
-// their own before it (where the next prebuild finds the brace at a line
-// start and writes the same text).
-function insertBeforeBrace(text, closeIndex, insertion) {
-  const eol = lineEnding(text);
-  const lines = insertion.replace(/\n/g, eol);
-  const lineStart = text.lastIndexOf('\n', closeIndex - 1) + 1;
-  if (/^[ \t]*$/.test(text.slice(lineStart, closeIndex))) {
-    return `${text.slice(0, lineStart)}${lines}${eol}${text.slice(lineStart)}`;
-  }
-  return `${text.slice(0, closeIndex)}${eol}${lines}${eol}${text.slice(closeIndex)}`;
 }
 
 // Appends a block as whole lines after the script's last line, so stripping
@@ -581,17 +606,20 @@ function blockIndent(text, open, close) {
 }
 
 // Adds the managed repositories inside the `{ ... }` block at outer: into its
-// own `repositories { }` when it has one, otherwise into a new one. `lexed`
-// is lexGradle(text).
+// own `repositories { }` when it has one that the block always reaches,
+// otherwise into a new one as the block's first statement, which a `return`
+// later in the block cannot skip (repositories blocks add up). `lexed` is
+// lexGradle(text). Returns null when the edit cannot be made safely.
 function injectIntoBlock(text, lexed, outer, options) {
   const repositories = findBlock(lexed, 'repositories', outer);
-  if (repositories) {
+  if (repositories && !returnsBefore(lexed, outer.open, repositories.open)) {
     const indent = blockIndent(text, repositories.open, repositories.close);
     const managed = managedRepositoriesBlock(repositoryUrls(lexed.tokens, repositories), options, indent);
     return managed ? insertAfterBrace(text, lexed, repositories.open, managed, indent) : text;
   }
-  const managed = managedWrapper(['repositories'], options, blockIndent(text, outer.open, outer.close));
-  return managed ? insertBeforeBrace(text, outer.close, managed) : text;
+  const indent = blockIndent(text, outer.open, outer.close);
+  const managed = managedWrapper(['repositories'], options, indent);
+  return managed ? insertAfterBrace(text, lexed, outer.open, managed, indent) : text;
 }
 
 const REPOSITORIES_MODES = new Set(['PREFER_PROJECT', 'PREFER_SETTINGS', 'FAIL_ON_PROJECT_REPOS']);
@@ -849,8 +877,10 @@ function beginsStatement(tokens, index) {
 // when / switch or a try block (which may run later, repeatedly or not at
 // all), a getter, an alias, a scope function, or a value the plugin cannot
 // read. Returns { opaque, scopes, returns }, where `returns` says whether
-// a path can return from the script before its end.
-function readRepositoryModes(tokens) {
+// a path can return from the script before its end. With `range`, [from, to)
+// of the tokens, reads that stretch of a block's body instead.
+function readRepositoryModes(tokens, language = 'groovy', range = null) {
+  const kotlin = language === 'kt';
   const match = bracketPairs(tokens);
   let opaque = false;
 
@@ -873,31 +903,139 @@ function readRepositoryModes(tokens) {
   match.forEach((end, start) => {
     if (end < tokens.length) opener[end] = start;
   });
-  // A `{` that opens a loop, try, when or switch body rather than a closure.
-  // The brace may start a line of its own (`for (x in xs)\n{`).
-  const opensControlBody = (index) => {
+  const previousCode = (index) => {
     let at = index - 1;
     while (at >= 0 && tokens[at].type === 'nl') at -= 1;
+    return at;
+  };
+  // The keyword before the `(…)` that closes at tokens[at], or undefined.
+  const parenHead = (at) => (opener[at] === undefined ? undefined : tokens[previousCode(opener[at])]);
+  // Whether the `{` at index opens the body of a `when (…)` / `when` or
+  // `switch (…)`.
+  const opensBranches = (index) => {
+    const before = tokens[previousCode(index)];
+    if (isKeyword(before, 'when')) return true;
+    const head = isPunct(before, ')') ? parenHead(previousCode(index)) : undefined;
+    return isKeyword(head, 'when') || isKeyword(head, 'switch');
+  };
+  // The `{` that most closely encloses tokens[index], or -1.
+  const enclosingBrace = (index) => {
+    let depth = 0;
+    for (let at = index - 1; at >= 0; at -= 1) {
+      if (tokens[at].type !== 'punct') continue;
+      if ([')', ']', '}'].includes(tokens[at].value)) depth += 1;
+      if (['(', '[', '{'].includes(tokens[at].value)) {
+        if (depth === 0) return tokens[at].value === '{' ? at : -1;
+        depth -= 1;
+      }
+    }
+    return -1;
+  };
+  // A `{` that opens an if, loop, try, catch, when or switch body rather than
+  // a closure. The brace may start a line of its own (`for (x in xs)\n{`).
+  const opensControlBody = (index) => {
+    const at = previousCode(index);
     const before = tokens[at];
     if (['do', 'try', 'finally', 'else', 'when'].some((word) => isKeyword(before, word))) return true;
-    if (!isPunct(before, ')') || opener[at] === undefined) return false;
-    let word = opener[at] - 1;
-    while (word >= 0 && tokens[word].type === 'nl') word -= 1;
-    const head = tokens[word];
-    return ['for', 'while', 'catch', 'switch', 'when', 'synchronized'].some((word) => isKeyword(head, word));
+    if (!isPunct(before, ')')) return false;
+    const head = parenHead(at);
+    return ['if', 'for', 'while', 'catch', 'switch', 'when', 'synchronized', 'try'].some((word) =>
+      isKeyword(head, word),
+    );
+  };
+  // Whether the token at `at` begins a statement: the first of the script,
+  // or after `;`, `{`, `}` or a line break the line before does not continue.
+  const startsStatement = (at) => {
+    const previous = previousCode(at);
+    if (previous < 0) return true;
+    const token = tokens[previous];
+    if (token.type === 'punct' && [';', '{', '}'].includes(token.value)) return true;
+    return previous < at - 1 && !continuesAfter(tokens, previous);
+  };
+  // Whether the `->` at tokens[at] ends the parameter list of the closure
+  // that encloses it (`{ drm ->`, `{ ->`), so what follows starts its body.
+  // (Only a closure has parameters; an if or loop body does not.)
+  const parameterArrow = (at) => {
+    const brace = enclosingBrace(at);
+    return brace !== -1 && closureArrow(tokens, brace) === at && opensClosure(brace);
+  };
+  // Whether the word at `at` ends a plain dotted name that starts a statement
+  // (`afterEvaluate`, `gradle.beforeProject`).
+  const plainName = (at) => {
+    let start = at;
+    while ((isPunct(tokens[start - 1], '.') || isPunct(tokens[start - 1], '?.')) && isWord(tokens[start - 2])) {
+      start -= 2;
+    }
+    return startsStatement(start);
+  };
+  // Whether the `{` at index opens a closure or lambda: a call's trailing
+  // argument (`doLast {`, `register(name) {`) or a value (`= {`, `, {`,
+  // `(x) -> {`, `[a: {`). On the next line, Groovy attaches it to a call
+  // (`tasks.register(name)\n{`), an index, a literal or a plain dotted name
+  // (`afterEvaluate\n{`) only; Kotlin never runs a lambda there, so it
+  // cannot return either. Any other brace is read as a block whose returns
+  // can leave the code around it: a control body, a `case …:` or labelled
+  // statement's body, a Kotlin `when` or Groovy `switch` branch (`-> {`), a
+  // Groovy code block that starts a statement (after `;`, `{`, `}`, a
+  // closure's parameter arrow, a declaration, an import or `x++`, or at the
+  // start of the script). An unknown form so errs towards counting a return.
+  const opensClosure = (index) => {
+    if (opensControlBody(index)) return false;
+    const at = previousCode(index);
+    if (at < 0) return false;
+    const before = tokens[at];
+    if (before.type === 'punct') {
+      if ([';', '{', '}'].includes(before.value)) return false;
+      if (before.value === '->') {
+        const brace = enclosingBrace(at);
+        return !(brace !== -1 && opensBranches(brace)) && !parameterArrow(at);
+      }
+      if (before.value === ':') {
+        const brace = enclosingBrace(at);
+        const label = isWord(tokens[at - 1]) && startsStatement(at - 1);
+        return !(brace !== -1 && opensBranches(brace)) && !label;
+      }
+    }
+    if (kotlin || at === index - 1) return true;
+    if (before.type === 'punct') return [')', ']'].includes(before.value) || continuesAfter(tokens, at);
+    if (before.type === 'word' && !before.quoted) return plainName(at);
+    return true;
+  };
+  // The name a Kotlin `return@name` uses for the closure whose `{` is at
+  // index: the call it is passed to (`forEach {`, `register("x") {`) or an
+  // explicit label (`outer@ {`), or null.
+  const closureLabel = (index) => {
+    let at = previousCode(index);
+    if (isPunct(tokens[at], '@')) at = previousCode(at);
+    else if (isPunct(tokens[at], ')') && opener[at] !== undefined) at = previousCode(opener[at]);
+    return isWord(tokens[at]) ? tokens[at].value : null;
+  };
+  const labelsOf = (labels, index) => {
+    const label = closureLabel(index);
+    return new Set(label === null ? labels : [...labels, label]);
   };
   // Whether a `return` in [from, to) can leave the enclosing in-place code:
-  // any return in a loop, try, when, switch or parenthesized expression; in a
-  // closure only `return@dependencyResolutionManagement` (a plain return
-  // leaves just the closure).
-  const canReturn = (from, to, closure) =>
-    tokens.slice(from, to).some(
-      (token, offset) =>
-        isKeyword(token, 'return') &&
-        (!closure ||
-          (isPunct(tokens[from + offset + 1], '@') &&
-            isWord(tokens[from + offset + 2], 'dependencyResolutionManagement'))),
-    );
+  // any return in an if, loop, try, when or switch body or a parenthesized
+  // expression; inside closures (`labels` names them), only a
+  // `return@name` to a closure outside them (a plain return leaves just the
+  // closure).
+  function canReturn(from, to, labels) {
+    for (let index = from; index < to; index += 1) {
+      const token = tokens[index];
+      if (isPunct(token, '{') && opensClosure(index)) {
+        const end = close(index, to);
+        if (canReturn(index + 1, end, labelsOf(labels || [], index))) return true;
+        index = end;
+        continue;
+      }
+      if (!isKeyword(token, 'return')) continue;
+      if (labels === null) return true;
+      if (isPunct(tokens[index + 1], '@') && isWord(tokens[index + 2]) && !labels.has(tokens[index + 2].value)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   // Whether the statement holding the word at index runs in place within
   // [from, …): it begins a statement, and unless it is the first statement of
@@ -910,9 +1048,9 @@ function readRepositoryModes(tokens) {
 
   // Code that does not run in place: it must not reach the mode, and a
   // `return` in it may leave the enclosing block with the current scopes.
-  function elsewhere(from, to, current, escaped, closure = false) {
+  function elsewhere(from, to, current, escaped, labels = null) {
     if (reachesMode(from, to)) opaque = true;
-    return canReturn(from, to, closure) ? union(escaped, current) : escaped;
+    return canReturn(from, to, labels) ? union(escaped, current) : escaped;
   }
 
   function branch(from, to, possible) {
@@ -1033,16 +1171,17 @@ function readRepositoryModes(tokens) {
       }
       if (token.type === 'punct' && ['{', '(', '['].includes(token.value)) {
         const end = close(index, to);
-        const block = isWord(tokens[index - 1], 'dependencyResolutionManagement')
-          ? statementHead(tokens, index - 1, from)
-          : null;
-        if (token.value === '{' && block !== null && block.qualified && inPlace(index - 1, from)) {
+        // Groovy attaches a `{` on the next line to the word before it.
+        const name = kotlin ? index - 1 : previousCode(index);
+        const block =
+          name >= from && isWord(tokens[name], 'dependencyResolutionManagement') ? statementHead(tokens, name, from) : null;
+        if (token.value === '{' && block !== null && block.qualified && inPlace(name, from)) {
           // A return inside the block leaves the block, not the script.
           const inner = sequence(index + 1, end, current);
           current = union(inner.possible, inner.escaped);
         } else {
-          const closure = token.value === '{' && !opensControlBody(index);
-          escaped = elsewhere(index + 1, end, current, escaped, closure);
+          const labels = token.value === '{' && opensClosure(index) ? labelsOf([], index) : null;
+          escaped = elsewhere(index + 1, end, current, escaped, labels);
         }
         index = end + 1;
         continue;
@@ -1052,8 +1191,13 @@ function readRepositoryModes(tokens) {
     return { possible: current, escaped };
   }
 
-  const outcome = sequence(0, tokens.length, new Set(['project']));
-  return { opaque, scopes: union(outcome.possible, outcome.escaped), returns: outcome.escaped.size > 0 };
+  const [start, stop] = range || [0, tokens.length];
+  const outcome = sequence(start, stop, new Set(['project']));
+  return {
+    opaque,
+    scopes: union(outcome.possible, outcome.escaped),
+    returns: outcome.escaped.size > 0 || outcome.possible.size === 0,
+  };
 }
 
 const scriptName = (base, language) => (language === 'kt' ? `${base}.kts` : base);
@@ -1108,7 +1252,7 @@ function settingsRepositoryMode(contents, override = null, language = 'groovy') 
   }
   if (!stringReachesMode(lexed.tokens, contents)) {
     if (!/dependencyResolutionManagement/i.test(lexed.code)) return 'none';
-    const { opaque, scopes } = readRepositoryModes(lexed.tokens);
+    const { opaque, scopes } = readRepositoryModes(lexed.tokens, language);
     if (!opaque && scopes.size === 1 && !scopes.has('unknown')) return [...scopes][0];
   }
   throw unsettledMode(
@@ -1151,11 +1295,7 @@ function assertEditKeepsCode(before, after, language, file) {
   ];
   const actual = lexGradle(after, language).tokens;
   if (actual.length === expected.length && actual.every((token, index) => sameToken(token, expected[index]))) return;
-  throw new Error(
-    `withXybridAndroid: adding the Xybrid repository to android/${file} would change how Gradle reads the code ` +
-      'around it (a Groovy slashy string or a "/" that the added lines would close, for example). Add the ' +
-      'repository yourself and set the plugin option repositories to false.',
-  );
+  throw editRefused(file);
 }
 
 // True when the repositories block inside the top-level `outerName { }`
@@ -1174,7 +1314,31 @@ function scopeHasRepositories(contents, outerName, options, language = 'groovy')
 // the lexer cannot read for certain, the word `return` anywhere.
 function mayReturnEarly(text, lexed) {
   if (lexed.ambiguous) return /\breturn\b/.test(text);
-  return readRepositoryModes(lexed.tokens).returns;
+  return readRepositoryModes(lexed.tokens, lexed.language).returns;
+}
+
+// Whether code between the characters `from` and `to` of a lexed script (a
+// block's body up to a statement in it, or the script up to a block) can
+// return before reaching `to`.
+function returnsBefore(lexed, from, to) {
+  const { tokens } = lexed;
+  const first = from < 0 ? 0 : tokens.findIndex((token) => token.start > from);
+  let last = tokens.findIndex((token) => token.start >= to);
+  if (last === -1) last = tokens.length;
+  // Back to the start of the statement holding `to` (`settings.repositories {`).
+  const name = (token) =>
+    (token.type === 'word' && !isKeyword(token, 'return')) || isPunct(token, '.') || isPunct(token, '?.');
+  while (last > first && name(tokens[last - 1])) last -= 1;
+  if (first === -1 || first >= last) return false;
+  return readRepositoryModes(tokens, lexed.language, [first, last]).returns;
+}
+
+function editRefused(file) {
+  return new Error(
+    `withXybridAndroid: adding the Xybrid repository to android/${file} would change how Gradle reads the code ` +
+      'around it (a Groovy slashy string or a "/" that the added lines would close, for example). Add the ' +
+      'repository yourself and set the plugin option repositories to false.',
+  );
 }
 
 // Adds the repositories to the block `name` the lexed script declares, or to a
@@ -1191,13 +1355,20 @@ function injectRepositories(text, name, options, language, file) {
         'at the end might never run. Add the repository yourself and set the plugin option repositories to false.',
     );
   }
+  if (outer && returnsBefore(lexed, -1, outer.open)) {
+    throw new Error(
+      `withXybridAndroid: android/${file} can return before its ${name} block, so the repository the plugin adds ` +
+        'there might never run. Add the repository yourself and set the plugin option repositories to false.',
+    );
+  }
   const edited = outer ? injectIntoBlock(text, lexed, outer, options) : appendBlock(text, block);
+  if (edited === null) throw editRefused(file);
   assertEditKeepsCode(text, edited, language, file);
   return edited;
 }
 
 function injectSettingsRepositories(contents, options, language = 'groovy') {
-  const text = stripManagedBlock(contents);
+  const text = stripManagedBlock(contents, language);
   const mode = settingsRepositoryMode(text, options.repositoriesMode, language);
   if (mode === 'none') return { text, mode };
   const file = scriptName('settings.gradle', language);
@@ -1215,7 +1386,7 @@ function allprojectsRepositoriesOpen(contents, language = 'groovy') {
 }
 
 function injectProjectRepositories(contents, options, language = 'groovy') {
-  const text = stripManagedBlock(contents);
+  const text = stripManagedBlock(contents, language);
   return injectRepositories(text, 'allprojects', options, language, scriptName('build.gradle', language));
 }
 
@@ -1224,7 +1395,7 @@ function injectProjectRepositories(contents, options, language = 'groovy') {
 // (DependencyUtils.configureRepositories) gives every project its own
 // repositories, and a project with any repository ignores the settings ones.
 function projectRepositoriesFor(contents, options, mode, language = 'groovy') {
-  if (mode === 'settings') return stripManagedBlock(contents);
+  if (mode === 'settings') return stripManagedBlock(contents, language);
   return injectProjectRepositories(contents, options, language);
 }
 
@@ -1334,7 +1505,7 @@ function reconcileWrittenScripts(root, options) {
   }
   let expected = build;
   if (mode === 'settings') {
-    expected = stripManagedBlock(build);
+    expected = stripManagedBlock(build, buildLanguage);
   } else if (!scopeHasRepositories(build, 'allprojects', options, buildLanguage)) {
     expected = projectRepositoriesFor(build, options, mode, buildLanguage);
   }
@@ -1357,7 +1528,9 @@ function withXybridAndroid(config, options) {
     // The host manages repositories: only remove blocks an earlier prebuild
     // added.
     const strip = (cfg) => {
-      if (isGradleScript(cfg.modResults)) cfg.modResults.contents = stripManagedBlock(cfg.modResults.contents);
+      if (isGradleScript(cfg.modResults)) {
+        cfg.modResults.contents = stripManagedBlock(cfg.modResults.contents, scriptLanguage(cfg.modResults));
+      }
       return cfg;
     };
     return withProjectBuildGradle(withSettingsGradle(config, strip), strip);
