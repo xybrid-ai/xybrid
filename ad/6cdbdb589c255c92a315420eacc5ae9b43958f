@@ -1,0 +1,43 @@
+bindings/react-native/plugin/index.js
+  s_b80badfb26e3d0::t_8de10e2ed49af4 957,960
+  s_b80badfb26e3d0::t_c963da9782f067 1328-1331,1358-1363,1365
+  s_b80badfb26e3d0::t_395e8427ed8523 120-125,127,134-140,1018,1021,1023-1024,1026,1028-1031,1036-1038,1371,1389,1398,1508,1531-1533
+  s_b80badfb26e3d0::t_9f65062781bf69 906,909-937,940-944,954,971,982-986,998,1002,1025
+  s_b80badfb26e3d0::t_453b176929bc0d 620-622,945-953,955-956,958-959,961,1174,1176-1178
+  s_b80badfb26e3d0::t_5385b371fcd4aa 419,504-507,530-554,556-561,565-571,573,609-612,615,880-883,962-970,972-981,987-997,999-1001,1003-1015,1019-1020,1022,1027,1032-1035,1051,1053,1175,1183-1184,1194-1200,1255,1298,1317-1327,1332-1341
+bindings/react-native/example/plugins/withXybridDevAndroid.js
+  s_b80badfb26e3d0::t_a36443fc9f96bf 33-37,39,43,74,86
+  s_b80badfb26e3d0::t_0f24fa91f9a6a3 52-53,55,59,62-64
+bindings/react-native/tests/expo-plugin.test.mjs
+  s_b80badfb26e3d0::t_9c38773497e809 519-522,525,532-538,540,547,554-561
+  s_b80badfb26e3d0::t_6ee2f6a4e0a4e9 90,104,132
+  s_b80badfb26e3d0::t_5a0953d7585351 1313-1377,1380-1381,1388-1391,1393-1398
+  s_b80badfb26e3d0::t_249e38a4abfdd8 1186-1192,1197-1201,1207-1210,1217-1219,1232-1253
+  s_b80badfb26e3d0::t_4e83c37c1e3c4e 317,947,973,1015-1017
+  s_b80badfb26e3d0::t_fdfbe7178d242a 1254-1312
+  s_b80badfb26e3d0::t_67c01d8cca2011 91-93,124,128,500,524,526-531,539,541-546,548-549,552-553
+  s_b80badfb26e3d0::t_397f85c7926b1f 1378-1379,1382-1387,1392
+  s_b80badfb26e3d0::t_145dc7e290f3af 1193-1196,1202-1206,1211-1216,1220-1231
+bindings/react-native/README.md
+  s_b80badfb26e3d0::t_95da600e608488 127-133
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_b80badfb26e3d0::t_36e1498121dd40 40
+docs/development/maven-distribution.md
+  s_b80badfb26e3d0::t_57fe2add72375b 275-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "ad6cdbdb589c255c92a315420eacc5ae9b43958f",
+  "prompts": {},
+  "sessions": {
+    "s_b80badfb26e3d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "75ef2696-91a7-461f-a163-f192db5b9af9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
