@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use super::cursor::ParsedCall;
 use super::{
-    sanitize_tool_result_content, tool_response_content, LFM3_TOOL_RESPONSE_END,
+    neutralize_rendered_tool_result, tool_response_content, LFM3_TOOL_RESPONSE_END,
     LFM3_TOOL_RESPONSE_START,
 };
 
@@ -69,12 +69,14 @@ pub(super) fn compose_lfm3_continuation(
     continuation.push_str("<|im_end|>\n");
 
     for (index, response) in responses.iter().enumerate() {
-        let content = tool_response_content(response, index)?;
-        let content = sanitize_tool_result_content(content);
+        // Neutralized once its parts are joined: a nested list is written
+        // with nothing between its items.
+        let mut body = String::new();
+        write_tool_response_content(tool_response_content(response, index)?, &mut body);
         continuation.push_str("<|im_start|>tool\n");
         continuation.push_str(LFM3_TOOL_RESPONSE_START);
         continuation.push('\n');
-        write_tool_response_content(&content, &mut continuation);
+        continuation.push_str(&neutralize_rendered_tool_result(body, &[]));
         continuation.push('\n');
         continuation.push_str(LFM3_TOOL_RESPONSE_END);
         continuation.push_str("<|im_end|>\n");

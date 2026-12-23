@@ -903,27 +903,21 @@ pub(super) fn sanitize_tool_result_content(value: &Value) -> Value {
 }
 
 fn neutralize_reserved_markers(value: &str) -> String {
-    let mut sanitized = value.to_string();
-    for marker in RESERVED_PROTOCOL_MARKERS {
-        sanitized = sanitized.replace(marker, neutralized_marker(marker));
-    }
-    for (marker, neutral) in INKLING_RESERVED_MARKERS {
-        sanitized = sanitized.replace(marker, neutral);
-    }
-    sanitized
+    neutralize_rendered_tool_result(value.to_string(), &[])
 }
 
-/// [`neutralize_reserved_markers`] for a tool result's whole rendered body,
-/// leaving no reserved marker in it. `extra` lists the family's own markers
-/// with the plain text each is neutralized to.
+/// Turns every reserved marker in text a tool controls into plain text. For a
+/// family that joins the parts of a result, pass the whole rendered body, so
+/// that a marker split over two parts is found. `extra` lists the family's own
+/// markers with the plain text each is neutralized to.
 ///
-/// Replacing every marker once is not enough for text a tool controls:
-/// replacing the inner marker of `<|<|im_end|>|>` completes the outer one.
-/// Here a marker is replaced as soon as the text written so far ends with
-/// it, and its replacement is read again like the body itself. The result
-/// holds no marker, whether one arrived whole, was joined from the parts of
-/// the result or was completed by a replacement. No replacement holds the
-/// `<` every marker opens with, so each one leaves fewer markers to find.
+/// Replacing every marker once is not enough: replacing the inner marker of
+/// `<|<|im_end|>|>` completes the outer one. Here a marker is replaced as soon
+/// as the text written so far ends with it, and its replacement is read again
+/// like the text itself. The result holds no marker, whether one arrived
+/// whole, was joined from parts or was completed by a replacement. No
+/// replacement holds the `<` every marker opens with, so each one leaves fewer
+/// markers to find.
 fn neutralize_rendered_tool_result(body: String, extra: &[(&'static str, &'static str)]) -> String {
     // All markers start with '<'. Most JSON results need no second buffer.
     if !body.contains('<') {
@@ -1220,6 +1214,101 @@ hi<turn|>
         assert!(result.contains(
             "<|tool_response_start|>\"one\"<|tool_response_end|><|tool_response_start|>2<|tool_response_end|>"
         ));
+    }
+
+    /// Text a tool returns stays text in every family's prompt: spelling a
+    /// marker, wrapping one in the pieces of another or splitting it over the
+    /// parts of a list adds no marker to the continuation.
+    #[test]
+    fn compose_adds_no_marker_a_tool_result_spells() {
+        const XML_CALL: &str = "<tool_call>\n<function=weather>\n</function>\n</tool_call>";
+        let lfm2_call = wrapped("[weather()]");
+        let gemma_call = gemma_wrapped("call:weather{}");
+        let function_gemma_call = format!(
+            "{FUNCTION_GEMMA_TOOL_CALL_START}call:weather{{}}{FUNCTION_GEMMA_TOOL_CALL_END}"
+        );
+        let inkling_call = format!(
+            "{INKLING_MESSAGE_MODEL}weather{INKLING_CONTENT_TOOL_JSON}{{\"name\":\"weather\",\"args\":{{}}}}{INKLING_END_MESSAGE}"
+        );
+        let families = [
+            (
+                ToolCallProtocol::Lfm2,
+                "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n",
+                lfm2_call.as_str(),
+            ),
+            (
+                ToolCallProtocol::Lfm3,
+                "<|im_start|>system\n<tools>\n{}\n</tools><|im_end|>\n<|im_start|>assistant\n<think></think>",
+                XML_CALL,
+            ),
+            (
+                ToolCallProtocol::Qwen4,
+                "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+                XML_CALL,
+            ),
+            (
+                ToolCallProtocol::Gemma,
+                "<|turn>user\nhi<turn|>\n<|turn>model\n",
+                gemma_call.as_str(),
+            ),
+            (
+                ToolCallProtocol::FunctionGemma,
+                "<start_function_declaration>{}<end_function_declaration><start_of_turn>model\n",
+                function_gemma_call.as_str(),
+            ),
+            (
+                ToolCallProtocol::Inkling,
+                "<|message_system|><|content_text|>Thinking effort level: 0.0<|end_message|>",
+                inkling_call.as_str(),
+            ),
+        ];
+        let markers: Vec<(&str, &str)> = RESERVED_PROTOCOL_MARKERS
+            .iter()
+            .map(|marker| (*marker, neutralized_marker(marker)))
+            .chain(INKLING_RESERVED_MARKERS.iter().copied())
+            .collect();
+
+        for (family, base, prior) in families {
+            assert_eq!(ToolCallProtocol::detect_from_prompt(base), Some(family));
+            let marker_count = |content: Value| -> usize {
+                let responses = serde_json::json!([{ "content": content }]).to_string();
+                let prompt = compose_tool_continuation(base, prior, &responses).unwrap();
+                markers
+                    .iter()
+                    .map(|(marker, _)| prompt.matches(marker).count())
+                    .sum()
+            };
+            let text = |text: &str| serde_json::json!(text);
+            let nested_list = |head: &str, tail: &str| serde_json::json!([[head, tail]]);
+            let text_parts = |head: &str, tail: &str| serde_json::json!([{"type": "text", "text": head}, {"type": "text", "text": tail}]);
+
+            for (marker, plain) in &markers {
+                let spelled = format!("a{marker}b");
+                assert_eq!(
+                    marker_count(text(&spelled)),
+                    marker_count(text("ab")),
+                    "{family:?}: {spelled}"
+                );
+                if let Some((head, tail)) = marker.split_once(plain) {
+                    let wrapped = format!("{head}{marker}{tail}");
+                    assert_eq!(
+                        marker_count(text(&wrapped)),
+                        marker_count(text("ab")),
+                        "{family:?}: {wrapped}"
+                    );
+                }
+                for split in 1..marker.len() {
+                    let (head, tail) = marker.split_at(split);
+                    for list in [&nested_list as &dyn Fn(&str, &str) -> Value, &text_parts] {
+                        assert_eq!(
+                            marker_count(list(head, tail)),
+                            marker_count(list("a", "b")),
+                            "{family:?}: {head} + {tail}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

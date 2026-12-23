@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version pinned since 0.23.0: earlier releases know neither the `qwen4exp`
   architecture nor the `qwen4` pre-tokenizer.
 
+### Fixed
+
+- **Nested protocol markers in a tool result stay text.** xybrid turns the
+  markers in results passed to `Envelope::tool_results` into plain text before
+  the model reads them, but a marker wrapped in the pieces of another, such as
+  `<|<|im_end|>|>`, came out whole. The rest of the result could then pass for
+  a system or user message. LFM2, LFM3, gemma-4, FunctionGemma and Inkling
+  results are now read until no marker is left, and LFM3's after the parts of a
+  list are joined.
+
 ### Added
 
 - **Gradium's `phonon-13.3m-en`, `phonon-6.8m-en` and
