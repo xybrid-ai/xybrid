@@ -92,10 +92,8 @@ pub(crate) const CHAT_STOP_PATTERNS_BROKEN: &[&str] =
 pub(crate) enum OutputFraming {
     /// Answer text with inline reasoning and tool-call blocks.
     Plain,
-    /// [`Self::Plain`] after a Qwen4 prompt. It differs in one thing: its
-    /// `<tool_call>` blocks also spell a boolean and a null the way Python
-    /// does (`True`, `False`, `None`), which only a parse that knows the
-    /// family types.
+    /// Qwen4 can end reasoning by starting a tool call. Its arguments can
+    /// use Python spellings for booleans and null (`True`, `False`, `None`).
     Qwen4,
     /// Inkling message blocks.
     Inkling,
@@ -133,7 +131,8 @@ impl OutputFraming {
     ///
     /// Plain output is filtered for every recognized reasoning block,
     /// starting inside one when `primed`, and, with `suppress_tools`, for
-    /// every family's tool-call blocks. Inkling's reasoning never reaches the
+    /// every family's tool-call blocks. So is Qwen4 output, where a tool call
+    /// also ends a `<think>` block. Inkling's reasoning never reaches the
     /// filter (the decoder keeps it apart), and only its own call blocks are
     /// suppressed.
     pub(crate) fn streaming_filter(
@@ -149,6 +148,11 @@ impl OutputFraming {
             Self::Plain | Self::Qwen4 => StreamingTextFilter::new(stop_patterns),
             Self::Inkling => StreamingTextFilter::new(stop_patterns).for_inkling_blocks(),
         };
+        let filter = if matches!(self, Self::Qwen4) {
+            filter.for_qwen4_thinking()
+        } else {
+            filter
+        };
         if suppress_tools {
             filter.with_tool_call_suppression()
         } else {
@@ -159,7 +163,8 @@ impl OutputFraming {
     /// Split a finished turn, already cut at its stop patterns, into the
     /// answer and the reasoning.
     ///
-    /// Plain output goes through [`strip_and_capture_thinking_tags_primed`].
+    /// Plain output goes through [`strip_and_capture_thinking_tags_primed`],
+    /// Qwen4 output through [`split_qwen4_reasoning`].
     /// Inkling output is split by its blocks: the answer is its text and
     /// tool-call blocks, the reasoning its thinking blocks.
     pub(crate) fn split_reasoning(
@@ -169,9 +174,10 @@ impl OutputFraming {
         truncated_by_budget: bool,
     ) -> (String, Option<String>) {
         match self {
-            Self::Plain | Self::Qwen4 => {
+            Self::Plain => {
                 strip_and_capture_thinking_tags_primed(text, primed, truncated_by_budget)
             }
+            Self::Qwen4 => split_qwen4_reasoning(text, primed, truncated_by_budget),
             Self::Inkling => {
                 let turn = decode_inkling_blocks(text);
                 let reasoning = turn.reasoning.trim();
@@ -255,6 +261,15 @@ pub(crate) fn merge_stop_patterns<S: AsRef<str>>(user: &[S], extras: &[&str]) ->
 /// is keyed specifically on this pair — `<think>` is the only form xybrid primes.
 const PRIMED_OPEN: &str = "<think>";
 const PRIMED_CLOSE: &str = "</think>";
+
+/// Opens a Qwen4 tool call. The model may call a tool without closing its
+/// thinking first, so this ends a Qwen4 `<think>` block too.
+const QWEN4_CALL_OPEN: &str = "<tool_call>";
+
+/// A `</think>` that closes nothing, as an `(open, close)` pair: a block that
+/// ends where it starts. Qwen4 output drops the tag and keeps the text around
+/// it.
+const STRAY_THINK_CLOSE: &[(&str, &str)] = &[(PRIMED_CLOSE, "")];
 
 /// `(open, close)` delimiter pairs recognized as chain-of-thought / reasoning
 /// blocks. A balanced block in any of these forms is captured into
@@ -399,6 +414,63 @@ pub(crate) fn strip_and_capture_thinking_tags_primed(
     strip_and_capture_thinking_tags(&reconstructed)
 }
 
+/// Split a finished Qwen4 turn into the answer and the reasoning.
+///
+/// As upstream does, a `<tool_call>` inside a `<think>` block ends the
+/// reasoning, and stays in the answer for the tool parser. The streaming
+/// filter does the splitting, so batch and streamed output agree. A turn with
+/// neither `</think>` nor `<tool_call>` is split like plain output, which
+/// keeps the markerless-answer and budget-truncation rules of
+/// [`strip_and_capture_thinking_tags_primed`].
+fn split_qwen4_reasoning(
+    text: &str,
+    primed: bool,
+    truncated_by_budget: bool,
+) -> (String, Option<String>) {
+    let close = text.find(PRIMED_CLOSE);
+    if close.is_none() && !text.contains(QWEN4_CALL_OPEN) {
+        return strip_and_capture_thinking_tags_primed(text, primed, truncated_by_budget);
+    }
+
+    // As for plain output, a `</think>` ahead of every other marker closes
+    // reasoning even if the prompt was not seen to open it. Only a finished
+    // turn can tell: a stream has already shown that text.
+    let dangling = close.is_some_and(|close| {
+        let before = &text[..close];
+        !before.contains(PRIMED_OPEN) && !before.contains(QWEN4_CALL_OPEN)
+    });
+    let mut filter = OutputFraming::Qwen4.streaming_filter(Vec::new(), primed || dangling, false);
+    filter.push_qwen4(text);
+    // The turn is over: a block still open is reasoning to its end.
+    filter.capture_open_reasoning();
+    let reasoning = filter.reasoning;
+    let reasoning = (!reasoning.is_empty()).then_some(reasoning);
+    (filter.cumulative_text, reasoning)
+}
+
+/// Where a Qwen4 reasoning block ends in `text`: the end of the reasoning and
+/// the start of what follows it. A tool call ends a `<think>` block and is
+/// part of what follows.
+fn qwen4_reasoning_end(text: &str, close: &str) -> Option<(usize, usize)> {
+    let closed = text.find(close).map(|at| (at, at + close.len()));
+    let called = text
+        .find(QWEN4_CALL_OPEN)
+        .filter(|_| close == PRIMED_CLOSE)
+        .map(|at| (at, at));
+    closed.into_iter().chain(called).min()
+}
+
+/// Whether the text ahead of a reasoning marker leaves the marker inside an
+/// open Qwen4 tool call. There it is an argument the model wrote, and the call
+/// must reach the tool parser unchanged.
+fn in_qwen4_call(before: &str) -> bool {
+    before
+        .rsplit_once(QWEN4_CALL_OPEN)
+        .is_some_and(|(_, call)| {
+            call.trim_start().starts_with("<function=") && !call.contains("</tool_call>")
+        })
+}
+
 /// Append one reasoning block, separating consecutive blocks with a newline.
 fn push_reasoning(buf: &mut String, block: &str) {
     if !buf.is_empty() {
@@ -491,6 +563,11 @@ pub(crate) struct StreamingTextFilter {
     /// must parse as (`None`: every family's).
     tool_block_markers: &'static [(&'static str, &'static str, bool)],
     tool_protocol: Option<ToolCallProtocol>,
+    /// Whether this is a Qwen4 turn (see [`Self::for_qwen4_thinking`]).
+    qwen4_thinking: bool,
+    /// Qwen4 only: the text of the reasoning block still open. It never enters
+    /// `cumulative_text`, so nothing there is private.
+    open_reasoning: String,
 }
 
 impl StreamingTextFilter {
@@ -511,6 +588,8 @@ impl StreamingTextFilter {
             reasoning_markers: REASONING_BLOCK_MARKERS,
             tool_block_markers: TOOL_BLOCK_MARKERS,
             tool_protocol: None,
+            qwen4_thinking: false,
+            open_reasoning: String::new(),
         }
     }
 
@@ -544,6 +623,13 @@ impl StreamingTextFilter {
         self.reasoning_markers = &[];
         self.tool_block_markers = INKLING_TOOL_BLOCK_MARKERS;
         self.tool_protocol = Some(ToolCallProtocol::Inkling);
+        self
+    }
+
+    /// Filter a Qwen4 turn: a tool call ends a `<think>` block as `</think>`
+    /// does, and the push that closes a block also emits the text after it.
+    fn for_qwen4_thinking(mut self) -> Self {
+        self.qwen4_thinking = true;
         self
     }
 
@@ -588,6 +674,11 @@ impl StreamingTextFilter {
             return None;
         }
 
+        if self.qwen4_thinking {
+            self.push_qwen4(chunk);
+            return self.emit_pending();
+        }
+
         self.cumulative_text.push_str(chunk);
 
         // Enter a reasoning block? Detect the earliest opener among the
@@ -623,6 +714,13 @@ impl StreamingTextFilter {
             return None;
         }
 
+        self.emit_pending()
+    }
+
+    /// Emit the pending text that is safe to show: complete tool blocks are
+    /// suppressed, a stop pattern ends the text, and a tail that could still
+    /// become a marker or a stop is held back.
+    fn emit_pending(&mut self) -> Option<String> {
         if self.suppress_tool_call_blocks {
             self.suppress_complete_tool_blocks();
         }
@@ -664,6 +762,13 @@ impl StreamingTextFilter {
         {
             safe_end = safe_end.min(start);
         }
+        if self.qwen4_thinking {
+            if let Some(start) =
+                find_potential_reasoning_start(&self.cumulative_text, STRAY_THINK_CLOSE)
+            {
+                safe_end = safe_end.min(start);
+            }
+        }
 
         if safe_end > self.last_emitted_len {
             let safe = self.cumulative_text[self.last_emitted_len..safe_end].to_string();
@@ -671,6 +776,69 @@ impl StreamingTextFilter {
             Some(safe)
         } else {
             None
+        }
+    }
+
+    /// Add a Qwen4 chunk: its reasoning to `reasoning`, once the block holding
+    /// it closes, and all other text to `cumulative_text`. One chunk can open
+    /// and close several blocks, up to the whole turn.
+    fn push_qwen4(&mut self, chunk: &str) {
+        let mut text = Cow::Borrowed(chunk);
+        loop {
+            if let Some(close) = self.active_reasoning_close {
+                // A new closer can only start in the new text or in a partial
+                // marker at the old tail. Never rescan a long thought per token.
+                let overlap = close.len().max(QWEN4_CALL_OPEN.len()) - 1;
+                let start = self.open_reasoning.len().saturating_sub(overlap);
+                let start = self.open_reasoning.floor_char_boundary(start);
+                self.open_reasoning.push_str(&text);
+                let Some((end, rest)) = qwen4_reasoning_end(&self.open_reasoning[start..], close)
+                else {
+                    return;
+                };
+                text = Cow::Owned(self.open_reasoning.split_off(start + rest));
+                self.open_reasoning.truncate(start + end);
+                self.capture_open_reasoning();
+            } else {
+                self.cumulative_text.push_str(&text);
+                let Some((start, open, close)) = self.next_qwen4_marker() else {
+                    return;
+                };
+                text = Cow::Owned(self.cumulative_text.split_off(start + open.len()));
+                self.cumulative_text.truncate(start);
+                self.active_reasoning_close = Some(close);
+            }
+        }
+    }
+
+    /// The first reasoning marker in the pending Qwen4 text, as
+    /// `(start, open, close)`.
+    fn next_qwen4_marker(&self) -> Option<(usize, &'static str, &'static str)> {
+        let text = self.cumulative_text.as_str();
+        self.reasoning_markers
+            .iter()
+            .chain(STRAY_THINK_CLOSE)
+            .flat_map(|&(open, close)| {
+                text[self.last_emitted_len..]
+                    .match_indices(open)
+                    .map(move |(start, _)| (self.last_emitted_len + start, open, close))
+            })
+            .filter(|&(start, ..)| !in_qwen4_call(&text[..start]))
+            .min_by_key(|&(start, ..)| start)
+    }
+
+    /// Close the open Qwen4 block and keep its text as reasoning, without the
+    /// `<think>` a primed turn may repeat.
+    fn capture_open_reasoning(&mut self) {
+        self.active_reasoning_close = None;
+        let block = std::mem::take(&mut self.open_reasoning);
+        let block = block.trim();
+        let block = block
+            .strip_prefix(PRIMED_OPEN)
+            .unwrap_or(block)
+            .trim_start();
+        if !block.is_empty() {
+            push_reasoning(&mut self.reasoning, block);
         }
     }
 
@@ -805,6 +973,133 @@ fn potential_suffix_start(text: &str, pattern: &str) -> Option<usize> {
         }
     }
     start
+}
+
+/// Where the thinking in a Qwen4 turn ends, batch and streamed.
+#[cfg(test)]
+mod qwen4_thinking_tests {
+    use super::*;
+
+    const CALL: &str = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>";
+
+    /// Checks one turn, its chunks as given and joined into one. `answer` is
+    /// the final text, call XML included, and `shown` what the stream emits
+    /// when tools were offered.
+    fn check(primed: bool, chunks: &[&str], answer: &str, shown: &str, reasoning: &str) {
+        let turn = chunks.concat();
+        assert_eq!(
+            OutputFraming::Qwen4.split_reasoning(&turn, primed, false),
+            (answer.to_string(), Some(reasoning.to_string()))
+        );
+        for chunks in [chunks, &[turn.as_str()]] {
+            for (suppress_tools, shown) in [(false, answer), (true, shown)] {
+                let mut filter =
+                    OutputFraming::Qwen4.streaming_filter(Vec::new(), primed, suppress_tools);
+                let emitted: String = chunks
+                    .iter()
+                    .filter_map(|chunk| filter.push(chunk))
+                    .collect();
+                assert_eq!(emitted, shown, "{chunks:?}");
+                assert_eq!(filter.cumulative_emitted(), shown, "{chunks:?}");
+                assert_eq!(filter.reasoning(), Some(reasoning), "{chunks:?}");
+                assert_eq!(filter.saw_tool_call_block(), shown != answer, "{chunks:?}");
+            }
+        }
+    }
+
+    /// With no visible delta, the backend relies on the suppression flag
+    /// to keep the raw call out of the recovered answer and terminal text.
+    #[test]
+    fn a_call_only_turn_prevents_answer_recovery() {
+        check(true, &["thinking Δ", CALL], CALL, "", "thinking Δ");
+        check(true, &["thinking Δ</think>", CALL], CALL, "", "thinking Δ");
+    }
+
+    /// The block opens in the prompt or in the output, and ends at `</think>`
+    /// or at the call itself.
+    #[test]
+    fn a_tool_call_ends_thinking_as_its_close_tag_does() {
+        let call = &CALL["<tool_".len()..];
+        for (primed, chunks) in [
+            (
+                true,
+                vec!["weighing", " it</thi", "nk><tool_", call, "Done."],
+            ),
+            (true, vec!["weighing", " it<tool_", call, "Done."]),
+            (
+                false,
+                vec!["<thi", "nk>weighing it</thi", "nk><tool_", call, "Done."],
+            ),
+            (false, vec!["<thi", "nk>weighing it<tool_", call, "Done."]),
+        ] {
+            check(
+                primed,
+                &chunks,
+                &format!("{CALL}Done."),
+                "Done.",
+                "weighing it",
+            );
+        }
+    }
+
+    /// Text before, between and after the calls is answer text, and a second
+    /// block is reasoning again.
+    #[test]
+    fn text_around_the_calls_is_answer_text() {
+        check(
+            false,
+            &[
+                "Let me look. <think>first",
+                CALL,
+                " And ",
+                "<think>second",
+                CALL,
+                " Done.",
+            ],
+            &format!("Let me look. {CALL} And {CALL} Done."),
+            "Let me look.  And  Done.",
+            "first\nsecond",
+        );
+    }
+
+    /// A `</think>` that comes after the call is dropped and takes nothing
+    /// with it. Think tags in the call's own arguments stay.
+    #[test]
+    fn a_late_close_tag_leaves_the_call_alone() {
+        let quoting = CALL.replace("Paris", "a </think> b <think> c");
+        for call in [CALL, quoting.as_str()] {
+            check(
+                true,
+                &["weighing", call, "</thi", "nk>Done."],
+                &format!("{call}Done."),
+                "Done.",
+                "weighing",
+            );
+        }
+    }
+
+    /// Without a close the stream shows nothing, and how the turn ended
+    /// decides: the text is the answer, or reasoning the budget cut short.
+    #[test]
+    fn thinking_without_a_close_keeps_its_fallback() {
+        let turn = "weighing <tool_ca";
+        let mut filter = OutputFraming::Qwen4.streaming_filter(Vec::new(), true, true);
+        assert_eq!(filter.push(turn), None);
+        assert_eq!(filter.reasoning(), None);
+
+        let split = |turn, truncated| OutputFraming::Qwen4.split_reasoning(turn, true, truncated);
+        assert_eq!(split(turn, false), (turn.to_string(), None));
+        assert_eq!(split(turn, true), (String::new(), Some(turn.to_string())));
+
+        // A call the budget cut short has still ended the thinking.
+        assert_eq!(
+            split("weighing<tool_call>\n<function=get", true),
+            (
+                "<tool_call>\n<function=get".to_string(),
+                Some("weighing".to_string())
+            )
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1606,8 +1901,8 @@ mod tests {
         );
     }
 
-    /// A Qwen4 prompt's framing is plain output in everything but how its
-    /// call blocks are read: there `True` is a boolean.
+    /// With an explicit close Qwen4 and plain framing show the same text.
+    /// In Qwen4 calls `True` is a boolean.
     #[test]
     fn qwen4_framing_is_plain_output_that_types_its_own_calls() {
         let prompt = "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>";
@@ -1624,8 +1919,10 @@ mod tests {
         let chunks = ["<think>weighing", " it</think>Do", "ne.", LFM3_EXAMPLE];
         for suppress_tools in [false, true] {
             assert_eq!(
-                stream(framing, suppress_tools, &chunks).0,
-                stream(OutputFraming::Plain, suppress_tools, &chunks).0
+                stream(framing, suppress_tools, &chunks).0.concat(),
+                stream(OutputFraming::Plain, suppress_tools, &chunks)
+                    .0
+                    .concat()
             );
         }
 

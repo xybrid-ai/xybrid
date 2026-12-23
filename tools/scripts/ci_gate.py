@@ -208,6 +208,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/llamacpp_update.py",
         "integration-tests/tests/llamacpp_release.rs",
         "crates/xybrid-core/tests/llamacpp_stream_text.rs",
+        "crates/xybrid-core/tests/qwen4_smoke.rs",
     ],
     # The SDK lanes (lane files ci.yml calls). Each lists its own file, which
     # holds the jobs. Markdown inside these paths never affects a build.

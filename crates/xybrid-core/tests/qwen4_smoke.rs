@@ -1,17 +1,21 @@
 //! Qwen4 smoke tests on real weights.
 //!
-//! Text tests skip unless `XYBRID_QWEN4_GGUF` names a Qwen4-35B-A3B GGUF.
-//! The image test takes a local `VisionLanguage` bundle with
-//! `model_metadata.json`, the GGUF and its matching vision projector.
+//! Run these tests with `--ignored` and local weights. Each test fails if
+//! its required variable is unset. The text tests need `XYBRID_QWEN4_GGUF`,
+//! a Qwen4-35B-A3B GGUF. The image test needs `XYBRID_QWEN4_VL_DIR`,
+//! a local `VisionLanguage` bundle with `model_metadata.json`, the GGUF and
+//! its matching vision projector.
 //! The smallest published quantization is 23 GB, so the model is not an
 //! `integration-tests` fixture: `download.sh --all` does not fetch it and
 //! `XYBRID_REQUIRE_MODELS` does not ask for it.
 //!
 //! ```text
 //! XYBRID_QWEN4_GGUF=/models/Qwen4-35B-A3B-Q4_K_M.gguf \
-//!   cargo test -p xybrid-core --features llm-llamacpp --test qwen4_smoke -- --nocapture
+//!   cargo test -p xybrid-core --features llm-llamacpp \
+//!   --test qwen4_smoke -- --ignored --nocapture
 //! XYBRID_QWEN4_VL_DIR=/models/qwen4-35b-a3b-vl \
-//!   cargo test -p xybrid-core --features llm-llamacpp-vision --test qwen4_smoke qwen4_vision
+//!   cargo test -p xybrid-core --features llm-llamacpp-vision \
+//!   --test qwen4_smoke qwen4_vision -- --ignored --nocapture
 //! ```
 
 #![cfg(feature = "llm-llamacpp")]
@@ -32,13 +36,12 @@ const ENV_GGUF: &str = "XYBRID_QWEN4_GGUF";
 /// One model in memory at a time: each test loads tens of gigabytes.
 static ONE_MODEL_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-/// A loaded-model slot and the GGUF to load into it, or `None` (with a
-/// notice) when [`ENV_GGUF`] is unset.
-fn qwen4_gguf() -> Option<(MutexGuard<'static, ()>, PathBuf)> {
-    let Some(path) = std::env::var_os(ENV_GGUF).map(PathBuf::from) else {
-        eprintln!("Skipping test: set {ENV_GGUF} to a Qwen4-35B-A3B GGUF to run it");
-        return None;
-    };
+/// A loaded-model slot and the GGUF to load into it. Panics when [`ENV_GGUF`]
+/// is unset: a test asked for by name must not pass without its weights.
+fn qwen4_gguf() -> (MutexGuard<'static, ()>, PathBuf) {
+    let path = std::env::var_os(ENV_GGUF)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("set {ENV_GGUF} to a Qwen4-35B-A3B GGUF to run this test"));
     assert!(
         path.is_file(),
         "{ENV_GGUF} does not name a file: {}",
@@ -47,7 +50,7 @@ fn qwen4_gguf() -> Option<(MutexGuard<'static, ()>, PathBuf)> {
     let slot = ONE_MODEL_AT_A_TIME
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    Some((slot, path))
+    (slot, path)
 }
 
 /// Metadata for the GGUF, as a registry entry would carry it. `reasoning` is
@@ -208,10 +211,9 @@ fn number_after(answer: &str, label: &str) -> Option<i64> {
 /// With thinking off the template tells the model so and closes the think
 /// channel. Without that state the model reasons anyway, with no opener.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_answers_directly_with_thinking_off() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, false, None);
     let mut executor = executor(&gguf);
     let config = GenerationConfig::greedy().with_max_tokens(256);
@@ -225,17 +227,17 @@ fn qwen4_answers_directly_with_thinking_off() {
         .expect("Qwen4 generation succeeds");
     let answer = text(&output);
     eprintln!(
-        "thinking off: {answer:?} ({:?} tokens)\nreasoning: {:?}",
+        "thinking off: {answer:?} ({:?} tokens)\nreasoning: {} bytes",
         output.metadata.get("tokens_generated"),
-        reasoning(&output)
+        reasoning(&output).len()
     );
 
     assert!(answer.contains('9'), "{answer:?}");
     assert!(!answer.contains("think>"), "{answer:?}");
     assert!(
         reasoning(&output).trim().is_empty(),
-        "thinking is off, yet the turn has reasoning: {:?}",
-        reasoning(&output)
+        "thinking is off, yet the turn has reasoning: {} bytes",
+        reasoning(&output).len()
     );
     let tokens: usize = output.metadata["tokens_generated"].parse().unwrap();
     assert!(
@@ -247,10 +249,9 @@ fn qwen4_answers_directly_with_thinking_off() {
 /// A thinking-off turn in a conversation streams one answer: no think tag and
 /// no reasoning reach the stream.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_streams_one_answer_in_a_conversation_with_thinking_off() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, false, None);
     let mut executor = executor(&gguf);
     let config = GenerationConfig::greedy().with_max_tokens(256);
@@ -264,9 +265,9 @@ fn qwen4_streams_one_answer_in_a_conversation_with_thinking_off() {
     );
     let streamed = streamed_text(&tokens);
     eprintln!(
-        "streamed: {streamed:?}\nanswer: {:?}\nreasoning: {:?}",
+        "streamed: {streamed:?}\nanswer: {:?}\nreasoning: {} bytes",
         text(&output),
-        reasoning(&output)
+        reasoning(&output).len()
     );
 
     assert!(text(&output).contains("Lyon"), "{:?}", text(&output));
@@ -278,8 +279,8 @@ fn qwen4_streams_one_answer_in_a_conversation_with_thinking_off() {
     );
     assert!(
         reasoning(&output).trim().is_empty(),
-        "{:?}",
-        reasoning(&output)
+        "reasoning: {} bytes",
+        reasoning(&output).len()
     );
     assert_eq!(
         output.metadata.get("finish_reason").map(String::as_str),
@@ -290,10 +291,9 @@ fn qwen4_streams_one_answer_in_a_conversation_with_thinking_off() {
 /// With thinking on the template opens the think channel: the reasoning is
 /// captured and kept out of the answer, batch and streamed.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_reasons_with_thinking_on() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, true, None);
     let mut executor = executor(&gguf);
     let config = GenerationConfig::greedy().with_max_tokens(1024);
@@ -303,9 +303,9 @@ fn qwen4_reasons_with_thinking_on() {
         .execute(&metadata, &input, Some(&config))
         .expect("Qwen4 generation succeeds");
     eprintln!(
-        "thinking on: {:?}\nreasoning: {:?}",
+        "thinking on: {:?}\nreasoning: {} bytes",
         text(&output),
-        reasoning(&output)
+        reasoning(&output).len()
     );
 
     assert!(text(&output).contains("Paris"), "{:?}", text(&output));
@@ -332,10 +332,9 @@ fn qwen4_reasons_with_thinking_on() {
 /// The template accepts `low`, `high` and `xhigh`; a level it does not know
 /// fails the turn with the template's own message.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_takes_its_reasoning_effort_from_the_metadata() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let mut executor = executor(&gguf);
     let config = GenerationConfig::greedy().with_max_tokens(1024);
     let input = question("What is the capital of France? Answer in one sentence.");
@@ -344,9 +343,9 @@ fn qwen4_takes_its_reasoning_effort_from_the_metadata() {
         .execute(&metadata(&gguf, true, Some("low")), &input, Some(&config))
         .expect("Qwen4 generation succeeds at low effort");
     eprintln!(
-        "low effort: {:?}\nreasoning: {:?}",
+        "low effort: {:?}\nreasoning: {} bytes",
         text(&low),
-        reasoning(&low)
+        reasoning(&low).len()
     );
     assert!(text(&low).contains("Paris"), "{:?}", text(&low));
 
@@ -367,10 +366,9 @@ fn qwen4_takes_its_reasoning_effort_from_the_metadata() {
 /// One full tool turn with thinking off: the call parses, and the
 /// continuation answers from the result.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_calls_a_tool_and_answers_from_its_result() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, false, None);
     let mut executor = executor(&gguf);
     let asked = "What's the weather in Paris?";
@@ -401,9 +399,9 @@ fn qwen4_calls_a_tool_and_answers_from_its_result() {
         .execute(&metadata, &continuation, Some(&config))
         .expect("Qwen4 tool continuation succeeds");
     eprintln!(
-        "answer turn: {:?}\nreasoning: {:?}",
+        "answer turn: {:?}\nreasoning: {} bytes",
         text(&answer),
-        reasoning(&answer)
+        reasoning(&answer).len()
     );
 
     assert!(tool_calls(&answer).is_empty(), "{:?}", text(&answer));
@@ -411,8 +409,8 @@ fn qwen4_calls_a_tool_and_answers_from_its_result() {
     assert!(!text(&answer).contains("think>"), "{:?}", text(&answer));
     assert!(
         reasoning(&answer).trim().is_empty(),
-        "{:?}",
-        reasoning(&answer)
+        "reasoning: {} bytes",
+        reasoning(&answer).len()
     );
     assert_eq!(
         answer.metadata.get("finish_reason").map(String::as_str),
@@ -426,10 +424,9 @@ fn qwen4_calls_a_tool_and_answers_from_its_result() {
 /// IQ2_XS quantization does, Q4_K_M closes the channel and answers), so that
 /// turn's reasoning is only checked for staying out of the stream.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_calls_a_tool_with_thinking_on_and_streams_the_answer() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, true, None);
     let mut executor = executor(&gguf);
     let context = conversation();
@@ -443,9 +440,9 @@ fn qwen4_calls_a_tool_with_thinking_on_and_streams_the_answer() {
         .expect("tool-bearing Qwen4 turn succeeds");
     let calls = tool_calls(&first);
     eprintln!(
-        "thinking-on call turn: {:?} -> {calls:?}\nreasoning: {:?}",
+        "thinking-on call turn: {:?} -> {calls:?}\nreasoning: {} bytes",
         text(&first),
-        reasoning(&first)
+        reasoning(&first).len()
     );
 
     assert_eq!(calls.len(), 1, "{:?}", text(&first));
@@ -476,9 +473,9 @@ fn qwen4_calls_a_tool_with_thinking_on_and_streams_the_answer() {
     );
     let streamed = streamed_text(&tokens);
     eprintln!(
-        "streamed continuation: {streamed:?}\nanswer: {:?}\nreasoning: {:?}",
+        "streamed continuation: {streamed:?}\nanswer: {:?}\nreasoning: {} bytes",
         text(&answer),
-        reasoning(&answer)
+        reasoning(&answer).len()
     );
 
     assert!(tool_calls(&answer).is_empty(), "{:?}", text(&answer));
@@ -511,10 +508,9 @@ fn qwen4_calls_a_tool_with_thinking_on_and_streams_the_answer() {
 /// results name no city: only their order in the prompt pairs them with the
 /// calls.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_pairs_each_result_of_a_turn_with_its_call() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, false, None);
     let mut executor = executor(&gguf);
     let asked = "What is the temperature in Paris and in Lyon right now? Look both up with \
@@ -559,10 +555,9 @@ fn qwen4_pairs_each_result_of_a_turn_with_its_call() {
 /// A tool may return a JSON array. The model reads the array the tool
 /// returned: three readings, not their digits run together.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_reads_an_array_result_as_the_array_it_is() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, false, None);
     let mut executor = executor(&gguf);
     let readings = Tool::function(
@@ -607,10 +602,9 @@ fn qwen4_reads_an_array_result_as_the_array_it_is() {
 /// Qwen4 writes argument values as text, and a boolean the way Python does
 /// (`True`); the schema types them, batch and streamed alike.
 #[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
 fn qwen4_tool_arguments_follow_their_schema_types() {
-    let Some((_slot, gguf)) = qwen4_gguf() else {
-        return;
-    };
+    let (_slot, gguf) = qwen4_gguf();
     let metadata = metadata(&gguf, false, None);
     let mut executor = executor(&gguf);
     let alarm = Tool::function(
@@ -669,11 +663,11 @@ fn qwen4_tool_arguments_follow_their_schema_types() {
 /// of the previous image cannot give the correct order both times.
 #[cfg(feature = "llm-llamacpp-vision")]
 #[test]
+#[ignore = "requires XYBRID_QWEN4_VL_DIR"]
 fn qwen4_vision_reads_both_sides_of_an_image() {
-    let Some(dir) = std::env::var_os("XYBRID_QWEN4_VL_DIR").map(PathBuf::from) else {
-        eprintln!("Skipping test: set XYBRID_QWEN4_VL_DIR to a Qwen4 vision bundle");
-        return;
-    };
+    let dir = std::env::var_os("XYBRID_QWEN4_VL_DIR")
+        .map(PathBuf::from)
+        .expect("set XYBRID_QWEN4_VL_DIR to a Qwen4 vision bundle to run this test");
     let _slot = ONE_MODEL_AT_A_TIME
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
