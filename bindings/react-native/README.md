@@ -46,7 +46,7 @@ cd ios && pod install
 
   ```groovy
   dependencyResolutionManagement {
-      repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+      repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
       repositories {
           google()
           mavenCentral()
@@ -108,10 +108,34 @@ cd ios && pod install
   hide the settings ones; without `dependencyResolutionManagement` into
   `allprojects` only. Removing the `preview` option also gives back a
   `xybridKotlinPreview` value you had set before the plugin replaced it.
-  React Native's own Gradle plugin may still declare project repositories on
-  some versions; `PREFER_SETTINGS` works with the plugin, while
-  `FAIL_ON_PROJECT_REPOS` can require configuring the React Native Gradle
-  plugin's settings mode or a host workaround. Preview versions are not
+  The plugin reads the mode from plain `repositoriesMode` assignments in
+  `settings.gradle` (or `settings.gradle.kts`), skipping comments and strings;
+  the last one that runs wins, as in Gradle. It follows straight-line code and
+  `if`/`else` branches only. When the mode is set any other way (in a closure,
+  loop, `when` or function, or through a getter, alias or variable), or a
+  branch or early return can leave a different mode, the plugin stops with an
+  error instead of guessing; pass `{ "repositoriesMode": "PREFER_SETTINGS" }`
+  (or the mode your build uses) to tell it. Pass it too when the mode is set
+  outside that file (an applied script or a settings plugin): the plugin
+  cannot see that mode and gives no error, so with no
+  `dependencyResolutionManagement` in `settings.gradle` it adds the repository
+  to the project only. Pass it as well when `settings.gradle` holds a Groovy slashy string
+  (`/…/`, `$/…/$`) or a `/` where one could start, whose reading can shift;
+  the plugin then adds a `dependencyResolutionManagement` block of its own at
+  the end of the file. Every edit sits between `// @xybrid/react-native
+  repositories` markers and is checked: if adding the repository would change
+  how Gradle reads the script (a closure parameter list the plugin cannot
+  read for certain, or a Groovy lambda or closure on the next line that would
+  join the added block, for example), or a `return` before the edit could skip it
+  (one above the `dependencyResolutionManagement` or `allprojects` block, or
+  above a block the plugin adds at the end of a script), the plugin stops; add
+  the filtered repository yourself and pass `{ "repositories": false }`, which
+  also makes the plugin remove the blocks it added. When a `return` inside that
+  block comes before its `repositories` block, the plugin puts a
+  `repositories` block of its own first in the block instead. React Native's own Gradle plugin adds
+  project repositories during configuration, so use `PREFER_SETTINGS`, as in
+  the example above: `FAIL_ON_PROJECT_REPOS` rejects those repositories and
+  needs the React Native Gradle plugin's settings mode or a host workaround. Preview versions are not
   discoverable through shared metadata; use the coordinates printed by the
   preview workflow run. The currently published npm package is release 0.20.0.
 

@@ -257,14 +257,36 @@ own repositories, which hide the settings ones; without
 `dependencyResolutionManagement`
 into `android/build.gradle`'s `allprojects.repositories`. A finalized mod
 checks the written scripts and repairs the placement when another plugin
-changed the settings script after it.
+changed the settings script after it. The plugin lexes the Groovy or Kotlin
+script (comments, every string form and `${…}` templates are skipped) and
+reads the plain `repositoriesMode` assignments in order, through
+straight-line code and `if`/`else` branches. When the mode is set any other
+way (a closure, loop, `when`, function, getter, alias or variable), or a
+branch or early return can leave a different mode, it stops rather than guess; its `repositoriesMode`
+option (`PREFER_PROJECT`, `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS`)
+settles it, and is also the way to name a mode set outside `settings.gradle`
+(an applied script or a settings plugin): the plugin cannot see such a mode
+and gives no error, so with no `dependencyResolutionManagement` in
+`settings.gradle` it adds the repository to the project only.
+A script with a Groovy slashy string, a `/` where one could start, or a lone
+carriage return is not read for certain: settings then needs the option, and
+the repository goes into a block of the plugin's own at the end of the file.
+Every edit is re-lexed, and one that would change how the original text reads
+(including a closure parameter list the plugin cannot read for certain, or a
+Groovy lambda or closure on the next line that would join the added block),
+or one a `return` before it could skip (above the `dependencyResolutionManagement`
+or `allprojects` block, or above a block added at the end of the script), is
+refused (`repositories: false` then leaves the scripts to the host). A
+`repositories` block that a `return` inside its enclosing block could skip
+is left alone: the plugin puts a `repositories` block of its own first in that
+block instead. Only markers that lex as comments are stripped.
 
 For bare React Native, register the repository in `android/settings.gradle`
 and pass `-PxybridKotlinPreview=<exact-preview-version>` (validated by the
-library, production pin untouched) to test a preview. React Native's own
-Gradle plugin may still declare project repositories on some versions, so
-`FAIL_ON_PROJECT_REPOS` can require the host/RN plugin's settings configuration;
-`PREFER_SETTINGS` works with the plugin's settings injection. See
+library, production pin untouched) to test a preview. Use `PREFER_SETTINGS`:
+React Native's own Gradle plugin adds project repositories during
+configuration, which `FAIL_ON_PROJECT_REPOS` rejects unless the host/RN plugin's
+settings configuration avoids them. See
 `bindings/react-native/README.md`.
 
 The current npm package is release **0.20.0**; 0.24.0 is not available on npm.
