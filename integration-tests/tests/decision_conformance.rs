@@ -617,7 +617,7 @@ mod native {
         );
         assert_eq!(
             receipt["build"]["llama_cpp"]["commit"],
-            "1579b02545274244eb159d204218d8dfab37baf0"
+            "7b923e60af99239b876f33c192b736623ab573cf"
         );
         assert_eq!(receipt["corpus"]["selected"], 63);
         let settings = &receipt["settings"]["cpu-t4-fa-off"];

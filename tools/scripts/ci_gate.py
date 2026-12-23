@@ -98,8 +98,9 @@ PATH_FILTERS = {
     # (macOS, desktop, Windows vision, Vulkan) and test-llm. A change to a
     # binding's own sources or a lane file gives them nothing to compile. The
     # Vulkan check installs the SDK it builds against with the one script here
-    # (through the setup-vulkan-sdk action).
-    "rust": rf"^({_RUST_WORKSPACE}|tools/scripts/install-vulkan-sdk-linux\.sh$)",
+    # (through the setup-vulkan-sdk action), and it and the macOS check run
+    # the native dependency check (native_build_drift.py over native_build.py).
+    "rust": rf"^({_RUST_WORKSPACE}|tools/scripts/(install-vulkan-sdk-linux\.sh|native_build(_drift)?\.py)$)",
     # Test runs the whole workspace's tests, and one of them
     # (xybrid-ffi-facade's every_name_a_binding_registers_is_accepted) scans
     # every binding's sources for the name it registers. A workspace test that
@@ -206,6 +207,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         "crates/xybrid-core/src/runtime_adapter/grammar.rs",
         ".github/llamacpp-version.json",
         "tools/scripts/llamacpp_update.py",
+        "tools/scripts/native_build.py",
         "integration-tests/tests/llamacpp_release.rs",
         "crates/xybrid-core/tests/llamacpp_stream_text.rs",
         "crates/xybrid-core/tests/qwen4_smoke.rs",
@@ -224,6 +226,11 @@ LANE_PATHS: Dict[str, List[str]] = {
         "tools/scripts/verify_android_jni.py",
         "tools/scripts/verify_android_r8.py",
         "tools/scripts/verify_android_api_level.py",
+        # The Xybrid Maven publisher, its pinned R2 client and tests.
+        "tools/scripts/maven.py",
+        "tools/scripts/maven-requirements.txt",
+        "tools/scripts/tests/test_maven.py",
+        "tools/scripts/tests/test_maven_integration.py",
         # The speech-free AAR gate, the helper it loads that the lines above
         # miss, and zzz_pull.py's notice contract it reads; the AAR's speech
         # selects name //bazel/zzz.
@@ -236,9 +243,13 @@ LANE_PATHS: Dict[str, List[str]] = {
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
         "xtask/**",
-        # llama.cpp's Android build config and sources (see //:llama_android_dl).
+        # llama.cpp's Android build config and sources (see //:llama_android_dl),
+        # with the definition-driven options, archives and backend select its
+        # targets load (crates/llama-cpp-sys/native-build.json is listed below).
         "BUILD.bazel",
         "bazel/ggml/**",
+        "bazel/llama.bzl",
+        "bazel/native_build.bzl",
         # The Android NDK toolchains: @androidndk (API 28) and the AAR arm64
         # slice's @androidndk_api29 (see //bazel/toolchains/android), the patch
         # that generates both, and the .bazelrc NDK download pins.
@@ -390,6 +401,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         "integration-tests/src/**",
         "integration-tests/tests/decision_conformance.rs",
         "tools/conformance/decision/**",
+        # stage_native.py takes the archives it stages from native-build.json.
+        "tools/scripts/native_build.py",
         "vendor/llama-cpp",
         "vendor/whisper-cpp",
         "vendor/transcribe-cpp",

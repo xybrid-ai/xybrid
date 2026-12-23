@@ -58,10 +58,16 @@ XYBRID_LLAMA_CPP_VULKAN=1 cargo install --git https://github.com/xybrid-ai/xybri
 ```
 
 Vulkan is a build-time setting, not a Cargo feature, and it is **Linux-only**
-today. Install the Vulkan SDK before enabling it; the build reads
-`VULKAN_SDK/lib` when resolving the loader. Unset `XYBRID_LLAMA_CPP_VULKAN`
-(or set it to `0`) for the normal CPU build. Any non-Linux target fails the
-build with an explicit error rather than silently ignoring the variable.
+today. Install the Vulkan headers and loader before enabling it (`sudo apt-get
+install libvulkan-dev`, or the LunarG Vulkan SDK; the build reads
+`VULKAN_SDK/lib` when resolving the loader). The build also needs Python 3 and
+network access: since llama.cpp v1.2.0, ggml compiles its shaders at run time
+with Shaderc, which the build compiles from source after downloading Shaderc,
+glslang, SPIRV-Tools and SPIRV-Headers (pinned in llama.cpp's
+`ggml/src/ggml-vulkan/cmake/shaderc/sources.json`). Unset
+`XYBRID_LLAMA_CPP_VULKAN` (or set it to `0`) for the normal CPU build. Any
+non-Linux target fails the build with an explicit error rather than silently
+ignoring the variable.
 
 Windows Vulkan is not supported yet. ggml compiles its GLSL shaders with
 `vulkan-shaders-gen`, built as a nested CMake project; under cargo's
@@ -77,19 +83,22 @@ llama.cpp's cmake defines itself and never reads `XYBRID_LLAMA_CPP_VULKAN`:
 bazel build --config=remote --config=linux-vulkan -c opt //crates/xybrid-cli:xybrid
 ```
 
-That config needs the Vulkan SDK on the machine driving the build — ggml
-compiles its GLSL shaders with a nested `vulkan-shaders-gen` project, so
+That config needs the Vulkan headers, a host compiler and Python 3 on the
+machine driving the build — ggml builds a nested `vulkan-shaders-gen` project
+and Shaderc, whose glslang and SPIRV-Tools generate sources with Python — so
 `//:llama_vulkan` is pinned to local execution while the rest of the graph still
-builds remotely. Two things to set up first:
+builds remotely. Bazel downloads Shaderc's sources itself, from the pins in
+llama.cpp's `ggml/src/ggml-vulkan/cmake/shaderc/sources.json`, so the nested
+build needs no network. Two things to set up first:
 
 ```bash
-sudo apt-get install glslc libvulkan-dev spirv-headers
+sudo apt-get install libvulkan-dev python3
 
 # //:llama_vulkan reads the Vulkan headers from a fixed path, staged rather
 # than used in place so that cmake's `-I` for them cannot shadow the hermetic
 # toolchain's libc headers. Use $VULKAN_SDK/include if you have the LunarG SDK.
 sudo mkdir -p /opt/xybrid-vulkan-include
-for tree in vulkan vk_video spirv; do
+for tree in vulkan vk_video; do
   sudo ln -sfn "/usr/include/$tree" "/opt/xybrid-vulkan-include/$tree"
 done
 ```

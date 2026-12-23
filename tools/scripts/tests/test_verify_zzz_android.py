@@ -1037,8 +1037,8 @@ class WorkflowHygieneTests(unittest.TestCase):
         gate = blocks[order[-1]]
         self.assertIn("bindings/kotlin/build/outputs/aar/xybrid-kotlin-release.aar", gate)
         self.assertIn("--readelf readelf --speech --min-sdk 29", gate)
-        # The same commands as release-publish.yml's publish-kotlin.
-        publish = steps(job(workflow("release-publish.yml"), "publish-kotlin"))
+        # The same commands as release-publish.yml's maven-bundle.
+        publish = steps(job(workflow("release-publish.yml"), "maven-bundle"))
         for needle in ('verify_zzz_android.py dist "$zip" --readelf readelf',
                        'verify_zzz_android.py stage-gradle "$zip" --kotlin-dir bindings/kotlin',
                        "./gradlew bundleReleaseAar --console=plain"):
@@ -1056,7 +1056,7 @@ class WorkflowHygieneTests(unittest.TestCase):
 
     def test_release_publish_gates_before_maven(self):
         text = workflow("release-publish.yml")
-        job_text = job(text, "publish-kotlin")
+        job_text = job(text, "maven-bundle")
         self.assertNotIn("environment:", header(job_text))
         self.assertNotIn("ZZZ_", job_text)
         blocks = steps(job_text)
@@ -1064,12 +1064,22 @@ class WorkflowHygieneTests(unittest.TestCase):
         order = [first(blocks, needle) for needle in (
             "gh release download", "verify_zzz_android.py dist", "verify_zzz_android.py stage-gradle",
             "./gradlew bundleReleaseAar", "verify_zzz_android.py aar",
-            "./gradlew publishAndReleaseToMavenCentral --no-configuration-cache")]
+            "./gradlew publishAllPublicationsToStagingRepository", "maven.py validate --channel stable")]
         self.assertEqual(order, sorted(order))
-        self.assertEqual(len(set(order)), 5)  # dist + stage-gradle share one step
+        self.assertEqual(len(set(order)), 6)  # dist + stage-gradle share one step
         gate = blocks[first(blocks, "verify_zzz_android.py aar")]
         self.assertIn("bindings/kotlin/build/outputs/aar/xybrid-kotlin-release.aar", gate)
         self.assertIn("--readelf readelf --speech --min-sdk 29", gate)
+        # R2 publication downloads the preserved bundle and holds no GPG key;
+        # the public verifier checks the repository after publication.
+        publish = job(text, "publish-kotlin")
+        self.assertNotIn("GPG_PRIVATE_KEY", publish)
+        self.assertNotIn("GPG_PASSPHRASE", publish)
+        self.assertIn("gh release download", publish)
+        self.assertIn("maven.py validate --bundle --channel stable", publish)
+        self.assertIn("maven.py publish --channel stable", publish)
+        verify = job(text, "verify-kotlin-maven")
+        self.assertIn("maven.py verify --channel stable", verify)
 
     def test_proof_lane(self):
         text = workflow("test-zzz-android.yml")

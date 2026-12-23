@@ -203,6 +203,29 @@ cargo_version(
     cargo_toml = "//:Cargo.toml",
 )
 
+# llama.cpp's build definition, crates/llama-cpp-sys/native-build.json, which
+# Cargo's build script reads too: //bazel:llama.bzl resolves the //:llama
+# targets' CMake options, archives and staging from it — see
+# //bazel:native_build.bzl.
+native_build = use_repo_rule("//bazel:native_build.bzl", "native_build_repository")
+
+native_build(
+    name = "llama_native_build",
+    definition = "//crates/llama-cpp-sys:native-build.json",
+)
+
+# Shaderc and the three sources it builds from, for the Linux Vulkan lane
+# (//:llama_vulkan), fetched with the URLs and SHA-256s llama.cpp itself pins in
+# its cmake/shaderc/sources.json — see //bazel/vulkan:shaderc_sources.bzl.
+# Bazel fetches it lazily: only a build or query that reaches //:llama_vulkan
+# downloads it.
+shaderc_sources = use_repo_rule("//bazel/vulkan:shaderc_sources.bzl", "shaderc_sources_repository")
+
+shaderc_sources(
+    name = "llama_vulkan_shaderc",
+    manifest = "//:vendor/llama-cpp/ggml/src/ggml-vulkan/cmake/shaderc/sources.json",
+)
+
 http_archive(
     name = "android_sdk_34",
     build_file_content = """

@@ -64,40 +64,156 @@ def step_if(step):
 class PublishDependencyOrderTests(unittest.TestCase):
     def test_react_native_stages_after_kotlin_is_public(self):
         job = workflow_jobs()["publish-npm"]
-        self.assertIn("publish-kotlin", needs(job))
+        self.assertIn("verify-kotlin-maven", needs(job))
         publish_steps = steps(job)
-        wait = next(i for i, step in enumerate(publish_steps) if "Wait for the Kotlin SDK" in step)
+        wait = next(
+            i for i, step in enumerate(publish_steps)
+            if "Wait for the Kotlin SDK in the Xybrid Maven repository" in step
+        )
         stage = next(i for i, step in enumerate(publish_steps) if "npm stage publish" in step)
         self.assertLess(wait, stage)
-        self.assertIn('xybrid-kotlin-${VERSION}.pom', publish_steps[wait])
+        self.assertIn("maven.py verify --channel stable", publish_steps[wait])
+        self.assertIn('--base-url "$MAVEN_BASE_URL"', publish_steps[wait])
         self.assertIn('exit 1', publish_steps[wait])
 
-    def test_kotlin_publish_only_submits_a_missing_version(self):
-        publish = next(step for step in steps(workflow_jobs()["publish-kotlin"])
-                       if step.startswith("name: Publish to Maven Central\n"))
-        script = textwrap.dedent(publish.split("        run: |\n", 1)[1])
-        # Exercise the actual workflow shell without contacting a registry.
-        probe = 'curl() { printf "%s" "$HTTP_CODE"; return "$CURL_EXIT"; }\n'
+    def test_maven_publication_separates_privileges_and_reuses_the_bundle(self):
+        jobs = workflow_jobs()
+        bundle = jobs["maven-bundle"]
+        sign = jobs["maven-sign"]
+        preserve = jobs["maven-preserve"]
+        publish = jobs["publish-kotlin"]
+        verify = jobs["verify-kotlin-maven"]
+        # Gradle execution gets no signing or R2 credentials.
+        self.assertNotIn("environment:", bundle)
+        for absent in ("GPG_", "R2_MAVEN_ACCESS_KEY_ID", "R2_MAVEN_SECRET_ACCESS_KEY", "ZZZ_"):
+            self.assertNotIn(absent, bundle)
+        self.assertIn("publishAllPublicationsToStagingRepository", bundle)
+        self.assertIn("maven.py validate --channel stable", bundle)
+        self.assertIn("xybrid-maven-v${VERSION}.zip", bundle)
+        self.assertIn("gh release view", bundle)
+        # Signing gets GPG secrets only, not R2.
+        self.assertIn("GPG_PRIVATE_KEY", sign)
+        self.assertIn("GPG_PASSPHRASE", sign)
+        self.assertNotIn("R2_MAVEN_ACCESS_KEY_ID", sign)
+        self.assertNotIn("R2_MAVEN_SECRET_ACCESS_KEY", sign)
+        self.assertIn("maven.py stage", sign)
+        self.assertIn("--bundle-out", sign)
+        self.assertIn("needs.maven-bundle.outputs.exists != 'true'", sign)
+        # Preserve attaches without --clobber and has contents write only.
+        self.assertIn("contents: write", preserve)
+        self.assertIn("gh release upload", preserve)
+        self.assertNotIn("--clobber", preserve)
+        self.assertIn("needs.maven-bundle.outputs.exists != 'true'", preserve)
+        # R2 publication gets R2 secrets only, never production GPG keys.
+        self.assertIn("R2_MAVEN_ACCESS_KEY_ID", publish)
+        self.assertIn("R2_MAVEN_SECRET_ACCESS_KEY", publish)
+        self.assertNotIn("GPG_PRIVATE_KEY", publish)
+        self.assertNotIn("GPG_PASSPHRASE", publish)
+        self.assertIn("maven-requirements.txt", publish)
+        self.assertIn("gh release download", publish)
+        self.assertIn("maven.py validate --bundle --channel stable", publish)
+        self.assertIn("maven.py publish --dry-run --channel stable", publish)
+        self.assertIn("maven.py publish --channel stable", publish)
+        self.assertIn("--bundle", publish)
+        # Public verification needs publication and checks the real repository.
+        self.assertIn("publish-kotlin", needs(verify))
+        self.assertIn("maven.py verify --channel stable", verify)
+        self.assertNotIn("R2_MAVEN_", verify)
+        self.assertNotIn("GPG_PRIVATE_KEY", verify)
+        # npm staging depends on successful public verification.
+        self.assertIn("verify-kotlin-maven", needs(jobs["publish-npm"]))
+        # Signatures verify against the committed trusted keys, never against
+        # a workflow artifact that expires or a key exported from the secret.
+        self.assertTrue((ROOT / "tools/scripts/maven-signing-keys.asc").is_file())
+        self.assertNotRegex(WORKFLOW.read_text(), r"maven-signing-key(?!s)")
+        self.assertNotIn("maven.py public-key", WORKFLOW.read_text())
+        for job, keys in (
+            (publish, "--public-key tools/scripts/maven-signing-keys.asc"),
+            (verify, "--public-key tools/scripts/maven-signing-keys.asc"),
+            (jobs["publish-npm"], "--public-key ../../tools/scripts/maven-signing-keys.asc"),
+        ):
+            self.assertIn(keys, job)
+        # The signer signs for the exact zip maven-bundle gated.
+        self.assertIn("source_sha256: ${{ steps.gate.outputs.source_sha256 }}", bundle)
+        self.assertIn("GATED_SHA256: ${{ needs.maven-bundle.outputs.source_sha256 }}", sign)
+        self.assertIn('[ "$actual" != "$GATED_SHA256" ]', sign)
+        # The R2 client is pinned.
+        requirements = (ROOT / "tools/scripts/maven-requirements.txt").read_text(encoding="utf-8")
+        self.assertRegex(requirements, r"(?m)^boto3==[0-9]+\.[0-9]+\.[0-9]+$")
+
+    def test_bundle_lookup_failure_never_reads_as_a_missing_bundle(self):
+        check = next(step for step in steps(workflow_jobs()["maven-bundle"])
+                     if step.startswith("name: Check for a preserved Maven bundle\n"))
+        script = textwrap.dedent(check.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as directory:
-            gradle = Path(directory) / "gradlew"
-            gradle.write_text('#!/bin/sh\necho "gradle $*"\n')
-            gradle.chmod(0o755)
-            for http, curl_exit, ok, uploads in [
-                ("200", "0", True, False),
-                ("404", "0", True, True),
-                ("429", "0", False, False),
-                ("000", "7", False, False),
+            fake = Path(directory) / "gh"
+            fake.write_text('#!/bin/sh\n[ "$GH_EXIT" = 0 ] || exit "$GH_EXIT"\nprintf "%b" "$GH_ASSETS"\n')
+            fake.chmod(0o755)
+            for assets, gh_exit, ok, exists in [
+                ("xybrid-android-v1.0.0.zip\\nxybrid-maven-v1.0.0.zip\\n", "0", True, "true"),
+                ("xybrid-android-v1.0.0.zip\\n", "0", True, "false"),
+                ("", "0", True, "false"),
+                ("xybrid-maven-v1.0.0.zip\\n", "1", False, None),
             ]:
-                with self.subTest(http=http):
+                with self.subTest(assets=assets, gh_exit=gh_exit):
+                    output = Path(directory) / "output"
+                    output.write_text("")
                     result = subprocess.run(
-                        ["bash", "-c", probe + script], cwd=directory, capture_output=True, text=True,
-                        env={"VERSION": "1.0.0", "KOTLIN_MAVEN_BASE": "https://example.invalid",
-                             "HTTP_CODE": http, "CURL_EXIT": curl_exit},
+                        ["bash", "-c", script], cwd=directory, capture_output=True, text=True,
+                        env={"PATH": f"{directory}:/usr/bin:/bin", "TAG": "v1.0.0", "VERSION": "1.0.0",
+                             "GITHUB_REPOSITORY": "xybrid-ai/xybrid", "GITHUB_OUTPUT": str(output),
+                             "GH_ASSETS": assets, "GH_EXIT": gh_exit},
                     )
                     self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
-                    commands = [line for line in result.stdout.splitlines() if line.startswith("gradle ")]
-                    expected = ["gradle publishAndReleaseToMavenCentral --no-configuration-cache"] if uploads else []
-                    self.assertEqual(commands, expected)
+                    recorded = output.read_text()
+                    if exists is None:
+                        self.assertNotIn("exists=", recorded)
+                    else:
+                        self.assertIn(f"exists={exists}\n", recorded)
+
+    def test_preserve_reuses_a_bundle_another_run_attached(self):
+        preserve = steps(workflow_jobs()["maven-preserve"])
+        recheck = next(step for step in preserve if step.startswith("name: Check the release for a preserved bundle again\n"))
+        upload = next(step for step in preserve if step.startswith("name: Attach the bundle without overwriting"))
+        for step in preserve:
+            if "download-artifact" in step or step is upload:
+                self.assertIn("steps.recheck.outputs.present != 'true'", step_if(step))
+        # gh fakes: `release view` prints GH_ASSETS (or GH_VIEW_AFTER once an
+        # upload was tried); `release upload` exits GH_UPLOAD.
+        fake_gh = (
+            '#!/bin/sh\n'
+            'if [ "$2" = upload ]; then touch "$STATE/uploaded"; exit "$GH_UPLOAD"; fi\n'
+            'if [ -f "$STATE/uploaded" ]; then printf "%b" "$GH_VIEW_AFTER"; else printf "%b" "$GH_ASSETS"; fi\n'
+        )
+        def run(step, **env):
+            script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+            with tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "gh").write_text(fake_gh)
+                (Path(directory) / "gh").chmod(0o755)
+                (Path(directory) / "bundle").mkdir()
+                (Path(directory) / "bundle" / "xybrid-maven-v1.0.0.zip").write_bytes(b"zip")
+                output = Path(directory) / "output"
+                output.write_text("")
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=directory, capture_output=True, text=True,
+                    env={"PATH": f"{directory}:/usr/bin:/bin", "TAG": "v1.0.0", "VERSION": "1.0.0",
+                         "GITHUB_REPOSITORY": "xybrid-ai/xybrid", "GITHUB_OUTPUT": str(output),
+                         "RUNNER_TEMP": directory, "STATE": directory, "GH_ASSETS": "", "GH_VIEW_AFTER": "",
+                         "GH_UPLOAD": "0", **env},
+                )
+                return result, output.read_text()
+        result, out = run(recheck, GH_ASSETS="xybrid-maven-v1.0.0.zip\\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("present=true\n", out)
+        result, out = run(recheck, GH_ASSETS="xybrid-android-v1.0.0.zip\\n")
+        self.assertIn("present=false\n", out)
+        # Upload lost the race to another run: reuse its asset.
+        result, _ = run(upload, GH_UPLOAD="1", GH_VIEW_AFTER="xybrid-maven-v1.0.0.zip\\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("reusing it", result.stdout)
+        # Upload failed and no asset exists: the job fails.
+        result, _ = run(upload, GH_UPLOAD="1")
+        self.assertNotEqual(result.returncode, 0)
 
     def test_local_dependencies_publish_before_their_consumers(self):
         workflow = WORKFLOW.read_text()

@@ -6,15 +6,53 @@ This directory contains the Android library for Xybrid, providing native Kotlin/
 
 ## Installation
 
-### Maven Central (Recommended)
+### Xybrid Maven repository (Recommended)
 
-Add to your `build.gradle.kts`:
+Add the filtered repository in `settings.gradle.kts`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.xybrid.dev/releases")
+            content { includeGroup("ai.xybrid") }
+        }
+    }
+}
+```
+
+Then add the dependency in `build.gradle.kts`:
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.24.0")
 }
 ```
+
+Stable releases are immutable and GPG-signed. Maven Central keeps historical
+releases through 0.23.0; 0.24.0 was not published there, and later releases
+ship from `https://maven.xybrid.dev/releases`.
+
+### Previews
+
+Development previews are unsigned, use exact versions of the form
+`<workspace-version>-dev.<12-character commit sha>.<run id>`, and are removed
+after 30 days by the preview lifecycle rule. Add the preview repository next to
+the stable one (also filtered to `ai.xybrid`) and pin one exact preview version:
+
+```kotlin
+maven {
+    url = uri("https://maven.xybrid.dev/previews")
+    content { includeGroup("ai.xybrid") }
+}
+```
+
+Preview versions are never discovered through shared `maven-metadata.xml`.
+To generate a preview manually, dispatch
+`gh workflow run release-maven-preview.yml --ref master`; the workflow summary
+prints the coordinates and expiration.
 
 Releases 0.16.0 and later require Android 10 (API 29): set `minSdk = 29` or
 higher in your app's `defaultConfig`, or the build fails at the manifest merge.
@@ -34,6 +72,20 @@ declares no permissions. Add this to your app's `AndroidManifest.xml`:
 ```xml
 <uses-permission android:name="android.permission.INTERNET" />
 ```
+
+### Publishing (maintainers)
+
+After staging the native libraries, generate the local Maven repository and
+validate it:
+
+```bash
+(cd bindings/kotlin && ./gradlew publishAllPublicationsToStagingRepository)
+python3 tools/scripts/maven.py validate --channel stable --version <version> \
+  --repo bindings/kotlin/build/maven-staging --allow-unsigned
+```
+
+Signing, R2 publication, recovery, preview commands and provisioning are in
+[docs/development/maven-distribution.md](../../docs/development/maven-distribution.md).
 
 ### Local Development
 
@@ -395,7 +447,7 @@ kotlin/
 
 The SDK bundles ONNX Runtime (`libonnxruntime.so`) and the C++ shared library (`libc++_shared.so`) alongside `libxybrid_bolt.so`. These are included automatically in the AAR — no manual setup required.
 
-> **Note:** `libxybrid_bolt.so` is a build output and is **not** committed to the repository. The AAR published to Maven Central includes it (built in CI). For a **local** build, build the Bazel AAR and stage its jniLibs (see [Building Native Libraries](#building-native-libraries) below) so `libs/<abi>/` is populated before running `./gradlew`.
+> **Note:** `libxybrid_bolt.so` is a build output and is **not** committed to the repository. The AAR published to the Xybrid Maven repository includes it (built in CI). For a **local** build, build the Bazel AAR and stage its jniLibs (see [Building Native Libraries](#building-native-libraries) below) so `libs/<abi>/` is populated before running `./gradlew`.
 
 | Library | Purpose | Source |
 |---------|---------|--------|

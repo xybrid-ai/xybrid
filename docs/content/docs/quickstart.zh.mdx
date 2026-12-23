@@ -12,7 +12,7 @@ description: 几分钟内开始使用 Xybrid
 ```yaml
 # pubspec.yaml
 dependencies:
-  xybrid_flutter: ^0.23.0
+  xybrid_flutter: ^0.24.0
 ```
 
 ```bash
@@ -56,7 +56,7 @@ https://github.com/xybrid-ai/xybrid
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid", from: "0.23.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid", from: "0.24.0")
 ]
 ```
 
@@ -84,10 +84,25 @@ let result = try await model.runAsync(envelope: envelope)
   <Tab value="Kotlin">
 **安装**
 
+在 `settings.gradle.kts` 中添加仅筛选 `ai.xybrid` 的 Xybrid Maven 仓库：
+
+```kotlin title="settings.gradle.kts"
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.xybrid.dev/releases")
+            content { includeGroup("ai.xybrid") }
+        }
+    }
+}
+```
+
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.24.0")
 }
 ```
 
@@ -120,7 +135,7 @@ val result = model.runAsync(envelope)
 **安装**：React Native 0.76+ 应用需启用新架构；Expo SDK 52+ 需使用开发构建。
 
 ```bash
-npm install @xybrid/react-native@0.23.0
+npm install @xybrid/react-native@0.24.0
 ```
 
 原生 React Native 应用运行 `cd ios && pod install`；Expo 应用运行 `npx expo prebuild`。Expo Go 无法加载该原生模块。
@@ -153,7 +168,7 @@ await model.release();
 https://github.com/xybrid-ai/xybrid.git?path=/bindings/unity
 ```
 
-或通过 [OpenUPM](https://openupm.com/packages/ai.xybrid.sdk/) 安装：`openupm add ai.xybrid.sdk`。原生库在首次导入时自动下载（经 SHA-256 校验）；如需固定版本，在 git URL 后追加 `#v0.23.0`。
+或通过 [OpenUPM](https://openupm.com/packages/ai.xybrid.sdk/) 安装：`openupm add ai.xybrid.sdk`。原生库在首次导入时自动下载（经 SHA-256 校验）；如需固定版本，在 git URL 后追加 `#v0.24.0`。
 
 **运行推理**
 
@@ -226,7 +241,7 @@ GGUF 加载、取消生成、测量与当前 API 请参阅 [Web SDK 指南](/zh/
 ```toml
 # Cargo.toml
 [dependencies]
-xybrid = "0.23.0"
+xybrid = "0.24.0"
 ```
 
 **运行推理**

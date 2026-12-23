@@ -16,6 +16,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "llamacpp_update.py"
 SPEC = importlib.util.spec_from_file_location("llamacpp_update", SCRIPT)
 update = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(update)
+native_build = update.scripts_module("native_build")
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -56,6 +57,8 @@ class ReleaseTests(unittest.TestCase):
                    f'//! Pinned upstream commit `{OLD}`.\nconst LLAMA_CPP_COMMIT: &str = "{OLD}";\n')
         self.write(str(update.SYS / "wrapper.cpp"), "// shim\n")
         self.write(str(update.SYS / "wrapper.h"), "// header\n")
+        self.write(str(update.SYS / "native-build.json"), native_build.DEFINITION.read_text())
+        self.write(str(update.SYS / "native_build.rs"), "// reader\n")
         self.write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n### Changed\n\n- Existing change.\n\n## [0.10.1]\n")
         self.write("bindings/flutter/CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n* Existing fix.\n\n## 0.10.1\n")
         self.track(None)
@@ -114,13 +117,12 @@ class ReleaseTests(unittest.TestCase):
 
     def manifest(self, missing: tuple | None = None) -> None:
         fields = ["version 1", "registry ghcr.io/xybrid-ai/llama-natives", f"llama_commit {OLD}"]
-        for field, filename in (("wrapper_cpp", "wrapper.cpp"), ("wrapper_h", "wrapper.h"), ("build_rs", "build.rs")):
+        for field, filename in update.MANIFEST_SOURCES:
             digest = hashlib.sha256((self.root / update.SYS / filename).read_bytes()).hexdigest()
             fields.append(f"{field} {digest}")
-        for target in sorted(update.NATIVE_TARGETS):
-            for feature in ("base", "vision"):
-                if (target, feature) != missing:
-                    fields.append(f"slice {target} {feature} sha256:{'d' * 64}")
+        for target, feature in native_build.publish_matrix(native_build.load()):
+            if (target, feature) != missing:
+                fields.append(f"slice {target} {feature} sha256:{'d' * 64}")
         self.write(str(update.SYS / "natives-manifest.txt"), "\n".join(fields) + "\n")
 
     def fake_run(self, args: list[str], root: Path = None, **kwargs) -> str:
@@ -129,6 +131,11 @@ class ReleaseTests(unittest.TestCase):
             return json.dumps(self.pending_updates if "url,headRefName" in args else self.release_prs)
         if args[:2] == ["git", "ls-remote"]:
             return self.remote_refs
+        if args[:2] == ["git", "push"]:
+            return ""
+        if args[:3] == ["gh", "pr", "create"]:
+            self.created_pr = {"args": args, "body": Path(args[args.index("--body-file") + 1]).read_text()}
+            return "https://github.com/xybrid-ai/xybrid/pull/1"
         return REAL_RUN(args, root or self.root, **kwargs)
 
     def api(self, endpoint: str, **fields):
@@ -514,6 +521,99 @@ class ReleaseTests(unittest.TestCase):
         plan = self.plan()
         self.assertFalse(plan["ready"])
         self.assertIn("Native manifest has stale wrapper_cpp", plan["reasons"])
+
+    def test_an_edited_build_definition_or_reader_blocks_release(self):
+        self.track("v0.5.0")
+        definition = self.root / update.SYS / "native-build.json"
+        definition.write_text(definition.read_text().replace('"GGML_OPENMP", "value": "OFF"',
+                                                             '"GGML_OPENMP", "value": "ON"'))
+        self.write(str(update.SYS / "native_build.rs"), "// edited reader\n")
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertIn("Native manifest has stale native_build", plan["reasons"])
+        self.assertIn("Native manifest has stale native_build_rs", plan["reasons"])
+
+    def test_the_release_needs_every_slice_the_definition_publishes(self):
+        self.track("v0.5.0")
+        definition = self.root / update.SYS / "native-build.json"
+        raw = json.loads(definition.read_text())
+        raw["platforms"]["x86_64-pc-windows-gnu"]["publish"] = ["base"]
+        definition.write_text(json.dumps(raw))
+        self.manifest()
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertIn("Native manifest missing: x86_64-pc-windows-gnu/base", plan["reasons"])
+
+    def test_every_file_the_manifest_hashes_checks_out_byte_for_byte(self):
+        # A CRLF checkout on Windows would never match the published hashes.
+        repo = Path(__file__).resolve().parents[3]
+        for _, filename in update.MANIFEST_SOURCES:
+            path = str(update.SYS / filename)
+            attribute = REAL_RUN(["git", "check-attr", "text", "--", path], repo)
+            self.assertEqual(attribute, f"{path}: text: unset", path)
+
+    def open_update_pr(self, bindings_ok: bool = True, report: dict | None = None,
+                       report_missing: bool = False) -> dict:
+        self.write(str(update.SYS / "src/bindings.rs"), "// regenerated\n")
+        candidate = {"update": True, "tag": "v1.2.0", "commit": NEW, "branch": "chore/llamacpp-v1.2.0",
+                     "previous_commit": OLD, "update_kind": "minor",
+                     "url": "https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0"}
+        path = None
+        if report is not None or report_missing:
+            # Outside the fixture checkout, so the commit cannot pick it up.
+            reports = tempfile.TemporaryDirectory()
+            self.addCleanup(reports.cleanup)
+            path = Path(reports.name) / "native-report.json"
+            if report is not None:
+                path.write_text(json.dumps(report))
+        update.open_pr(self.root, "xybrid-ai/xybrid", candidate, bindings_ok, path)
+        return self.created_pr
+
+    def test_native_dependency_drift_opens_a_draft_with_the_report(self):
+        drift = update.scripts_module("native_build_drift")
+        fixtures = Path(__file__).resolve().parent / "fixtures/native_build/v1.2.0"
+        observed = [json.loads(path.read_text()) for path in sorted(fixtures.glob("*.json"))]
+        # The definition before v1.2.0, which lacked what v1.2.0 links.
+        raw = json.loads(native_build.DEFINITION.read_text())
+        added = {"vendor-wuffs", "ggml-vulkan-shaderc-combined", "ggml-vulkan-shaderc-build"}
+        for key in ("archives", "external_builds"):
+            raw[key] = [entry for entry in raw[key] if entry["name"] not in added]
+        differences = drift.check(native_build.parse(json.dumps(raw).encode()), observed)
+        # An edit to the definition in the checkout, so that staging it would
+        # change the commit: staging the committed copy would change nothing.
+        definition = self.root / update.SYS / "native-build.json"
+        definition.write_text(definition.read_text() + "\n")
+        pr = self.open_update_pr(report={"probed": [item["profile"] for item in observed],
+                                         "differences": [row.as_dict() for row in differences]})
+        self.assertIn("--draft", pr["args"])
+        self.assertIn("Upstream's native dependencies differ from `native-build.json`; see below.", pr["body"])
+        self.assertIn("native dependencies differ from `native-build.json`", pr["body"])
+        self.assertIn("| vision | manually staged archive `vendor-wuffs` added", pr["body"])
+        self.assertIn("| vulkan | imported dependency `shaderc_combined` added", pr["body"])
+        self.assertIn('{"name": "vendor-wuffs", "requires": ["vision"]', pr["body"])
+        # The bot leaves the definition for a maintainer.
+        committed = self.git("show", "--name-only", "--format=", "HEAD").splitlines()
+        self.assertNotIn(str(update.SYS / "native-build.json"), committed)
+        self.assertIn(str(update.SYS / "src/bindings.rs"), committed)
+
+    def test_matching_native_dependencies_keep_a_compiled_update_ready_for_review(self):
+        pr = self.open_update_pr(report={"probed": ["linux/base", "linux/vision"], "differences": []})
+        self.assertNotIn("--draft", pr["args"])
+        self.assertNotIn("differ from", pr["body"].split("\n\n")[1])
+        self.assertIn("Native dependencies match `native-build.json` (linux/base, linux/vision).", pr["body"])
+
+    def test_a_native_check_that_did_not_run_keeps_the_update_a_draft(self):
+        pr = self.open_update_pr(report_missing=True)
+        self.assertIn("--draft", pr["args"])
+        self.assertIn("The native dependency check could not run, so this stays a draft", pr["body"])
+        # It measured nothing, so it must not claim a difference.
+        self.assertNotIn("differ from `native-build.json`", pr["body"])
+
+    def test_without_a_native_report_only_the_bindings_decide(self):
+        self.assertNotIn("--draft", self.open_update_pr()["args"])
+        self.git("switch", "--quiet", "master")
+        self.git("branch", "-D", "chore/llamacpp-v1.2.0")
+        self.assertIn("--draft", self.open_update_pr(bindings_ok=False)["args"])
 
     def test_partial_native_matrix_blocks_release(self):
         self.track("v0.5.0")

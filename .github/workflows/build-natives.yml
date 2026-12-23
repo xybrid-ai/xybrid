@@ -30,6 +30,8 @@ on:
       - '.gitmodules'
       - 'crates/llama-cpp-sys/**'
       - 'tools/scripts/natives-*.sh'
+      # natives-push.sh checks each slice against native-build.json with it.
+      - 'tools/scripts/native_build.py'
       - '.github/workflows/build-natives.yml'
       # Markdown inside any path above cannot affect this build.
       - "!**.md"

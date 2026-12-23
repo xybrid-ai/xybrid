@@ -39,15 +39,105 @@ cd ios && pod install
   offline, point `XYBRID_NATIVES_BASE_URL` at a mirror, or
   `XYBRID_XCFRAMEWORK_PATH` at a local copy (directory or `.zip`). If your app
   targets iOS below 16.0, raise it in the Podfile (`platform :ios, '16.0'`).
-- **Android** — Gradle pulls `ai.xybrid:xybrid-kotlin` (the Kotlin SDK with
-  the native libraries) from Maven Central. It requires Android 10: set
-  `minSdkVersion = 29` (or higher) in the `ext` block of `android/build.gradle`.
-  Below that, the build fails at the manifest merge.
-- **Expo** — `npx expo install @xybrid/react-native`, then
-  `npx expo prebuild` / `npx expo run:ios|android`. The package needs no config
-  plugin, but the app's Android `minSdkVersion` must be 29 or higher: add
-  `expo-build-properties` with `android.minSdkVersion: 29` (or set the
-  `android.minSdkVersion=29` gradle property from your own config plugin).
+- **Android** — the React Native library declares no project repositories.
+  Gradle resolves `ai.xybrid:xybrid-kotlin` (the Kotlin SDK with the native
+  libraries) from the Xybrid Maven repository registered by the host. Add the
+  filtered repository in `android/settings.gradle` (recommended):
+
+  ```groovy
+  dependencyResolutionManagement {
+      repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+      repositories {
+          google()
+          mavenCentral()
+          maven {
+              url = uri("https://maven.xybrid.dev/releases")
+              content { includeGroup("ai.xybrid") }
+          }
+      }
+  }
+  ```
+
+  or, when `settings.gradle` does not manage repositories, in the
+  `allprojects` block of `android/build.gradle`:
+
+  ```groovy
+  allprojects {
+      repositories {
+          google()
+          mavenCentral()
+          maven {
+              url = uri("https://maven.xybrid.dev/releases")
+              content { includeGroup("ai.xybrid") }
+          }
+      }
+  }
+  ```
+
+  It requires Android 10: set `minSdkVersion = 29` (or higher) in the `ext`
+  block of `android/build.gradle`. Below that, the build fails at the manifest
+  merge. Stable artifacts are signed and immutable; historical Maven Central
+  versions remain resolvable through 0.23.0 (0.24.0 was not published there).
+- **Expo** — `npx expo install @xybrid/react-native`, add the opt-in plugin to
+  `app.json`, then `npx expo prebuild` / `npx expo run:ios|android`. The plugin
+  sets `android.minSdkVersion=29`, adds the filtered stable repository and is
+  idempotent across repeated prebuilds:
+
+  ```json
+  {
+    "expo": {
+      "plugins": [
+        "@xybrid/react-native"
+      ]
+    }
+  }
+  ```
+
+  Pass `["@xybrid/react-native", { "preview": "<exact-preview-version>" }]` to
+  test one exact preview from `https://maven.xybrid.dev/previews` (unsigned,
+  30-day lifetime) without changing the committed production dependency pin.
+  Removing the option again (or setting it to `null`) removes the
+  `xybridKotlinPreview` line the plugin wrote and its previews repository on
+  the next prebuild, so the app returns to the stable pin; a value you set in
+  `gradle.properties` yourself is left alone. The plugin follows the
+  repository mode of `settings.gradle`: with `dependencyResolutionManagement`
+  in `PREFER_SETTINGS` or `FAIL_ON_PROJECT_REPOS` mode it injects into
+  settings only; in `PREFER_PROJECT` mode (Gradle's default) into settings and
+  into `android/build.gradle`'s `allprojects` repositories, because React
+  Native's Gradle plugin gives every project repositories of its own, which
+  hide the settings ones; without `dependencyResolutionManagement` into
+  `allprojects` only. Removing the `preview` option also gives back a
+  `xybridKotlinPreview` value you had set before the plugin replaced it.
+  The plugin reads the mode from plain `repositoriesMode` assignments in
+  `settings.gradle` (or `settings.gradle.kts`), skipping comments and strings;
+  the last one that runs wins, as in Gradle. It follows straight-line code and
+  `if`/`else` branches only. When the mode is set any other way (in a closure,
+  loop, `when` or function, or through a getter, alias or variable), or a
+  branch or early return can leave a different mode, the plugin stops with an
+  error instead of guessing; pass `{ "repositoriesMode": "PREFER_SETTINGS" }`
+  (or the mode your build uses) to tell it. Pass it too when the mode is set
+  outside that file (an applied script or a settings plugin): the plugin
+  cannot see that mode and gives no error, so with no
+  `dependencyResolutionManagement` in `settings.gradle` it adds the repository
+  to the project only. Pass it as well when `settings.gradle` holds a Groovy slashy string
+  (`/…/`, `$/…/$`) or a `/` where one could start, whose reading can shift;
+  the plugin then adds a `dependencyResolutionManagement` block of its own at
+  the end of the file. Every edit sits between `// @xybrid/react-native
+  repositories` markers and is checked: if adding the repository would change
+  how Gradle reads the script (a closure parameter list the plugin cannot
+  read for certain, or a Groovy lambda or closure on the next line that would
+  join the added block, for example), or a `return` before the edit could skip it
+  (one above the `dependencyResolutionManagement` or `allprojects` block, or
+  above a block the plugin adds at the end of a script), the plugin stops; add
+  the filtered repository yourself and pass `{ "repositories": false }`, which
+  also makes the plugin remove the blocks it added. When a `return` inside that
+  block comes before its `repositories` block, the plugin puts a
+  `repositories` block of its own first in the block instead. React Native's own Gradle plugin adds
+  project repositories during configuration, so use `PREFER_SETTINGS`, as in
+  the example above: `FAIL_ON_PROJECT_REPOS` rejects those repositories and
+  needs the React Native Gradle plugin's settings mode or a host workaround. Preview versions are not
+  discoverable through shared metadata; use the coordinates printed by the
+  preview workflow run. The currently published npm package is release 0.20.0.
 
 ## Quick tour
 

@@ -21,6 +21,16 @@ Cargo build script. If the wrapper does not compile, it still opens a draft
 PR so a maintainer can adapt it. Binding generation errors remain visible in
 the intake workflow log; the validation check also fails until they are fixed.
 
+Before compiling anything, the bot runs the native dependency check (below)
+on the new upstream for every Linux feature set, with placeholder Vulkan
+files instead of the SDK. When upstream's link model differs from
+`native-build.json`, or the check cannot run, the PR opens as a draft whose
+description carries the report by feature, with candidate definition entries.
+The bot still regenerates the bindings, so one run collects both kinds of
+diagnostics, and it never edits the definition: a maintainer reviews the
+report, updates `native-build.json` and its published profiles, and CI's
+check fails until they match.
+
 The bot never rewrites an existing update branch or a PR under review. Each
 upstream version has its own branch, so merged branches do not block future
 updates. If you close an update PR to reject it, leave its branch in place to
@@ -43,8 +53,94 @@ still requires the complete matrix.
 
 SDK builds disable llama.cpp's application and CLI tools and enable standalone
 mtmd for vision. Static vision builds also stage and link upstream's internal
-`vendor-hash` archive. Cargo, Bazel, and the native publisher must all carry
-that dependency; an incomplete prebuilt slice falls back to a source build.
+`vendor-hash` archive. Cargo, Bazel, the native publisher and the decision
+conformance stager all take that dependency from `native-build.json`. An
+incomplete prebuilt slice falls back to a source build. The native dependency
+check below reports a new dependency of that kind before anything compiles.
+
+## Native dependency check
+
+`crates/llama-cpp-sys/native-build.json` records how xybrid builds llama.cpp:
+the static archives each feature links, in link order; which of them upstream
+installs and which xybrid stages from the build tree itself; the CMake options
+every build sets; the system libraries upstream links; and the published
+target and feature-set matrix. `tools/scripts/native_build.py` reads and
+validates it. Toolchain settings (CPU baselines, the NDK, Xcode, the MSVC CRT,
+sysroots) stay in each build system.
+
+The definition reaches every consumer from one edit:
+
+- Cargo's build script (`native_build.rs`) sets the CMake options from it,
+  stages the archives upstream does not install, links every archive of the
+  build's profile in order with the system libraries, and checks a prebuilt
+  slice for exactly those archives. It also publishes the ggml link line as
+  `DEP_LLAMA_GGML_LINK_LIBS`, which whisper.cpp's and transcribe.cpp's build
+  scripts re-emit after their own archives, so they link the same ggml,
+  backend included.
+- Bazel loads it into `@llama_native_build` with a watched repository rule.
+  `//bazel:llama.bzl` derives the `//:llama*` targets' CMake options, their
+  `out_static_libs` (named by each toolchain's rule), the staging script and
+  the vision platforms, and `llama_backend()` is the one select by which
+  every target that links ggml picks the CPU, Metal, Vulkan or Android
+  variant build.
+- `natives-push.sh` refuses to publish a slice with an archive missing, empty
+  or not a static archive (`native_build.py check-slice`).
+- The release readiness check requires a manifest row for every slice the
+  definition publishes, and `test_native_build.py` keeps `build-natives.yml`'s
+  matrix equal to it.
+- The decision conformance stager copies the archives a Linux vision build
+  links out of the oracle's build tree.
+
+`crates/llama-cpp-sys/tests/native-build-profiles.json` holds every published
+slice's resolved profile. Regenerate it after editing the definition
+(`python3 tools/scripts/native_build.py profiles > <that file>`) and review the
+diff: the Python tests and Cargo's reader both check it.
+
+`tools/scripts/native_build_drift.py` configures the vendored llama.cpp with
+the definition's options and one consumer target, without compiling it, and
+reads the link line CMake computes through its File API. It compares that
+with the definition, profile by profile: `base`, `vision`, `vulkan` and
+`vision-vulkan` on Linux, `base` and `vision` with Metal and Accelerate on
+macOS. Each profile takes a few seconds.
+
+```bash
+python3 tools/scripts/native_build_drift.py                  # every profile of this host
+python3 tools/scripts/native_build_drift.py --profile vision  # one profile
+python3 tools/scripts/native_build_drift.py --vulkan-stub     # Linux without the Vulkan SDK
+```
+
+CI runs it first in `check llama.cpp Vulkan (linux)` and
+`check (platform-macos, macos-latest)`. Any difference fails the job. The
+report names the feature each difference belongs to and the review it needs:
+
+| Reported as | Meaning |
+|---|---|
+| ordinary archive | an upstream static library that upstream installs |
+| manually staged archive | one upstream builds but does not install; xybrid copies it out of the build tree |
+| imported dependency | an archive linked by path that no upstream target produces, such as one an ExternalProject builds |
+| system library | anything else on the link line, compared by name so host paths do not matter |
+| external build | an ExternalProject step the linked libraries depend on |
+| link order | the archives' relative order changed |
+
+For each addition the report prints the definition entry that would describe
+it. Review it before copying it: the entry records what upstream links, while
+every build system must still be able to build it. The checker never edits the
+definition. `--report-markdown` writes the same report as a PR comment.
+
+The llama.cpp v1.2.0 update shows what it catches: vision gained the
+`vendor-wuffs` archive, which upstream does not install, and Vulkan gained
+`shaderc_combined`, which an ExternalProject (`ggml-vulkan-shaderc-build`)
+builds and upstream installs as `libggml-vulkan-shaderc-combined.a`. Both broke
+the Cargo and Bazel links; the Apple job took 55 minutes to report them. The fix
+was three entries in `native-build.json`: Cargo, the publisher and the release
+check needed no code change. Bazel only had to supply the sources the nested
+Shaderc build would otherwise download: `@llama_vulkan_shaderc`
+(`bazel/vulkan/shaderc_sources.bzl`) fetches them from the pins upstream keeps
+in `ggml/src/ggml-vulkan/cmake/shaderc/sources.json`, and `//:llama_vulkan`
+passes the tree as `GGML_VULKAN_SHADERC_SOURCE_DIR`. The observed link models of
+v1.1.1 (the previous pin) and v1.2.0 (the current one) are regression fixtures
+under `tools/scripts/tests/fixtures/native_build/`;
+`test_native_build_drift.py` says how to regenerate them.
 
 The choice-conformance provenance pins the llama.cpp converter as well as the
 runtime submodule. An update will report that drift. Review its conversion
@@ -59,8 +155,10 @@ arm64) and checking the embedded chat template.
 
 After the update PR merges, the existing `build-natives.yml` publishes fresh
 native slices and opens its generated manifest PR. Review and merge that PR.
-The bot waits for the manifest's llama.cpp commit and all three source hashes
-to match, and requires every base/vision target in the native build matrix.
+The bot waits for the manifest's llama.cpp commit and its source hashes
+(`wrapper.cpp`, `wrapper.h`, `build.rs`, `native-build.json`,
+`native_build.rs`) to match, and requires a row for every slice
+`native-build.json` publishes.
 It also verifies that the slices are anonymously reachable before cutting a
 release branch.
 

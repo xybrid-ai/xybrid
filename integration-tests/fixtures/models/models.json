@@ -1147,7 +1147,7 @@
       "files": [
         {
           "output": "Qwen3.5-0.8B-Q4_K_M.gguf",
-          "sha256": "1a359e5caec49df203a9a199d45c9ad854540bb804f50b0452f692b91494bf76"
+          "sha256": "003ba6bb4fde6312f78a29d529de1b74bafe9cdb49e82026e844a9b8db04c405"
         }
       ]
     },

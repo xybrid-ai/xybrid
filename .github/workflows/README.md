@@ -202,6 +202,7 @@ Cut, validate, publish and announce a release.
 | [`release-notify.yml`](release-notify.yml) | Release: Announce on Discord | release (published) | none | Announce a published release on Discord. |
 | [`release-dryrun.yml`](release-dryrun.yml) | Release: Dry-run | push to `release/**`, pull_request to `master`, workflow_dispatch | none | Validate release packages before tagging: version sync, changelog, pub.dev and Kotlin/Maven dry-runs. |
 | [`llamacpp-update.yml`](llamacpp-update.yml) | Release: llama.cpp stable update | push to `master`, schedule (`43 7 * * *`), workflow_dispatch | none | Daily: open a PR for each new llama.cpp stable release; once it is validated and its natives are published, push the release branch. |
+| [`release-maven-preview.yml`](release-maven-preview.yml) | Release: Maven preview (manual) | workflow_dispatch | none | Manual: build a master-only speech-enabled Kotlin Maven preview and publish it to previews/. |
 | [`release-prep.yml`](release-prep.yml) | Release: Prepare | push to `release/v*`, workflow_dispatch | attestations, contents, id-token, pull-requests | Release step 1: build every artifact on a release/v* branch, create the draft release, open the release PR. |
 | [`release-publish.yml`](release-publish.yml) | Release: Publish | pull_request (closed) to `master`, workflow_dispatch | contents, id-token | Release step 2: when the release PR merges, publish the release and the language packages. |
 | [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on current Expo by running FunctionGemma in Release apps on an Android emulator and an iOS Simulator; weekly against npm latest. |
@@ -388,10 +389,11 @@ now alone at the front, (5) resume queueing; pull requests queued behind it
 are fine. With **Require all queue entries to pass required checks** on (see
 Merge queue), the release PR lands exactly its own group's commit even when
 merge limits merge it together with the pull requests behind it, so the guard
-on that group covers it. `gh pr merge` always queues at the back; to put a
-pull request at the front of a non-empty queue, use the UI's jump option
-(GraphQL `enqueuePullRequest` with `jump: true`), which rebuilds every group
-behind it.
+on that group covers it. GraphQL `enqueuePullRequest` queues at the back (the
+command is in AGENTS.md, "Landing pull requests"; `gh pr merge` cannot queue
+here, because it relies on auto-merge, which this repository has off). To put
+a pull request at the front of a non-empty queue, add `jump: true` (the UI's
+jump option), which rebuilds every group behind it.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
 target and feature set and pushes them to `ghcr.io/xybrid-ai/llama-natives`. It
@@ -430,7 +432,9 @@ into its arm64-v8a slice. `release-prep.yml`'s Build Android job binds the
 `tools/scripts/verify_zzz_android.py` gates the AAR and the
 `xybrid-android-<tag>.zip` there, its Verify Android Gradle packaging job
 replays the Gradle publish on that zip before the draft exists, and
-`release-publish.yml` gates both again before Maven Central. Build Android and
+`release-publish.yml`'s `maven-bundle` job gates both again before the
+signed bundle is preserved on the release and published to the Xybrid Maven
+repository (`docs/development/maven-distribution.md`). Build Android and
 Build XCFramework (see Apple speech) are the only jobs that bind `zzz-release`.
 The environment's branch rule admits `release/v*` refs, and GitHub checks only
 the run's ref: any workflow on a `release/v*` branch can bind it. Who may push

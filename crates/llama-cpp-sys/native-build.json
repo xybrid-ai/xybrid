@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "notes": [
+    "How xybrid builds llama.cpp's static libraries, reviewed in one place.",
+    "Cargo's build script, Bazel (//bazel:llama.bzl), the prebuilt publisher, the release check and the decision conformance stager read it.",
+    "After editing it, regenerate tests/native-build-profiles.json with tools/scripts/native_build.py profiles.",
+    "tools/scripts/native_build_drift.py compares it with upstream's CMake link model before anything compiles.",
+    "Toolchain settings (CPU baselines, NDK, Xcode, MSVC CRT, sysroots) stay in each build system.",
+    "See docs/development/llamacpp-updates.md."
+  ],
+  "features": {
+    "vision": "Multimodal input through mtmd",
+    "metal": "ggml's Metal GPU backend",
+    "accelerate": "Apple's Accelerate framework for ggml-cpu",
+    "vulkan": "ggml's Vulkan GPU backend"
+  },
+  "cmake": [
+    {"name": "BUILD_SHARED_LIBS", "value": "OFF"},
+    {"name": "CMAKE_INSTALL_LIBDIR", "value": "lib"},
+    {"name": "LLAMA_BUILD_EXAMPLES", "value": "OFF"},
+    {"name": "LLAMA_BUILD_TESTS", "value": "OFF"},
+    {"name": "LLAMA_BUILD_APP", "value": "OFF"},
+    {"name": "LLAMA_BUILD_TOOLS", "value": "OFF"},
+    {"name": "LLAMA_BUILD_SERVER", "value": "OFF"},
+    {"name": "LLAMA_BUILD_COMMON", "value": "OFF"},
+    {"name": "LLAMA_SUBPROCESS", "value": "OFF"},
+    {"name": "LLAMA_BUILD_IS_DEV", "value": "OFF"},
+    {"name": "LLAMA_CURL", "value": "OFF"},
+    {"name": "LLAMA_OPENSSL", "value": "OFF", "note": "Only the static libraries ship, so tool TLS is dead weight, and a cross build could find the host's OpenSSL."},
+    {"name": "GGML_OPENMP", "value": "OFF"},
+    {"name": "GGML_NATIVE", "value": "OFF", "note": "Distribution baseline: never compile for the build machine's CPU."},
+    {"name": "GGML_METAL", "feature": "metal"},
+    {"name": "GGML_ACCELERATE", "feature": "accelerate"},
+    {"name": "GGML_BLAS", "value": "OFF"},
+    {"name": "GGML_CUDA", "value": "OFF"},
+    {"name": "GGML_VULKAN", "feature": "vulkan"},
+    {"name": "LLAMA_BUILD_MTMD", "feature": "vision"},
+    {"name": "GGML_LLAMAFILE", "value": "OFF", "os": ["android"], "note": "llamafile's FP16 NEON intrinsics need armv8.2-a+fp16, which the NDK does not enable."}
+  ],
+  "archives": [
+    {"name": "mtmd", "requires": ["vision"], "build_dir": "tools/mtmd", "install": "upstream"},
+    {"name": "llama", "build_dir": "src", "install": "upstream"},
+    {"name": "ggml", "ggml": true, "build_dir": "ggml/src", "install": "upstream"},
+    {"name": "ggml-cpu", "ggml": true, "build_dir": "ggml/src", "install": "upstream"},
+    {"name": "ggml-metal", "requires": ["metal"], "ggml": true, "build_dir": "ggml/src/ggml-metal", "install": "upstream"},
+    {"name": "ggml-vulkan", "requires": ["vulkan"], "ggml": true, "build_dir": "ggml/src/ggml-vulkan", "install": "upstream"},
+    {"name": "ggml-base", "ggml": true, "build_dir": "ggml/src", "install": "upstream"},
+    {"name": "ggml-vulkan-shaderc-combined", "requires": ["vulkan"], "ggml": true, "imported": "shaderc_combined", "build_dir": "vk-shaderc/lib/Release", "install": "upstream", "note": "Shaderc, which compiles the Vulkan shaders at run time. Upstream's nested project builds it as shaderc_combined and installs it under this name."},
+    {"name": "vendor-hash", "requires": ["vision"], "build_dir": "vendor/hash", "install": "stage", "note": "mtmd links it, but upstream does not install it."},
+    {"name": "vendor-wuffs", "requires": ["vision"], "build_dir": "vendor/wuffs", "install": "stage", "note": "mtmd decodes images with it, but upstream does not install it."}
+  ],
+  "system_libraries": [
+    {"name": "dl", "os": ["linux", "android"]},
+    {"name": "m", "os": ["linux", "android", "macos", "ios"]},
+    {"name": "pthread", "os": ["linux"], "optional": true, "note": "Threads::Threads: nothing on glibc 2.34 and later, -pthread before."},
+    {"name": "vulkan", "requires": ["vulkan"]},
+    {"framework": "Accelerate", "requires": ["accelerate"]},
+    {"framework": "Foundation", "requires": ["metal"]},
+    {"framework": "Metal", "requires": ["metal"]},
+    {"framework": "MetalKit", "requires": ["metal"]}
+  ],
+  "external_builds": [
+    {"name": "vulkan-shaders-gen", "requires": ["vulkan"], "note": "Host tool that generates the Vulkan shaders, a nested CMake project."},
+    {"name": "ggml-vulkan-shaderc-build", "requires": ["vulkan"], "note": "Builds Shaderc, a nested CMake project. It downloads glslang, SPIRV-Tools and SPIRV-Headers unless GGML_VULKAN_SHADERC_SOURCE_DIR names a prepared tree."}
+  ],
+  "feature_sets": {
+    "base": {"features": []},
+    "vision": {"features": ["vision"]},
+    "vulkan": {"features": ["vulkan"], "os": ["linux"]},
+    "vision-vulkan": {"features": ["vision", "vulkan"], "os": ["linux"]}
+  },
+  "implied_features": {
+    "macos": ["metal", "accelerate"],
+    "ios": ["metal", "accelerate"]
+  },
+  "archive_names": {
+    "unix": {"default": "lib{name}.a"},
+    "msvc": {"default": "{name}.lib"},
+    "mingw": {"default": "lib{name}.a", "ggml": "{name}.a"}
+  },
+  "platforms": {
+    "aarch64-linux-android": {"os": "android", "publish": ["base", "vision"], "bazel": ["vision"]},
+    "armv7-linux-androideabi": {"os": "android", "publish": ["base", "vision"], "bazel": ["vision"]},
+    "x86_64-linux-android": {"os": "android", "publish": ["base", "vision"], "bazel": ["vision"]},
+    "aarch64-apple-ios": {"os": "ios", "publish": ["base", "vision"], "bazel": ["vision", "metal", "accelerate"]},
+    "aarch64-apple-ios-sim": {"os": "ios", "publish": ["base", "vision"], "bazel": ["vision", "metal", "accelerate"]},
+    "aarch64-apple-darwin": {"os": "macos", "publish": ["base", "vision"], "bazel": ["vision"]},
+    "x86_64-apple-darwin": {"os": "macos", "publish": ["base", "vision"]},
+    "x86_64-unknown-linux-gnu": {"os": "linux", "publish": ["base", "vision"], "bazel": ["vision"]},
+    "aarch64-unknown-linux-gnu": {"os": "linux", "publish": ["base", "vision"]},
+    "x86_64-pc-windows-msvc": {"os": "windows", "archive_names": "msvc", "publish": ["base", "vision"], "bazel": ["vision"]},
+    "x86_64-pc-windows-gnu": {"os": "windows", "archive_names": "mingw", "bazel": ["vision"]}
+  }
+}

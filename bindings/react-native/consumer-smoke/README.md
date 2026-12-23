@@ -1,7 +1,7 @@
 # @xybrid/react-native consumer smoke
 
 Standalone Expo app that qualifies the **published** `@xybrid/react-native`
-package (npm + Maven Central + release XCFramework) on current Expo.
+package (npm + Xybrid Maven repository + release XCFramework) on current Expo.
 
 Pinned versions (update deliberately after new releases):
 
@@ -35,8 +35,10 @@ constrained JSON / release checks, and writes
 launch a Release build (embedded Hermes bundle — no Metro), collect that JSON,
 and fail on missing, stale, incomplete, or failed reports.
 
-Android `minSdkVersion` is 29 via `expo-build-properties`. iOS keeps Expo’s
-higher minimum (the published pod declares 16.0).
+Android `minSdkVersion` is 29 and the filtered Xybrid Maven repository is
+registered through the package's opt-in Expo config plugin (with an
+`expo-build-properties` minSdk fallback for local runs against older baseline
+packages). iOS keeps Expo’s higher minimum (the published pod declares 16.0).
 
 ## Local setup
 

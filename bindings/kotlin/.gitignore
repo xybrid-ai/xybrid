@@ -3,7 +3,7 @@
 #   - libxybrid_bolt.so  — Bazel build of crates/xybrid-bolt
 #   - libonnxruntime.so  — copied from vendor/ort-android/ (the tracked source)
 #   - libc++_shared.so   — copied from the NDK sysroot
-# Releases ship them via the GitHub Release asset → Maven Central, not from
+# Releases ship them via the GitHub Release asset → Xybrid Maven repository, not from
 # the repo (see release-prep.yml / release-publish.yml). Keep them out of git
 # to avoid ~124MB of non-deterministic binary churn. `.gitkeep` preserves the
 # directory so the Gradle jniLibs srcDir resolves on a fresh checkout.
