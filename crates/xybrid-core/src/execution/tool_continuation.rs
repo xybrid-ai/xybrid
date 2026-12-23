@@ -16,6 +16,7 @@
 //! property of the replay mechanism, not an unfinished path — see
 //! [`text_messages_from_multimodal`].
 
+use crate::gateway::Tool;
 use crate::ir::Envelope;
 use crate::runtime_adapter::llm::GenerationOutput;
 // llamacpp-only on purpose: `streaming_postprocess` is not compiled for
@@ -66,7 +67,12 @@ pub(crate) fn run_tool_continuation(
     let (prompt, raw_config) =
         compose_continuation_prompt(backend, messages, gen_config, input, responses_json)?;
     let out = backend.generate_raw(&prompt, &raw_config)?;
-    Ok(finish_continuation_output(out, &prompt, false))
+    Ok(finish_continuation_output(
+        out,
+        &prompt,
+        false,
+        &gen_config.tools,
+    ))
 }
 
 /// Streaming sibling of [`run_tool_continuation`].
@@ -90,7 +96,12 @@ pub(crate) fn run_tool_continuation_streaming(
         compose_continuation_prompt(backend, messages, gen_config, input, responses_json)?;
     let out = backend.generate_raw_streaming(&prompt, &raw_config, on_token)?;
     // The backend split the reasoning off its text with the same priming.
-    Ok(finish_continuation_output(out, &prompt, true))
+    Ok(finish_continuation_output(
+        out,
+        &prompt,
+        true,
+        &gen_config.tools,
+    ))
 }
 
 /// Render the chat prefix, append the replayed assistant turn plus the tool
@@ -141,11 +152,14 @@ fn compose_continuation_prompt(
 /// `prompt` is the composed continuation the output was generated from.
 /// `backend_split` says the backend already cut the output at its stops and
 /// split its reasoning off (`generate_raw_streaming` does); the batch path's
-/// text is still the model's output as generated (`generate_raw`).
+/// text is still the model's output as generated (`generate_raw`). `tools`
+/// are the tools the request offered: a framing that records its own calls
+/// types them against these.
 fn finish_continuation_output(
     mut out: GenerationOutput,
     prompt: &str,
     backend_split: bool,
+    tools: &[Tool],
 ) -> GenerationOutput {
     // The raw path keeps stop-marker text in the output (the chat path
     // truncates it). Cut it so the answer is clean and a further
@@ -169,18 +183,18 @@ fn finish_continuation_output(
             let (clean, reasoning) =
                 framing.split_reasoning(&out.text, primed, truncated_by_budget);
             out.text = match framing {
-                OutputFraming::Plain => clean,
+                OutputFraming::Plain | OutputFraming::Qwen4 => clean,
                 OutputFraming::Inkling => clean.trim().to_string(),
             };
             out.reasoning_content = reasoning.or(out.reasoning_content);
             out.tool_calls = out
                 .tool_calls
                 .take()
-                .or_else(|| framing.output_tool_calls(&out.text, &[]));
+                .or_else(|| framing.output_tool_calls(&out.text, tools));
         }
     }
     #[cfg(not(feature = "llm-llamacpp"))]
-    let _ = (prompt, backend_split);
+    let _ = (prompt, backend_split, tools);
     out
 }
 
@@ -436,12 +450,21 @@ mod tests {
     }
 
     fn run_batch(backend: &RawOutputBackend, prior_text: &str) -> GenerationOutput {
+        run_batch_with(backend, prior_text, &GenerationConfig::default())
+    }
+
+    /// [`run_batch`] for a request with its own generation config.
+    fn run_batch_with(
+        backend: &RawOutputBackend,
+        prior_text: &str,
+        config: &GenerationConfig,
+    ) -> GenerationOutput {
         let input = weather_results(prior_text);
         let continuation = ToolContinuation::from_input(&input).expect("a continuation");
         run_tool_continuation(
             backend,
             &[ChatMessage::user("What's the weather in Paris?")],
-            &GenerationConfig::default(),
+            config,
             continuation.input,
             continuation.responses_json,
         )
@@ -527,6 +550,87 @@ mod tests {
         assert!(backend.raw_prompt().ends_with("<|im_start|>assistant\n"));
         assert_eq!(out.text, "It is sunny and");
         assert_eq!(out.reasoning_content, None);
+    }
+
+    /// A Qwen4 prompt for the weather question with thinking off, listing a
+    /// `get_weather` tool that takes a `detailed` flag the way Qwen4's
+    /// template lists tools.
+    const QWEN4_PROMPT: &str = "<|im_start|>system\nReasoning effort is set to off.\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the current weather for a city\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"detailed\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}}\n</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\nWhat's the weather in Paris?<|im_end|>\n<|im_start|>assistant\n<think></think>";
+    /// A second call for the same city, its flag spelled the way Qwen4
+    /// spells a boolean.
+    const DETAILED_CALL: &str = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=detailed>\nTrue\n</parameter>\n</function>\n</tool_call>";
+
+    /// A request that offers the tool [`QWEN4_PROMPT`] lists.
+    fn detailed_weather_request() -> GenerationConfig {
+        GenerationConfig::default().with_tools([Tool::function(
+            "get_weather",
+            "Get the current weather for a city",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string"},
+                    "detailed": {"type": "boolean"}
+                },
+                "required": ["city"]
+            }),
+        )])
+    }
+
+    /// A Qwen4 continuation that calls again records its calls, typed
+    /// against the tools the request offered: only where the prompt is known
+    /// is `True` known to be Qwen4's boolean. A request without tools has no
+    /// calls to report.
+    #[test]
+    fn qwen4_continuation_records_its_calls_typed() {
+        // Qwen4 writes its first call the way LFM3 does.
+        let backend =
+            RawOutputBackend::new(QWEN4_PROMPT, &format!("{DETAILED_CALL}<|im_end|>"), "stop");
+
+        let offered = run_batch_with(&backend, LFM3_CALL, &detailed_weather_request());
+        let bare = run_batch(&backend, LFM3_CALL);
+
+        assert!(
+            backend
+                .raw_prompt()
+                .ends_with("<|im_start|>assistant\n<think></think>"),
+            "the continuation keeps the thinking state: {}",
+            backend.raw_prompt()
+        );
+        assert_eq!(offered.text, DETAILED_CALL);
+        let calls = offered.tool_calls.expect("the turn's calls are recorded");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "get_weather");
+        assert_eq!(
+            calls[0].function.arguments,
+            r#"{"city":"Paris","detailed":true}"#
+        );
+        assert_eq!(bare.text, DETAILED_CALL);
+        assert!(bare.tool_calls.is_none());
+    }
+
+    /// Every other plain family records nothing, with tools or without:
+    /// whoever reads the text parses its calls, and reads `True` as text.
+    #[test]
+    fn plain_continuation_leaves_its_calls_to_the_reader() {
+        let backend = RawOutputBackend::new(
+            &format!("{LFM3_PROMPT}<think></think>"),
+            &format!("{DETAILED_CALL}<|im_end|>"),
+            "stop",
+        );
+        let request = detailed_weather_request();
+
+        let out = run_batch_with(&backend, LFM3_CALL, &request);
+
+        assert_eq!(out.text, DETAILED_CALL);
+        assert!(out.tool_calls.is_none());
+        let read = crate::runtime_adapter::tool_call::parse_tool_calls_with_tools(
+            &out.text,
+            &request.tools,
+        );
+        assert_eq!(
+            read[0].function.arguments,
+            r#"{"city":"Paris","detailed":"True"}"#
+        );
     }
 
     /// Inkling's template render of the weather question with a

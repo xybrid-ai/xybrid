@@ -38,6 +38,8 @@ const ALL_FEATURES: &[(&str, bool)] = &[
     // SDK's `ARTIFACT_BACKENDS` when that closes. A local load needs no
     // capability.
     ("llamacpp-lfm3vl", cfg!(feature = "llm-llamacpp-vision")),
+    ("llamacpp-qwen4", cfg!(feature = "llm-llamacpp")),
+    ("llamacpp-qwen4vl", cfg!(feature = "llm-llamacpp-vision")),
     ("llm-llamacpp", cfg!(feature = "llm-llamacpp")),
     ("llm-llamacpp-vision", cfg!(feature = "llm-llamacpp-vision")),
     ("llm-mistral", cfg!(feature = "llm-mistral")),
@@ -186,6 +188,18 @@ mod tests {
         );
         assert_eq!(
             enabled().contains(&"llamacpp-lfm3vl"),
+            cfg!(feature = "llm-llamacpp-vision")
+        );
+    }
+
+    #[test]
+    fn qwen4_backends_follow_the_llama_cpp_features() {
+        assert_eq!(
+            enabled().contains(&"llamacpp-qwen4"),
+            cfg!(feature = "llm-llamacpp")
+        );
+        assert_eq!(
+            enabled().contains(&"llamacpp-qwen4vl"),
             cfg!(feature = "llm-llamacpp-vision")
         );
     }

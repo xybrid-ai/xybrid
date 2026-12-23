@@ -7,7 +7,10 @@
 //! matcher reads it as plain ChatML and drops the thinking state the model
 //! needs at the start of its turn, so it always renders through minijinja.
 //! Inkling's skips it too: its thinking switch is a template variable
-//! (`reasoning_effort`) the native path cannot pass. Tool-bearing prompts skip
+//! (`reasoning_effort`) the native path cannot pass. Qwen4's skips it for
+//! both reasons: its template states the reasoning effort in an opening
+//! system turn and leaves a thinking state at the start of the model's turn.
+//! Tool-bearing prompts skip
 //! the native path entirely —
 //! `llama_chat_apply_template` takes only role/content pairs and cannot carry
 //! tool definitions — and render the embedded template directly with the
@@ -21,7 +24,7 @@ use crate::gateway::Tool;
 use crate::runtime_adapter::llm::LlmResult;
 use crate::runtime_adapter::streaming_postprocess::is_reasoning_primed;
 use crate::runtime_adapter::tool_call::{
-    is_inkling_prompt, is_inkling_template, is_lfm3_template, ToolCallProtocol,
+    is_inkling_prompt, is_inkling_template, is_lfm3_template, is_qwen4_template, ToolCallProtocol,
 };
 use crate::runtime_adapter::{AdapterError, ChatMessage, ReasoningEffort};
 use xybrid_llama::LlamaError;
@@ -49,7 +52,7 @@ pub(super) struct Thinking {
 /// this model expects.
 ///
 /// Tool-less requests take the native-template → ChatML → minijinja-fallback
-/// chain, except LFM3 and Inkling, which render through
+/// chain, except LFM3, Inkling and Qwen4, which render through
 /// [`render_template_only`]. Tool-bearing requests render through
 /// [`render_with_tools`] instead, because the native path physically cannot
 /// carry tool definitions. Every branch shares the `<think>` priming
@@ -64,7 +67,7 @@ pub(super) fn format_chat_prompt(
         render_with_tools(model, messages, tools, thinking)?
     } else if let Some(template) = model
         .chat_template()
-        .filter(|t| is_lfm3_template(t) || is_inkling_template(t))
+        .filter(|t| is_lfm3_template(t) || is_inkling_template(t) || is_qwen4_template(t))
     {
         render_template_only(model, &template, messages, thinking)?
     } else {
@@ -103,7 +106,7 @@ pub(super) fn format_chat_prompt(
 ///
 /// Guard against a doubled tag: a minijinja render with thinking on already
 /// ends in an opening `<think>` for templates that open the channel
-/// themselves (LFM3, Qwen3.5), so don't prime a second one. Inkling is never
+/// themselves (LFM3, Qwen3.5, Qwen4), so don't prime a second one. Inkling is never
 /// primed: it opens a thinking block of its own after the prompt, and the
 /// backend decodes that block into `<think>` (see
 /// [`decode_inkling_blocks`](crate::runtime_adapter::tool_call::decode_inkling_blocks)).
@@ -150,8 +153,8 @@ fn render_embedded_fallback(
 }
 
 /// Render a tool-less prompt through the model's own embedded chat template,
-/// for templates the native path would mangle (see [`is_lfm3_template`] and
-/// [`is_inkling_template`]).
+/// for templates the native path would mangle (see [`is_lfm3_template`],
+/// [`is_inkling_template`] and [`is_qwen4_template`]).
 ///
 /// llama.cpp's non-Jinja matcher accepts LFM3's template as plain ChatML, so
 /// the native path "succeeds" but drops the thinking state the template puts
@@ -160,7 +163,10 @@ fn render_embedded_fallback(
 /// and can answer a question nobody asked. Inkling's thinking switch is its
 /// `reasoning_effort` variable, which only a template render can pass; the
 /// pinned matcher does not know Inkling, so this also keeps the prompt from
-/// depending on whether a future one does. Same no-substitution policy as
+/// depending on whether a future one does. Qwen4 has both: the matcher reads
+/// it as plain ChatML and drops the opening system turn that states the
+/// reasoning effort along with the thinking state, so the model reasons
+/// whatever the settings say. Same no-substitution policy as
 /// [`render_embedded_fallback`]: a render failure surfaces as an error rather
 /// than a native ChatML prompt.
 fn render_template_only(
@@ -216,14 +222,18 @@ fn render_with_tools(
     // - Inkling's template also unwraps `tool.function`, reading the `type`
     //   from the wrapper, so it gets the wrapper: the shape Hugging Face and
     //   llama.cpp hand it.
+    // - Qwen4's template lists a wrapper as given and wraps a bare function
+    //   object itself, so both shapes render the same line; it gets the
+    //   wrapper, the shape it lists verbatim.
     let protocol = ToolCallProtocol::detect_from_template(&template);
     let entries = match protocol {
-        ToolCallProtocol::Gemma | ToolCallProtocol::FunctionGemma | ToolCallProtocol::Inkling => {
-            tools
-                .iter()
-                .map(serde_json::to_value)
-                .collect::<Result<Vec<_>, _>>()
-        }
+        ToolCallProtocol::Gemma
+        | ToolCallProtocol::FunctionGemma
+        | ToolCallProtocol::Inkling
+        | ToolCallProtocol::Qwen4 => tools
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>(),
         ToolCallProtocol::Lfm2 | ToolCallProtocol::Lfm3 => tools
             .iter()
             .map(|tool| serde_json::to_value(&tool.function))
@@ -350,7 +360,9 @@ fn template_thinking(template: &str, reasoning: bool) -> bool {
 /// switch, so a model that does not reason gets `"none"` (effort zero). A
 /// reasoning model passes its configured effort, or nothing so the template
 /// applies its default (Inkling's is `"high"`). Other templates get an effort
-/// only when one is configured and the model reasons.
+/// only when one is configured and the model reasons. Qwen4's reads both:
+/// thinking off with no effort is its `off`, and thinking on takes the
+/// configured level or its default, `high`.
 fn template_reasoning_effort(template: &str, thinking: &Thinking) -> Option<ReasoningEffort> {
     if thinking.enabled {
         thinking.effort.clone()
@@ -514,6 +526,7 @@ mod tests {
     const QWEN3_5_TEMPLATE: &str = "integration-tests/fixtures/choice/templates/qwen3.5.jinja";
     const INKLING2_TEMPLATE: &str =
         "integration-tests/fixtures/chat_render/templates/inkling2.jinja";
+    const QWEN4_TEMPLATE: &str = "integration-tests/fixtures/chat_render/templates/qwen4.jinja";
 
     /// LFM3 renders through its template because the native matcher would
     /// drop its thinking state. Qwen3.5 shares LFM3's call notation but keeps
@@ -698,6 +711,160 @@ mod tests {
                 .contains("Unknown reasoning_effort: extreme"),
             "{err}"
         );
+    }
+
+    /// Qwen4 renders through its template (the native matcher would drop its
+    /// effort turn and thinking state). No other fixture template reads as
+    /// Qwen4's, and Qwen4's reads as no other family's.
+    #[test]
+    fn qwen4_fingerprint_matches_qwen4_only() {
+        let qwen4 = read_workspace_file(QWEN4_TEMPLATE);
+
+        assert!(is_qwen4_template(&qwen4));
+        assert_eq!(
+            ToolCallProtocol::detect_from_template(&qwen4),
+            ToolCallProtocol::Qwen4
+        );
+        assert!(!is_lfm3_template(&qwen4));
+        assert!(!is_inkling_template(&qwen4));
+        for other in [LFM3_TEMPLATE, QWEN3_5_TEMPLATE, INKLING2_TEMPLATE] {
+            let other_template = read_workspace_file(other);
+            assert!(!is_qwen4_template(&other_template), "{other}");
+            assert_ne!(
+                ToolCallProtocol::detect_from_template(&other_template),
+                ToolCallProtocol::Qwen4,
+                "{other}"
+            );
+        }
+    }
+
+    /// Renders one user turn through Qwen4's template the way
+    /// [`render_embedded`] does for a model with these settings.
+    fn render_qwen4(settings: &Thinking) -> Result<String, JinjaTemplateError> {
+        let template = read_workspace_file(QWEN4_TEMPLATE);
+        render_embedded_template(
+            &template,
+            None,
+            Some("<|im_end|>".to_string()),
+            &[ChatMessage::user("Hi")],
+            None,
+            template_thinking(&template, settings.enabled),
+            template_reasoning_effort(&template, settings),
+        )
+    }
+
+    /// Qwen4's settings reach the model twice: the effort in the opening
+    /// system turn, and the thinking state at the start of its turn. A model
+    /// that does not reason gets `off` and a closed channel whatever effort
+    /// its metadata names; one that does gets its level, `high` by default.
+    #[test]
+    fn qwen4_prompt_states_the_effort_and_the_thinking_state() {
+        let render = |settings: &Thinking| render_qwen4(settings).expect("Qwen4 template renders");
+        let prompt = |effort: &str, state: &str| {
+            format!(
+                "<|im_start|>system\nReasoning effort is set to {effort}.<|im_end|>\n\
+                 <|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n{state}"
+            )
+        };
+
+        assert_eq!(
+            render(&thinking(false, None)),
+            prompt("off", "<think></think>")
+        );
+        assert_eq!(
+            render(&thinking(false, Some("low"))),
+            prompt("off", "<think></think>")
+        );
+        assert_eq!(render(&thinking(true, None)), prompt("high", "<think>"));
+        for effort in ["low", "high", "xhigh"] {
+            assert_eq!(
+                render(&thinking(true, Some(effort))),
+                prompt(effort, "<think>")
+            );
+        }
+    }
+
+    /// The template opens or closes the channel itself, so a rendered Qwen4
+    /// prompt is never primed a second time.
+    #[test]
+    fn qwen4_prompts_are_never_primed() {
+        for settings in [
+            thinking(false, None),
+            thinking(true, None),
+            thinking(true, Some("low")),
+        ] {
+            let prompt = render_qwen4(&settings).expect("Qwen4 template renders");
+
+            assert!(!primes_think_channel(&prompt, &settings), "{prompt:?}");
+        }
+    }
+
+    /// An effort Qwen4's template does not have, or one that contradicts the
+    /// thinking switch, fails the render with the template's own message.
+    #[test]
+    fn qwen4_rejects_efforts_its_template_does_not_accept() {
+        let unknown =
+            render_qwen4(&thinking(true, Some("medium"))).expect_err("Qwen4 has no medium effort");
+        assert!(
+            unknown.to_string().contains(
+                "Unexpected reasoning effort medium. Supported efforts are xhigh, high, low and off."
+            ),
+            "{unknown}"
+        );
+
+        let conflicting =
+            render_qwen4(&thinking(true, Some("off"))).expect_err("thinking on contradicts off");
+        assert!(
+            conflicting.to_string().contains(
+                "Conflicting thinking settings: enable_thinking=true with reasoning_effort=off."
+            ),
+            "{conflicting}"
+        );
+    }
+
+    /// Qwen4's template lists a tool the same whether it gets the OpenAI
+    /// wrapper (what [`render_with_tools`] passes) or the bare function
+    /// object, and the line it writes is the wrapper.
+    #[test]
+    fn qwen4_lists_a_tool_as_its_wrapper_in_either_shape() {
+        let template = read_workspace_file(QWEN4_TEMPLATE);
+        let tool = tool("get_weather");
+        let render = |entry: serde_json::Value| {
+            render_embedded_template(
+                &template,
+                None,
+                Some("<|im_end|>".to_string()),
+                &[ChatMessage::user("Hi")],
+                Some(serde_json::Value::Array(vec![entry])),
+                false,
+                None,
+            )
+            .expect("Qwen4 template renders tools")
+        };
+
+        let wrapper = render(serde_json::to_value(&tool).expect("tool serializes"));
+        let bare = render(serde_json::to_value(&tool.function).expect("function serializes"));
+
+        assert_eq!(wrapper, bare);
+        let listed = wrapper
+            .split_once("<tools>\n")
+            .and_then(|(_, rest)| rest.split_once("\n</tools>"))
+            .map(|(line, _)| line)
+            .expect("the prompt lists its tools between <tools> tags");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(listed).expect("the tool line is JSON"),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "get_weather",
+                    "description": "test tool",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            })
+        );
+        assert!(wrapper
+            .starts_with("<|im_start|>system\nReasoning effort is set to off.\n\n# Tools\n\n"));
+        assert!(wrapper.ends_with("<|im_start|>assistant\n<think></think>"));
     }
 
     fn tool(name: &str) -> Tool {

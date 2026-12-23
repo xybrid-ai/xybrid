@@ -192,6 +192,35 @@ pub(crate) fn refresh_generated_gguf_sidecar(
     Some(refreshed)
 }
 
+/// Fill in a missing chat architecture from the GGUF header for tool-call
+/// tracing. Leave the sidecar on disk unchanged.
+pub(crate) fn name_gguf_architecture(dir: &Path, metadata: &mut ModelMetadata) {
+    let (ExecutionTemplate::Gguf { model_file, .. }
+    | ExecutionTemplate::VisionLanguage { model_file, .. }) = &metadata.execution_template
+    else {
+        return;
+    };
+    // Generated metadata uses "unknown" when it couldn't read the header.
+    if metadata
+        .metadata
+        .get("architecture")
+        .and_then(|v| v.as_str())
+        .is_some_and(|name| !name.is_empty() && name != "unknown")
+    {
+        return;
+    }
+    let architecture = read_gguf_metadata(&dir.join(model_file))
+        .ok()
+        .flatten()
+        .and_then(|info| info.architecture);
+    if let Some(architecture) = architecture {
+        metadata.metadata.insert(
+            "architecture".to_string(),
+            serde_json::Value::String(architecture),
+        );
+    }
+}
+
 /// Replaces `model_metadata.json` with a new file. Writing through the old
 /// one would also change a cache snapshot it is hard-linked to.
 fn replace_metadata(dir: &Path, metadata: &ModelMetadata) -> std::io::Result<()> {
@@ -3054,6 +3083,44 @@ mod tests {
         authored.metadata.remove("auto_generated");
         assert!(refresh_generated_gguf_sidecar(dir.path(), &authored).is_none());
         assert!(!dir.path().join("model_metadata.json").exists());
+    }
+
+    #[test]
+    fn missing_chat_architecture_uses_the_gguf_header_in_memory() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("model.gguf");
+        write_minimal_gguf(&path, false);
+        let generated = generate_metadata_for_gguf_file(&path).unwrap();
+
+        // A missing key or a placeholder from incomplete metadata generation.
+        for value in [None, Some("unknown"), Some("")] {
+            let mut incomplete = generated.clone();
+            incomplete.metadata.remove("architecture");
+            if let Some(value) = value {
+                incomplete
+                    .metadata
+                    .insert("architecture".into(), serde_json::json!(value));
+            }
+            name_gguf_architecture(dir.path(), &mut incomplete);
+            assert_eq!(incomplete.metadata["architecture"], "lfm3");
+        }
+        // In memory only.
+        assert!(!dir.path().join("model_metadata.json").exists());
+
+        // A sidecar that names an architecture keeps it.
+        let mut named = generated.clone();
+        named
+            .metadata
+            .insert("architecture".into(), serde_json::json!("custom"));
+        name_gguf_architecture(dir.path(), &mut named);
+        assert_eq!(named.metadata["architecture"], "custom");
+
+        // Weights whose header cannot be read name nothing.
+        let mut unreadable = generated;
+        unreadable.metadata.remove("architecture");
+        std::fs::write(&path, b"not a GGUF").unwrap();
+        name_gguf_architecture(dir.path(), &mut unreadable);
+        assert!(!unreadable.metadata.contains_key("architecture"));
     }
 
     #[test]
