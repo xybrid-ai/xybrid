@@ -696,7 +696,8 @@ pub fn has_tool_markers(text: &str) -> bool {
 /// prior calls use LFM3's notation on a prompt that is neither LFM3's nor
 /// Qwen4's (Qwen3.5 writes the same notation but frames tool results
 /// differently), or the prior calls are Inkling's on a prompt that is not.
-/// An Inkling prompt counts only Inkling call blocks as the prior calls.
+/// An Inkling prompt counts only Inkling call blocks. A Qwen4 turn replayed
+/// with its reasoning counts only the calls after that reasoning.
 pub(crate) fn compose_tool_continuation(
     base_prompt: &str,
     prior_assistant_text: &str,
@@ -706,10 +707,16 @@ pub(crate) fn compose_tool_continuation(
         AdapterError::InvalidInput(format!("tool_responses_json must be valid json: {err}"))
     })?;
     let protocol = ToolCallProtocol::detect_from_prompt(base_prompt);
+    let after_reasoning = match protocol {
+        Some(ToolCallProtocol::Qwen4) => {
+            qwen4::answer_after_reasoning(base_prompt, prior_assistant_text)
+        }
+        _ => None,
+    };
     // An Inkling turn's calls are its own call blocks only: its text blocks
     // may quote another family's notation.
     let scanned = scan_tool_calls(
-        prior_assistant_text,
+        after_reasoning.unwrap_or(prior_assistant_text),
         &[],
         match protocol {
             Some(ToolCallProtocol::Inkling) => &[ToolCallProtocol::Inkling],
@@ -755,9 +762,12 @@ pub(crate) fn compose_tool_continuation(
         ToolCallProtocol::Lfm3 => {
             lfm3::compose_lfm3_continuation(base_prompt, prior_assistant_text, &responses)
         }
-        ToolCallProtocol::Qwen4 => {
-            qwen4::compose_qwen4_continuation(base_prompt, prior_assistant_text, &responses)
-        }
+        ToolCallProtocol::Qwen4 => qwen4::compose_qwen4_continuation(
+            base_prompt,
+            prior_assistant_text,
+            after_reasoning.is_some(),
+            &responses,
+        ),
         ToolCallProtocol::Gemma => {
             gemma::compose_gemma_continuation(base_prompt, prior_assistant_text, &responses)
         }

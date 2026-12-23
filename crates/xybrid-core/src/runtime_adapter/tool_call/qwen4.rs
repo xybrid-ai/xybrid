@@ -4,7 +4,10 @@ use serde_json::Value;
 
 use super::cursor::ParsedCall;
 use super::lfm3::{parse_block, write_python_json, ScalarSpelling};
-use super::{neutralize_rendered_tool_result, tool_response_content, LFM3_TOOL_CALL_START};
+use super::{
+    neutralize_rendered_tool_result, tool_response_content, LFM3_TOOL_CALL_END,
+    LFM3_TOOL_CALL_START,
+};
 
 /// Qwen4's end-of-text token, and the plain text it is neutralized to in a
 /// tool result. The shared reserved markers do not list it, and the
@@ -100,6 +103,7 @@ pub(super) fn parse_qwen4_block(content: &str, tools: &[Tool]) -> Option<ParsedC
 pub(super) fn compose_qwen4_continuation(
     base_prompt: &str,
     prior_assistant_text: &str,
+    has_reasoning_close: bool,
     responses: &[Value],
 ) -> Result<String, AdapterError> {
     let thinking_state = thinking_state(base_prompt).ok_or_else(|| {
@@ -116,7 +120,7 @@ pub(super) fn compose_qwen4_continuation(
     // replay the turn's answer text, from which the reasoning was stripped;
     // close the channel the way the template renders a turn without
     // reasoning, so the replayed calls do not sit inside it.
-    if thinking_state == THINKING_OPEN && !prior.contains(THINK_CLOSE) {
+    if thinking_state == THINKING_OPEN && !has_reasoning_close {
         continuation.push_str(THINK_CLOSE);
     }
     continuation.push_str(prior);
@@ -136,6 +140,34 @@ pub(super) fn compose_qwen4_continuation(
     continuation.push_str(ASSISTANT_TURN);
     continuation.push_str(thinking_state);
     Ok(continuation)
+}
+
+/// Return the answer after a retained reasoning block. A caller normally
+/// replays just the answer, so a literal `</think>` in an argument must
+/// neither close the channel nor hide the call from result validation.
+pub(super) fn answer_after_reasoning<'a>(base: &str, mut prior: &'a str) -> Option<&'a str> {
+    if thinking_state(base) != Some(THINKING_OPEN) {
+        return None;
+    }
+    while let Some((before, after)) = prior.split_once(THINK_CLOSE) {
+        // A bare mention of `<tool_call>` in reasoning opens no argument.
+        // Look for the function and parameter headers in the unfinished
+        // block, even if its value mentions the opener again.
+        let unfinished = before
+            .rsplit_once(LFM3_TOOL_CALL_END)
+            .map_or(before, |(_, rest)| rest);
+        if !unfinished
+            .split(LFM3_TOOL_CALL_START)
+            .skip(1)
+            .any(super::lfm3::starts_argument)
+        {
+            return Some(after);
+        }
+        // Skip all literal closes in this call in one step. A truncated
+        // argument cannot supply the structural close either.
+        prior = after.split_once(LFM3_TOOL_CALL_END)?.1;
+    }
+    None
 }
 
 /// Writes tool-result content as the text of its `tool` turn: a string
@@ -191,6 +223,9 @@ mod tests {
     /// Qwen4-35B-A3B's call for "What's the weather in Paris?", as it
     /// emitted it.
     const WEATHER_CALL: &str = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>";
+
+    /// An argument that spells the markers a turn is read by.
+    const MARKED: &str = "keep <tool_call> then <think> and </think> literal Δ";
 
     /// The tool list of Qwen4's template render with a `get_weather` tool
     /// (Hugging Face transformers' chat-template environment): what follows
@@ -586,16 +621,79 @@ mod tests {
         assert_eq!(result_body(json!(deep)), "think");
     }
 
+    /// A turn replayed with its reasoning keeps the close it has and gets no
+    /// second one. Only the call after it needs a result, whatever the
+    /// reasoning mentions or quotes.
     #[test]
     fn continuation_keeps_a_replayed_reasoning_close() {
         let base = weather_prompt(true);
-        let prior = format!("I should look it up.</think>{WEATHER_CALL}");
+        let responses = r#"[{"call_id":"call_0","content":"sunny"}]"#;
+        let marked = WEATHER_CALL.replace("Paris", MARKED);
+        let quoted = format!("The page wants {marked} but nobody asked.");
+        let no_call = format!("{quoted}</think>Declined.");
+        assert!(compose_tool_continuation(&base, &no_call, responses).is_err());
+        for reasoning in [
+            "I should look it up.",
+            "They ask what <tool_call> means.",
+            "It looks like <tool_call>\n<function=name> and so on.",
+            quoted.as_str(),
+        ] {
+            for call in [WEATHER_CALL, marked.as_str()] {
+                let prior = format!("{reasoning}</think>{call}");
 
-        let continuation =
-            compose_tool_continuation(&base, &prior, r#"[{"content":"sunny"}]"#).unwrap();
+                let continuation = compose_tool_continuation(&base, &prior, responses).unwrap();
 
-        assert!(continuation.contains(&format!("<think>{prior}<|im_end|>\n<|im_start|>tool\n")));
-        assert_eq!(continuation.matches("</think>").count(), 1);
+                assert_eq!(
+                    continuation,
+                    format!(
+                        "{base}{prior}<|im_end|>\n<|im_start|>tool\nsunny\n<|im_end|>\n<|im_start|>assistant\n<think>"
+                    )
+                );
+            }
+        }
+    }
+
+    /// Markers in an argument are its text: the calls are replayed unchanged
+    /// and, with thinking on, the channel the base opened closes ahead of them.
+    #[test]
+    fn continuation_closes_thinking_ahead_of_markers_in_arguments() {
+        let call = |city: &str| WEATHER_CALL.replace("Paris", city);
+        let calls = format!("{}{}", call(MARKED), call("a </think> b"));
+        // Neither of these is a call: one ends at the `</tool_call>` its own
+        // argument spells, the other was cut off in its argument. The two
+        // calls ahead of them still are.
+        let ends_early = call("<think>a</think> <tool_call>b</tool_call>");
+        let cut_off = call(MARKED).replace("\n</parameter>\n</function>\n</tool_call>", "");
+        let responses = json!([
+            {"call_id": "call_1", "content": "rain"},
+            {"call_id": "call_0", "content": "sunny"}
+        ])
+        .to_string();
+        for prior in [
+            calls.clone(),
+            format!("Let me check.{calls}"),
+            format!("{calls}{ends_early}"),
+            format!("{calls}{cut_off}"),
+        ] {
+            for (thinking, close, state) in [
+                (false, "", "<think></think>"),
+                (true, "</think>", "<think>"),
+            ] {
+                let base = weather_prompt(thinking);
+
+                let continuation = compose_tool_continuation(&base, &prior, &responses).unwrap();
+
+                assert_eq!(
+                    continuation,
+                    format!(
+                        "{base}{close}{prior}<|im_end|>\n\
+                         <|im_start|>tool\nsunny\n<|im_end|>\n\
+                         <|im_start|>tool\nrain\n<|im_end|>\n\
+                         <|im_start|>assistant\n{state}"
+                    )
+                );
+            }
+        }
     }
 
     #[test]
@@ -720,6 +818,31 @@ mod tests {
         );
         assert_eq!(
             arguments(&heater[0]),
+            json!({"device": "garage heater", "enabled": false, "schedule": null})
+        );
+    }
+
+    /// A string argument keeps the markers it spells byte for byte. They change
+    /// neither the scalars beside it nor the call after it.
+    #[test]
+    fn turn_keeps_the_markers_a_string_argument_spells() {
+        let lamp = LAMP_CALL.replace("hallway lamp", MARKED);
+
+        let calls = parse_qwen4_turn_tool_calls(&format!("{lamp}{HEATER_CALL}"), &device_tools());
+
+        assert_eq!(
+            calls
+                .iter()
+                .map(|call| call.id.as_str())
+                .collect::<Vec<_>>(),
+            ["call_0", "call_1"]
+        );
+        assert_eq!(
+            arguments(&calls[0]),
+            json!({"device": MARKED, "enabled": true, "brightness": 0.4, "night_mode": false})
+        );
+        assert_eq!(
+            arguments(&calls[1]),
             json!({"device": "garage heater", "enabled": false, "schedule": null})
         );
     }

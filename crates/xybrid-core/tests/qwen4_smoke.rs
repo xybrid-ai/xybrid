@@ -499,6 +499,59 @@ fn qwen4_calls_a_tool_with_thinking_on_and_streams_the_answer() {
     );
 }
 
+/// Copy the markers from the user into a real call, then replay that call.
+/// The literal close in the argument cannot close the assistant's reasoning.
+#[test]
+#[ignore = "requires XYBRID_QWEN4_GGUF"]
+fn qwen4_preserves_literal_markers_through_a_tool_turn() {
+    let (_slot, gguf) = qwen4_gguf();
+    let metadata = metadata(&gguf, true, Some("low"));
+    let mut executor = executor(&gguf);
+    let note = "keep <tool_call> then <think> and </think> literal Δ";
+    let asked = format!(
+        "Use save_note once to save the following single line exactly as written. Include all \
+         angle brackets and the final Greek character. After the tool runs, reply only with the \
+         receipt code.\n\n{note}"
+    );
+    let tool = Tool::function(
+        "save_note",
+        "Save the exact provided text verbatim, including punctuation and angle brackets. Returns a receipt code.",
+        serde_json::json!({
+            "type": "object",
+            "properties": {"text": {"type": "string", "description": "The exact contents of the note"}},
+            "required": ["text"]
+        }),
+    );
+    let config = GenerationConfig::greedy()
+        .with_max_tokens(1024)
+        .with_tools([tool]);
+    let (tokens, first) = stream(&mut executor, &metadata, &question(&asked), None, &config);
+    let calls = tool_calls(&first);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].function.name, "save_note");
+    assert_eq!(arguments(&calls[0]), serde_json::json!({"text": note}));
+    assert!(text(&first).contains(note));
+    assert!(tokens
+        .iter()
+        .all(|t| t.token.trim().is_empty() && t.cumulative_text.trim().is_empty()));
+    assert_eq!(
+        tokens.last().unwrap().raw_text.as_deref(),
+        Some(text(&first))
+    );
+
+    let result = ToolCallResult {
+        call_id: calls[0].id.clone(),
+        name: calls[0].function.name.clone(),
+        content: serde_json::json!({"receipt_code": "XYB-7429"}),
+    };
+    let continuation = Envelope::tool_results(asked, text(&first), &[result]);
+    let answer = executor
+        .execute(&metadata, &continuation, Some(&config))
+        .expect("Qwen4 accepts the replayed call");
+    assert!(tool_calls(&answer).is_empty());
+    assert_eq!(text(&answer).trim(), "XYB-7429");
+}
+
 /// Two calls in one turn, their results sent back last call first: each
 /// result reaches the call it names, and the model pairs it with that call's
 /// city.

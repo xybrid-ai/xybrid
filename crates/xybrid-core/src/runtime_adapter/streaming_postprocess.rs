@@ -266,8 +266,8 @@ const PRIMED_OPEN: &str = "<think>";
 const PRIMED_CLOSE: &str = "</think>";
 
 /// Delimit a Qwen4 tool call.
-const QWEN4_CALL_OPEN: &str = "<tool_call>";
-const QWEN4_CALL_CLOSE: &str = "</tool_call>";
+pub(super) const QWEN4_CALL_OPEN: &str = "<tool_call>";
+pub(super) const QWEN4_CALL_CLOSE: &str = "</tool_call>";
 
 /// A `</think>` that closes nothing, as an `(open, close)` pair: a block that
 /// ends where it starts. Qwen4 output drops the tag and keeps the text around
@@ -457,7 +457,7 @@ fn split_qwen4_reasoning(
 
 /// Where the Qwen4 tool calls in `text` start: at each `<tool_call>` a
 /// function block follows. Any other `<tool_call>` is text about the tag.
-fn qwen4_call_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn qwen4_call_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
     text.match_indices(QWEN4_CALL_OPEN)
         .filter(|(start, open)| {
             text[start + open.len()..]
@@ -1066,9 +1066,13 @@ mod qwen4_thinking_tests {
 
     const CALL: &str = "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>";
 
+    /// An argument that spells the markers a turn is split by.
+    const MARKED: &str = "keep <tool_call> then <think> and </think> literal Δ";
+
     /// Checks one finished turn: its chunks as given, joined into one, and one
     /// character at a time. `answer` is the final text, call XML included, and
-    /// `shown` what the stream emits when tools were offered.
+    /// `shown` what the stream emits when tools were offered. `reasoning` is
+    /// empty for a turn without any.
     fn check(primed: bool, chunks: &[&str], answer: &str, shown: &str, reasoning: &str) {
         check_turn(primed, false, chunks, answer, shown, reasoning);
     }
@@ -1083,9 +1087,10 @@ mod qwen4_thinking_tests {
         reasoning: &str,
     ) {
         let turn = chunks.concat();
+        let reasoning = (!reasoning.is_empty()).then_some(reasoning);
         assert_eq!(
             OutputFraming::Qwen4.split_reasoning(&turn, primed, truncated),
-            (answer.to_string(), Some(reasoning.to_string()))
+            (answer.to_string(), reasoning.map(str::to_string))
         );
         // A streamed continuation splits its answer a second time.
         assert_eq!(
@@ -1104,7 +1109,7 @@ mod qwen4_thinking_tests {
                 emitted.extend(filter.finish(truncated));
                 assert_eq!(emitted, shown, "{chunks:?}");
                 assert_eq!(filter.cumulative_emitted(), shown, "{chunks:?}");
-                assert_eq!(filter.reasoning(), Some(reasoning), "{chunks:?}");
+                assert_eq!(filter.reasoning(), reasoning, "{chunks:?}");
                 assert_eq!(filter.saw_tool_call_block(), shown != answer, "{chunks:?}");
             }
         }
@@ -1171,7 +1176,8 @@ mod qwen4_thinking_tests {
     #[test]
     fn a_call_in_thinking_that_closes_is_only_quoted() {
         let thinks_in_arguments = CALL.replace("Paris", "a </think> b <think> c");
-        for call in [CALL, thinks_in_arguments.as_str()] {
+        let marked = CALL.replace("Paris", MARKED);
+        for call in [CALL, thinks_in_arguments.as_str(), marked.as_str()] {
             for after in ["", " but nobody asked for that, so I will not."] {
                 check(
                     true,
@@ -1222,18 +1228,31 @@ mod qwen4_thinking_tests {
         );
     }
 
-    /// Think tags in the arguments of the turn's call are the model's text,
-    /// also behind a `<tool_call>` the argument spells itself.
+    /// Think tags in the arguments of the turn's calls are the model's text,
+    /// also behind a `<tool_call>` the argument spells itself. With thinking on
+    /// or off, the calls reach the tool parser with their arguments unchanged.
     #[test]
     fn think_tags_in_an_argument_stay_in_the_call() {
         for value in [
             "a </think> b <think> c",
             "<tool_call> then </think> <think>",
+            MARKED,
         ] {
-            let call = CALL.replace("Paris", value);
+            let calls = format!("{}{CALL}", CALL.replace("Paris", value));
             for close in ["", "</think>"] {
-                check(true, &["weighing", close, &call], &call, "", "weighing");
+                check(true, &["weighing", close, &calls], &calls, "", "weighing");
             }
+            check(false, &[&calls], &calls, "", "");
+
+            let arguments: Vec<String> = OutputFraming::Qwen4
+                .parse_tool_calls(&calls, &[])
+                .into_iter()
+                .map(|call| call.function.arguments)
+                .collect();
+            assert_eq!(
+                arguments,
+                [value, "Paris"].map(|city| serde_json::json!({ "city": city }).to_string())
+            );
         }
     }
 
