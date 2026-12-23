@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gate the Android SDK's arm64-v8a Phonon/Kitten TTS 2 speech payload.
 
-The Kotlin AAR (Maven Central `ai.xybrid:xybrid-kotlin`, which React Native
+The Kotlin AAR (Xybrid Maven repository `ai.xybrid:xybrid-kotlin`, which React Native
 also consumes) links the zzz speech engine statically into
 arm64-v8a/libxybrid_bolt.so and nowhere else. armeabi-v7a and x86_64 ship
 without speech. The engine's 14 notices travel inside the package at

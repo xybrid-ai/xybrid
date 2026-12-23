@@ -29,7 +29,7 @@ SWIFT_FFI_PLIST="$REPO_ROOT/bindings/apple/XybridFFI-Info.plist"
 # React Native npm package. RN is hand-translated (not generated), so it was
 # absent from this sync and its package.json drifted. Two versions must equal
 # the workspace version: the npm package version, and the `ai.xybrid:xybrid-kotlin`
-# AAR pin its Android binding consumes from Maven Central.
+# AAR production pin its Android binding consumes from the Xybrid Maven repository.
 RN_PACKAGE="$REPO_ROOT/bindings/react-native/package.json"
 RN_GRADLE="$REPO_ROOT/bindings/react-native/android/build.gradle"
 # Python SDK wheel manifest. The manifest itself is hand-maintained, so like RN
@@ -101,9 +101,10 @@ get_rn_version() {
     python3 -c "import json; print(json.load(open('$RN_PACKAGE'))['version'])"
 }
 
-# Extract the ai.xybrid:xybrid-kotlin AAR version the RN Android binding pins.
+# Extract the ai.xybrid:xybrid-kotlin production AAR pin the RN Android binding declares.
 get_rn_aar_version() {
-    grep 'ai.xybrid:xybrid-kotlin:' "$RN_GRADLE" | head -1 | sed 's/.*xybrid-kotlin:\([^"]*\)".*/\1/'
+    grep -E 'ai\.xybrid:xybrid-kotlin:[0-9]' "$RN_GRADLE" \
+        | head -1 | sed 's/.*xybrid-kotlin:\([^"]*\)".*/\1/'
 }
 
 # Extract version from bindings/python/pyproject.toml ([project] holds the
@@ -244,7 +245,7 @@ with open('$RN_PACKAGE', 'w') as f:
 # binding resolves the matching published Kotlin SDK at consumer build time.
 set_rn_aar_version() {
     local version="$1"
-    sed -i.bak "s/ai.xybrid:xybrid-kotlin:[^\"]*\"/ai.xybrid:xybrid-kotlin:$version\"/" "$RN_GRADLE"
+    sed -i.bak -E "s/ai\.xybrid:xybrid-kotlin:[0-9][^\"]*\"/ai.xybrid:xybrid-kotlin:$version\"/" "$RN_GRADLE"
     rm -f "$RN_GRADLE.bak"
 }
 

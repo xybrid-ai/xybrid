@@ -2,7 +2,7 @@
 name: "Release: React Native published-package smoke"
 
 # What this checks is the public install path, not a pull request: the npm
-# package, the Kotlin SDK it resolves from Maven Central and the XCFramework it
+# package, the Kotlin SDK it resolves from the Xybrid Maven repository and the XCFramework it
 # downloads from the GitHub release. No line of a branch reaches these apps,
 # so this is deliberately not a ci.yml lane (and holds no slot of
 # MACOS_JOB_BUDGET). The source builds stay in build-react-native.yml.
@@ -63,7 +63,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Qualifying @xybrid/react-native@${VERSION} (requested: ${REQUESTED})." >> "$GITHUB_STEP_SUMMARY"
 
-  # npm package + Maven Central AAR + a Release APK with an embedded Hermes
+  # npm package + Xybrid Maven AAR + a Release APK with an embedded Hermes
   # bundle, on an API 35 x86_64 emulator against pinned FunctionGemma 270M.
   # No Bazel, no mavenLocal, no Metro.
   consumer-smoke-android:

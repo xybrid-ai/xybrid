@@ -35,7 +35,7 @@
 [![Release][release-shield]][release-url]
 [![crates.io][crates-shield]][crates-url]
 [![pub.dev][pubdev-shield]][pubdev-url]
-[![Maven Central][maven-shield]][maven-url]
+[![Maven リポジトリ][maven-shield]][maven-url]
 [![Swift Package Manager][spm-shield]][spm-url]
 <br>
 [![Ask DeepWiki][deepwiki-shield]][deepwiki-url]
@@ -69,8 +69,8 @@
 [crates-url]: https://crates.io/crates/xybrid
 [pubdev-shield]: https://img.shields.io/pub/v/xybrid_flutter?style=flat-square&label=pub.dev
 [pubdev-url]: https://pub.dev/packages/xybrid_flutter
-[maven-shield]: https://img.shields.io/maven-central/v/ai.xybrid/xybrid-kotlin?style=flat-square&label=Maven%20Central
-[maven-url]: https://central.sonatype.com/artifact/ai.xybrid/xybrid-kotlin
+[maven-shield]: https://img.shields.io/badge/Maven-maven.xybrid.dev-blue?style=flat-square
+[maven-url]: https://maven.xybrid.dev/releases/ai/xybrid/xybrid-kotlin/
 [spm-shield]: https://img.shields.io/badge/Swift_Package_Manager-compatible-F05138?style=flat-square&logo=swift&logoColor=white
 [spm-url]: https://github.com/xybrid-ai/xybrid
 
@@ -152,6 +152,21 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ### Kotlin
 
+**リポジトリを追加** `settings.gradle.kts`（`ai.xybrid` のみに絞り、無関係な依存関係が Xybrid のリポジトリから解決されないようにします）:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://maven.xybrid.dev/releases")
+            content { includeGroup("ai.xybrid") }
+        }
+    }
+}
+```
+
 **インストール** `build.gradle.kts`:
 
 ```gradle
@@ -159,6 +174,10 @@ dependencies {
     implementation("ai.xybrid:xybrid-kotlin:0.25.0")
 }
 ```
+
+安定版は署名済みで不変です。手動プレビューは
+`https://maven.xybrid.dev/previews` にあり（未署名、正確なバージョン、30 日間保持）、
+Maven Central の Kotlin SDK は 0.23.0 までです。0.24.0 はそこに公開されておらず、今後のリリースは Xybrid リポジトリから配布されます。
 
 0.16.0 以降は Android 10（API 29）が必要です。アプリの `defaultConfig` で `minSdk` を 29 以上に設定してください。設定しないとマニフェストのマージでビルドが失敗します。
 

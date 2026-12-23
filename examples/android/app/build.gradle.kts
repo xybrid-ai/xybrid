@@ -87,9 +87,16 @@ android {
     }
 }
 
+val xybridLocal = providers.gradleProperty("xybridLocal").orNull?.toBoolean() ?: false
+
 dependencies {
-    // Xybrid SDK (local project dependency)
-    implementation(project(":xybrid"))
+    // Xybrid SDK: by default the signed release from the Xybrid Maven
+    // repository; -PxybridLocal=true uses the local bindings/kotlin module.
+    if (xybridLocal) {
+        implementation(project(":xybrid"))
+    } else {
+        implementation("ai.xybrid:xybrid-kotlin:0.25.0")
+    }
 
     // Kotlin coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")

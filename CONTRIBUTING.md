@@ -109,7 +109,16 @@ cargo test --workspace -- --nocapture     # Tests with output
 cargo test --workspace --ignored          # Integration tests (requires model fixtures)
 cargo clippy --workspace -- -D warnings   # Lints
 cargo fmt --all -- --check                # Format check
+
+# Android Maven publisher, workflow and React Native plugin tests
+python3 -m unittest tools.scripts.tests.test_maven -v
+python3 -m unittest tools.scripts.tests.test_release_publish -v
+(cd bindings/react-native && npm test)
+XYBRID_MAVEN_INTEGRATION=1 python3 -m unittest tools.scripts.tests.test_maven_integration -v
 ```
+
+Android Maven distribution, R2 provisioning, recovery and preview commands are
+documented in [docs/development/maven-distribution.md](docs/development/maven-distribution.md).
 
 ## PR Process
 
