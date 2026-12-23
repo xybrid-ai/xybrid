@@ -154,6 +154,8 @@ const ARTIFACT_BACKENDS: &[&str] = &[
     "asr-whispercpp-coreml",
     "llamacpp-lfm3",
     "llamacpp-lfm3vl",
+    "llamacpp-qwen4",
+    "llamacpp-qwen4vl",
     "zzz-phonon-31m",
     "zzz-phonon-small",
 ];
@@ -4016,6 +4018,27 @@ mod tests {
     }
 
     #[test]
+    fn resolve_url_sends_the_qwen4_backends_without_telemetry() {
+        let client = RegistryClient::with_url("http://r").unwrap();
+        for (features, query) in [
+            (&["llm-llamacpp"][..], ""),
+            (&["llamacpp-qwen4"][..], "&backends=llamacpp-qwen4"),
+            (
+                &["llamacpp-qwen4", "llamacpp-qwen4vl"][..],
+                "&backends=llamacpp-qwen4,llamacpp-qwen4vl",
+            ),
+        ] {
+            let url = resolve_url("http://r", "m", "p", features, None);
+            let request = client.apply_client_header_with(client.agent.get(&url), None, true, true);
+            assert_eq!(request.header(CLIENT_HEADER_NAME), None);
+            assert_eq!(
+                request.url(),
+                format!("http://r/v1/models/m/resolve?platform=p{query}")
+            );
+        }
+    }
+
+    #[test]
     fn resolve_url_joins_every_artifact_backend_in_feature_order() {
         let features = [
             "asr-whispercpp",
@@ -4040,6 +4063,8 @@ mod tests {
             "asr-whispercpp-coreml",
             "llamacpp-lfm3",
             "llamacpp-lfm3vl",
+            "llamacpp-qwen4",
+            "llamacpp-qwen4vl",
             "llm-llamacpp",
             "llm-llamacpp-vision",
             "tts-zzz",
