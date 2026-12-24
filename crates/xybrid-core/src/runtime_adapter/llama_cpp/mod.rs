@@ -244,7 +244,19 @@ fn emit_filtered_partial_token(
     token_index: &mut usize,
     on_token: &mut crate::runtime_adapter::llm::StreamingCallback<'_>,
 ) -> Result<(), crate::runtime_adapter::llm::StreamingError> {
-    if let Some(safe_text) = filter.push(token_text) {
+    let safe_text = filter.push(token_text);
+    emit_safe_text(safe_text, filter, token_id, token_index, on_token)
+}
+
+/// Hand the text `filter` released, if any, to the callback.
+fn emit_safe_text(
+    safe_text: Option<String>,
+    filter: &StreamingTextFilter,
+    token_id: i32,
+    token_index: &mut usize,
+    on_token: &mut crate::runtime_adapter::llm::StreamingCallback<'_>,
+) -> Result<(), crate::runtime_adapter::llm::StreamingError> {
+    if let Some(safe_text) = safe_text {
         let partial = PartialToken::new(
             safe_text,
             *token_index,
@@ -258,23 +270,26 @@ fn emit_filtered_partial_token(
     Ok(())
 }
 
-/// Push what the framing decoder still holds once generation has ended
-/// through the filter, attributed to the last generated token. A no-op for
-/// plain output and for a decoder that holds nothing.
-fn flush_framing_decoder(
+/// Emit what the framing decoder and the filter hold until generation has
+/// ended, attributed to the last generated token. `end` is why it ended. A
+/// no-op for plain output.
+fn finish_filtered_stream(
     decoder: &mut FramingDecoder,
     filter: &mut StreamingTextFilter,
     output_tokens: &[i32],
+    end: GenerationEnd,
     token_index: &mut usize,
     on_token: &mut crate::runtime_adapter::llm::StreamingCallback<'_>,
 ) -> Result<(), crate::runtime_adapter::llm::StreamingError> {
+    let Some(&last_token) = output_tokens.last() else {
+        return Ok(());
+    };
     let tail = decoder.finish();
-    match output_tokens.last() {
-        Some(&last_token) if !tail.is_empty() => {
-            emit_filtered_partial_token(filter, last_token, &tail, token_index, on_token)
-        }
-        _ => Ok(()),
+    if !tail.is_empty() {
+        emit_filtered_partial_token(filter, last_token, &tail, token_index, on_token)?;
     }
+    let safe_text = filter.finish(generation_truncated_by_budget(filter.is_stopped(), end));
+    emit_safe_text(safe_text, filter, last_token, token_index, on_token)
 }
 
 impl LlamaCppBackend {
@@ -1299,10 +1314,11 @@ impl LlmBackend for LlamaCppBackend {
                     return Err(err);
                 }
             };
-            flush_framing_decoder(
+            finish_filtered_stream(
                 &mut decoder,
                 &mut filter,
                 &output_tokens,
+                end,
                 &mut token_index,
                 &mut on_token,
             )
@@ -1455,10 +1471,11 @@ impl LlmBackend for LlamaCppBackend {
                     )
                 },
             )?;
-            flush_framing_decoder(
+            finish_filtered_stream(
                 &mut decoder,
                 &mut filter,
                 &output_tokens,
+                end,
                 &mut token_index,
                 &mut on_token,
             )
@@ -1797,7 +1814,7 @@ impl LlmBackend for LlamaCppBackend {
                     _stopped_by_callback,
                     fields,
                     image_preprocess_ms,
-                    max_tokens,
+                    end,
                     filter_stopped,
                     filter_saw_tool_call_block,
                     filter_cumulative,
@@ -1898,10 +1915,19 @@ impl LlmBackend for LlamaCppBackend {
                         return Err(err.into());
                     }
                 };
-                flush_framing_decoder(
+                // The callback-stop flag is never set (see
+                // `run_streaming_generation`); the end cause comes from the tokens.
+                let end = xybrid_llama::generation_end(
+                    model,
+                    &output_tokens,
+                    max_tokens,
+                    &generation_stop_patterns,
+                )?;
+                finish_filtered_stream(
                     &mut decoder,
                     &mut filter,
                     &output_tokens,
+                    end,
                     &mut token_index,
                     &mut on_token,
                 )
@@ -1912,7 +1938,7 @@ impl LlmBackend for LlamaCppBackend {
                     stopped_by_callback,
                     fields,
                     image_preprocess_ms,
-                    max_tokens,
+                    end,
                     filter.is_stopped(),
                     filter.saw_tool_call_block(),
                     filter.cumulative_emitted().to_string(),
@@ -1921,14 +1947,6 @@ impl LlmBackend for LlamaCppBackend {
             })?;
 
             let mut token_index = token_index;
-            // The callback-stop flag is never set (see
-            // `run_streaming_generation`); the end cause comes from the tokens.
-            let end = xybrid_llama::generation_end(
-                model,
-                &output_tokens,
-                max_tokens,
-                &generation_stop_patterns,
-            )?;
             let final_stop_patterns =
                 merge_stop_patterns(&generation_stop_patterns, CHAT_STOP_PATTERNS_BROKEN);
             let ended_on_eog = end == GenerationEnd::EndOfGeneration;
@@ -2300,6 +2318,51 @@ mod tests {
 
         assert_eq!(token_index, 1);
         assert!(err.to_string().contains("user cancelled"));
+    }
+
+    /// Only the end of a Qwen4 turn tells whether a call in thinking that is
+    /// still open is one the model makes. If it is, the stream suppresses the
+    /// call and emits the text after it then.
+    #[test]
+    fn stream_end_settles_a_call_in_open_thinking() {
+        let turn = "I should look.<tool_call>\n<function=weather>\n</function>\n</tool_call>Done.";
+        for (end, shown, called) in [
+            (GenerationEnd::EndOfGeneration, vec!["Done."], true),
+            // The budget ran out while the model was still thinking.
+            (GenerationEnd::MaxTokens, vec![], false),
+        ] {
+            let mut decoder = OutputFraming::Qwen4.decoder();
+            let mut filter = OutputFraming::Qwen4.streaming_filter(vec![], true, true);
+            let mut token_index = 0usize;
+            let mut seen = Vec::new();
+            let mut callback: crate::runtime_adapter::llm::StreamingCallback<'_> =
+                Box::new(|token| {
+                    assert_eq!(token.token_id, Some(7));
+                    seen.push(token.token);
+                    Ok(())
+                });
+
+            emit_filtered_partial_token(&mut filter, 7, turn, &mut token_index, &mut callback)
+                .unwrap();
+            assert_eq!(
+                token_index, 0,
+                "nothing is shown while the thinking is open"
+            );
+            finish_filtered_stream(
+                &mut decoder,
+                &mut filter,
+                &[7],
+                end,
+                &mut token_index,
+                &mut callback,
+            )
+            .unwrap();
+
+            drop(callback);
+            assert_eq!(seen, shown);
+            assert_eq!(token_index, shown.len());
+            assert_eq!(filter.saw_tool_call_block(), called);
+        }
     }
 
     #[test]

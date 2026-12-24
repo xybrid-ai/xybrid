@@ -166,6 +166,8 @@ Source: `xybrid_sdk::current_platform()` (`crates/xybrid-sdk/src/platform.rs`). 
 | `espeak` | `espeak` | espeak-ng phonemizer (multi-language TTS) |
 | `llamacpp-lfm3` | `llm-llamacpp` | The build's llama.cpp loads LiquidAI's LFM3 architecture, and xybrid renders LFM3's thinking state and BOS and parses its tool calls. Older builds report `llm-llamacpp` too but can't run LFM3 (0.15.0 and earlier lack the architecture; 0.16.0 loads it without those fixes), so the registry serves `lfm3-1.7b` only to clients that list `llamacpp-lfm3`, and `resolve` also sends it in its query (see [When the header is sent](#when-the-header-is-sent)) |
 | `llamacpp-lfm3vl` | `llm-llamacpp-vision` | Like `llamacpp-lfm3`, for LFM3-VL: the build also loads the `lfm3vl` projector and can cap image tokens (`vision_encoder.max_image_tokens`). The registry serves `lfm3-vl-2b` only to clients that list it, and `resolve` also sends it in its query |
+| `llamacpp-qwen4` | `llm-llamacpp` | The build can load Qwen4 and render its chat template. The text-only `qwen4-35b-a3b` variant requires this capability. Older builds can report `llm-llamacpp` without supporting the Qwen4 chat format. |
+| `llamacpp-qwen4vl` | `llm-llamacpp-vision` | The build also supports Qwen4 image input with a matching vision projector. It reports both `llamacpp-qwen4` and `llamacpp-qwen4vl`. The text-only model requires only `llamacpp-qwen4`. |
 | `llm-llamacpp` | `llm-llamacpp` | llama.cpp backend (universal LLM runtime) |
 | `llm-llamacpp-vision` | `llm-llamacpp-vision` | Native llama multimodal (mtmd) VLM backend layered on `llm-llamacpp`; in every `platform-*` preset |
 | `llm-mistral` | `llm-mistral` | mistral.rs backend |
@@ -224,7 +226,9 @@ The SDK adds `X-Xybrid-Client` to the three metadata calls:
 | `RegistryClient::get_model` | `GET /v1/models/{mask}` | Fetch metadata for one model |
 | `RegistryClient::resolve` | `GET /v1/models/{mask}/resolve?platform=…` | Resolve a model+platform to a bundle URL |
 
-`resolve` also lists, as `&backends=` in its query, the backends that decide which file the registry serves; today those are `asr-transcribecpp`, `asr-whispercpp-coreml`, `llamacpp-lfm3`, `llamacpp-lfm3vl`, `zzz-phonon-31m` and `zzz-phonon-small`. Unlike the header, it is sent when telemetry is opted out too: without it, an opted-out iOS client would get the plain `.bin` instead of the bundle with the Core ML encoder, an opted-out `tts-zzz` client could not resolve `phonon-31m-en` or the small Phonon checkpoints, and an opted-out llama.cpp client could not resolve the LFM3 models. An optional `&os=` supplies the runtime version for OS compatibility. The registry does not record either query parameter's value in analytics.
+`resolve` sends the backends that affect file selection in the `&backends=` query parameter. Possible values are `asr-transcribecpp`, `asr-whispercpp-coreml`, `llamacpp-lfm3`, `llamacpp-lfm3vl`, `llamacpp-qwen4`, `llamacpp-qwen4vl`, `zzz-phonon-31m` and `zzz-phonon-small`.
+
+When telemetry is disabled, the SDK still sends this parameter and omits the `X-Xybrid-Client` header. The registry uses the query to select the Core ML encoder bundle on iOS and to check compatibility with Phonon, LFM3 and Qwen4 models. An optional `&os=` supplies the runtime version for OS compatibility. The registry does not record either query parameter's value in analytics.
 
 Bundle download requests are intentionally **not** instrumented in this version. They are downloads, not metadata calls, and a per-byte header is not interesting in aggregate.
 

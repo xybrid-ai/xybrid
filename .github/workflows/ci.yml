@@ -854,6 +854,13 @@ jobs:
           printf '%s\n' "$LIST" | grep -qx 'lfm2_vl_runtime_caption_smoke_when_fixture_is_downloaded: test'
           cargo test -p xybrid-core --features llm-llamacpp-vision,ort-download --test vlm_lfm2_smoke -- --nocapture
 
+      - name: Build the Qwen4 smoke tests
+        run: |
+          # Built and listed, never run: the smallest Qwen4 GGUF is 23 GB.
+          LIST="$(cargo test -p xybrid-core --features llm-llamacpp-vision,ort-download --test qwen4_smoke -- --ignored --list)"
+          printf '%s\n' "$LIST" | grep -qx 'qwen4_calls_a_tool_with_thinking_on_and_streams_the_answer: test'
+          printf '%s\n' "$LIST" | grep -qx 'qwen4_vision_reads_both_sides_of_an_image: test'
+
   # ---------------------------------------------------------------------------
   # SDK lanes: one lane file per binding or platform, called when one of its
   # paths in LANE_PATHS changes. GitHub names a called job's check

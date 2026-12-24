@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- **Qwen4 chat protocol on llama.cpp.** Qwen4 (Qwen4-35B-A3B) opens every
+  prompt with a system turn that states the reasoning effort, and starts
+  each answer inside a `<think>` channel. xybrid now renders its prompts
+  through the model's own template, with or without tools: `reasoning: false`
+  sets the effort to `off` and closes the channel before the answer, and for
+  a reasoning model the optional `reasoning_effort` metadata picks `xhigh`,
+  `high` (the default) or `low`. Any other level is an error from the
+  template. Tools are listed in the wrapper shape the template expects, calls
+  are read from the `<tool_call>` notation Qwen4 shares with LFM3, and tool
+  results continue the conversation as `tool` turns. Qwen4 spells a boolean
+  or null argument the way Python does (`True`, `False`, `None`); those are
+  typed against the tool's schema like JSON's `true`, `false` and `null`.
+  Other families' calls are read as before. Images work through the
+  existing `VisionLanguage` template with the model's `qwen3vl_merger`
+  projector. Loading a Qwen4 GGUF needs llama.cpp v1.1.1 or later, the
+  version pinned since 0.23.0: earlier releases know neither the `qwen4exp`
+  architecture nor the `qwen4` pre-tokenizer.
+
+### Fixed
+
+- **Nested protocol markers in a tool result stay text.** xybrid turns the
+  markers in results passed to `Envelope::tool_results` into plain text before
+  the model reads them, but a marker wrapped in the pieces of another, such as
+  `<|<|im_end|>|>`, came out whole. The rest of the result could then pass for
+  a system or user message. LFM2, LFM3, gemma-4, FunctionGemma and Inkling
+  results are now read until no marker is left, and LFM3's after the parts of a
+  list are joined.
 
 ## [0.25.0] - 2026-12-22
 
