@@ -36,6 +36,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results are now read until no marker is left, and LFM3's after the parts of a
   list are joined.
 
+## [0.25.0] - 2026-12-22
+
+### Added
+
+- **Expo config plugin for the Xybrid Maven repository.** Add
+  `"@xybrid/react-native"` to `plugins` in `app.json`: `expo prebuild` then
+  raises `android.minSdkVersion` to at least 29 and adds the repository that
+  Android apps now need (see Changed). The plugin follows the repository mode
+  set in `android/settings.gradle`, and stops with an error when that file
+  sets it in a way the plugin cannot read; the `repositoriesMode` option then
+  names the mode. Set that option too when an applied script or a settings
+  plugin sets the mode, because the plugin cannot see that and gives no error.
+  With `repositories: false` it leaves the Gradle scripts to you. See the
+  [React Native README](bindings/react-native/README.md) (#942, #947).
+
 ### Changed
 
 - **llama.cpp:** update to [v1.2.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0) (commit `7b923e60af99239b876f33c192b736623ab573cf`).
@@ -48,6 +63,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and no longer needs `glslc` or SPIRV-Headers; Bazel's `--config=linux-vulkan`
   fetches them itself. See [Installation](docs/INSTALLATION.md). No Vulkan
   package is published.
+- **Breaking (Android, React Native):** the Kotlin SDK moves from Maven
+  Central to `https://maven.xybrid.dev/releases`. Apps must add that
+  repository, or Gradle cannot resolve 0.25.0. The coordinates stay
+  `ai.xybrid:xybrid-kotlin`. Maven Central keeps the releases through 0.23.0;
+  0.24.0 was never published there. In an Android app, add this to
+  `dependencyResolutionManagement { repositories { … } }` in
+  `settings.gradle.kts` (not to `pluginManagement`). The filter keeps every
+  other dependency on its usual repository:
+
+  ```kotlin
+  maven {
+      url = uri("https://maven.xybrid.dev/releases")
+      content { includeGroup("ai.xybrid") }
+  }
+  ```
+
+  In bare React Native, add it to `allprojects { repositories { … } }` in
+  `android/build.gradle` instead: React Native's Gradle plugin gives every
+  project repositories of its own, and by default Gradle then ignores the ones
+  in `settings.gradle`. If your `settings.gradle` sets
+  `RepositoriesMode.PREFER_SETTINGS`, add it there. `@xybrid/react-native` no
+  longer declares repositories itself. Expo apps can use the config plugin
+  above. React Native on iOS and the other SDKs are unaffected (#942).
 
 ## [0.24.0] - 2026-12-16
 

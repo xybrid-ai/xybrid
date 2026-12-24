@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ai.xybrid"
-version = "0.24.0"
+version = "0.25.0"
 
 // Preview publications pass an exact, unique version without editing the
 // committed version line above. The format matches the preview workflow:

@@ -84,6 +84,6 @@ dependencies {
   if (xybridKotlinPreview != null) {
     implementation "ai.xybrid:xybrid-kotlin:${xybridKotlinPreview}"
   } else {
-    implementation "ai.xybrid:xybrid-kotlin:0.24.0"
+    implementation "ai.xybrid:xybrid-kotlin:0.25.0"
   }
 }

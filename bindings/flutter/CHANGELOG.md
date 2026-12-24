@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.25.0
+
+* Updated the native llama.cpp runtime to v1.2.0.
+
 ## 0.24.0
 
 * Added: custom native builds with `tts-zzz` can load Gradium's
