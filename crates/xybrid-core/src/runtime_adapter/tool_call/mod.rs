@@ -51,6 +51,8 @@ pub(crate) use qwen4::is_qwen4_template;
 #[cfg(feature = "llm-llamacpp")]
 pub(crate) use inkling::{decode_inkling_blocks, InklingBlockDecoder};
 #[cfg(feature = "llm-llamacpp")]
+pub(crate) use lfm3::starts_argument;
+#[cfg(feature = "llm-llamacpp")]
 pub(crate) use qwen4::is_qwen4_prompt;
 
 use crate::gateway::{FunctionCall, Tool, ToolCall};

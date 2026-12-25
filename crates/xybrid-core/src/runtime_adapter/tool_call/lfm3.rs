@@ -171,7 +171,7 @@ fn header<'a>(text: &'a str, open: &str) -> Option<(&'a str, &'a str)> {
 }
 
 /// Whether a possibly incomplete call has reached its first argument.
-pub(super) fn starts_argument(content: &str) -> bool {
+pub(crate) fn starts_argument(content: &str) -> bool {
     header(content, FUNCTION_OPEN)
         .and_then(|(_, body)| header(body, PARAMETER_OPEN))
         .is_some()

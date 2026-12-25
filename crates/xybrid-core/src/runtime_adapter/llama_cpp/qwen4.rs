@@ -7,6 +7,7 @@ use super::{tag_tokens, LlmResult, OutputFraming, THINK_CLOSE_TAG, THINK_OPEN_TA
 use crate::runtime_adapter::streaming_postprocess::{
     qwen4_call_starts, QWEN4_CALL_CLOSE, QWEN4_CALL_OPEN,
 };
+use crate::runtime_adapter::tool_call::starts_argument;
 
 /// Qwen4's reference encoder disables special tokens in data, a distinction
 /// the flat Jinja render loses. Keep the template and real call delimiters
@@ -54,8 +55,12 @@ fn literal_ranges(prompt: &str) -> Vec<Range<usize>> {
                 ranges.push(turn_end - user.len()..turn_end);
             }
         } else if let Some(mut assistant) = turn.strip_prefix("<|im_start|>assistant\n") {
-            while let Some(start) = qwen4_call_starts(assistant).next() {
-                let content = &assistant[start + QWEN4_CALL_OPEN.len()..];
+            // Replayed reasoning can mention a call's opening without making
+            // one. The tags after such a mention are the turn's own.
+            while let Some(content) = qwen4_call_starts(assistant)
+                .map(|start| &assistant[start + QWEN4_CALL_OPEN.len()..])
+                .find(|content| starts_argument(content))
+            {
                 let Some((body, rest)) = content.split_once(QWEN4_CALL_CLOSE) else {
                     break;
                 };
@@ -184,6 +189,29 @@ mod tests {
         assert_eq!(data(&base), [user]);
         assert_eq!(data(&replay), [user, &body, &body]);
         assert_eq!(literal_ranges(&base)[0], literal_ranges(&replay)[0]);
+    }
+
+    /// Reasoning that mentions a call's opening, then closes ahead of a real
+    /// call: the close and the call's delimiters stay control tokens.
+    #[test]
+    fn a_call_opening_mentioned_in_reasoning_does_not_make_the_turn_literal() {
+        let replay = |city: &str| {
+            format!(
+                "<|im_start|>assistant\n<think>It looks like <tool_call>\n<function=name> and so \
+                 on.</think><tool_call>\n<function=get_weather>\n<parameter=city>\n{city}\n\
+                 </parameter>\n</function>\n</tool_call><|im_end|>\n\
+                 <|im_start|>assistant\n<think>"
+            )
+        };
+        assert!(literal_ranges(&replay("Paris")).is_empty());
+
+        let marked = replay("a </think> b");
+        let ranges = literal_ranges(&marked);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(
+            &marked[ranges[0].clone()],
+            "\n<function=get_weather>\n<parameter=city>\na </think> b\n</parameter>\n</function>\n"
+        );
     }
 
     /// Qwen4 spells the proposed argument in ordinary pieces while thinking,
