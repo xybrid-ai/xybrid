@@ -95,7 +95,7 @@ dependencies {
     if (xybridLocal) {
         implementation(project(":xybrid"))
     } else {
-        implementation("ai.xybrid:xybrid-kotlin:0.24.0")
+        implementation("ai.xybrid:xybrid-kotlin:0.25.0")
     }
 
     // Kotlin coroutines

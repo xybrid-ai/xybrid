@@ -27,7 +27,7 @@ Then add the dependency in `build.gradle.kts`:
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.24.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.25.0")
 }
 ```
 
