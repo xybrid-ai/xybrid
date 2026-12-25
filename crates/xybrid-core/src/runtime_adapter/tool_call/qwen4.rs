@@ -145,11 +145,19 @@ pub(super) fn compose_qwen4_continuation(
 /// Return the answer after a retained reasoning block. A caller normally
 /// replays just the answer, so a literal `</think>` in an argument must
 /// neither close the channel nor hide the call from result validation.
-pub(super) fn answer_after_reasoning<'a>(base: &str, mut prior: &'a str) -> Option<&'a str> {
+pub(super) fn answer_after_reasoning<'a>(base: &str, prior: &'a str) -> Option<&'a str> {
     if thinking_state(base) != Some(THINKING_OPEN) {
         return None;
     }
-    while let Some((before, after)) = prior.split_once(THINK_CLOSE) {
+    split_replayed_reasoning(prior).map(|(_, answer)| answer)
+}
+
+/// Split a replayed turn, from its open `<think>` on, into the reasoning and
+/// the answer around the `</think>` that ends the reasoning. `None` when every
+/// `</think>` is text inside a call's argument.
+pub(crate) fn split_replayed_reasoning(turn: &str) -> Option<(&str, &str)> {
+    let mut rest = turn;
+    while let Some((before, after)) = rest.split_once(THINK_CLOSE) {
         // A bare mention of `<tool_call>` in reasoning opens no argument.
         // Look for the function and parameter headers in the unfinished
         // block, even if its value mentions the opener again.
@@ -161,11 +169,12 @@ pub(super) fn answer_after_reasoning<'a>(base: &str, mut prior: &'a str) -> Opti
             .skip(1)
             .any(super::lfm3::starts_argument)
         {
-            return Some(after);
+            let reasoning_end = turn.len() - after.len() - THINK_CLOSE.len();
+            return Some((&turn[..reasoning_end], after));
         }
         // Skip all literal closes in this call in one step. A truncated
         // argument cannot supply the structural close either.
-        prior = after.split_once(LFM3_TOOL_CALL_END)?.1;
+        rest = after.split_once(LFM3_TOOL_CALL_END)?.1;
     }
     None
 }

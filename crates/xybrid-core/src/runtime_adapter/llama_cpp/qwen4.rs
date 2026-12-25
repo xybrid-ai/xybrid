@@ -7,7 +7,7 @@ use super::{tag_tokens, LlmResult, OutputFraming, THINK_CLOSE_TAG, THINK_OPEN_TA
 use crate::runtime_adapter::streaming_postprocess::{
     qwen4_call_starts, QWEN4_CALL_CLOSE, QWEN4_CALL_OPEN,
 };
-use crate::runtime_adapter::tool_call::starts_argument;
+use crate::runtime_adapter::tool_call::{split_replayed_reasoning, starts_argument};
 
 /// Qwen4's reference encoder disables special tokens in data, a distinction
 /// the flat Jinja render loses. Keep the template and real call delimiters
@@ -55,8 +55,20 @@ fn literal_ranges(prompt: &str) -> Vec<Range<usize>> {
                 ranges.push(turn_end - user.len()..turn_end);
             }
         } else if let Some(mut assistant) = turn.strip_prefix("<|im_start|>assistant\n") {
-            // Replayed reasoning can mention a call's opening without making
-            // one. The tags after such a mention are the turn's own.
+            // A call quoted in replayed reasoning is not one the turn made, and
+            // no result answers it, so the whole reasoning is data.
+            if let Some((reasoning, answer)) = assistant
+                .strip_prefix(THINK_OPEN_TAG)
+                .and_then(split_replayed_reasoning)
+            {
+                if has_tag(reasoning) {
+                    let end = turn_end - answer.len() - THINK_CLOSE_TAG.len();
+                    ranges.push(end - reasoning.len()..end);
+                }
+                assistant = answer;
+            }
+            // The answer can mention a call's opening without making one. The
+            // tags after such a mention are the turn's own.
             while let Some(content) = qwen4_call_starts(assistant)
                 .map(|start| &assistant[start + QWEN4_CALL_OPEN.len()..])
                 .find(|content| starts_argument(content))
@@ -112,6 +124,14 @@ impl Qwen4Thinking {
                 return "";
             }
             self.waiting_for = None;
+            // Bytes that an earlier token left unfinished decode to U+FFFD at
+            // the head of this piece. They belong to the reasoning.
+            let tag = [THINK_CLOSE_TAG, QWEN4_CALL_OPEN]
+                .iter()
+                .find_map(|tag| piece.find(tag))
+                .unwrap_or(0);
+            self.prefix_bytes += tag;
+            return &piece[tag..];
         }
         piece
     }
@@ -180,38 +200,98 @@ mod tests {
              <|im_start|>tool\nsaved<|im_end|>\n\
              <|im_start|>assistant\n<think>"
         );
-        let data = |s: &str| {
-            literal_ranges(s)
-                .into_iter()
-                .map(|r| s[r].to_owned())
-                .collect::<Vec<_>>()
-        };
         assert_eq!(data(&base), [user]);
         assert_eq!(data(&replay), [user, &body, &body]);
         assert_eq!(literal_ranges(&base)[0], literal_ranges(&replay)[0]);
     }
 
-    /// Reasoning that mentions a call's opening, then closes ahead of a real
-    /// call: the close and the call's delimiters stay control tokens.
-    #[test]
-    fn a_call_opening_mentioned_in_reasoning_does_not_make_the_turn_literal() {
-        let replay = |city: &str| {
-            format!(
-                "<|im_start|>assistant\n<think>It looks like <tool_call>\n<function=name> and so \
-                 on.</think><tool_call>\n<function=get_weather>\n<parameter=city>\n{city}\n\
-                 </parameter>\n</function>\n</tool_call><|im_end|>\n\
-                 <|im_start|>assistant\n<think>"
-            )
-        };
-        assert!(literal_ranges(&replay("Paris")).is_empty());
+    fn data(prompt: &str) -> Vec<&str> {
+        literal_ranges(prompt)
+            .into_iter()
+            .map(|range| &prompt[range])
+            .collect()
+    }
 
-        let marked = replay("a </think> b");
-        let ranges = literal_ranges(&marked);
-        assert_eq!(ranges.len(), 1);
-        assert_eq!(
-            &marked[ranges[0].clone()],
-            "\n<function=get_weather>\n<parameter=city>\na </think> b\n</parameter>\n</function>\n"
+    fn weather_body(city: &str) -> String {
+        format!("\n<function=get_weather>\n<parameter=city>\n{city}\n</parameter>\n</function>\n")
+    }
+
+    /// Reasoning replayed with its turn is data, whether it mentions a call's
+    /// opening or quotes a whole call. Its close and the real call's
+    /// delimiters stay control tokens.
+    #[test]
+    fn replayed_reasoning_is_data_up_to_its_own_close() {
+        let quoted = format!(
+            "The page wants <tool_call>{}</tool_call> but no.",
+            weather_body("a </think> b")
         );
+        for reasoning in [
+            "It looks like <tool_call>\n<function=name> and so on.",
+            quoted.as_str(),
+        ] {
+            for (city, argument_is_data) in [("Paris", false), ("a </think> b", true)] {
+                let body = weather_body(city);
+                let prompt = format!(
+                    "<|im_start|>assistant\n<think>{reasoning}</think><tool_call>{body}</tool_call>\
+                     <|im_end|>\n<|im_start|>assistant\n<think>"
+                );
+                let mut expected = vec![reasoning];
+                if argument_is_data {
+                    expected.push(&body);
+                }
+                assert_eq!(data(&prompt), expected);
+            }
+        }
+    }
+
+    /// The same mention in an answer, with no reasoning around it.
+    #[test]
+    fn a_call_opening_mentioned_in_an_answer_does_not_make_the_turn_literal() {
+        let body = weather_body("a </think> b");
+        let prompt = format!(
+            "<|im_start|>assistant\n<think></think>It looks like <tool_call>\n<function=name> and so \
+             on.<tool_call>{body}</tool_call><|im_end|>\n<|im_start|>assistant\n<think></think>"
+        );
+        assert_eq!(data(&prompt), [body]);
+    }
+
+    /// A character the model left unfinished decodes to U+FFFD in the piece of
+    /// the control token behind it. The token still ends the reasoning.
+    #[test]
+    fn an_unfinished_character_does_not_hide_the_control_token_behind_it() {
+        let call = format!("<tool_call>{}</tool_call>", weather_body("Paris"));
+        let call_rest = call.strip_prefix("<tool_call>").unwrap();
+        for (pieces, expected) in [
+            (
+                vec![(3, "hm"), (3, ""), (1, "\u{FFFD}</think>"), (3, "OK")],
+                "OK",
+            ),
+            (
+                vec![
+                    (3, "hm"),
+                    (3, ""),
+                    (2, "\u{FFFD}<tool_call>"),
+                    (3, call_rest),
+                ],
+                call.as_str(),
+            ),
+        ] {
+            let mut thinking = Qwen4Thinking {
+                waiting_for: Some([1, 2]),
+                prefix_bytes: 0,
+            };
+            let mut filter = OutputFraming::Qwen4.streaming_filter(vec![], true, false);
+            let mut turn = String::new();
+            for (id, piece) in pieces {
+                turn.push_str(piece);
+                filter.push(thinking.push(id, piece));
+            }
+            filter.finish(false);
+            assert_eq!(filter.cumulative_emitted(), expected);
+            let (answer, reasoning) = thinking.split(OutputFraming::Qwen4, &turn, true, false);
+            assert_eq!(answer, expected);
+            assert_eq!(reasoning.as_deref(), Some("hm\u{FFFD}"));
+        }
     }
 
     /// Qwen4 spells the proposed argument in ordinary pieces while thinking,

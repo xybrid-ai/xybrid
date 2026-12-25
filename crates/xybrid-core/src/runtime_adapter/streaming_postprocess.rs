@@ -568,7 +568,9 @@ pub(crate) fn trim_partial_stop_suffix<S: AsRef<str>>(text: &mut String, pattern
         if CHAT_STOP_PATTERNS_BROKEN.contains(&p) {
             continue;
         }
-        for prefix_len in 1..p.len() {
+        // Text cannot end inside a character, so only whole-character
+        // prefixes can match.
+        for prefix_len in (1..p.len()).filter(|&len| p.is_char_boundary(len)) {
             let prefix = &p[..prefix_len];
             if text.ends_with(prefix) {
                 text.truncate(text.len() - prefix_len);
@@ -1783,6 +1785,16 @@ mod tests {
         let mut text = String::from("clean response");
         assert!(!trim_partial_stop_suffix(&mut text, &["<|im_end|>"]));
         assert_eq!(text, "clean response");
+    }
+
+    /// A caller's stop can start with a character of several bytes.
+    #[test]
+    fn trim_partial_stop_suffix_reads_a_stop_by_character() {
+        for (text, trimmed) in [("answer", "answer"), ("answer→", "answer"), ("é", "é")] {
+            let mut out = text.to_string();
+            assert_eq!(trim_partial_stop_suffix(&mut out, &["→x"]), text != trimmed);
+            assert_eq!(out, trimmed);
+        }
     }
 
     #[test]
