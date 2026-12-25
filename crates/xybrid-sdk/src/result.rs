@@ -530,6 +530,22 @@ pub(crate) fn output_type_for_envelope(envelope: &Envelope) -> OutputType {
     }
 }
 
+/// Terminal streamed-speech result. Audio packets are delivered through the sink.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TtsStreamResult {
+    /// Existing runtime delivery summary.
+    pub summary: xybrid_core::execution::TtsStreamResult,
+    /// Inference reference; absent for disabled or explicitly suppressed tracing.
+    pub observation: Option<crate::observability::ObservationRef>,
+}
+
+impl std::ops::Deref for TtsStreamResult {
+    type Target = xybrid_core::execution::TtsStreamResult;
+    fn deref(&self) -> &Self::Target {
+        &self.summary
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,21 +925,5 @@ mod tests {
             EnvelopeKind::Text(text) => assert_eq!(text, "test"),
             _ => panic!("Expected Text"),
         }
-    }
-}
-
-/// Terminal streamed-speech result. Audio packets are delivered through the sink.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TtsStreamResult {
-    /// Existing runtime delivery summary.
-    pub summary: xybrid_core::execution::TtsStreamResult,
-    /// Inference reference; absent for disabled or explicitly suppressed tracing.
-    pub observation: Option<crate::observability::ObservationRef>,
-}
-
-impl std::ops::Deref for TtsStreamResult {
-    type Target = xybrid_core::execution::TtsStreamResult;
-    fn deref(&self) -> &Self::Target {
-        &self.summary
     }
 }

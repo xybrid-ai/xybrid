@@ -42,9 +42,11 @@ use super::types::ExecutorResult;
 /// The chat prefix is re-rendered byte-identically (maximizing KV-prefix
 /// reuse), then the prior assistant turn and the tool responses are appended
 /// in the model's own protocol, detected from the rendered base by
-/// `compose_tool_continuation`, and generation continues through `generate_raw`.
+/// `compose_tool_continuation`. A primed Qwen4 turn needs the token IDs
+/// available in `generate_raw_streaming` to distinguish control tokens from
+/// literal text. Other batch turns use `generate_raw`.
 ///
-/// Reasoning models: the raw path itself never splits `<think>` blocks
+/// Reasoning models: `generate_raw` itself never splits `<think>` blocks
 /// (its other callers feed non-chat prompts), so this function does it —
 /// a continuation is a chat turn, and reasoning models (e.g.
 /// LFM2.5-1.2B-Thinking) deliberate before the continuation answer just
@@ -66,6 +68,16 @@ pub(crate) fn run_tool_continuation(
 ) -> ExecutorResult<GenerationOutput> {
     let (prompt, raw_config) =
         compose_continuation_prompt(backend, messages, gen_config, input, responses_json)?;
+    #[cfg(feature = "llm-llamacpp")]
+    if OutputFraming::of_prompt(&prompt) == OutputFraming::Qwen4 && is_reasoning_primed(&prompt) {
+        let out = backend.generate_raw_streaming(&prompt, &raw_config, Box::new(|_| Ok(())))?;
+        return Ok(finish_continuation_output(
+            out,
+            &prompt,
+            true,
+            &gen_config.tools,
+        ));
+    }
     let out = backend.generate_raw(&prompt, &raw_config)?;
     Ok(finish_continuation_output(
         out,
@@ -151,8 +163,8 @@ fn compose_continuation_prompt(
 ///
 /// `prompt` is the composed continuation the output was generated from.
 /// `backend_split` says the backend already cut the output at its stops and
-/// split its reasoning off (`generate_raw_streaming` does); the batch path's
-/// text is still the model's output as generated (`generate_raw`). `tools`
+/// split its reasoning off (`generate_raw_streaming` does). The text from
+/// `generate_raw` is still the model's output as generated. `tools`
 /// are the tools the request offered: a framing that records its own calls
 /// types them against these.
 fn finish_continuation_output(
