@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a system or user message. LFM2, LFM3, gemma-4, FunctionGemma and Inkling
   results are now read until no marker is left, and LFM3's after the parts of a
   list are joined.
+- **Qwen4 tool arguments keep protocol markers as text.** An argument that
+  spells `<think>`, `</think>` or `<tool_call>` no longer ends the model's
+  reasoning early, cuts the call short or breaks the turn that sends the tool's
+  result back. The same spellings in a user message reach the model as text.
+  Prompts with images still read them as control tokens.
 
 ### Changed
 
