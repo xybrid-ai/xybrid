@@ -44,7 +44,19 @@ function withFakeModules(load) {
   }
 }
 
+// Releases come from Maven Central, so by default the plugin adds no
+// repository. The placement tests opt in to the stable one, which exercises
+// the same code as the preview repository.
+const withStable = (options) => ({ includeStable: true, ...options });
+
 function loadPlugin() {
+  const defaults = loadDefaultPlugin();
+  return Object.assign((config, options) => defaults(config, withStable(options)), defaults, {
+    normalizeOptions: (options) => defaults.normalizeOptions(withStable(options)),
+  });
+}
+
+function loadDefaultPlugin() {
   return withFakeModules(() => {
     delete require.cache[require.resolve('../plugin')];
     return require('../plugin');
@@ -55,7 +67,8 @@ function loadDevPlugin() {
   return withFakeModules(() => {
     delete require.cache[require.resolve('../plugin')];
     delete require.cache[require.resolve('../example/plugins/withXybridDevAndroid')];
-    return require('../example/plugins/withXybridDevAndroid');
+    const dev = require('../example/plugins/withXybridDevAndroid');
+    return (config, options) => dev(config, withStable(options));
   });
 }
 
@@ -159,7 +172,41 @@ function assertGradleScriptIntact(text) {
 const plugin = loadPlugin();
 const fresh = () => ({});
 
-test('default adds API 29 and a filtered stable repository to project builds', () => {
+test('default only sets API 29: releases resolve from Maven Central', () => {
+  const byDefault = loadDefaultPlugin();
+  // The last script sets the mode in a way the plugin cannot settle. With no
+  // repository to place, it must not ask for the repositoriesMode option.
+  for (const settingsGradle of [
+    'rootProject.name = "example"\n',
+    SETTINGS_GRADLE,
+    SETTINGS_GRADLE.replace('repositoriesMode.set(', 'if (ci) repositoriesMode.set('),
+  ]) {
+    for (const options of [undefined, {}, { preview: null }]) {
+      withProjectRoot((root) => {
+        const state = run(byDefault(fresh(), options), { settingsGradle, projectRoot: root });
+        assert.deepEqual(state.properties, [{ type: 'property', key: 'android.minSdkVersion', value: '29' }]);
+        assert.equal(state.buildGradle, BUILD_GRADLE);
+        assert.equal(state.settingsGradle, settingsGradle);
+      });
+    }
+  }
+});
+
+test('a preview adds the preview repository only, and dropping it restores the scripts', () => {
+  const byDefault = loadDefaultPlugin();
+  for (const settingsGradle of ['rootProject.name = "example"\n', SETTINGS_GRADLE]) {
+    const previewed = run(byDefault(fresh(), { preview: '0.25.0-dev.abcdef123456.42' }), { settingsGradle });
+    const scripts = previewed.settingsGradle + previewed.buildGradle;
+    assert.equal((scripts.match(/maven\.xybrid\.dev\/previews/g) || []).length, 1);
+    assert.doesNotMatch(scripts, /maven\.xybrid\.dev\/releases/);
+    const back = run(byDefault(fresh()), previewed);
+    assert.equal(back.settingsGradle, settingsGradle);
+    assert.equal(back.buildGradle, BUILD_GRADLE);
+    assert.equal(back.properties.some((p) => p.key === 'xybridKotlinPreview'), false);
+  }
+});
+
+test('includeStable adds API 29 and a filtered stable repository to project builds', () => {
   const config = plugin(fresh());
   const state = run(config, { settingsGradle: 'rootProject.name = "example"\n' });
   assert.equal(state.properties.find((p) => p.key === 'android.minSdkVersion').value, '29');

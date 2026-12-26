@@ -29,14 +29,12 @@
 #             confirms it resolves from pub.dev.
 #   maven   — generates a minimal Gradle project that depends on
 #             `ai.xybrid:xybrid-kotlin:<version>` and resolves its AAR
-#             exclusively through the registry that serves that version:
-#             Maven Central through 0.23.0, the Xybrid Maven repository
-#             (`https://maven.xybrid.dev/releases`, override with
-#             MAVEN_BASE_URL) after it. Gradle must resolve the AAR file
+#             exclusively from Maven Central. Gradle must resolve the AAR file
 #             itself; a report that merely names the coordinate is not enough.
-#             For full checksum/signature/resolution verification of a Xybrid
-#             release, run
-#             `python3 tools/scripts/maven.py verify --channel stable --version <v>`
+#             Central serves a release some time after it is published
+#             (~10-60 min); until then the test says it is not there yet.
+#             For full checksum/signature/resolution verification, run
+#             `python3 tools/scripts/maven.py verify --channel stable --version <v> --central`
 #             (it verifies signatures against tools/scripts/maven-signing-keys.asc;
 #             pass `--public-key <signing-key.asc>` or set GPG_PUBLIC_KEY to
 #             use another key).
@@ -294,26 +292,13 @@ EOF
 }
 
 # =============================================================================
-# Xybrid Maven repository — gradle dependencies against maven.xybrid.dev
+# Maven Central — Gradle resolution of the Kotlin SDK's AAR
 # =============================================================================
 test_maven() {
-    # Kotlin releases through 0.23.0 are on Maven Central; later ones ship
-    # from the Xybrid Maven repository (0.24.0 was never on Central).
-    local repository
-    if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
-        DETAIL[maven]="cannot tell which registry serves version ${VERSION}"
-        return 1
-    fi
-    local major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
-    if (( major == 0 && (minor < 23 || (minor == 23 && patch == 0)) )); then
-        repository="https://repo1.maven.org/maven2"
-    else
-        local base="${MAVEN_BASE_URL:-https://maven.xybrid.dev}"
-        repository="${base%/}/releases"
-    fi
+    local repository="https://repo.maven.apache.org/maven2"
     local pom_url="${repository}/ai/xybrid/xybrid-kotlin/${VERSION}/xybrid-kotlin-${VERSION}.pom"
     if ! curl -sf -o /dev/null "$pom_url"; then
-        DETAIL[maven]="ai.xybrid:xybrid-kotlin:${VERSION} not yet available at ${repository}"
+        DETAIL[maven]="ai.xybrid:xybrid-kotlin:${VERSION} not on Maven Central (yet?)"
         return 1
     fi
     local dir="$WORK/maven"
@@ -352,9 +337,9 @@ EOF
     if (cd "$dir" && GRADLE_USER_HOME="$WORK/maven-gradle" gradle resolveXybrid --console=plain) \
             > "$WORK/maven.log" 2>&1 \
             && grep -qx "XYBRID_RESOLVED_AAR=xybrid-kotlin-${VERSION}.aar" "$WORK/maven.log"; then
-        DETAIL[maven]="resolved the ${VERSION} AAR from ${repository}"
+        DETAIL[maven]="resolved the ${VERSION} AAR from Maven Central"
     else
-        DETAIL[maven]="Gradle did not resolve the ${VERSION} AAR from ${repository} (see $WORK/maven.log)"
+        DETAIL[maven]="Gradle did not resolve the ${VERSION} AAR from Maven Central (see $WORK/maven.log)"
         tail -30 "$WORK/maven.log" | sed 's/^/  | /'
         return 1
     fi

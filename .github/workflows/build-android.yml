@@ -295,7 +295,7 @@ jobs:
         working-directory: bindings/kotlin
         run: ./gradlew compileReleaseKotlin compileDebugKotlin testDebugUnitTest --console=plain --stacktrace
 
-  # Xybrid Maven publication integration: unit tests for the publisher plus a
+  # Android Maven publication integration: unit tests for the publisher plus a
   # localhost-served Android app that resolves the stable and preview channels
   # exclusively through isolated Gradle homes, compiles, checks all three ABIs
   # and proves a missing artifact fails resolution. Builds no native code.

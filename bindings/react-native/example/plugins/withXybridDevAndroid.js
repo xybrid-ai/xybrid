@@ -1,8 +1,8 @@
 // Expo config plugin for building @xybrid/react-native from LOCAL repo source
 // in this monorepo. Applied via app.json `plugins`.
 //
-// It composes the package's opt-in plugin (API 29, filtered Xybrid Maven
-// repository, optional preview selection and idempotent prebuilds) with the
+// It composes the package's opt-in plugin (API 29, optional preview selection
+// with its filtered repository, and idempotent prebuilds) with the
 // local-development touch this example needs: mavenLocal() first, so the app
 // links the Kotlin SDK published from working-tree source
 // (`./gradlew publishToMavenLocal` in bindings/kotlin) instead of a release.

@@ -68,12 +68,12 @@ class PublishDependencyOrderTests(unittest.TestCase):
         publish_steps = steps(job)
         wait = next(
             i for i, step in enumerate(publish_steps)
-            if "Wait for the Kotlin SDK in the Xybrid Maven repository" in step
+            if "Wait for the Kotlin SDK on Maven Central" in step
         )
         stage = next(i for i, step in enumerate(publish_steps) if "npm stage publish" in step)
         self.assertLess(wait, stage)
         self.assertIn("maven.py verify --channel stable", publish_steps[wait])
-        self.assertIn('--base-url "$MAVEN_BASE_URL"', publish_steps[wait])
+        self.assertIn("--central", publish_steps[wait])
         self.assertIn('exit 1', publish_steps[wait])
 
     def test_maven_publication_separates_privileges_and_reuses_the_bundle(self):
@@ -83,19 +83,18 @@ class PublishDependencyOrderTests(unittest.TestCase):
         preserve = jobs["maven-preserve"]
         publish = jobs["publish-kotlin"]
         verify = jobs["verify-kotlin-maven"]
-        # Gradle execution gets no signing or R2 credentials.
+        # Gradle execution gets no signing or Central credentials.
         self.assertNotIn("environment:", bundle)
-        for absent in ("GPG_", "R2_MAVEN_ACCESS_KEY_ID", "R2_MAVEN_SECRET_ACCESS_KEY", "ZZZ_"):
+        for absent in ("GPG_", "OSSRH_", "ZZZ_"):
             self.assertNotIn(absent, bundle)
         self.assertIn("publishAllPublicationsToStagingRepository", bundle)
         self.assertIn("maven.py validate --channel stable", bundle)
         self.assertIn("xybrid-maven-v${VERSION}.zip", bundle)
         self.assertIn("gh release view", bundle)
-        # Signing gets GPG secrets only, not R2.
+        # Signing gets GPG secrets only, not the Central token.
         self.assertIn("GPG_PRIVATE_KEY", sign)
         self.assertIn("GPG_PASSPHRASE", sign)
-        self.assertNotIn("R2_MAVEN_ACCESS_KEY_ID", sign)
-        self.assertNotIn("R2_MAVEN_SECRET_ACCESS_KEY", sign)
+        self.assertNotIn("OSSRH_", sign)
         self.assertIn("maven.py stage", sign)
         self.assertIn("--bundle-out", sign)
         self.assertIn("needs.maven-bundle.outputs.exists != 'true'", sign)
@@ -104,21 +103,23 @@ class PublishDependencyOrderTests(unittest.TestCase):
         self.assertIn("gh release upload", preserve)
         self.assertNotIn("--clobber", preserve)
         self.assertIn("needs.maven-bundle.outputs.exists != 'true'", preserve)
-        # R2 publication gets R2 secrets only, never production GPG keys.
-        self.assertIn("R2_MAVEN_ACCESS_KEY_ID", publish)
-        self.assertIn("R2_MAVEN_SECRET_ACCESS_KEY", publish)
+        # Publication gets the Central token only, never production GPG keys.
+        self.assertIn("MAVEN_CENTRAL_USERNAME: ${{ secrets.OSSRH_USERNAME }}", publish)
+        self.assertIn("MAVEN_CENTRAL_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}", publish)
         self.assertNotIn("GPG_PRIVATE_KEY", publish)
         self.assertNotIn("GPG_PASSPHRASE", publish)
-        self.assertIn("maven-requirements.txt", publish)
         self.assertIn("gh release download", publish)
         self.assertIn("maven.py validate --bundle --channel stable", publish)
-        self.assertIn("maven.py publish --dry-run --channel stable", publish)
-        self.assertIn("maven.py publish --channel stable", publish)
-        self.assertIn("--bundle", publish)
+        self.assertLess(
+            publish.index("maven.py validate --bundle --channel stable"),
+            publish.index("maven.py publish-central --version"),
+        )
+        self.assertIn('--bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"', publish)
         # Public verification needs publication and checks the real repository.
         self.assertIn("publish-kotlin", needs(verify))
         self.assertIn("maven.py verify --channel stable", verify)
-        self.assertNotIn("R2_MAVEN_", verify)
+        self.assertIn("--central --wait-minutes", verify)
+        self.assertNotIn("OSSRH_", verify)
         self.assertNotIn("GPG_PRIVATE_KEY", verify)
         # npm staging depends on successful public verification.
         self.assertIn("verify-kotlin-maven", needs(jobs["publish-npm"]))
@@ -137,7 +138,9 @@ class PublishDependencyOrderTests(unittest.TestCase):
         self.assertIn("source_sha256: ${{ steps.gate.outputs.source_sha256 }}", bundle)
         self.assertIn("GATED_SHA256: ${{ needs.maven-bundle.outputs.source_sha256 }}", sign)
         self.assertIn('[ "$actual" != "$GATED_SHA256" ]', sign)
-        # The R2 client is pinned.
+        # Nothing in a release needs the R2 repository, which is not live.
+        self.assertNotRegex(WORKFLOW.read_text(), r"R2_MAVEN_|maven\.xybrid\.dev")
+        # The preview workflow's R2 client is pinned.
         requirements = (ROOT / "tools/scripts/maven-requirements.txt").read_text(encoding="utf-8")
         self.assertRegex(requirements, r"(?m)^boto3==[0-9]+\.[0-9]+\.[0-9]+$")
 

@@ -44,8 +44,8 @@ npx expo run:android
 ```
 
 The config plugin in `plugins/withXybridDevAndroid.js` composes the shipped
-opt-in plugin (API 29 minimum, filtered Xybrid Maven repositories, optional
-`preview` selection and idempotent prebuilds) and puts `mavenLocal()` first, so
+opt-in plugin (API 29 minimum, optional `preview` selection with its filtered
+repository, and idempotent prebuilds) and puts `mavenLocal()` first, so
 the app links the Kotlin SDK you just published: in `allprojects.repositories`,
 or in `settings.gradle`'s `dependencyResolutionManagement.repositories` when
 settings owns the repositories (`PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS`). If

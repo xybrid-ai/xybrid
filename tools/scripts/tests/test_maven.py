@@ -1,13 +1,16 @@
 """Tests for tools/scripts/maven.py, the Android Maven publisher.
 
 The network path is exercised against an in-memory S3 store with conditional
-write semantics and against a localhost HTTP server; signing tests skip when
-gpg is not installed. No real R2 account or production credentials are used.
+write semantics and against localhost HTTP servers, one of which stands in for
+Maven Central's Publisher API; signing tests skip when gpg is not installed. No
+real R2 or Central account and no production credentials are used.
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import email
 import functools
 import hashlib
 import http.server
@@ -20,6 +23,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -906,9 +910,176 @@ class VerifyTests(unittest.TestCase):
             with self.assertRaisesRegex(maven.MavenError, "missing published object"):
                 maven.verify_repository("preview", PREVIEW_VERSION, base_url=base_url, resolve=False)
 
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_verify_central_reads_its_root_and_ignores_its_metadata(self):
+        repo, _source, public_key = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        # Central's own maven-metadata.xml can lag behind a release.
+        self.assertFalse((repo / maven.COORDINATE_PATH / maven.METADATA_NAME).exists())
+        central = self.serve(repo)
+        summary = maven.verify_repository(
+            "stable", STABLE_VERSION, central=central, public_key=public_key, resolve=False
+        )
+        self.assertEqual(summary["repositoryUrl"], central)
+        with self.assertRaisesRegex(maven.MavenError, "only stable releases"):
+            maven.verify_repository("preview", PREVIEW_VERSION, central=central, resolve=False)
+        # A file Central does not serve yet can be waited for; a wrong one cannot.
+        signature = repo / maven.COORDINATE_PATH / STABLE_VERSION / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}.aar.asc"
+        original = signature.read_bytes()
+        signature.unlink()
+        with self.assertRaises(maven.MissingObject):
+            maven.verify_repository("stable", STABLE_VERSION, central=central, public_key=public_key, resolve=False)
+        signature.write_bytes(original + b"tampered")
+        with self.assertRaises(maven.MavenError) as raised:
+            maven.verify_repository("stable", STABLE_VERSION, central=central, public_key=public_key, resolve=False)
+        self.assertNotIsInstance(raised.exception, maven.MissingObject)
+
+    def test_verify_waits_only_for_missing_files(self):
+        argv = ["verify", "--channel", "stable", "--version", STABLE_VERSION, "--central", "--wait-minutes", "5"]
+        done = {"repositoryUrl": maven.CENTRAL_REPOSITORY}
+        with mock.patch.object(maven.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(maven, "verify_repository", side_effect=[maven.MissingObject("pom"), done]) as verify:
+                self.assertEqual(maven.main(argv), 0)
+            self.assertEqual(verify.call_args.kwargs["central"], maven.CENTRAL_REPOSITORY)
+            sleep.assert_called_once()
+            with mock.patch.object(maven, "verify_repository", side_effect=maven.MavenError("bad")) as verify, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(maven.main(argv), 1)
+            verify.assert_called_once()
+
     def test_verify_rejects_insecure_non_local_base_url(self):
         with self.assertRaises(maven.MavenError):
             maven.repository_url("http://maven.xybrid.dev", "stable")
+
+
+class FakeCentral(http.server.BaseHTTPRequestHandler):
+    """The Publisher API's upload, status and published calls, and the public
+    repository's POM, driven by the attributes a test sets on the server."""
+
+    def log_message(self, *_args):
+        pass
+
+    def reply(self, status, body):
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def handle_request(self):
+        server = self.server
+        url = urllib.parse.urlparse(self.path)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        name = url.path.rsplit("/", 1)[-1]
+        server.requests.append(f"{self.command} {name}")
+        if name.endswith(".pom"):
+            return self.reply(200 if server.public else 404, "")
+        if self.headers.get("Authorization") != server.authorization:
+            return self.reply(401, "bad token")
+        if name == "published":
+            return self.reply(200, json.dumps({"published": server.published}))
+        if name == "upload":
+            server.query = urllib.parse.parse_qs(url.query)
+            header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode("ascii")
+            (part,) = email.message_from_bytes(header + body).get_payload()
+            server.field = part.get_param("name", header="Content-Disposition")
+            with zipfile.ZipFile(io.BytesIO(part.get_payload(decode=True))) as archive:
+                server.uploaded = {member: archive.read(member) for member in archive.namelist()}
+            return self.reply(*server.upload)
+        status, answer = server.statuses.pop(0) if len(server.statuses) > 1 else server.statuses[0]
+        return self.reply(status, json.dumps(answer))
+
+    do_GET = do_POST = handle_request
+
+
+@unittest.skipUnless(gpg_available(), "gpg not installed")
+class PublishCentralTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.repo, _source, cls.public_key = stable_signed_repo(STABLE_VERSION)
+        cls.addClassCleanup(shutil.rmtree, cls.repo.parent, ignore_errors=True)
+        cls.bundle = cls.repo.parent / f"xybrid-maven-v{STABLE_VERSION}.zip"
+
+    def setUp(self):
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeCentral)
+        self.server.requests = []
+        self.server.public = self.server.published = False
+        self.server.authorization = "Bearer " + base64.b64encode(b"user:secret").decode()
+        self.server.upload = (201, "28570f16-da32-4c14-bd2e-c1acc0782365")
+        self.server.uploaded = None
+        self.server.statuses = [(200, {"deploymentState": "PUBLISHED"})]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def publish(self, *, password="secret", timeout=30.0, bundle=None):
+        base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                return maven.publish_central(
+                    bundle or self.bundle, STABLE_VERSION, username="user", password=password,
+                    public_key=self.public_key, timeout=timeout, poll=0.01, api=f"{base}/api", repository=f"{base}/maven2",
+                )
+        finally:
+            self.output = output.getvalue()
+            self.assertNotIn("secret", self.output)
+            self.assertNotIn(self.server.authorization.split()[1], self.output)
+
+    def test_uploads_the_preserved_files_and_waits_until_published(self):
+        states = ("PENDING", "VALIDATING", "PUBLISHING", "PUBLISHED")
+        self.server.statuses = [(200, {"deploymentState": state}) for state in states]
+        self.server.statuses.insert(2, (503, {}))  # one dropped poll decides nothing
+        self.assertEqual(self.publish()["outcome"], "published")
+        self.assertEqual(self.server.requests.count("POST status"), 5)
+        self.assertEqual(self.server.field, "bundle")
+        self.assertEqual(self.server.query["publishingType"], ["AUTOMATIC"])
+        # Exactly the signed, preserved files: no manifest, which Central's
+        # layout has no place for.
+        with zipfile.ZipFile(self.bundle) as archive:
+            preserved = {name: archive.read(name) for name in archive.namelist()}
+        for name in (maven.MANIFEST_NAME, maven.MANIFEST_SIGNATURE):
+            del preserved[name]
+        self.assertEqual(self.server.uploaded, preserved)
+
+    def test_a_version_central_has_is_never_uploaded_again(self):
+        for public, published in ((True, False), (False, True)):
+            with self.subTest(public=public, published=published):
+                self.server.public, self.server.published = public, published
+                self.assertEqual(self.publish()["outcome"], "already published")
+                self.assertNotIn("POST upload", self.server.requests)
+
+    def test_a_rejected_deployment_fails_with_centrals_reasons(self):
+        self.server.statuses = [
+            (200, {"deploymentState": "VALIDATING"}),
+            (200, {"deploymentState": "FAILED", "errors": {"pkg:maven/x@1": ["Publishing limit reached"]}}),
+        ]
+        with self.assertRaisesRegex(maven.MavenError, "(?s)rejected.*Publishing limit reached"):
+            self.publish()
+
+    def test_a_deployment_that_never_publishes_times_out_with_its_id(self):
+        self.server.statuses = [(200, {"deploymentState": "PUBLISHING"})]
+        with self.assertRaisesRegex(maven.MavenError, r"28570f16-.*last state: PUBLISHING"):
+            self.publish(timeout=0.05)
+
+    def test_a_refused_upload_or_token_stops_at_once(self):
+        self.server.upload = (400, "namespace not allowed")
+        with self.assertRaisesRegex(maven.MavenError, "HTTP 400.*namespace not allowed"):
+            self.publish()
+        with self.assertRaisesRegex(maven.MavenError, "HTTP 401"):
+            self.publish(password="wrong")
+        with self.assertRaisesRegex(maven.MavenError, "MAVEN_CENTRAL_USERNAME"):
+            self.publish(password="")
+        self.assertNotIn("POST status", self.server.requests)
+
+    def test_a_tampered_bundle_never_reaches_central(self):
+        tampered = self.repo.parent / "tampered.zip"
+        with zipfile.ZipFile(self.bundle) as source, zipfile.ZipFile(tampered, "w") as target:
+            for name in source.namelist():
+                target.writestr(name, source.read(name) + (b"x" if name.endswith(".aar") else b""))
+        with self.assertRaises(maven.MavenError):
+            self.publish(bundle=tampered)
+        self.assertEqual(self.server.requests, [])
 
 
 if __name__ == "__main__":
