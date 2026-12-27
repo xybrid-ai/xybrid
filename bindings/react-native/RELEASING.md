@@ -58,6 +58,7 @@ If the Kotlin publication fails, read the `publish-kotlin` /
 recovery; never regenerate signatures once it exists. Once Maven Central serves
 the version, rerun the failed jobs in the original release run
 (`gh run rerun <run-id> --failed`), then approve the staged package on npm.
+This does not work for 0.25.0, whose jobs still publish to R2.
 
 `publish-npm` is **off** until the repository variable `NPM_PUBLISH_ENABLED`
 is `true`.

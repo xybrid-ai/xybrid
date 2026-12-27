@@ -934,14 +934,52 @@ class VerifyTests(unittest.TestCase):
             maven.verify_repository("stable", STABLE_VERSION, central=central, public_key=public_key, resolve=False)
         self.assertNotIsInstance(raised.exception, maven.MissingObject)
 
-    def test_verify_waits_only_for_missing_files(self):
+    def test_a_read_skips_cached_misses_and_outlasts_a_busy_repository(self):
+        targets = []
+
+        class Repository(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                targets.append(self.path)
+                status, body, length = answers.pop(0)
+                self.send_response(status)
+                self.send_header("Content-Length", str(length))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Repository)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/a.pom"
+        with mock.patch.object(maven.time, "sleep"):
+            # Throttled, then cut short, then complete.
+            answers = [(429, b"", 0), (200, b"<pro", 9), (200, b"<project>", 9)]
+            self.assertEqual(maven._http_get(url), b"<project>")
+            for answer in ((503, b"", 0), (200, b"<pro", 9)):
+                answers = [answer] * 3
+                with self.assertRaises(maven.Unreachable):
+                    maven._http_get(url)
+            answers = [(404, b"", 0)]
+            with self.assertRaises(maven.MissingObject):
+                maven._http_get(url)
+        # A CDN caches a 404 by the whole URL, so no two requests share one,
+        # and none uses the plain URL that Gradle requests.
+        self.assertEqual({target.split("?")[0] for target in targets}, {"/a.pom"})
+        self.assertEqual(len(set(targets)), 10)
+        self.assertNotIn("/a.pom", targets)
+
+    def test_verify_waits_only_for_missing_or_unreachable_files(self):
         argv = ["verify", "--channel", "stable", "--version", STABLE_VERSION, "--central", "--wait-minutes", "5"]
         done = {"repositoryUrl": maven.CENTRAL_REPOSITORY}
         with mock.patch.object(maven.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO()):
-            with mock.patch.object(maven, "verify_repository", side_effect=[maven.MissingObject("pom"), done]) as verify:
+            waits = [maven.MissingObject("pom"), maven.Unreachable("429"), done]
+            with mock.patch.object(maven, "verify_repository", side_effect=waits) as verify:
                 self.assertEqual(maven.main(argv), 0)
             self.assertEqual(verify.call_args.kwargs["central"], maven.CENTRAL_REPOSITORY)
-            sleep.assert_called_once()
+            self.assertEqual(sleep.call_count, 2)
             with mock.patch.object(maven, "verify_repository", side_effect=maven.MavenError("bad")) as verify, \
                     contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(maven.main(argv), 1)
@@ -962,7 +1000,8 @@ class FakeCentral(http.server.BaseHTTPRequestHandler):
     def reply(self, status, body):
         data = body.encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Length", str(len(data)))
+        # A 502 is cut short, like a gateway's that drops the connection.
+        self.send_header("Content-Length", str(len(data) + (9 if status == 502 else 0)))
         self.end_headers()
         self.wfile.write(data)
 
@@ -1029,9 +1068,9 @@ class PublishCentralTests(unittest.TestCase):
     def test_uploads_the_preserved_files_and_waits_until_published(self):
         states = ("PENDING", "VALIDATING", "PUBLISHING", "PUBLISHED")
         self.server.statuses = [(200, {"deploymentState": state}) for state in states]
-        self.server.statuses.insert(2, (503, {}))  # one dropped poll decides nothing
+        self.server.statuses[2:2] = [(503, {}), (502, {})]  # a failed poll decides nothing
         self.assertEqual(self.publish()["outcome"], "published")
-        self.assertEqual(self.server.requests.count("POST status"), 5)
+        self.assertEqual(self.server.requests.count("POST status"), 6)
         self.assertEqual(self.server.field, "bundle")
         self.assertEqual(self.server.query["publishingType"], ["AUTOMATIC"])
         # Exactly the signed, preserved files: no manifest, which Central's

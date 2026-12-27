@@ -47,7 +47,10 @@ Coordinates are unchanged: `ai.xybrid:xybrid-kotlin:<version>`.
     checks and a real Gradle resolution through an isolated Gradle home. With
     `--central` it checks Maven Central, whose `maven-metadata.xml` is skipped
     because Central rebuilds it after the version resolves; `--wait-minutes`
-    keeps retrying while files are still missing.
+    keeps retrying while files are missing or cannot be read. Central's CDN
+    keeps a `404` for up to an hour, so `maven.py` adds a unique query to every
+    request. Do the same when checking by hand (`curl -I "<url>?$RANDOM"`): a
+    plain request made too early hides the file from later ones.
   The R2 client is the pinned `boto3` in
   `tools/scripts/maven-requirements.txt`.
 
@@ -121,13 +124,20 @@ publication's OIDC token requires:
   artifact, so `gh run rerun <run-id> --failed` works for the 30 days GitHub
   allows; after that, a fresh dispatch reuses the preserved bundle.
 
+0.25.0 is the exception: its tag still publishes to R2, so neither a rerun nor
+a dispatch can publish its Kotlin SDK or stage its React Native package. Upload
+the Kotlin files by hand, as above. React Native waits for the next release.
+
 **Signatures verify against committed keys.** `tools/scripts/maven-signing-keys.asc`
 holds the public keys allowed to sign stable releases; `maven.py` verifies
 against it by default, and every release job reads it from the release tag.
 No job needs the private key or an exported key to verify, so a recovery long
 after the release, or after the signing key is rotated, still verifies the
-preserved bundle. To rotate: add the new public key to the file in a reviewed
-pull request before the first release it signs, and keep retired keys in it.
+preserved bundle. To rotate: send the new public key to a
+[keyserver Central reads](https://central.sonatype.org/publish/requirements/gpg/)
+(`gpg --keyserver keyserver.ubuntu.com --send-keys <fingerprint>`), or Central
+rejects what it signs. Add it to the file in a reviewed pull request before the
+first release it signs, and keep retired keys in it.
 
 ### Previews (not provisioned)
 

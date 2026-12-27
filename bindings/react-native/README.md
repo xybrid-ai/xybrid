@@ -61,6 +61,9 @@ cd ios && pod install
   }
   ```
 
+  Releases before 0.25.0 have no plugin. With one of those, install
+  `expo-build-properties` and set its `android.minSdkVersion` to 29 instead.
+
 ### Kotlin SDK previews (maintainers)
 
 Previews are not available yet: their repository,

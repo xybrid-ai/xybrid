@@ -149,6 +149,11 @@ class MissingObject(MavenError):
     """A published file the repository does not serve, or not yet."""
 
 
+class Unreachable(MavenError):
+    """A published file that could not be read, for a reason that can pass:
+    throttling, a server error or a broken download."""
+
+
 # ---------------------------------------------------------------------------
 # Versions, paths and checksums
 
@@ -955,10 +960,11 @@ def _central_request(
         headers["Content-Type"] = content_type
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as error:
-        return error.code, error.read().decode("utf-8", "replace")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.status, response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode("utf-8", "replace")
     except http.client.HTTPException as error:
         raise OSError(f"broken HTTP response: {error!r}") from error
 
@@ -967,7 +973,7 @@ def _on_central(version: str, repository: str) -> bool:
     """Whether Maven Central already serves this version's POM."""
     url = f"{repository}/{COORDINATE_PATH}/{version}/{ARTIFACT_ID}-{version}.pom"
     try:
-        _http_get(url)
+        _http_get(url, attempts=6)
     except MissingObject:
         return False
     return True
@@ -1651,9 +1657,14 @@ def repository_url(base_url: str, channel: str) -> str:
 
 
 def _http_get(url: str, *, attempts: int = 3) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "xybrid-maven-verify/1"})
     last_error: Optional[Exception] = None
     for attempt in range(1, attempts + 1):
+        # The CDN in front of Maven Central keeps a 404 for up to an hour. A
+        # query of its own makes each request read the repository instead, and
+        # leaves no cached 404 on the URL that Gradle and later jobs use.
+        request = urllib.request.Request(
+            f"{url}?{uuid.uuid4().hex}", headers={"User-Agent": "xybrid-maven-verify/1"}
+        )
         try:
             with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
                 if response.status != 200:
@@ -1663,11 +1674,11 @@ def _http_get(url: str, *, attempts: int = 3) -> bytes:
             if error.code == 404:
                 raise MissingObject(f"missing published object: {url}") from error
             last_error = error
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (http.client.HTTPException, OSError) as error:
             last_error = error
         if attempt != attempts:
-            time.sleep(0.5 * attempt)
-    raise MavenError(f"could not fetch {url}: {last_error}")
+            time.sleep(0.5 * 2 ** (attempt - 1))
+    raise Unreachable(f"could not fetch {url}: {last_error!r}")
 
 
 def _verify_downloaded_checksums(
@@ -1683,7 +1694,7 @@ def _verify_downloaded_checksums(
             sidecar = _http_get(sidecar_url).decode("utf-8").strip().lower()
         except MavenError as error:
             if algorithm in required:
-                raise type(error)(f"missing required checksum {relative}.{algorithm}") from error
+                raise type(error)(f"missing required checksum {relative}.{algorithm}: {error}") from error
             continue
         fetched += 1
         actual = checksum_bytes(data, algorithm)
@@ -2091,7 +2102,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         central=CENTRAL_REPOSITORY if args.central else None,
                     )
                     break
-                except MissingObject as error:
+                except (MissingObject, Unreachable) as error:
                     if time.monotonic() >= deadline:
                         raise
                     print(f"Not complete yet, checking again in 30 s: {error}", flush=True)

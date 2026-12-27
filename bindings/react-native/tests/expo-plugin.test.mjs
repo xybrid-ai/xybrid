@@ -508,6 +508,29 @@ test('the example dev plugin keeps mavenLocal() ahead of the managed repositorie
   }
 });
 
+test('the example puts mavenLocal() first with no options, when the shared plugin adds no repository', async () => {
+  const dev = withFakeModules(() => {
+    delete require.cache[require.resolve('../example/plugins/withXybridDevAndroid')];
+    return require('../example/plugins/withXybridDevAndroid');
+  });
+  const prebuild = (buildGradle) =>
+    withProjectRoot((projectRoot) =>
+      run(dev(fresh()), { projectRoot, settingsGradle: "rootProject.name = 'example'\n", buildGradle }),
+    );
+  const first = prebuild(BUILD_GRADLE);
+  await first.finalized;
+  assert.match(
+    first.buildGradle,
+    /allprojects \{\n {2}repositories \{\n {4}mavenLocal\(\)[^\n]*\n {4}google\(\)\n {4}mavenCentral\(\)\n {2}\}/,
+  );
+  const second = prebuild(first.buildGradle);
+  await second.finalized;
+  assert.equal(second.buildGradle, first.buildGradle);
+  // With no block to put it in, prebuild stops rather than let the app build
+  // against a released SDK.
+  await assert.rejects(prebuild('buildscript { }\n').finalized, /no allprojects \{ repositories \{ \} \} block for mavenLocal/);
+});
+
 test('the example dev plugin keeps same-line Gradle code out of its comment', () => {
   const dev = loadDevPlugin();
   let buildGradle = 'allprojects { repositories { google() } }\n';
