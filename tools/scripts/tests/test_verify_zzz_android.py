@@ -1070,14 +1070,14 @@ class WorkflowHygieneTests(unittest.TestCase):
         gate = blocks[first(blocks, "verify_zzz_android.py aar")]
         self.assertIn("bindings/kotlin/build/outputs/aar/xybrid-kotlin-release.aar", gate)
         self.assertIn("--readelf readelf --speech --min-sdk 29", gate)
-        # R2 publication downloads the preserved bundle and holds no GPG key;
-        # the public verifier checks the repository after publication.
+        # Central publication downloads the preserved bundle and holds no GPG
+        # key; the public verifier checks Central after publication.
         publish = job(text, "publish-kotlin")
         self.assertNotIn("GPG_PRIVATE_KEY", publish)
         self.assertNotIn("GPG_PASSPHRASE", publish)
         self.assertIn("gh release download", publish)
         self.assertIn("maven.py validate --bundle --channel stable", publish)
-        self.assertIn("maven.py publish --channel stable", publish)
+        self.assertIn("maven.py publish-central --version", publish)
         verify = job(text, "verify-kotlin-maven")
         self.assertIn("maven.py verify --channel stable", verify)
 

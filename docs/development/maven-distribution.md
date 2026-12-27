@@ -1,13 +1,17 @@
-# Android Maven distribution (Cloudflare R2)
+# Android Maven distribution
 
-The Android SDK `ai.xybrid:xybrid-kotlin` is published from one Cloudflare R2
-bucket, `xybrid-maven`, behind the custom domain `https://maven.xybrid.dev`.
-There is no JitPack, no Worker, no database and no dedicated Maven server.
+Stable releases of the Android SDK `ai.xybrid:xybrid-kotlin` are published to
+Maven Central. Apps need only `mavenCentral()`.
 
-| Channel | Object prefix | Public URL | Retention | Signing |
-|---|---|---|---|---|
-| Stable | `releases/` | `https://maven.xybrid.dev/releases` | Permanent, immutable | GPG required |
-| Preview | `previews/` | `https://maven.xybrid.dev/previews` | 30 days (lifecycle rule) | Unsigned |
+| Channel | Repository | State | Signing |
+|---|---|---|---|
+| Stable | Maven Central | Live, permanent, immutable | GPG required |
+| Preview | `https://maven.xybrid.dev/previews` (Cloudflare R2) | **Not live**: nothing is provisioned | Unsigned, 30 days |
+
+0.25.0 was built for a stable repository on the same R2 bucket
+(`https://maven.xybrid.dev/releases`), which was never provisioned. `maven.py`
+can still publish there as a fallback, but no workflow does, and nothing should
+point users to it. There is no JitPack, no Worker and no dedicated Maven server.
 
 Coordinates are unchanged: `ai.xybrid:xybrid-kotlin:<version>`.
 
@@ -22,18 +26,32 @@ Coordinates are unchanged: `ai.xybrid:xybrid-kotlin:<version>`.
   `publishToMavenLocal` are unchanged. Previews pass the validated
   `-PxybridPreviewVersion=<version>` Gradle property without editing committed
   manifests.
-- `tools/scripts/maven.py` is the single publisher for both channels:
+- `tools/scripts/maven.py` is the publisher:
   - `stage` generates/validates a local repository, signs stable artifacts and
     writes the signed publication manifest and preserved bundle;
   - `validate` checks coordinates, versions, allowlisted files, checksums,
     signatures and the manifest (traversal and symlinks are rejected);
-  - `publish --dry-run` prints the exact conditional-write plan without
+  - `publish-central` validates a preserved bundle, uploads its signed files
+    (without the bundle's own manifest, which Central rejects) through the
+    [Central Portal API](https://central.sonatype.org/publish/publish-portal-api/)
+    and waits until Central has published them. A version Central already has is
+    skipped. A deployment that fails validation fails the command with Central's
+    reasons;
+  - `publish` writes to R2 (previews, and the unused stable fallback):
+    `publish --dry-run` prints the exact conditional-write plan without
     credentials; `publish` uploads versioned objects with `If-None-Match: *`,
     skips identical retries, rejects conflicting bytes, merges stable
     `maven-metadata.xml` with `If-Match` and retries conflicts, publishes
     mutable metadata last and never deletes anything;
   - `verify` performs anonymous HTTPS downloads, checksum/signature/metadata
-    checks and a real Gradle resolution through an isolated Gradle home.
+    checks and a real Gradle resolution through an isolated Gradle home. With
+    `--central` it checks Maven Central, whose `maven-metadata.xml` is skipped
+    because Central rebuilds it after the version resolves; `--wait-minutes`
+    keeps retrying while files are missing or cannot be read, and `--bundle`
+    requires the artifacts to be the ones in that preserved bundle. Central's CDN
+    keeps a `404` for up to an hour, so `maven.py` adds a unique query to every
+    request. Do the same when checking by hand (`curl -I "<url>?$RANDOM"`): a
+    plain request made too early hides the file from later ones.
   The R2 client is the pinned `boto3` in
   `tools/scripts/maven-requirements.txt`.
 
@@ -43,7 +61,7 @@ Coordinates are unchanged: `ai.xybrid:xybrid-kotlin:<version>`.
 AAR, `verify_zzz_android.py`, `release-prep`'s Gradle replay) and separates the
 publication into jobs with different privileges:
 
-1. `maven-bundle` (Gradle only, no signing/R2 secrets) validates the release
+1. `maven-bundle` (Gradle only, no signing/Central secrets) validates the release
    tag's `xybrid-android-<tag>.zip`, stages it, builds/gates the AAR, generates
    the unsigned Maven repository and uploads it as a workflow artifact. It
    hands the gated zip's SHA-256 to the signer.
@@ -59,24 +77,37 @@ publication into jobs with different privileges:
 3. `maven-preserve` (GitHub contents write only) attaches the bundle to the
    existing release with `gh release upload` and no `--clobber`; an existing
    asset is left untouched.
-4. `publish-kotlin` (R2 secrets only, environment `maven-publish`) downloads
-   and validates the preserved bundle, plans a dry run, then uploads versioned
-   objects and merges metadata last.
-5. `verify-kotlin-maven` (no secrets) verifies the whole publication through
-   the public HTTPS repository, including Gradle resolution.
+4. `publish-kotlin` (Central token only, environment `maven-publish`) downloads
+   and validates the preserved bundle, uploads it to Maven Central and waits up
+   to an hour for Central to publish it.
+5. `verify-kotlin-maven` (no secrets) waits up to an hour for Maven Central to
+   serve the version, then verifies the whole publication, including Gradle
+   resolution, and that its artifacts are the ones in the preserved bundle. If
+   they are not, someone published other files under this version: it cannot be
+   replaced, so release a new one.
 6. `publish-npm` runs only after `verify-kotlin-maven` and re-verifies the
    complete Android artifact before staging the React Native package.
 
 **Recovery is always from the preserved bundle.** If
 `xybrid-maven-v<version>.zip` exists on the GitHub release, later runs reuse it:
-no artifacts are rebuilt and no signatures are regenerated. Parts of an
-interrupted upload are skipped byte-for-byte and missing objects are resumed;
-conflicting bytes for an existing immutable path stop publication. A missing,
-corrupt or mismatched bundle after partial publication fails safely: check the
-release asset's checksum/commit/source zip, restore the preserved bundle from
-backup if available, or cut a new release — never hand-edit or overwrite
-published objects. Historical stable versions already in the bucket are
-preserved when metadata is merged.
+no artifacts are rebuilt and no signatures are regenerated. A version is
+published whole or not at all: a deployment Central rejects leaves the version
+free, so fix the cause and rerun `publish-kotlin`. If the job timed out, look at
+the deployment it named on
+[Sonatype](https://central.sonatype.com/publishing/deployments) first; rerun
+once it is published or dropped. A missing, corrupt or mismatched bundle fails
+safely: check the release asset's checksum/commit/source zip, restore the
+preserved bundle from backup if available, or cut a new release.
+
+**To upload a release by hand**, give Sonatype only the versioned files. It
+rejects the preserved bundle as it is ("Bundle has content that does NOT have a
+.pom file: ./"), because of the two manifest files at its top level:
+
+```bash
+gh release download v<version> -R xybrid-ai/xybrid -p xybrid-maven-v<version>.zip
+unzip -q xybrid-maven-v<version>.zip 'ai/*'
+zip -qrXD xybrid-kotlin-<version>-central.zip ai   # 50 files
+```
 
 **Which retry to use depends on whether the bundle is preserved yet.**
 GitHub reruns jobs of an existing run only within 30 days of that run. A fresh
@@ -96,15 +127,25 @@ publication's OIDC token requires:
   artifact, so `gh run rerun <run-id> --failed` works for the 30 days GitHub
   allows; after that, a fresh dispatch reuses the preserved bundle.
 
+0.25.0 is the exception: its tag still publishes to R2, so neither a rerun nor
+a dispatch can publish its Kotlin SDK or stage its React Native package. Upload
+the Kotlin files by hand, as above. React Native waits for the next release.
+
 **Signatures verify against committed keys.** `tools/scripts/maven-signing-keys.asc`
 holds the public keys allowed to sign stable releases; `maven.py` verifies
-against it by default, and every release job reads it from the release tag.
+against it by default. Every release job reads it from the release tag, except
+`verify-kotlin-maven`, which reads it from the commit the workflow runs from.
 No job needs the private key or an exported key to verify, so a recovery long
 after the release, or after the signing key is rotated, still verifies the
-preserved bundle. To rotate: add the new public key to the file in a reviewed
-pull request before the first release it signs, and keep retired keys in it.
+preserved bundle. To rotate: send the new public key to a
+[keyserver Central reads](https://central.sonatype.org/publish/requirements/gpg/)
+(`gpg --keyserver keyserver.ubuntu.com --send-keys <fingerprint>`), or Central
+rejects what it signs. Add it to the file in a reviewed pull request before the
+first release it signs, and keep retired keys in it.
 
-### Previews
+### Previews (not provisioned)
+
+This workflow has never run: it needs the R2 setup below.
 
 `release-maven-preview.yml` is manual dispatch only and restricted to protected
 `master` in `xybrid-ai/xybrid`. It derives
@@ -121,7 +162,9 @@ summary.
 
 ## Infrastructure and GitHub configuration
 
-These must exist outside the repository (provisioned separately):
+Stable releases need only the `OSSRH_*` and `GPG_*` secrets and the first two
+environments below. Everything about R2 is for previews and must be
+provisioned, separately from the repository, before the first one:
 
 - The R2 bucket `xybrid-maven`, a custom domain mapping `maven.xybrid.dev` to
   it, and public anonymous read access to both prefixes.
@@ -139,6 +182,8 @@ GitHub repository settings:
 
 | Kind | Name | Purpose |
 |---|---|---|
+| Secret | `OSSRH_USERNAME` | Central Portal user token, name part |
+| Secret | `OSSRH_PASSWORD` | Central Portal user token, password part |
 | Secret | `R2_MAVEN_ACCESS_KEY_ID` | R2 S3-compatible access key |
 | Secret | `R2_MAVEN_SECRET_ACCESS_KEY` | R2 S3-compatible secret |
 | Secret | `GPG_PRIVATE_KEY` | Existing stable signing key (Vanniktech / `maven.py`) |
@@ -147,7 +192,7 @@ GitHub repository settings:
 | Variable | `R2_MAVEN_BUCKET` | `xybrid-maven` |
 | Variable | `MAVEN_BASE_URL` | `https://maven.xybrid.dev` (base; channel path derived) |
 | Environment | `maven-signing` | Restrict to maintainers; holds/uses signing secrets |
-| Environment | `maven-publish` | Restrict production stable R2 publication |
+| Environment | `maven-publish` | Restrict publication to Maven Central |
 | Environment | `maven-preview` | Restrict preview R2 publication |
 | Environment | `zzz-engine` | Existing master-only speech engine environment for previews |
 | Environment | `zzz-release` | Existing `release/v*` speech engine environment for releases |
@@ -181,10 +226,11 @@ python3 tools/scripts/maven.py stage --no-gradle --channel stable \
   --bundle-out xybrid-maven-v<version>.zip --commit <40-char-sha> \
   --source-zip dist/xybrid-android-v<version>.zip
 
-# Publish a preserved bundle to R2 (needs R2_MAVEN_* variables/secrets).
+# Publish a preserved bundle to Maven Central (a Central Portal user token in
+# MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD).
 # Signatures verify against tools/scripts/maven-signing-keys.asc unless
 # --public-key <signing-key.asc> (or GPG_PUBLIC_KEY) names another key.
-python3 tools/scripts/maven.py publish --channel stable --version <version> \
+python3 tools/scripts/maven.py publish-central --version <version> \
   --bundle xybrid-maven-v<version>.zip
 
 # Trigger the first preview after provisioning and merge
@@ -194,8 +240,8 @@ gh workflow run release-maven-preview.yml --ref master
 python3 tools/scripts/maven.py verify \
   --channel preview --version <published-version>
 
-# Verify a stable publication through the public repository
-python3 tools/scripts/maven.py verify --channel stable --version <version>
+# Verify a stable publication on Maven Central
+python3 tools/scripts/maven.py verify --channel stable --version <version> --central
 ```
 
 ## Installation
@@ -203,27 +249,13 @@ python3 tools/scripts/maven.py verify --channel stable --version <version>
 ### Android (Kotlin)
 
 ```kotlin
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-        maven {
-            url = uri("https://maven.xybrid.dev/releases")
-            content { includeGroup("ai.xybrid") }
-        }
-    }
-}
-
 dependencies {
     implementation("ai.xybrid:xybrid-kotlin:<version>")
 }
 ```
 
-Only `ai.xybrid` is resolved from Xybrid; unrelated dependencies stay on Google
-and Maven Central. Historical Maven Central versions remain resolvable, but
-release 0.24.0 was never published there: **0.23.0 is the last Kotlin release
-available from Maven Central**, and releases after the cutover ship from the
-Xybrid repository. Maven Local development (`publishToMavenLocal`) is preserved.
+Maven Central has no 0.24.0. Maven Local development (`publishToMavenLocal`) is
+preserved.
 
 For a preview, add the filtered `https://maven.xybrid.dev/previews` repository
 and pin one exact preview version. Previews expire after 30 days and are not
@@ -231,9 +263,10 @@ discoverable through shared metadata.
 
 ### React Native and Expo
 
-The React Native library declares no project repositories. Hosts register the
-filtered repository, or use the opt-in Expo config plugin shipped in the
-package (`@xybrid/react-native` / `@xybrid/react-native/plugin` in `app.json`):
+The React Native library declares no project repositories: React Native's Gradle
+plugin gives every project Maven Central. The Expo config plugin shipped in the
+package (`@xybrid/react-native` / `@xybrid/react-native/plugin` in `app.json`)
+sets `android.minSdkVersion=29`. It adds a repository only for a preview:
 
 ```json
 {
@@ -245,9 +278,10 @@ package (`@xybrid/react-native` / `@xybrid/react-native/plugin` in `app.json`):
 }
 ```
 
-The plugin sets `android.minSdkVersion=29`, adds the filtered stable and
-(optionally) preview repositories, writes the `xybridKotlinPreview` Gradle
-property, and is idempotent across repeated prebuilds. It follows the
+With `preview`, the plugin also adds the filtered preview repository and writes
+the `xybridKotlinPreview` Gradle property; it is idempotent across repeated
+prebuilds. (The undocumented `includeStable: true` adds the stable fallback
+repository the same way.) To place a repository, it follows the
 repository mode of `android/settings.gradle`: with
 `dependencyResolutionManagement` in `PREFER_SETTINGS` or
 `FAIL_ON_PROJECT_REPOS` mode it injects into settings only; in
@@ -281,16 +315,16 @@ refused (`repositories: false` then leaves the scripts to the host). A
 is left alone: the plugin puts a `repositories` block of its own first in that
 block instead. Only markers that lex as comments are stripped.
 
-For bare React Native, register the repository in `android/settings.gradle`
-and pass `-PxybridKotlinPreview=<exact-preview-version>` (validated by the
+For bare React Native, register the preview repository in
+`android/settings.gradle` and pass `-PxybridKotlinPreview=<exact-preview-version>` (validated by the
 library, production pin untouched) to test a preview. Use `PREFER_SETTINGS`:
 React Native's own Gradle plugin adds project repositories during
 configuration, which `FAIL_ON_PROJECT_REPOS` rejects unless the host/RN plugin's
 settings configuration avoids them. See
 `bindings/react-native/README.md`.
 
-The current npm package is release **0.20.0**; 0.24.0 is not available on npm.
-NPM staging in `release-publish.yml` waits for full Maven verification.
+NPM staging in `release-publish.yml` waits for Maven Central to serve and verify
+the matching Kotlin release.
 
 Flutter's independent CargoKit distribution and third-party ONNX Runtime
 dependency are unchanged, as are Swift, Rust and Unity distribution.
@@ -307,7 +341,9 @@ XYBRID_MAVEN_INTEGRATION=1 python3 -m unittest tools.scripts.tests.test_maven_in
 `test_maven.py` covers invalid inputs, prefix isolation, POM and module
 coordinates, signature/checksum failures, untrusted signing keys, immutable
 conflicts, interrupted uploads, concurrent metadata races, sidecar retries,
-prerelease ordering and historical metadata preservation.
+prerelease ordering and historical metadata preservation. A local stand-in for
+the Central Portal API covers what is uploaded, rejected deployments, timeouts,
+bad tokens and versions Central already has.
 `test_maven_integration.py` serves both channels over localhost, compiles a
 standalone Android application with isolated Gradle homes, inspects all three
 native ABIs and proves a missing version fails exclusive resolution. It also
@@ -318,15 +354,15 @@ the release verifier, including its Gradle resolution, against it.
 
 ## Troubleshooting
 
-- **Dependency not found**: confirm the repository block has
-  `content { includeGroup("ai.xybrid") }` and points at `/releases` (or
-  `/previews` for an exact preview version); run Gradle with
-  `--refresh-dependencies` after a publication.
+- **Dependency not found**: a new release resolves some time after Central
+  reports it published; run Gradle with `--refresh-dependencies` once it does.
+  For a preview, confirm the repository block has
+  `content { includeGroup("ai.xybrid") }` and points at `/previews`.
 - **Unexpected local version**: `mavenLocal()` and a Gradle cache entry can
   shadow the public repository. Remove `mavenLocal()` or bump the version when
   testing the published path.
 - **Signature/checksum failure**: published bytes are immutable; report the
-  version rather than overwriting it. Stable metadata can be re-verified with
-  `maven.py verify`; never write conflicting bytes to an existing path.
+  version rather than overwriting it. Check a release again with
+  `maven.py verify --channel stable --version <version> --central`.
 - **Preview expired**: preview objects are intentionally deleted after 30 days;
   dispatch a new preview workflow run.

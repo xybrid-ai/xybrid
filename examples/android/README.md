@@ -25,9 +25,8 @@ This is a native Android example app demonstrating how to integrate the Xybrid S
 
 ### 1. Open and Build (published SDK)
 
-By default the example resolves `ai.xybrid:xybrid-kotlin` from the filtered
-Xybrid Maven repository (`https://maven.xybrid.dev/releases`) configured in
-`settings.gradle.kts` — no native build is needed:
+By default the example resolves `ai.xybrid:xybrid-kotlin` from Maven Central —
+no native build is needed:
 
 ```bash
 cd xybrid/examples/android
@@ -39,11 +38,6 @@ Or build from the command line:
 ```bash
 ./gradlew assembleDebug
 ```
-
-Stable releases are signed and immutable. Historical Maven Central versions
-remain resolvable through 0.23.0; 0.24.0 was not published there. To test a
-manual preview, add the filtered `https://maven.xybrid.dev/previews`
-repository and pin the exact version reported by the preview workflow run.
 
 ### Local working-tree SDK (`-PxybridLocal=true`)
 
@@ -249,7 +243,7 @@ android/
 │   │   └── AndroidManifest.xml
 │   └── build.gradle.kts                 # App module build config
 ├── build.gradle.kts                     # Root build config
-├── settings.gradle.kts                  # Filtered Xybrid Maven repository + local module switch
+├── settings.gradle.kts                  # Repositories + local module switch
 ├── gradle.properties                    # Gradle settings
 ├── xybrid.properties.example            # API key file to push with adb
 └── README.md                            # This file

@@ -4,8 +4,11 @@
 // itself deliberately does not declare:
 //
 //   * API 29 (Android 10) minimum via android.minSdkVersion;
-//   * the filtered Xybrid Maven repository (stable, plus previews when a
-//     preview is selected) so only ai.xybrid is resolved from it;
+//   * the filtered Xybrid preview repository when a preview is selected, so
+//     only ai.xybrid is resolved from it. Releases come from Maven Central,
+//     which React Native apps already use, and need no repository. The
+//     includeStable option adds the Xybrid release repository, a fallback
+//     that is not live;
 //   * an optional exact Kotlin preview version, written as the
 //     `xybridKotlinPreview` Gradle property. The committed production pin is
 //     never edited.
@@ -102,12 +105,15 @@ function normalizeOptions(options) {
         `got '${repositoriesMode}'`,
     );
   }
+  const includeStable = opts.includeStable === true;
   return {
     repositoriesMode,
     preview,
     minSdkVersion: Math.max(MIN_SDK, requestedMinSdk),
-    repositories: opts.repositories !== false,
-    includeStable: opts.includeStable !== false,
+    // With nothing to add, the plugin never has to understand the Gradle
+    // scripts: it only removes blocks an earlier prebuild added.
+    repositories: opts.repositories !== false && (includeStable || previewRepository),
+    includeStable,
     includePreviewRepository: previewRepository,
   };
 }
@@ -1927,8 +1933,8 @@ function withXybridAndroid(config, options) {
     return cfg;
   });
   if (!normalized.repositories) {
-    // The host manages repositories: only remove blocks an earlier prebuild
-    // added.
+    // Nothing to add, or the host manages repositories: only remove blocks an
+    // earlier prebuild added.
     const strip = (cfg) => {
       if (isGradleScript(cfg.modResults)) {
         cfg.modResults.contents = stripManagedBlock(cfg.modResults.contents, scriptLanguage(cfg.modResults));

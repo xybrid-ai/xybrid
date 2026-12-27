@@ -1,15 +1,13 @@
 // The Android half of @xybrid/react-native: a TurboModule (XybridModule.kt)
 // over the Kotlin SDK. The SDK — Kotlin classes plus libxybrid_bolt.so and the
-// ONNX Runtime — comes from the `ai.xybrid:xybrid-kotlin` AAR in the Xybrid
-// Maven repository, so nothing native is built or staged here.
+// ONNX Runtime — comes from the `ai.xybrid:xybrid-kotlin` AAR on Maven
+// Central, so nothing native is built or staged here.
 //
-// This library deliberately declares no project dependency repositories: the
-// host app owns repository registration (in settings.gradle or its root
-// build.gradle with a content filter for ai.xybrid). That keeps strict
-// RepositoriesMode.PREFER_SETTINGS / FAIL_ON_PROJECT_REPOS host projects
-// working and avoids resolving third-party dependencies through Xybrid's
-// repository. Use the opt-in Expo config plugin (`@xybrid/react-native/plugin`)
-// to add the filtered repository for Expo prebuilds.
+// This library deliberately declares no project dependency repositories: React
+// Native's Gradle plugin already gives every project Maven Central, and strict
+// RepositoriesMode.PREFER_SETTINGS / FAIL_ON_PROJECT_REPOS host projects own
+// theirs in settings.gradle. For a Kotlin preview, the opt-in Expo config
+// plugin (`@xybrid/react-native/plugin`) adds the filtered preview repository.
 
 buildscript {
   ext.xybridExt = { name, fallback ->
@@ -79,8 +77,7 @@ dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3"
 
-  // The Kotlin SDK. Host apps register the filtered Xybrid Maven repository:
-  //   maven { url = uri("https://maven.xybrid.dev/releases"); content { includeGroup("ai.xybrid") } }
+  // The Kotlin SDK, from Maven Central.
   if (xybridKotlinPreview != null) {
     implementation "ai.xybrid:xybrid-kotlin:${xybridKotlinPreview}"
   } else {

@@ -27,8 +27,7 @@
             "minSdkVersion": 29
           }
         }
-      ],
-      "./plugins/withXybridPublishedAndroid"
+      ]
     ]
   }
 }

@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Generate, validate, publish and verify the Xybrid Android Maven repository.
+"""Generate, validate, publish and verify the Xybrid Android SDK's Maven artifacts.
 
-The Android SDK is published to two repositories in one Cloudflare R2 bucket:
+Stable releases go to Maven Central: `publish-central` uploads the preserved,
+signed bundle through the Central Portal's Publisher API and waits until
+Central has published it; `verify --central` checks what Central serves.
+
+The script can also publish to two repositories in one Cloudflare R2 bucket.
+Previews are meant for it, and its stable channel is a fallback the release
+workflow does not use. Neither is live: maven.xybrid.dev is not provisioned.
 
   stable  -> releases/  https://maven.xybrid.dev/releases  (signed, immutable)
   preview -> previews/  https://maven.xybrid.dev/previews  (unsigned, 30 days)
@@ -23,6 +29,8 @@ tools/scripts/maven-requirements.txt.
 Usage:
     python3 tools/scripts/maven.py stage --channel stable --version 0.25.0
     python3 tools/scripts/maven.py validate --channel stable --version 0.25.0 --repo DIR
+    python3 tools/scripts/maven.py publish-central --version V --bundle BUNDLE.zip
+    python3 tools/scripts/maven.py verify --channel stable --version V --central
     python3 tools/scripts/maven.py publish --channel preview --version V --staging-dir DIR --dry-run
     python3 tools/scripts/maven.py publish --channel stable --version V --bundle BUNDLE.zip
     python3 tools/scripts/maven.py verify --channel preview --version V --base-url http://127.0.0.1:8000
@@ -33,6 +41,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -45,6 +54,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -66,6 +76,14 @@ ARTIFACT_ID = "xybrid-kotlin"
 COORDINATE_PATH = "/".join((*GROUP_PATH, ARTIFACT_ID))
 CHANNEL_PREFIX = {"stable": "releases", "preview": "previews"}
 DEFAULT_BASE_URL = "https://maven.xybrid.dev"
+
+# The host Gradle's mavenCentral() reads.
+CENTRAL_REPOSITORY = "https://repo.maven.apache.org/maven2"
+# https://central.sonatype.org/publish/publish-portal-api/
+CENTRAL_API = "https://central.sonatype.com/api/v1/publisher"
+CENTRAL_DEPLOYMENTS = "https://central.sonatype.com/publishing/deployments"
+CENTRAL_POLL_SECONDS = 15
+CENTRAL_UPLOAD_TIMEOUT = 900
 
 WORKSPACE_VERSION = re.compile(r'^version = "([^"]+)"$', re.M)
 STABLE_VERSION = re.compile(
@@ -125,6 +143,15 @@ HTTP_TIMEOUT = 30
 
 class MavenError(Exception):
     """A validation, signing, publication or verification failure."""
+
+
+class MissingObject(MavenError):
+    """A published file the repository does not serve, or not yet."""
+
+
+class Unreachable(MavenError):
+    """A published file that could not be read, for a reason that can pass:
+    throttling, a server error or a broken download."""
 
 
 # ---------------------------------------------------------------------------
@@ -585,7 +612,8 @@ def validate_manifest(
     return manifest
 
 
-def create_bundle(bundle_path: Path, repo: Path, version: str) -> List[str]:
+def create_bundle(bundle_path: Path, repo: Path, version: str, *, manifest: bool = True) -> List[str]:
+    """Zip the versioned files, plus the signed manifest unless told otherwise."""
     segment = expected_segment("stable", version)
     members: List[str] = []
     for relative in walk_repository(repo):
@@ -593,7 +621,7 @@ def create_bundle(bundle_path: Path, repo: Path, version: str) -> List[str]:
             members.append(relative)
     if not members:
         raise MavenError(f"no versioned files for {version} in {repo}")
-    include = members + [MANIFEST_NAME, MANIFEST_SIGNATURE]
+    include = members + ([MANIFEST_NAME, MANIFEST_SIGNATURE] if manifest else [])
     bundle_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(bundle_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for relative in include:
@@ -911,6 +939,172 @@ def sign_and_finalize_repository(
         gpg_home=gpg_home,
     )
     return None
+
+
+# ---------------------------------------------------------------------------
+# Maven Central, through the Central Portal's Publisher API
+
+
+def _central_request(
+    url: str,
+    token: str,
+    *,
+    method: str = "POST",
+    data: Optional[bytes] = None,
+    content_type: Optional[str] = None,
+    timeout: float = HTTP_TIMEOUT,
+) -> Tuple[int, str]:
+    """Send one authenticated Publisher API request; return (status, body)."""
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "maven-central-publish/1"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, error.read().decode("utf-8", "replace")
+        except http.client.HTTPException:  # cut short; the status still counts
+            return error.code, ""
+    except http.client.HTTPException as error:
+        raise OSError(f"broken HTTP response: {error!r}") from error
+
+
+def _on_central(version: str, repository: str) -> bool:
+    """Whether Maven Central already serves this version's POM."""
+    url = f"{repository}/{COORDINATE_PATH}/{version}/{ARTIFACT_ID}-{version}.pom"
+    try:
+        _http_get(url, attempts=6)
+    except MissingObject:
+        return False
+    return True
+
+
+def _central_reports_published(version: str, token: str, api: str) -> bool:
+    """Whether the Portal has published this version, which the repository can
+    take a while to serve. Best effort: a wrong "no" only costs an upload that
+    Central rejects, because a published version is immutable."""
+    query = urllib.parse.urlencode({"namespace": GROUP_ID, "name": ARTIFACT_ID, "version": version})
+    try:
+        status, body = _central_request(f"{api}/published?{query}", token, method="GET")
+        return status == 200 and json.loads(body).get("published") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _central_upload(archive: Path, version: str, token: str, api: str) -> str:
+    """Upload a deployment that publishes itself once valid; return its id."""
+    boundary = uuid.uuid4().hex
+    body = b"".join(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="bundle"; filename="{archive.name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n".encode("ascii"),
+            archive.read_bytes(),
+            f"\r\n--{boundary}--\r\n".encode("ascii"),
+        )
+    )
+    query = urllib.parse.urlencode(
+        {"name": f"{GROUP_ID}:{ARTIFACT_ID}:{version}", "publishingType": "AUTOMATIC"}
+    )
+    # No retry: an upload that failed on our side can still have arrived.
+    try:
+        status, text = _central_request(
+            f"{api}/upload?{query}",
+            token,
+            data=body,
+            content_type=f"multipart/form-data; boundary={boundary}",
+            timeout=CENTRAL_UPLOAD_TIMEOUT,
+        )
+    except OSError as error:
+        raise MavenError(
+            f"the upload to Maven Central failed: {error}. Check {CENTRAL_DEPLOYMENTS} for a deployment of "
+            f"{version} before retrying"
+        ) from error
+    deployment = text.strip()
+    if status != 201 or not re.fullmatch(r"[0-9A-Za-z-]+", deployment):
+        raise MavenError(f"Maven Central refused the upload (HTTP {status}): {text.strip()[:2000]}")
+    return deployment
+
+
+def _await_central(deployment: str, token: str, api: str, timeout: float, poll: float) -> None:
+    """Wait until Central has published the deployment; raise if it failed."""
+    where = f"deployment {deployment} ({CENTRAL_DEPLOYMENTS})"
+    deadline = time.monotonic() + timeout
+    state = "not reported yet"
+    while True:
+        try:
+            status, body = _central_request(f"{api}/status?id={deployment}", token)
+        except OSError as error:
+            status, body = 0, str(error)
+        if status in (401, 403):
+            raise MavenError(f"Maven Central refused the credentials while checking {where}: HTTP {status}")
+        reported = None
+        if status == 200:
+            try:
+                reported = json.loads(body)
+            except ValueError:
+                pass
+        if isinstance(reported, dict) and reported.get("deploymentState"):
+            if reported["deploymentState"] != state:
+                state = reported["deploymentState"]
+                print(f"Maven Central {deployment}: {state}", flush=True)
+            if state == "PUBLISHED":
+                return
+            if state == "FAILED":
+                errors = json.dumps(reported.get("errors"), indent=2, sort_keys=True)
+                raise MavenError(f"Maven Central rejected {where}:\n{errors}")
+        else:
+            # A server error or a dropped connection: the next poll decides.
+            print(f"Maven Central {deployment}: no status (HTTP {status})", flush=True)
+        if time.monotonic() >= deadline:
+            raise MavenError(
+                f"Maven Central had not published {where} after {timeout / 60:.0f} minutes; last state: {state}. "
+                "Follow it there, and rerun this job once it is published or dropped"
+            )
+        time.sleep(poll)
+
+
+def publish_central(
+    bundle: Path,
+    version: str,
+    *,
+    username: str,
+    password: str,
+    public_key: Optional[Path] = None,
+    timeout: float = 3600,
+    poll: float = CENTRAL_POLL_SECONDS,
+    api: str = CENTRAL_API,
+    repository: str = CENTRAL_REPOSITORY,
+) -> Dict[str, object]:
+    """Publish a preserved stable bundle to Maven Central.
+
+    Central gets the versioned files as they were signed and preserved, without
+    the bundle's own manifest, which is not a Maven artifact. A version Central
+    already has is left alone: it cannot be replaced, and ``verify --bundle``
+    checks that it holds these files.
+    """
+    validate_version("stable", version)
+    if not username or not password:
+        raise MavenError("MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD must be set (a Central Portal user token)")
+    token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+    summary: Dict[str, object] = {"version": version, "repositoryUrl": repository}
+    with tempfile.TemporaryDirectory(prefix="xybrid-maven-central-") as temporary:
+        root = Path(temporary) / "repo"
+        extract_bundle(bundle, root)
+        validate_repository(root, "stable", version, public_key=public_key, check_manifest=True)
+        if _on_central(version, repository) or _central_reports_published(version, token, api):
+            summary["outcome"] = "already published"
+            return summary
+        archive = Path(temporary) / f"{ARTIFACT_ID}-{version}-central.zip"
+        summary["files"] = len(create_bundle(archive, root, version, manifest=False))
+        deployment = _central_upload(archive, version, token, api)
+    print(f"Uploaded {GROUP_ID}:{ARTIFACT_ID}:{version} to Maven Central as deployment {deployment}", flush=True)
+    summary["deployment"] = deployment
+    _await_central(deployment, token, api, timeout, poll)
+    summary["outcome"] = "published"
+    return summary
 
 
 # ---------------------------------------------------------------------------
@@ -1466,9 +1660,14 @@ def repository_url(base_url: str, channel: str) -> str:
 
 
 def _http_get(url: str, *, attempts: int = 3) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "xybrid-maven-verify/1"})
     last_error: Optional[Exception] = None
     for attempt in range(1, attempts + 1):
+        # The CDN in front of Maven Central keeps a 404 for up to an hour. A
+        # query of its own makes each request read the repository instead, and
+        # leaves no cached 404 on the URL that Gradle and later jobs use.
+        request = urllib.request.Request(
+            f"{url}?{uuid.uuid4().hex}", headers={"User-Agent": "xybrid-maven-verify/1"}
+        )
         try:
             with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
                 if response.status != 200:
@@ -1476,13 +1675,13 @@ def _http_get(url: str, *, attempts: int = 3) -> bytes:
                 return response.read()
         except urllib.error.HTTPError as error:
             if error.code == 404:
-                raise MavenError(f"missing published object: {url}") from error
+                raise MissingObject(f"missing published object: {url}") from error
             last_error = error
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (http.client.HTTPException, OSError) as error:
             last_error = error
         if attempt != attempts:
-            time.sleep(0.5 * attempt)
-    raise MavenError(f"could not fetch {url}: {last_error}")
+            time.sleep(0.5 * 2 ** (attempt - 1))
+    raise Unreachable(f"could not fetch {url}: {last_error!r}")
 
 
 def _verify_downloaded_checksums(
@@ -1498,7 +1697,7 @@ def _verify_downloaded_checksums(
             sidecar = _http_get(sidecar_url).decode("utf-8").strip().lower()
         except MavenError as error:
             if algorithm in required:
-                raise MavenError(f"missing required checksum {relative}.{algorithm}") from error
+                raise type(error)(f"missing required checksum {relative}.{algorithm}: {error}") from error
             continue
         fetched += 1
         actual = checksum_bytes(data, algorithm)
@@ -1609,15 +1808,30 @@ def verify_repository(
     base_url: str = DEFAULT_BASE_URL,
     public_key: Optional[Path] = None,
     resolve: bool = True,
+    central: Optional[str] = None,
+    bundle: Optional[Path] = None,
 ) -> Dict[str, object]:
+    """Verify a publication the way a consumer downloads it.
+
+    With ``bundle``, the published artifacts must also be the ones preserved in
+    it: someone else's upload of the same version can be complete and validly
+    signed too.
+
+    ``central`` is the root of Maven Central, checked instead of the Xybrid
+    repository under ``base_url``. Central rebuilds maven-metadata.xml on its
+    own schedule, after the version resolves, so it is not checked there.
+    """
     validate_channel(channel)
     validate_version(channel, version)
-    url_base = f"{repository_url(base_url, channel)}/{COORDINATE_PATH}/{version}"
+    if central is not None and channel != "stable":
+        raise MavenError("only stable releases are published to Maven Central")
+    repository = central or repository_url(base_url, channel)
+    url_base = f"{repository}/{COORDINATE_PATH}/{version}"
     segment = expected_segment(channel, version)
     summary: Dict[str, object] = {
         "channel": channel,
         "version": version,
-        "repositoryUrl": f"{repository_url(base_url, channel)}",
+        "repositoryUrl": repository,
     }
     with tempfile.TemporaryDirectory(prefix="xybrid-maven-verify-") as temporary:
         artifacts = Path(temporary) / "artifacts"
@@ -1645,6 +1859,17 @@ def verify_repository(
                         artifacts, relative, url_base, required=REQUIRED_CHECKSUMS
                     )
                     home.verify(artifacts / segment / name, signature)
+        if bundle is not None:
+            preserved = Path(temporary) / "preserved"
+            extract_bundle(bundle, preserved)
+            for name in bases:
+                kept = preserved / segment / name
+                if not kept.is_file() or sha256_file(kept) != sha256_file(artifacts / segment / name):
+                    raise MavenError(
+                        f"the published {name} is not the one in {bundle.name}. A published version cannot be "
+                        "replaced, so this needs a new version, not a retry"
+                    )
+            summary["matchesBundle"] = True
         # POM coordinates, module metadata, and metadata.xml for stable.
         validate_pom_coordinates((artifacts / segment / f"{ARTIFACT_ID}-{version}.pom").read_bytes(), version)
         module_bytes = (artifacts / segment / f"{ARTIFACT_ID}-{version}.module").read_bytes()
@@ -1662,31 +1887,26 @@ def verify_repository(
                         raise MavenError(
                             f"published Gradle module metadata has a stale {algorithm} checksum for the AAR"
                         )
-        if channel == "stable":
-            metadata = _http_get(
-                f"{repository_url(base_url, channel)}/{COORDINATE_PATH}/{METADATA_NAME}"
-            )
+        check_metadata = channel == "stable" and central is None
+        if check_metadata:
+            metadata = _http_get(f"{repository}/{COORDINATE_PATH}/{METADATA_NAME}")
             metadata_path = artifacts / COORDINATE_PATH / METADATA_NAME
             metadata_path.parent.mkdir(parents=True, exist_ok=True)
             metadata_path.write_bytes(metadata)
             _verify_downloaded_checksums(
                 artifacts,
                 f"{COORDINATE_PATH}/{METADATA_NAME}",
-                f"{repository_url(base_url, channel)}/{COORDINATE_PATH}",
+                f"{repository}/{COORDINATE_PATH}",
                 required=REQUIRED_CHECKSUMS,
             )
             parsed = parse_metadata(metadata)
             if version not in parsed["versions"]:
                 raise MavenError(f"maven-metadata.xml does not list {version}")
-        else:
-            # Previews use exact versions and publish no shared metadata; make
-            # sure no metadata is required by not fetching it.
-            pass
         aar = artifacts / segment / f"{ARTIFACT_ID}-{version}.aar"
         verify_aar(aar, version)
-        summary["verifiedFiles"] = len(bases) + len(bases) + (1 if channel == "stable" else 0)
+        summary["verifiedFiles"] = len(bases) + len(bases) + (1 if check_metadata else 0)
         if resolve:
-            verify_gradle_resolution(f"{repository_url(base_url, channel)}", version, aar)
+            verify_gradle_resolution(repository, version, aar)
             summary["gradleResolution"] = True
         else:
             summary["gradleResolution"] = False
@@ -1748,6 +1968,19 @@ def build_parser() -> argparse.ArgumentParser:
     validate_parser.add_argument("--commit", default=None)
     validate_parser.add_argument("--source-zip", type=Path, default=None)
 
+    central_parser = subparsers.add_parser(
+        "publish-central",
+        help="publish a preserved stable bundle to Maven Central and wait for it",
+        description="Reads a Central Portal user token from MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD.",
+    )
+    central_parser.add_argument("--version", required=True)
+    central_parser.add_argument("--bundle", type=Path, required=True)
+    central_parser.add_argument(
+        "--public-key", type=Path, default=None,
+        help=f"keys that verify stable signatures (default: GPG_PUBLIC_KEY, else {TRUSTED_SIGNING_KEYS.relative_to(REPO_ROOT)})",
+    )
+    central_parser.add_argument("--timeout-minutes", type=float, default=60)
+
     publish_parser = subparsers.add_parser("publish", help="publish to R2 (or print a dry-run plan)")
     publish_parser.add_argument("--channel", choices=tuple(CHANNEL_PREFIX), required=True)
     publish_parser.add_argument("--version", required=True)
@@ -1772,6 +2005,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"keys that verify stable signatures (default: GPG_PUBLIC_KEY, else {TRUSTED_SIGNING_KEYS.relative_to(REPO_ROOT)})",
     )
     verify_parser.add_argument("--skip-gradle", action="store_true")
+    verify_parser.add_argument(
+        "--central", action="store_true", help="verify Maven Central instead of the Xybrid repository"
+    )
+    verify_parser.add_argument(
+        "--wait-minutes", type=float, default=0, help="keep retrying this long while files are still missing"
+    )
+    verify_parser.add_argument(
+        "--bundle", type=Path, default=None, help="preserved bundle the published artifacts must match"
+    )
     return parser
 
 
@@ -1840,6 +2082,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     check_manifest=False,
                 )
             print(f"OK: {args.channel} {args.version} validated at {repo}")
+        elif args.command == "publish-central":
+            summary = publish_central(
+                args.bundle,
+                args.version,
+                username=os.environ.get("MAVEN_CENTRAL_USERNAME", "").strip(),
+                password=os.environ.get("MAVEN_CENTRAL_PASSWORD", "").strip(),
+                public_key=args.public_key,
+                timeout=args.timeout_minutes * 60,
+            )
+            print(json.dumps(summary, indent=2, sort_keys=True))
         elif args.command == "publish":
             repo = args.repo or _default_staging()
             summary = publish_repository(
@@ -1860,13 +2112,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 print(json.dumps(summary, indent=2, sort_keys=True))
         elif args.command == "verify":
-            summary = verify_repository(
-                args.channel,
-                args.version,
-                base_url=args.base_url,
-                public_key=args.public_key,
-                resolve=not args.skip_gradle,
-            )
+            deadline = time.monotonic() + args.wait_minutes * 60
+            while True:
+                try:
+                    summary = verify_repository(
+                        args.channel,
+                        args.version,
+                        base_url=args.base_url,
+                        public_key=args.public_key,
+                        resolve=not args.skip_gradle,
+                        central=CENTRAL_REPOSITORY if args.central else None,
+                        bundle=args.bundle,
+                    )
+                    break
+                except (MissingObject, Unreachable) as error:
+                    if time.monotonic() >= deadline:
+                        raise
+                    print(f"Not complete yet, checking again in 30 s: {error}", flush=True)
+                    time.sleep(30)
             print(json.dumps(summary, indent=2, sort_keys=True))
             print(f"OK: {args.channel} {args.version} verified at {summary['repositoryUrl']}")
     except MavenError as error:

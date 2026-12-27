@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version pinned since 0.23.0: earlier releases know neither the `qwen4exp`
   architecture nor the `qwen4` pre-tokenizer.
 
+### Changed
+
+- **The Kotlin SDK is published on Maven Central again.** The Xybrid Maven
+  repository that 0.25.0 announced (`https://maven.xybrid.dev/releases`) never
+  went live. Android and React Native apps need only `mavenCentral()`; if you
+  added that repository, remove it. The Expo config plugin no longer adds it
+  either: by default it only raises `android.minSdkVersion` to 29.
+
 ### Fixed
 
 - **Nested protocol markers in a tool result stay text.** xybrid turns the
@@ -63,7 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and no longer needs `glslc` or SPIRV-Headers; Bazel's `--config=linux-vulkan`
   fetches them itself. See [Installation](docs/INSTALLATION.md). No Vulkan
   package is published.
-- **Breaking (Android, React Native):** the Kotlin SDK moves from Maven
+- **Superseded: do not add this repository.** It never went live, and later
+  releases are on Maven Central. The original entry follows.
+
+  **Breaking (Android, React Native):** the Kotlin SDK moves from Maven
   Central to `https://maven.xybrid.dev/releases`. Apps must add that
   repository, or Gradle cannot resolve 0.25.0. The coordinates stay
   `ai.xybrid:xybrid-kotlin`. Maven Central keeps the releases through 0.23.0;

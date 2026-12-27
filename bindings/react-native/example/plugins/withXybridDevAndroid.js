@@ -1,8 +1,8 @@
 // Expo config plugin for building @xybrid/react-native from LOCAL repo source
 // in this monorepo. Applied via app.json `plugins`.
 //
-// It composes the package's opt-in plugin (API 29, filtered Xybrid Maven
-// repository, optional preview selection and idempotent prebuilds) with the
+// It composes the package's opt-in plugin (API 29, optional preview selection
+// with its filtered repository, and idempotent prebuilds) with the
 // local-development touch this example needs: mavenLocal() first, so the app
 // links the Kotlin SDK published from working-tree source
 // (`./gradlew publishToMavenLocal` in bindings/kotlin) instead of a release.
@@ -67,6 +67,65 @@ function repositoriesScope(settings, options) {
   return mode === 'settings' ? 'settings' : 'project';
 }
 
+// Where a Kotlin script's file annotations, package and imports end, or 0.
+// Kotlin accepts them only before the first statement.
+function kotlinHeaderEnd(tokens) {
+  let end = 0;
+  let depth = 0;
+  let statementStart = true;
+  for (const [index, token] of tokens.entries()) {
+    if (depth === 0 && token.type === 'nl') {
+      statementStart = true;
+      continue;
+    }
+    if (depth === 0 && token.type === 'punct' && token.value === ';') {
+      statementStart = true;
+      if (end > 0) end = token.end;
+      continue;
+    }
+    if (statementStart) {
+      const next = tokens[index + 1];
+      const header =
+        (token.type === 'word' && !token.quoted && ['import', 'package'].includes(token.value)) ||
+        (token.type === 'punct' && token.value === '@' && next && next.type === 'word' && next.value === 'file');
+      if (!header) break;
+      statementStart = false;
+    }
+    if (token.type === 'punct' && ['(', '['].includes(token.value)) depth += 1;
+    if (token.type === 'punct' && [')', ']'].includes(token.value)) depth -= 1;
+    end = token.end;
+  }
+  return end;
+}
+
+// Adds an allprojects repositories block that holds the example's line, right
+// after the script's buildscript and plugins blocks (Gradle wants those first),
+// else after a Kotlin script's imports, or at the top. Never at the end: React Native's root plugin, applied in this
+// script, has :app evaluated on the spot, and :app adds Maven Central to every
+// project, so a mavenLocal() further down would lose to a released SDK.
+function addRepositoriesBlock(contents, language) {
+  const lexed = withXybridAndroid.lexGradle(contents, language).tokens;
+  const tokens = lexed.filter((token) => token.type !== 'nl');
+  let depth = 0;
+  let leading = false;
+  let position = language === 'kt' ? kotlinHeaderEnd(lexed) : 0;
+  tokens.forEach((token, index) => {
+    if (token.type === 'string') return;
+    if (token.value === '{') {
+      if (depth === 0) leading = index > 0 && ['buildscript', 'plugins'].includes(tokens[index - 1].value);
+      depth += 1;
+    } else if (token.value === '}') {
+      depth -= 1;
+      if (depth === 0 && leading) position = token.end;
+    }
+  });
+  const eol = contents.includes('\r\n') ? '\r\n' : '\n';
+  const block = ['allprojects {', '    repositories {', `        ${LOCAL_REPOSITORY}`, '    }', '}'].join(eol);
+  return position === 0
+    ? `${block}${eol}${contents}`
+    : `${contents.slice(0, position)}${eol}${block}${contents.slice(position) || eol}`;
+}
+
 // Puts the example's mavenLocal() first in the repositories block of `block`
 // (allprojects in the build script, or dependencyResolutionManagement in the
 // settings script when settings owns the repositories), removing the line an
@@ -76,9 +135,10 @@ function repositoriesScope(settings, options) {
 // (`repositories { r ->`). When there is no block, or the line cannot be
 // added without changing how Gradle reads the script, the file is left as it
 // is, unless `required`: the finalized pass, after the shared plugin has
-// added every block it will, stops rather than let the app build against a
-// released SDK (the shared plugin removes a block it added, with this line in
-// it, once it no longer manages repositories). Code that follows the brace
+// added every block it will (by default none), adds a missing allprojects
+// block and otherwise stops rather than let the app build against a released
+// SDK. Settings that owns the repositories but lists none stops it too: with
+// mavenLocal() alone, nothing else would resolve. Code that follows the brace
 // on its line (`repositories { google() } }`) moves to the next line, out of
 // the comment.
 function putMavenLocalFirst(contents, language, block, file, required) {
@@ -86,6 +146,7 @@ function putMavenLocalFirst(contents, language, block, file, required) {
   const start = withXybridAndroid.repositoriesBody(without, block, language);
   if (start === -1 || start === null) {
     if (!required) return contents;
+    if (start === -1 && block === 'allprojects') return addRepositoriesBlock(without, language);
     const reason =
       start === -1
         ? `has no ${block} { repositories { } } block for mavenLocal()`

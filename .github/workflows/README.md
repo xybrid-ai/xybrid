@@ -433,8 +433,8 @@ into its arm64-v8a slice. `release-prep.yml`'s Build Android job binds the
 `xybrid-android-<tag>.zip` there, its Verify Android Gradle packaging job
 replays the Gradle publish on that zip before the draft exists, and
 `release-publish.yml`'s `maven-bundle` job gates both again before the
-signed bundle is preserved on the release and published to the Xybrid Maven
-repository (`docs/development/maven-distribution.md`). Build Android and
+signed bundle is preserved on the release and published to Maven Central
+(`docs/development/maven-distribution.md`). Build Android and
 Build XCFramework (see Apple speech) are the only jobs that bind `zzz-release`.
 The environment's branch rule admits `release/v*` refs, and GitHub checks only
 the run's ref: any workflow on a `release/v*` branch can bind it. Who may push
