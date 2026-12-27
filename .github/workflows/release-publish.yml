@@ -600,8 +600,9 @@ jobs:
   # the version; a missing, corrupt or mismatched bundle fails safely with
   # recovery instructions.
   # Every job verifies signatures against the trusted public keys committed
-  # at the release tag (tools/scripts/maven-signing-keys.asc), never against a
-  # workflow artifact. Once the bundle is preserved, `gh run rerun --failed`
+  # at the release tag (tools/scripts/maven-signing-keys.asc), or at the
+  # workflow's own commit in verify-kotlin-maven, never against a workflow
+  # artifact. Once the bundle is preserved, `gh run rerun --failed`
   # needs no artifact and survives a signing-key rotation, but GitHub reruns
   # a run only within 30 days. Before that, maven-sign and maven-preserve read
   # 3-day artifacts. A later recovery dispatches a fresh run from the tag
@@ -940,11 +941,14 @@ jobs:
     needs: [publish-release, verify-spm-checksum, publish-kotlin]
     runs-on: ubuntu-latest
     permissions:
-      contents: read  # checkout maven.py and the trusted keys at the release tag, download the preserved bundle
+      contents: read  # checkout maven.py and the trusted keys, download the preserved bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.publish-release.outputs.tag }}
+          # Use the verifier and trusted keys pinned by the workflow. The
+          # release is only data here: its version and its preserved bundle.
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

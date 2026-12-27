@@ -122,6 +122,10 @@ class PublishDependencyOrderTests(unittest.TestCase):
         self.assertIn('--bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"', verify)
         self.assertNotIn("OSSRH_", verify)
         self.assertNotIn("GPG_PRIVATE_KEY", verify)
+        # It runs the workflow's own maven.py, never code from the tag.
+        self.assertIn("ref: ${{ github.workflow_sha }}", verify)
+        self.assertIn("persist-credentials: false", verify)
+        self.assertNotIn("ref: ${{ needs.publish-release.outputs.tag }}", verify)
         # npm staging depends on successful public verification.
         self.assertIn("verify-kotlin-maven", needs(jobs["publish-npm"]))
         # Signatures verify against the committed trusted keys, never against

@@ -133,7 +133,8 @@ the Kotlin files by hand, as above. React Native waits for the next release.
 
 **Signatures verify against committed keys.** `tools/scripts/maven-signing-keys.asc`
 holds the public keys allowed to sign stable releases; `maven.py` verifies
-against it by default, and every release job reads it from the release tag.
+against it by default. Every release job reads it from the release tag, except
+`verify-kotlin-maven`, which reads it from the commit the workflow runs from.
 No job needs the private key or an exported key to verify, so a recovery long
 after the release, or after the signing key is rotated, still verifies the
 preserved bundle. To rotate: send the new public key to a

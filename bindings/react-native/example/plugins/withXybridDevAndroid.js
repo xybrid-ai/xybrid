@@ -67,16 +67,48 @@ function repositoriesScope(settings, options) {
   return mode === 'settings' ? 'settings' : 'project';
 }
 
+// Where a Kotlin script's file annotations, package and imports end, or 0.
+// Kotlin accepts them only before the first statement.
+function kotlinHeaderEnd(tokens) {
+  let end = 0;
+  let depth = 0;
+  let statementStart = true;
+  for (const [index, token] of tokens.entries()) {
+    if (depth === 0 && token.type === 'nl') {
+      statementStart = true;
+      continue;
+    }
+    if (depth === 0 && token.type === 'punct' && token.value === ';') {
+      statementStart = true;
+      if (end > 0) end = token.end;
+      continue;
+    }
+    if (statementStart) {
+      const next = tokens[index + 1];
+      const header =
+        (token.type === 'word' && !token.quoted && ['import', 'package'].includes(token.value)) ||
+        (token.type === 'punct' && token.value === '@' && next && next.type === 'word' && next.value === 'file');
+      if (!header) break;
+      statementStart = false;
+    }
+    if (token.type === 'punct' && ['(', '['].includes(token.value)) depth += 1;
+    if (token.type === 'punct' && [')', ']'].includes(token.value)) depth -= 1;
+    end = token.end;
+  }
+  return end;
+}
+
 // Adds an allprojects repositories block that holds the example's line, right
-// after the script's buildscript and plugins blocks (Gradle wants those first)
-// or at the top. Never at the end: React Native's root plugin, applied in this
+// after the script's buildscript and plugins blocks (Gradle wants those first),
+// else after a Kotlin script's imports, or at the top. Never at the end: React Native's root plugin, applied in this
 // script, has :app evaluated on the spot, and :app adds Maven Central to every
 // project, so a mavenLocal() further down would lose to a released SDK.
 function addRepositoriesBlock(contents, language) {
-  const tokens = withXybridAndroid.lexGradle(contents, language).tokens.filter((token) => token.type !== 'nl');
+  const lexed = withXybridAndroid.lexGradle(contents, language).tokens;
+  const tokens = lexed.filter((token) => token.type !== 'nl');
   let depth = 0;
   let leading = false;
-  let position = 0;
+  let position = language === 'kt' ? kotlinHeaderEnd(lexed) : 0;
   tokens.forEach((token, index) => {
     if (token.type === 'string') return;
     if (token.value === '{') {

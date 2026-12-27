@@ -549,6 +549,37 @@ test('the example puts mavenLocal() first with no options, when the shared plugi
   }
 });
 
+test('the example adds its block after a Kotlin script\'s imports', async () => {
+  const block =
+    'allprojects {\n    repositories {\n        mavenLocal() // @xybrid/react-native example: working-tree SDK first\n    }\n}\n';
+  const apply = 'apply(plugin = "com.facebook.react.rootproject")\n';
+  const header =
+    '// host note\n@file:Suppress(\n    "UNUSED",\n)\n\nimport java.util.Properties\nimport org.gradle.api.tasks.*\n';
+  for (const [host, expected] of [
+    [`${header}\n${apply}`, `${header}${block}\n${apply}`],
+    [`import java.util.Properties;\n${apply}`, `import java.util.Properties;\n${block}${apply}`],
+    ['import java.util.Properties', `import java.util.Properties\n${block}`],
+    [`${header}plugins { base }\n${apply}`, `${header}plugins { base }\n${block}${apply}`],
+    [`val text = "import a.b"\n${apply}`, `${block}val text = "import a.b"\n${apply}`],
+    [apply, `${block}${apply}`],
+  ]) {
+    const finalized = [];
+    withProjectRoot((root) => {
+      const script = join(root, 'build.gradle.kts');
+      writeFileSync(script, host);
+      // The second prebuild leaves the script as it is.
+      for (let i = 0; i < 2; i += 1) {
+        const config = loadDevPlugin()(fresh(), { includeStable: false });
+        for (const mod of [...config.mods.finalized].reverse()) {
+          finalized.push(mod({ modRequest: { platformProjectRoot: root } }));
+        }
+        assert.equal(readFileSync(script, 'utf8'), expected);
+      }
+    });
+    await Promise.all(finalized);
+  }
+});
+
 test('the example dev plugin keeps same-line Gradle code out of its comment', () => {
   const dev = loadDevPlugin();
   let buildGradle = 'allprojects { repositories { google() } }\n';
