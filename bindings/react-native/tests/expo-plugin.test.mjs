@@ -526,9 +526,27 @@ test('the example puts mavenLocal() first with no options, when the shared plugi
   const second = prebuild(first.buildGradle);
   await second.finalized;
   assert.equal(second.buildGradle, first.buildGradle);
-  // With no block to put it in, prebuild stops rather than let the app build
-  // against a released SDK.
-  await assert.rejects(prebuild('buildscript { }\n').finalized, /no allprojects \{ repositories \{ \} \} block for mavenLocal/);
+  // With no block to put it in, the example adds one: after the blocks Gradle
+  // wants first, and before React Native's root plugin, which has Maven Central
+  // added to every project when it is applied.
+  const block =
+    'allprojects {\n    repositories {\n        mavenLocal() // @xybrid/react-native example: working-tree SDK first\n    }\n}\n';
+  const apply = 'apply plugin: "com.facebook.react.rootproject"\n';
+  for (const [host, expected] of [
+    [`buildscript {\n  repositories { google() }\n}\n\n${apply}`, `buildscript {\n  repositories { google() }\n}\n${block}\n${apply}`],
+    [`plugins { id 'base' }\nallprojects { }\n${apply}`, `plugins { id 'base' }\n${block}allprojects { }\n${apply}`],
+    [`def text = "buildscript { }"\n${apply}`, `${block}def text = "buildscript { }"\n${apply}`],
+    ['buildscript { }', `buildscript { }\n${block}`],
+    [`buildscript {\r\n}\r\n${apply}`, `buildscript {\r\n}\r\n${block.replaceAll('\n', '\r\n')}${apply}`],
+    ['', block],
+  ]) {
+    const added = prebuild(host);
+    await added.finalized;
+    assert.equal(added.buildGradle, expected);
+    const again = prebuild(added.buildGradle);
+    await again.finalized;
+    assert.equal(again.buildGradle, expected);
+  }
 });
 
 test('the example dev plugin keeps same-line Gradle code out of its comment', () => {
@@ -589,10 +607,11 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
   });
   // No allprojects repositories block at all once every mod has run (with
   // repositories: false the shared plugin removes the one it added, the
-  // example's line with it): the example's finalized pass stops rather than
-  // let the app build against a released SDK.
+  // example's line with it): the example's finalized pass adds one rather
+  // than let the app build against a released SDK.
   const line = '  mavenLocal() // @xybrid/react-native example: working-tree SDK first\n';
   const missing = [];
+  const block = `allprojects {\n    repositories {\n      ${line}    }\n}\n`;
   withProjectRoot((root) => {
     const state = run(loadDevPlugin()(fresh(), { repositories: false }), {
       projectRoot: root,
@@ -600,6 +619,7 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
       buildGradle: `buildscript {\n${line}}\n`,
     });
     missing.push(state.finalized);
+    assert.equal(state.buildGradle, `buildscript {\n}\n${block}`);
   });
   withProjectRoot((root) => {
     const created = run(loadDevPlugin()(fresh()), {
@@ -615,13 +635,9 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
       buildGradle: created.buildGradle,
     });
     missing.push(state.finalized);
+    assert.equal(state.buildGradle, block);
   });
-  await assert.rejects(
-    missing[0],
-    /withXybridDevAndroid: android\/build\.gradle has no allprojects \{ repositories \{ \} \} block for mavenLocal\(\)/,
-  );
-  await missing[1];
-  await assert.rejects(missing[2], /released Xybrid SDK/);
+  await Promise.all(missing);
   // The project mod alone (no finalized pass yet) leaves the file as it is:
   // the shared plugin's finalized pass may still add the block.
   const dev = loadDevPlugin();

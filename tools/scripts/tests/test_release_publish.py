@@ -119,6 +119,7 @@ class PublishDependencyOrderTests(unittest.TestCase):
         self.assertIn("publish-kotlin", needs(verify))
         self.assertIn("maven.py verify --channel stable", verify)
         self.assertIn("--central --wait-minutes", verify)
+        self.assertIn('--bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"', verify)
         self.assertNotIn("OSSRH_", verify)
         self.assertNotIn("GPG_PRIVATE_KEY", verify)
         # npm staging depends on successful public verification.

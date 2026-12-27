@@ -960,11 +960,13 @@ def _central_request(
         headers["Content-Type"] = content_type
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.status, response.read().decode("utf-8", "replace")
-        except urllib.error.HTTPError as error:
             return error.code, error.read().decode("utf-8", "replace")
+        except http.client.HTTPException:  # cut short; the status still counts
+            return error.code, ""
     except http.client.HTTPException as error:
         raise OSError(f"broken HTTP response: {error!r}") from error
 
@@ -1080,7 +1082,8 @@ def publish_central(
 
     Central gets the versioned files as they were signed and preserved, without
     the bundle's own manifest, which is not a Maven artifact. A version Central
-    already has is left alone.
+    already has is left alone: it cannot be replaced, and ``verify --bundle``
+    checks that it holds these files.
     """
     validate_version("stable", version)
     if not username or not password:
@@ -1806,8 +1809,13 @@ def verify_repository(
     public_key: Optional[Path] = None,
     resolve: bool = True,
     central: Optional[str] = None,
+    bundle: Optional[Path] = None,
 ) -> Dict[str, object]:
     """Verify a publication the way a consumer downloads it.
+
+    With ``bundle``, the published artifacts must also be the ones preserved in
+    it: someone else's upload of the same version can be complete and validly
+    signed too.
 
     ``central`` is the root of Maven Central, checked instead of the Xybrid
     repository under ``base_url``. Central rebuilds maven-metadata.xml on its
@@ -1851,6 +1859,17 @@ def verify_repository(
                         artifacts, relative, url_base, required=REQUIRED_CHECKSUMS
                     )
                     home.verify(artifacts / segment / name, signature)
+        if bundle is not None:
+            preserved = Path(temporary) / "preserved"
+            extract_bundle(bundle, preserved)
+            for name in bases:
+                kept = preserved / segment / name
+                if not kept.is_file() or sha256_file(kept) != sha256_file(artifacts / segment / name):
+                    raise MavenError(
+                        f"the published {name} is not the one in {bundle.name}. A published version cannot be "
+                        "replaced, so this needs a new version, not a retry"
+                    )
+            summary["matchesBundle"] = True
         # POM coordinates, module metadata, and metadata.xml for stable.
         validate_pom_coordinates((artifacts / segment / f"{ARTIFACT_ID}-{version}.pom").read_bytes(), version)
         module_bytes = (artifacts / segment / f"{ARTIFACT_ID}-{version}.module").read_bytes()
@@ -1992,6 +2011,9 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument(
         "--wait-minutes", type=float, default=0, help="keep retrying this long while files are still missing"
     )
+    verify_parser.add_argument(
+        "--bundle", type=Path, default=None, help="preserved bundle the published artifacts must match"
+    )
     return parser
 
 
@@ -2100,6 +2122,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         public_key=args.public_key,
                         resolve=not args.skip_gradle,
                         central=CENTRAL_REPOSITORY if args.central else None,
+                        bundle=args.bundle,
                     )
                     break
                 except (MissingObject, Unreachable) as error:

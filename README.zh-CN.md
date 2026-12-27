@@ -160,6 +160,8 @@ dependencies {
 }
 ```
 
+SDK 发布在 Maven Central：项目的依赖仓库中需要有 `mavenCentral()`，新建的 Android 项目默认已包含。
+
 0.16.0 及更高版本需要 Android 10（API 29）：请在应用的 `defaultConfig` 中将 `minSdk` 设为 29 或更高，否则构建会在清单合并阶段失败。
 
 从注册表下载模型需要网络访问，而 SDK 不声明任何权限：请在应用的 `AndroidManifest.xml` 中添加 `<uses-permission android:name="android.permission.INTERNET" />`。

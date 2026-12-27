@@ -925,14 +925,42 @@ class VerifyTests(unittest.TestCase):
             maven.verify_repository("preview", PREVIEW_VERSION, central=central, resolve=False)
         # A file Central does not serve yet can be waited for; a wrong one cannot.
         signature = repo / maven.COORDINATE_PATH / STABLE_VERSION / f"{maven.ARTIFACT_ID}-{STABLE_VERSION}.aar.asc"
-        original = signature.read_bytes()
         signature.unlink()
         with self.assertRaises(maven.MissingObject):
             maven.verify_repository("stable", STABLE_VERSION, central=central, public_key=public_key, resolve=False)
-        signature.write_bytes(original + b"tampered")
-        with self.assertRaises(maven.MavenError) as raised:
+        # The POM's signature, with matching checksums, so that only gpg can
+        # tell that it does not sign the AAR.
+        wrong = signature.with_name(signature.name.replace(".aar", ".pom")).read_bytes()
+        signature.write_bytes(wrong)
+        for algorithm in maven.CHECKSUM_ORDER:
+            signature.with_name(f"{signature.name}.{algorithm}").write_text(maven.checksum_bytes(wrong, algorithm))
+        with self.assertRaisesRegex(maven.MavenError, r"signature verification failed for .*\.aar") as raised:
             maven.verify_repository("stable", STABLE_VERSION, central=central, public_key=public_key, resolve=False)
         self.assertNotIsInstance(raised.exception, maven.MissingObject)
+
+    @unittest.skipUnless(gpg_available(), "gpg not installed")
+    def test_verify_requires_the_preserved_artifacts(self):
+        repo, _source, public_key = stable_signed_repo(STABLE_VERSION)
+        self.addCleanup(shutil.rmtree, repo.parent, ignore_errors=True)
+        central = self.serve(repo)
+        bundle = repo.parent / f"xybrid-maven-v{STABLE_VERSION}.zip"
+
+        def verify():
+            return maven.verify_repository(
+                "stable", STABLE_VERSION, central=central, public_key=public_key, resolve=False, bundle=bundle
+            )
+
+        self.assertTrue(verify()["matchesBundle"])
+        # The published files are still complete and validly signed, but this
+        # release preserved another AAR.
+        with zipfile.ZipFile(bundle) as archive:
+            preserved = {name: archive.read(name) for name in archive.namelist()}
+        with zipfile.ZipFile(bundle, "w") as archive:
+            for name, data in preserved.items():
+                archive.writestr(name, data + (b"x" if name.endswith(".aar") else b""))
+        with self.assertRaisesRegex(maven.MavenError, r"published .*\.aar is not the one in .*new version") as raised:
+            verify()
+        self.assertNotIsInstance(raised.exception, (maven.MissingObject, maven.Unreachable))
 
     def test_a_read_skips_cached_misses_and_outlasts_a_busy_repository(self):
         targets = []
@@ -1000,8 +1028,8 @@ class FakeCentral(http.server.BaseHTTPRequestHandler):
     def reply(self, status, body):
         data = body.encode("utf-8")
         self.send_response(status)
-        # A 502 is cut short, like a gateway's that drops the connection.
-        self.send_header("Content-Length", str(len(data) + (9 if status == 502 else 0)))
+        # These are cut short, like a gateway's that drops the connection.
+        self.send_header("Content-Length", str(len(data) + (9 if status in (403, 502) else 0)))
         self.end_headers()
         self.wfile.write(data)
 
@@ -1110,6 +1138,11 @@ class PublishCentralTests(unittest.TestCase):
         with self.assertRaisesRegex(maven.MavenError, "MAVEN_CENTRAL_USERNAME"):
             self.publish(password="")
         self.assertNotIn("POST status", self.server.requests)
+        self.server.upload = (201, "28570f16-da32-4c14-bd2e-c1acc0782365")
+        self.server.statuses = [(403, {})]
+        with self.assertRaisesRegex(maven.MavenError, "refused the credentials.*HTTP 403"):
+            self.publish(timeout=1)
+        self.assertEqual(self.server.requests.count("POST status"), 1)
 
     def test_a_tampered_bundle_never_reaches_central(self):
         tampered = self.repo.parent / "tampered.zip"

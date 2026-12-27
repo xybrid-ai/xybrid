@@ -160,6 +160,8 @@ dependencies {
 }
 ```
 
+SDK は Maven Central で公開しています。プロジェクトの依存関係リポジトリに `mavenCentral()` が必要です（新規の Android プロジェクトには最初から含まれています）。
+
 0.16.0 以降は Android 10（API 29）が必要です。アプリの `defaultConfig` で `minSdk` を 29 以上に設定してください。設定しないとマニフェストのマージでビルドが失敗します。
 
 レジストリからモデルをダウンロードするにはネットワークアクセスが必要ですが、SDK は権限を宣言しません。アプリの `AndroidManifest.xml` に `<uses-permission android:name="android.permission.INTERNET" />` を追加してください。

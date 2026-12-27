@@ -47,7 +47,8 @@ Coordinates are unchanged: `ai.xybrid:xybrid-kotlin:<version>`.
     checks and a real Gradle resolution through an isolated Gradle home. With
     `--central` it checks Maven Central, whose `maven-metadata.xml` is skipped
     because Central rebuilds it after the version resolves; `--wait-minutes`
-    keeps retrying while files are missing or cannot be read. Central's CDN
+    keeps retrying while files are missing or cannot be read, and `--bundle`
+    requires the artifacts to be the ones in that preserved bundle. Central's CDN
     keeps a `404` for up to an hour, so `maven.py` adds a unique query to every
     request. Do the same when checking by hand (`curl -I "<url>?$RANDOM"`): a
     plain request made too early hides the file from later ones.
@@ -81,7 +82,9 @@ publication into jobs with different privileges:
    to an hour for Central to publish it.
 5. `verify-kotlin-maven` (no secrets) waits up to an hour for Maven Central to
    serve the version, then verifies the whole publication, including Gradle
-   resolution.
+   resolution, and that its artifacts are the ones in the preserved bundle. If
+   they are not, someone published other files under this version: it cannot be
+   replaced, so release a new one.
 6. `publish-npm` runs only after `verify-kotlin-maven` and re-verifies the
    complete Android artifact before staging the React Native package.
 

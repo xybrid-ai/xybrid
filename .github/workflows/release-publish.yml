@@ -880,7 +880,7 @@ jobs:
           echo "::notice::Preserved bundle ${{ needs.maven-bundle.outputs.asset }} already exists on release ${{ needs.publish-release.outputs.tag }}; leaving it untouched."
 
   publish-kotlin:
-    name: Publish Kotlin SDK to Maven Central
+    name: Publish Kotlin SDK to Maven repository
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
     needs: [publish-release, verify-spm-checksum, maven-preserve]
     runs-on: ubuntu-latest
@@ -940,7 +940,7 @@ jobs:
     needs: [publish-release, verify-spm-checksum, publish-kotlin]
     runs-on: ubuntu-latest
     permissions:
-      contents: read  # checkout tools/scripts/maven.py and the trusted keys at the release tag
+      contents: read  # checkout maven.py and the trusted keys at the release tag, download the preserved bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -952,9 +952,21 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Download the preserved bundle to compare
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.publish-release.outputs.tag }}
+          VERSION: ${{ needs.publish-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "xybrid-maven-v${VERSION}.zip" --dir "$RUNNER_TEMP/bundle"
+
       # Central serves a published version after a delay, so wait for it. Then
       # anonymous HTTPS downloads, checksum and signature validation, and a
-      # real Gradle resolution from Central with an isolated Gradle home.
+      # real Gradle resolution from Central with an isolated Gradle home. The
+      # artifacts must be the preserved ones: publish-kotlin skips a version
+      # Central already has, whoever uploaded it.
       - name: Verify the release on Maven Central
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
@@ -962,6 +974,7 @@ jobs:
           set -euo pipefail
           python3 tools/scripts/maven.py verify --channel stable --version "$VERSION" \
             --central --wait-minutes 60 \
+            --bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip" \
             --public-key tools/scripts/maven-signing-keys.asc
 
   # =========================================================================
