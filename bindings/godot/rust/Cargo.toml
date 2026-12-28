@@ -22,7 +22,7 @@ xybrid-sdk = { path = "../../../crates/xybrid-sdk", default-features = false }
 # Select the bundled library before the SDK's first ONNX session. Match
 # xybrid-core's dynamic ort dependency without changing Apple's static build.
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-ort = { version = "=2.0.0-rc.11", default-features = false, features = ["std", "load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
 
 [features]
 default = []
