@@ -31,7 +31,9 @@ mod chat;
 #[cfg(test)]
 mod choice_scoring_tests;
 mod jinja_template;
+mod qwen4;
 mod scoring;
+use qwen4::Qwen4Thinking;
 pub use xybrid_llama::{
     get_verbosity as llama_log_get_verbosity, set_verbosity as llama_log_set_verbosity,
 };
@@ -42,9 +44,8 @@ use crate::runtime_adapter::llm::{
 };
 use crate::runtime_adapter::llm_telemetry::{StreamingTelemetry, StreamingTelemetryFields};
 use crate::runtime_adapter::streaming_postprocess::{
-    is_reasoning_primed, merge_stop_patterns, trim_partial_stop_suffix, truncate_at_first_stop,
-    FramingDecoder, OutputFraming, StreamingTextFilter, CHAT_STOP_PATTERNS,
-    CHAT_STOP_PATTERNS_BROKEN,
+    cut_at_stop, is_reasoning_primed, merge_stop_patterns, FramingDecoder, OutputFraming,
+    StreamingTextFilter, CHAT_STOP_PATTERNS, CHAT_STOP_PATTERNS_BROKEN,
 };
 use crate::runtime_adapter::AdapterError;
 #[cfg(feature = "llm-llamacpp-vision")]
@@ -274,8 +275,7 @@ fn emit_safe_text(
 }
 
 /// Emit what the framing decoder and the filter hold until generation has
-/// ended, attributed to the last generated token. `end` is why it ended. A
-/// no-op for plain output.
+/// ended, attributed to the last generated token. `end` is why it ended.
 fn finish_filtered_stream(
     decoder: &mut FramingDecoder,
     filter: &mut StreamingTextFilter,
@@ -577,11 +577,14 @@ impl LlamaCppBackend {
         tools: &[crate::gateway::Tool],
     ) -> LlmResult<(String, Vec<i32>)> {
         let prompt = chat::format_chat_prompt(model, messages, thinking, tools)?;
-        let tokens = model.tokenize_special(&prompt, true)?;
+        let tokens = Self::tokenize_prompt(model, &prompt)?;
         Ok((prompt, tokens))
     }
 
-    fn tokenize_raw_prompt(model: &xybrid_llama::LlamaModel, prompt: &str) -> LlmResult<Vec<i32>> {
+    fn tokenize_prompt(model: &xybrid_llama::LlamaModel, prompt: &str) -> LlmResult<Vec<i32>> {
+        if crate::runtime_adapter::tool_call::is_qwen4_prompt(prompt) {
+            return qwen4::tokenize_prompt(model, prompt);
+        }
         Ok(model.tokenize_special(prompt, true)?)
     }
 
@@ -734,18 +737,18 @@ fn clamp_generation_budget(requested: usize, n_ctx: usize, consumed: usize) -> u
 const THINK_OPEN_TAG: &str = "<think>";
 const THINK_CLOSE_TAG: &str = "</think>";
 
-/// The token ids of [`THINK_OPEN_TAG`] and [`THINK_CLOSE_TAG`], when the
-/// model's vocabulary spells each tag as a single token.
-///
-/// A tag that takes several tokens cannot be banned as a unit, so such a
-/// model gets `None`. So does one whose tokenizer rejects a tag: the ban is
-/// a guard and must never be the reason a generation fails.
-fn think_tag_tokens(model: &xybrid_llama::LlamaModel) -> Option<[i32; 2]> {
+/// Resolve each tag independently. When either takes multiple tokens or the
+/// tokenizer rejects it, fall back to text framing without a sampler ban.
+fn tag_tokens(model: &xybrid_llama::LlamaModel, tags: [&str; 2]) -> Option<[i32; 2]> {
     let single = |tag: &str| match model.tokenize_special(tag, false).ok()?.as_slice() {
         [token] => Some(*token),
         _ => None,
     };
-    Some([single(THINK_OPEN_TAG)?, single(THINK_CLOSE_TAG)?])
+    Some([single(tags[0])?, single(tags[1])?])
+}
+
+fn think_tag_tokens(model: &xybrid_llama::LlamaModel) -> Option<[i32; 2]> {
+    tag_tokens(model, [THINK_OPEN_TAG, THINK_CLOSE_TAG])
 }
 
 /// The tokens the sampler must never pick after `prompt_tokens`: both think
@@ -814,6 +817,23 @@ fn should_emit_recovered_answer(
 /// output never completed that stop.
 fn generation_truncated_by_budget(stopped_in_text: bool, end: GenerationEnd) -> bool {
     !stopped_in_text && matches!(end, GenerationEnd::MaxTokens | GenerationEnd::Interrupted)
+}
+
+/// Cut a finished turn's text where its answer ends (see [`cut_at_stop`]), and
+/// return whether the budget cut the turn short. `stopped` says that the stream
+/// has met a stop.
+///
+/// `end` covers the stops the native loop ended on, including ones whose
+/// decoded text the pattern scan would not find.
+fn finish_text(
+    text: &mut String,
+    stop_patterns: &[String],
+    stopped: bool,
+    end: GenerationEnd,
+) -> bool {
+    let truncated_by_budget = generation_truncated_by_budget(stopped, end);
+    let stopped_in_text = cut_at_stop(text, stop_patterns, truncated_by_budget);
+    truncated_by_budget && !stopped_in_text
 }
 
 /// Whether a streaming run ends with the terminal token, the empty chunk that
@@ -1084,6 +1104,7 @@ impl LlmBackend for LlamaCppBackend {
                 Self::tokenize_chat_prompt(model, messages, &self.thinking(), &config.tools)?;
             let framing = OutputFraming::of_prompt(&prompt);
             let primed = self.chat_output_primed(framing);
+            let mut thinking = Qwen4Thinking::new(model, framing, primed);
             let prepared =
                 self.prepare_generation(model, context, tokens, config, PromptKind::Chat)?;
 
@@ -1110,7 +1131,10 @@ impl LlmBackend for LlamaCppBackend {
                 &prepared,
                 config,
                 &loop_stops,
-                record_only,
+                |id, piece, tel| {
+                    thinking.push(id, piece);
+                    record_only(id, piece, tel)
+                },
             );
             let (output_tokens, end, fields) = match stream_result {
                 Ok(result) => result,
@@ -1143,13 +1167,9 @@ impl LlmBackend for LlamaCppBackend {
             // marker — safe only for final-text cleanup, not streaming.
             let final_stop_patterns = chat_stop_patterns(config, framing);
             log::debug!(target: "xybrid_core", "Searching for stop patterns: {:?}", final_stop_patterns);
-            let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns);
-            // `end` covers the stops the native loop ended on, including ones
-            // whose decoded text the pattern scan above would not find.
-            let truncated_by_budget = generation_truncated_by_budget(stopped_in_text, end);
+            let truncated_by_budget = finish_text(&mut text, &final_stop_patterns, false, end);
             let (clean, reasoning_content) =
-                framing.split_reasoning(&text, primed, truncated_by_budget);
+                thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
             let finish_reason = if truncated_by_budget {
                 "length"
@@ -1185,7 +1205,7 @@ impl LlmBackend for LlamaCppBackend {
             // collapse to single vocab IDs instead of 8-10 subword pieces each.
             // Matches llama-cpp-python's Llama.__call__ default (special=True),
             // which is required for NeuTTS-style codec TTS models.
-            let tokens = Self::tokenize_raw_prompt(model, prompt)?;
+            let tokens = Self::tokenize_prompt(model, prompt)?;
             let prepared =
                 self.prepare_generation(model, context, tokens, config, PromptKind::Raw)?;
 
@@ -1252,7 +1272,7 @@ impl LlmBackend for LlamaCppBackend {
         let mut on_token = on_token;
 
         self.with_model_and_context(|model, context| {
-            let tokens = Self::tokenize_raw_prompt(model, prompt)?;
+            let tokens = Self::tokenize_prompt(model, prompt)?;
             let prepared =
                 self.prepare_generation(model, context, tokens, config, PromptKind::Raw)?;
 
@@ -1288,6 +1308,7 @@ impl LlmBackend for LlamaCppBackend {
             // never ends in `<think>`, so it is never primed.
             let primed = is_reasoning_primed(prompt);
             let framing = OutputFraming::of_prompt(prompt);
+            let mut thinking = Qwen4Thinking::new(model, framing, primed);
             let mut decoder = framing.decoder();
             let mut filter =
                 framing.streaming_filter(stop_patterns.clone(), primed, suppress_tools);
@@ -1304,7 +1325,7 @@ impl LlmBackend for LlamaCppBackend {
                     emit_filtered_partial_token(
                         &mut filter,
                         token_id,
-                        &decoder.push(token_text),
+                        &decoder.push(thinking.push(token_id, token_text)),
                         &mut token_index,
                         &mut on_token,
                     )
@@ -1332,12 +1353,10 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_in_text = truncate_at_first_stop(&mut text, &stop_patterns);
-            trim_partial_stop_suffix(&mut text, &stop_patterns);
             let truncated_by_budget =
-                generation_truncated_by_budget(filter.is_stopped() || stopped_in_text, end);
+                finish_text(&mut text, &stop_patterns, filter.is_stopped(), end);
             let (clean, reasoning_content) =
-                framing.split_reasoning(&text, primed, truncated_by_budget);
+                thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
 
             let parsed_tool_calls = if suppress_tools {
@@ -1441,6 +1460,7 @@ impl LlmBackend for LlamaCppBackend {
                 Self::tokenize_chat_prompt(model, messages, &self.thinking(), &config.tools)?;
             let framing = OutputFraming::of_prompt(&prompt);
             let primed = self.chat_output_primed(framing);
+            let mut thinking = Qwen4Thinking::new(model, framing, primed);
             let prepared =
                 self.prepare_generation(model, context, tokens, config, PromptKind::Chat)?;
 
@@ -1487,7 +1507,7 @@ impl LlmBackend for LlamaCppBackend {
                     emit_filtered_partial_token(
                         &mut filter,
                         token_id,
-                        &decoder.push(token_text),
+                        &decoder.push(thinking.push(token_id, token_text)),
                         &mut token_index,
                         &mut on_token,
                     )
@@ -1516,14 +1536,10 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_full = truncate_at_first_stop(&mut text, &final_patterns);
-            trim_partial_stop_suffix(&mut text, &final_patterns);
-            // `end` covers the stops the native loop ended on, including ones
-            // whose decoded text the pattern scan above would not find.
             let truncated_by_budget =
-                generation_truncated_by_budget(filter.is_stopped() || stopped_full, end);
+                finish_text(&mut text, &final_patterns, filter.is_stopped(), end);
             let (clean, reasoning_content) =
-                framing.split_reasoning(&text, primed, truncated_by_budget);
+                thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
             // finish_reason gates on a REAL parse of the final text — the
             // exact criterion `build_llm_response_envelope` uses — so the
@@ -1657,6 +1673,7 @@ impl LlmBackend for LlamaCppBackend {
             )?;
             let framing = OutputFraming::of_prompt(&prompt);
             let primed = self.chat_output_primed(framing);
+            let mut thinking = Qwen4Thinking::new(model, framing, primed);
             let banned_tokens = closed_thinking_bans_for_text(model, &prompt);
             let generation_stop_patterns = streaming_stop_patterns(config, framing);
             let (
@@ -1732,7 +1749,8 @@ impl LlmBackend for LlamaCppBackend {
                         config.grammar.as_deref(),
                         &banned_tokens,
                         new_n_past as usize,
-                        |_token_id, _token_text| {
+                        |token_id, token_text| {
+                            thinking.push(token_id, token_text);
                             tel.record_chunk();
                             Ok(())
                         },
@@ -1762,11 +1780,9 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns);
-            let truncated_by_budget = generation_truncated_by_budget(stopped_in_text, end);
+            let truncated_by_budget = finish_text(&mut text, &final_stop_patterns, false, end);
             let (clean, reasoning_content) =
-                framing.split_reasoning(&text, primed, truncated_by_budget);
+                thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
             let finish_reason = if truncated_by_budget {
                 "length"
@@ -1826,6 +1842,7 @@ impl LlmBackend for LlamaCppBackend {
             )?;
             let framing = OutputFraming::of_prompt(&prompt);
             let primed = self.chat_output_primed(framing);
+            let mut thinking = Qwen4Thinking::new(model, framing, primed);
             let banned_tokens = closed_thinking_bans_for_text(model, &prompt);
             let generation_stop_patterns = streaming_stop_patterns(config, framing);
             let suppress_tools = !config.tools.is_empty();
@@ -1924,7 +1941,7 @@ impl LlmBackend for LlamaCppBackend {
                         emit_filtered_partial_token(
                             &mut filter,
                             token_id,
-                            &decoder.push(token_text),
+                            &decoder.push(thinking.push(token_id, token_text)),
                             &mut token_index,
                             &mut on_token,
                         )
@@ -1976,12 +1993,10 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns);
             let truncated_by_budget =
-                generation_truncated_by_budget(filter_stopped || stopped_in_text, end);
+                finish_text(&mut text, &final_stop_patterns, filter_stopped, end);
             let (clean, reasoning_content) =
-                framing.split_reasoning(&text, primed, truncated_by_budget);
+                thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
             // Same real-parse gate as the text streaming site: the terminal
             // token's finish_reason must match what the executor's envelope
@@ -2209,6 +2224,26 @@ mod tests {
             true,
             GenerationEnd::MaxTokens
         ));
+    }
+
+    /// A turn that met a stop, in its text or in the stream, was not cut short,
+    /// so its text keeps an end that could start one of the caller's stops.
+    #[test]
+    fn a_stop_ends_the_text_before_the_budget_does() {
+        let stops = ["User:".to_string()];
+        for (text, stream_stopped, kept, truncated) in [
+            ("a GPU", false, "a GP", true),
+            ("a GPUUser:", false, "a GPU", false),
+            ("a GPU", true, "a GPU", false),
+        ] {
+            let mut text = text.to_string();
+            let end = GenerationEnd::MaxTokens;
+            assert_eq!(
+                finish_text(&mut text, &stops, stream_stopped, end),
+                truncated
+            );
+            assert_eq!(text, kept);
+        }
     }
 
     /// A decode failure ends the native loop early, without an error code,
