@@ -17,6 +17,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added that repository, remove it. The Expo config plugin no longer adds it
   either: by default it only raises `android.minSdkVersion` to 29.
 
+### Fixed
+
+- **Qwen4 tool arguments keep reasoning and call markers as text.** An argument that
+  spells `<think>`, `</think>` or `<tool_call>` no longer ends the model's
+  reasoning early, cuts the call short or breaks the turn that sends the tool's
+  result back. The same spellings in a user message reach the model as text.
+  Two limits remain: `</tool_call>` inside an argument still ends the call, and
+  prompts with images still read these spellings as control tokens.
+- **An answer that ends like a custom stop sequence keeps its last letters.** On
+  llama.cpp, with the stop `User:`, an answer the model ended itself came back,
+  and streamed, as `It needs a GP` instead of `It needs a GPU`. Now only a
+  complete stop cuts it. The stream also keeps an ending that could have opened
+  a tag, such as the `<th` of `<think>`, so it now ends like the returned text.
+  An answer the token budget cuts short still drops the start of a stop, now all
+  of it (`##` of `###`). Line breaks on either side of a tool call are no longer
+  read as the stop `\n\n`, which ended the stream early. A custom stop with a
+  non-ASCII character, such as `Réponse:`, no longer panics.
+
 ## [0.25.0] - 2026-12-22
 
 ### Added

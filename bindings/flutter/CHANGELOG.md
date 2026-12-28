@@ -4,7 +4,9 @@
 
 ## 0.25.1
 
-* No changes to the Flutter SDK. The version follows the other Xybrid SDKs.
+* Fixed in the native runtime: Qwen4 tool arguments that spell `<think>`,
+  `</think>` or `<tool_call>` no longer cut the call short, and an answer that
+  ends like the start of a custom stop sequence keeps its last letters.
 
 ## 0.25.0
 
