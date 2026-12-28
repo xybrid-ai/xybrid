@@ -38,8 +38,8 @@ name: "Release: Publish"
 #      pin match the now-public xcframework zip (sanity belt). Every job that
 #      publishes a package needs this one. The Flutter publisher also
 #      downloads and verifies all twelve public Flutter assets.
-#   5. Publishes the language packages: crates.io and the Xybrid Maven
-#      repository run on either trigger, and npm packages once NPM_PUBLISH_ENABLED (React Native)
+#   5. Publishes the language packages: crates.io and Maven Central run on
+#      either trigger, and npm packages once NPM_PUBLISH_ENABLED (React Native)
 #      or NPM_WEB_PUBLISH_ENABLED (Web) is set. pub.dev (publish-flutter) only runs on
 #      workflow_dispatch-from-tag — pub.dev's OIDC binding rejects
 #      pull_request / branch-ref tokens — so on the merge path
@@ -490,7 +490,7 @@ jobs:
       - verify-spm-checksum
       - verify-flutter-natives
       - publish-crates
-      - verify-kotlin-maven
+      - publish-kotlin
       - publish-swift-branch
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -509,7 +509,7 @@ jobs:
           pub.dev's trusted-publisher binding requires the OIDC token to come from a
           \`workflow_dispatch\`/\`push\` event with \`refType: tag\`. This merge run is a
           \`pull_request\` event on a branch ref, so it cannot publish to pub.dev.
-          Every other registry (crates.io, the Xybrid Maven repository, GitHub release) already published.
+          Every other registry (crates.io, Maven Central, GitHub release) already published.
 
           Run this to publish ONLY the Flutter package (or set the \`RELEASE_PAT\` secret to automate it):
 
@@ -569,24 +569,26 @@ jobs:
           echo "::notice::Dispatched build-unity from tag ${TAG} to publish Unity native bundles."
 
   # =========================================================================
-  # Publish the Kotlin SDK to the private Xybrid Maven repository.
+  # Publish the Kotlin SDK to Maven Central.
   #
   # The publication is split so no job holds more authority than it needs:
   #
-  #   maven-bundle   Gradle execution only (no signing/R2 secrets): gates the
+  #   maven-bundle   Gradle execution only (no signing/Central secrets): gates the
   #                  release Android zip, stages it for Gradle, builds the AAR
   #                  and generates the unsigned Maven repository.
-  #   maven-sign     GPG signing only (no R2 secrets): checks the signing key
+  #   maven-sign     GPG signing only (no Central token): checks the signing key
   #                  is in tools/scripts/maven-signing-keys.asc, signs the
   #                  staged artifacts and manifest for the exact Android zip
   #                  maven-bundle gated, and creates the preserved bundle.
   #   maven-preserve Release asset upload only: attaches the signed bundle to
   #                  the existing GitHub release without overwriting one.
-  #   publish-kotlin R2 publication only (no GPG secrets): downloads and
-  #                  validates the preserved bundle, uploads missing immutable
-  #                  objects with conditional writes and merges metadata last.
-  #   verify-kotlin-maven Anonymous public verification: HTTPS downloads,
-  #                  checksums, signatures and a real Gradle resolution.
+  #   publish-kotlin Central publication only (no GPG secrets): downloads and
+  #                  validates the preserved bundle, uploads it through the
+  #                  Central Portal API and waits until Central has published
+  #                  it. An upload Central rejects fails this job.
+  #   verify-kotlin-maven Anonymous public verification: waits for the files,
+  #                  then checks them, their signatures and a real Gradle
+  #                  resolution.
   #
   # The Gradle-built AAR is gated before anything reaches the repository: it
   # must carry arm64-v8a speech, the engine notices and minSdk 29. The zip and
@@ -594,11 +596,13 @@ jobs:
   #
   # Recovery: if the preserved xybrid-maven-v<version>.zip already exists on
   # the GitHub release, no job regenerates artifacts or signatures. The same
-  # bundle is downloaded, validated and resumed against R2; a missing,
-  # corrupt or mismatched bundle fails safely with recovery instructions.
+  # bundle is downloaded, validated and uploaded, unless Central already has
+  # the version; a missing, corrupt or mismatched bundle fails safely with
+  # recovery instructions.
   # Every job verifies signatures against the trusted public keys committed
-  # at the release tag (tools/scripts/maven-signing-keys.asc), never against a
-  # workflow artifact. Once the bundle is preserved, `gh run rerun --failed`
+  # at the release tag (tools/scripts/maven-signing-keys.asc), or at the
+  # workflow's own commit in verify-kotlin-maven, never against a workflow
+  # artifact. Once the bundle is preserved, `gh run rerun --failed`
   # needs no artifact and survives a signing-key rotation, but GitHub reruns
   # a run only within 30 days. Before that, maven-sign and maven-preserve read
   # 3-day artifacts. A later recovery dispatches a fresh run from the tag
@@ -849,7 +853,7 @@ jobs:
       # No --clobber: an asset that appeared concurrently is never
       # overwritten. If the upload loses that race, the asset another run
       # attached is reused; publish-kotlin validates whichever bundle is
-      # preserved before anything reaches R2.
+      # preserved before anything reaches Central.
       - name: Attach the bundle without overwriting an existing asset
         if: needs.maven-bundle.outputs.exists != 'true' && steps.recheck.outputs.present != 'true'
         env:
@@ -884,17 +888,10 @@ jobs:
     environment: maven-publish
     permissions:
       contents: read  # download the preserved bundle from the GitHub release
-    env:
-      MAVEN_BASE_URL: ${{ vars.MAVEN_BASE_URL || 'https://maven.xybrid.dev' }}
-      R2_MAVEN_ENDPOINT: ${{ vars.R2_MAVEN_ENDPOINT }}
-      R2_MAVEN_BUCKET: ${{ vars.R2_MAVEN_BUCKET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
-
-      - name: Install the pinned R2 client
-        run: python3 -m pip install --disable-pip-version-check --no-input -r tools/scripts/maven-requirements.txt
 
       - name: Download the preserved Maven bundle
         env:
@@ -908,8 +905,8 @@ jobs:
             --pattern "xybrid-maven-v${VERSION}.zip" --dir "$RUNNER_TEMP/bundle"
           test -f "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"
 
-      # Step 5 of the publication sequence: validate the preserved bundle
-      # (manifest, artifact checksums and signatures) before any upload.
+      # Validate the preserved bundle (manifest, artifact checksums and
+      # signatures) and that it was built from this commit before any upload.
       - name: Validate the preserved bundle
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
@@ -925,44 +922,33 @@ jobs:
             exit 1
           fi
 
-      - name: Plan the Maven publication (dry run)
+      # Uploads the bundle's signed files as they are and waits for Central's
+      # verdict: an accepted upload can still fail validation later. A version
+      # Central already has is skipped, so a rerun is safe.
+      - name: Publish to Maven Central
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.OSSRH_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}
         run: |
           set -euo pipefail
-          python3 tools/scripts/maven.py publish --dry-run --channel stable \
-            --version "$VERSION" --bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip" \
-            --public-key tools/scripts/maven-signing-keys.asc \
-            --base-url "$MAVEN_BASE_URL"
-
-      - name: Publish the Maven bundle to R2
-        env:
-          VERSION: ${{ needs.publish-release.outputs.version }}
-          R2_MAVEN_ACCESS_KEY_ID: ${{ secrets.R2_MAVEN_ACCESS_KEY_ID }}
-          R2_MAVEN_SECRET_ACCESS_KEY: ${{ secrets.R2_MAVEN_SECRET_ACCESS_KEY }}
-        run: |
-          set -euo pipefail
-          BUNDLE="$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip"
-          if ! python3 tools/scripts/maven.py publish --channel stable \
-              --version "$VERSION" --bundle "$BUNDLE" \
-              --public-key tools/scripts/maven-signing-keys.asc \
-              --base-url "$MAVEN_BASE_URL"; then
-            echo "::error::Maven publication stopped safely. Existing immutable objects were not overwritten and historical metadata was not replaced. Re-run this job to resume from the preserved bundle; if an object conflicts, inspect it and cut a new release rather than overwriting it (docs/development/maven-distribution.md)."
-            exit 1
-          fi
+          python3 tools/scripts/maven.py publish-central --version "$VERSION" \
+            --bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip" \
+            --public-key tools/scripts/maven-signing-keys.asc
 
   verify-kotlin-maven:
     name: Verify Kotlin Maven publication
     needs: [publish-release, verify-spm-checksum, publish-kotlin]
     runs-on: ubuntu-latest
     permissions:
-      contents: read  # checkout tools/scripts/maven.py and the trusted keys at the release tag
-    env:
-      MAVEN_BASE_URL: ${{ vars.MAVEN_BASE_URL || 'https://maven.xybrid.dev' }}
+      contents: read  # checkout maven.py and the trusted keys, download the preserved bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.publish-release.outputs.tag }}
+          # Use the verifier and trusted keys pinned by the workflow. The
+          # release is only data here: its version and its preserved bundle.
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -970,16 +956,29 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Anonymous HTTPS downloads, checksum and signature validation,
-      # metadata verification, and a real Gradle resolution from the public
-      # repository with an isolated Gradle home.
-      - name: Verify the public Maven repository
+      - name: Download the preserved bundle to compare
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.publish-release.outputs.tag }}
+          VERSION: ${{ needs.publish-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "xybrid-maven-v${VERSION}.zip" --dir "$RUNNER_TEMP/bundle"
+
+      # Central serves a published version after a delay, so wait for it. Then
+      # anonymous HTTPS downloads, checksum and signature validation, and a
+      # real Gradle resolution from Central with an isolated Gradle home. The
+      # artifacts must be the preserved ones: publish-kotlin skips a version
+      # Central already has, whoever uploaded it.
+      - name: Verify the release on Maven Central
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
         run: |
           set -euo pipefail
           python3 tools/scripts/maven.py verify --channel stable --version "$VERSION" \
-            --base-url "$MAVEN_BASE_URL" \
+            --central --wait-minutes 60 \
+            --bundle "$RUNNER_TEMP/bundle/xybrid-maven-v${VERSION}.zip" \
             --public-key tools/scripts/maven-signing-keys.asc
 
   # =========================================================================
@@ -1026,26 +1025,20 @@ jobs:
           npm test
           node scripts/check-pack.mjs
 
-      # Verify the whole published artifact, not only that a POM exists: the
-      # public HTTPS repository must serve complete checksummed, signed files
-      # and Gradle must resolve them through it.
-      - name: Wait for the Kotlin SDK in the Xybrid Maven repository
+      # Verify the whole published artifact, not only that a POM exists:
+      # Maven Central must serve complete checksummed, signed files and Gradle
+      # must resolve them from it. verify-kotlin-maven did the long wait.
+      - name: Wait for the Kotlin SDK on Maven Central
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
-          MAVEN_BASE_URL: ${{ vars.MAVEN_BASE_URL || 'https://maven.xybrid.dev' }}
         run: |
           set -euo pipefail
-          for _ in $(seq 60); do
-            if python3 ../../tools/scripts/maven.py verify --channel stable \
-                --version "$VERSION" --base-url "$MAVEN_BASE_URL" \
-                --public-key ../../tools/scripts/maven-signing-keys.asc; then
-              echo "The Xybrid Maven repository serves ai.xybrid:xybrid-kotlin:${VERSION}."
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "::error::ai.xybrid:xybrid-kotlin:${VERSION} is not completely resolvable from ${MAVEN_BASE_URL}/releases. Check the Publish Kotlin SDK to Maven repository job, then retry with gh run rerun ${GITHUB_RUN_ID} --failed"
-          exit 1
+          if ! python3 ../../tools/scripts/maven.py verify --channel stable \
+              --version "$VERSION" --central --wait-minutes 10 \
+              --public-key ../../tools/scripts/maven-signing-keys.asc; then
+            echo "::error::Maven Central does not serve a complete ai.xybrid:xybrid-kotlin:${VERSION}. Check https://central.sonatype.com/publishing/deployments, then retry with gh run rerun ${GITHUB_RUN_ID} --failed"
+            exit 1
+          fi
 
       - name: Stage for npm approval
         env:

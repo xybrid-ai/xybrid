@@ -461,7 +461,7 @@ dependencies {{
             "  return load.call(this, request, ...rest);"
             "};"
             "const plugin = require(process.argv[1]);"
-            "process.stdout.write(plugin.projectRepositoriesFor('', plugin.normalizeOptions({}), process.argv[2]));"
+            "process.stdout.write(plugin.projectRepositoriesFor('', plugin.normalizeOptions({ includeStable: true }), process.argv[2]));"
         )
         result = subprocess.run(
             [node, "-e", script, str(ROOT / "bindings" / "react-native" / "plugin"), mode],

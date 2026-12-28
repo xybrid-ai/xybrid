@@ -29,7 +29,7 @@ SWIFT_FFI_PLIST="$REPO_ROOT/bindings/apple/XybridFFI-Info.plist"
 # React Native npm package. RN is hand-translated (not generated), so it was
 # absent from this sync and its package.json drifted. Two versions must equal
 # the workspace version: the npm package version, and the `ai.xybrid:xybrid-kotlin`
-# AAR production pin its Android binding consumes from the Xybrid Maven repository.
+# AAR production pin its Android binding consumes from Maven Central.
 RN_PACKAGE="$REPO_ROOT/bindings/react-native/package.json"
 RN_GRADLE="$REPO_ROOT/bindings/react-native/android/build.gradle"
 # Python SDK wheel manifest. The manifest itself is hand-maintained, so like RN

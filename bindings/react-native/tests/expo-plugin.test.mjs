@@ -44,7 +44,19 @@ function withFakeModules(load) {
   }
 }
 
+// Releases come from Maven Central, so by default the plugin adds no
+// repository. The placement tests opt in to the stable one, which exercises
+// the same code as the preview repository.
+const withStable = (options) => ({ includeStable: true, ...options });
+
 function loadPlugin() {
+  const defaults = loadDefaultPlugin();
+  return Object.assign((config, options) => defaults(config, withStable(options)), defaults, {
+    normalizeOptions: (options) => defaults.normalizeOptions(withStable(options)),
+  });
+}
+
+function loadDefaultPlugin() {
   return withFakeModules(() => {
     delete require.cache[require.resolve('../plugin')];
     return require('../plugin');
@@ -55,7 +67,8 @@ function loadDevPlugin() {
   return withFakeModules(() => {
     delete require.cache[require.resolve('../plugin')];
     delete require.cache[require.resolve('../example/plugins/withXybridDevAndroid')];
-    return require('../example/plugins/withXybridDevAndroid');
+    const dev = require('../example/plugins/withXybridDevAndroid');
+    return (config, options) => dev(config, withStable(options));
   });
 }
 
@@ -159,7 +172,41 @@ function assertGradleScriptIntact(text) {
 const plugin = loadPlugin();
 const fresh = () => ({});
 
-test('default adds API 29 and a filtered stable repository to project builds', () => {
+test('default only sets API 29: releases resolve from Maven Central', () => {
+  const byDefault = loadDefaultPlugin();
+  // The last script sets the mode in a way the plugin cannot settle. With no
+  // repository to place, it must not ask for the repositoriesMode option.
+  for (const settingsGradle of [
+    'rootProject.name = "example"\n',
+    SETTINGS_GRADLE,
+    SETTINGS_GRADLE.replace('repositoriesMode.set(', 'if (ci) repositoriesMode.set('),
+  ]) {
+    for (const options of [undefined, {}, { preview: null }]) {
+      withProjectRoot((root) => {
+        const state = run(byDefault(fresh(), options), { settingsGradle, projectRoot: root });
+        assert.deepEqual(state.properties, [{ type: 'property', key: 'android.minSdkVersion', value: '29' }]);
+        assert.equal(state.buildGradle, BUILD_GRADLE);
+        assert.equal(state.settingsGradle, settingsGradle);
+      });
+    }
+  }
+});
+
+test('a preview adds the preview repository only, and dropping it restores the scripts', () => {
+  const byDefault = loadDefaultPlugin();
+  for (const settingsGradle of ['rootProject.name = "example"\n', SETTINGS_GRADLE]) {
+    const previewed = run(byDefault(fresh(), { preview: '0.25.0-dev.abcdef123456.42' }), { settingsGradle });
+    const scripts = previewed.settingsGradle + previewed.buildGradle;
+    assert.equal((scripts.match(/maven\.xybrid\.dev\/previews/g) || []).length, 1);
+    assert.doesNotMatch(scripts, /maven\.xybrid\.dev\/releases/);
+    const back = run(byDefault(fresh()), previewed);
+    assert.equal(back.settingsGradle, settingsGradle);
+    assert.equal(back.buildGradle, BUILD_GRADLE);
+    assert.equal(back.properties.some((p) => p.key === 'xybridKotlinPreview'), false);
+  }
+});
+
+test('includeStable adds API 29 and a filtered stable repository to project builds', () => {
   const config = plugin(fresh());
   const state = run(config, { settingsGradle: 'rootProject.name = "example"\n' });
   assert.equal(state.properties.find((p) => p.key === 'android.minSdkVersion').value, '29');
@@ -461,6 +508,78 @@ test('the example dev plugin keeps mavenLocal() ahead of the managed repositorie
   }
 });
 
+test('the example puts mavenLocal() first with no options, when the shared plugin adds no repository', async () => {
+  const dev = withFakeModules(() => {
+    delete require.cache[require.resolve('../example/plugins/withXybridDevAndroid')];
+    return require('../example/plugins/withXybridDevAndroid');
+  });
+  const prebuild = (buildGradle) =>
+    withProjectRoot((projectRoot) =>
+      run(dev(fresh()), { projectRoot, settingsGradle: "rootProject.name = 'example'\n", buildGradle }),
+    );
+  const first = prebuild(BUILD_GRADLE);
+  await first.finalized;
+  assert.match(
+    first.buildGradle,
+    /allprojects \{\n {2}repositories \{\n {4}mavenLocal\(\)[^\n]*\n {4}google\(\)\n {4}mavenCentral\(\)\n {2}\}/,
+  );
+  const second = prebuild(first.buildGradle);
+  await second.finalized;
+  assert.equal(second.buildGradle, first.buildGradle);
+  // With no block to put it in, the example adds one: after the blocks Gradle
+  // wants first, and before React Native's root plugin, which has Maven Central
+  // added to every project when it is applied.
+  const block =
+    'allprojects {\n    repositories {\n        mavenLocal() // @xybrid/react-native example: working-tree SDK first\n    }\n}\n';
+  const apply = 'apply plugin: "com.facebook.react.rootproject"\n';
+  for (const [host, expected] of [
+    [`buildscript {\n  repositories { google() }\n}\n\n${apply}`, `buildscript {\n  repositories { google() }\n}\n${block}\n${apply}`],
+    [`plugins { id 'base' }\nallprojects { }\n${apply}`, `plugins { id 'base' }\n${block}allprojects { }\n${apply}`],
+    [`def text = "buildscript { }"\n${apply}`, `${block}def text = "buildscript { }"\n${apply}`],
+    ['buildscript { }', `buildscript { }\n${block}`],
+    [`buildscript {\r\n}\r\n${apply}`, `buildscript {\r\n}\r\n${block.replaceAll('\n', '\r\n')}${apply}`],
+    ['', block],
+  ]) {
+    const added = prebuild(host);
+    await added.finalized;
+    assert.equal(added.buildGradle, expected);
+    const again = prebuild(added.buildGradle);
+    await again.finalized;
+    assert.equal(again.buildGradle, expected);
+  }
+});
+
+test('the example adds its block after a Kotlin script\'s imports', async () => {
+  const block =
+    'allprojects {\n    repositories {\n        mavenLocal() // @xybrid/react-native example: working-tree SDK first\n    }\n}\n';
+  const apply = 'apply(plugin = "com.facebook.react.rootproject")\n';
+  const header =
+    '// host note\n@file:Suppress(\n    "UNUSED",\n)\n\nimport java.util.Properties\nimport org.gradle.api.tasks.*\n';
+  for (const [host, expected] of [
+    [`${header}\n${apply}`, `${header}${block}\n${apply}`],
+    [`import java.util.Properties;\n${apply}`, `import java.util.Properties;\n${block}${apply}`],
+    ['import java.util.Properties', `import java.util.Properties\n${block}`],
+    [`${header}plugins { base }\n${apply}`, `${header}plugins { base }\n${block}${apply}`],
+    [`val text = "import a.b"\n${apply}`, `${block}val text = "import a.b"\n${apply}`],
+    [apply, `${block}${apply}`],
+  ]) {
+    const finalized = [];
+    withProjectRoot((root) => {
+      const script = join(root, 'build.gradle.kts');
+      writeFileSync(script, host);
+      // The second prebuild leaves the script as it is.
+      for (let i = 0; i < 2; i += 1) {
+        const config = loadDevPlugin()(fresh(), { includeStable: false });
+        for (const mod of [...config.mods.finalized].reverse()) {
+          finalized.push(mod({ modRequest: { platformProjectRoot: root } }));
+        }
+        assert.equal(readFileSync(script, 'utf8'), expected);
+      }
+    });
+    await Promise.all(finalized);
+  }
+});
+
 test('the example dev plugin keeps same-line Gradle code out of its comment', () => {
   const dev = loadDevPlugin();
   let buildGradle = 'allprojects { repositories { google() } }\n';
@@ -519,10 +638,11 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
   });
   // No allprojects repositories block at all once every mod has run (with
   // repositories: false the shared plugin removes the one it added, the
-  // example's line with it): the example's finalized pass stops rather than
-  // let the app build against a released SDK.
+  // example's line with it): the example's finalized pass adds one rather
+  // than let the app build against a released SDK.
   const line = '  mavenLocal() // @xybrid/react-native example: working-tree SDK first\n';
   const missing = [];
+  const block = `allprojects {\n    repositories {\n      ${line}    }\n}\n`;
   withProjectRoot((root) => {
     const state = run(loadDevPlugin()(fresh(), { repositories: false }), {
       projectRoot: root,
@@ -530,6 +650,7 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
       buildGradle: `buildscript {\n${line}}\n`,
     });
     missing.push(state.finalized);
+    assert.equal(state.buildGradle, `buildscript {\n}\n${block}`);
   });
   withProjectRoot((root) => {
     const created = run(loadDevPlugin()(fresh()), {
@@ -545,13 +666,9 @@ test('the example keeps its mavenLocal() line when a later mod puts a comment be
       buildGradle: created.buildGradle,
     });
     missing.push(state.finalized);
+    assert.equal(state.buildGradle, block);
   });
-  await assert.rejects(
-    missing[0],
-    /withXybridDevAndroid: android\/build\.gradle has no allprojects \{ repositories \{ \} \} block for mavenLocal\(\)/,
-  );
-  await missing[1];
-  await assert.rejects(missing[2], /released Xybrid SDK/);
+  await Promise.all(missing);
   // The project mod alone (no finalized pass yet) leaves the file as it is:
   // the shared plugin's finalized pass may still add the block.
   const dev = loadDevPlugin();

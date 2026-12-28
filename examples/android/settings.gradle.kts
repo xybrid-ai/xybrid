@@ -13,12 +13,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        if (!xybridLocal) {
-            maven {
-                url = uri("https://maven.xybrid.dev/releases")
-                content { includeGroup("ai.xybrid") }
-            }
-        }
     }
 }
 
@@ -28,7 +22,7 @@ rootProject.name = "XybridExample"
 include(":app")
 
 // With -PxybridLocal=true, build the Kotlin SDK from this working tree as a
-// local project module instead of resolving the published Maven artifact.
+// local project module instead of resolving the one on Maven Central.
 if (xybridLocal) {
     include(":xybrid")
     project(":xybrid").projectDir = file("../../bindings/kotlin")

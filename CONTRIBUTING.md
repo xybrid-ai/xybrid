@@ -117,7 +117,7 @@ python3 -m unittest tools.scripts.tests.test_release_publish -v
 XYBRID_MAVEN_INTEGRATION=1 python3 -m unittest tools.scripts.tests.test_maven_integration -v
 ```
 
-Android Maven distribution, R2 provisioning, recovery and preview commands are
+Maven Central publication, recovery and Android preview commands are
 documented in [docs/development/maven-distribution.md](docs/development/maven-distribution.md).
 
 ## PR Process

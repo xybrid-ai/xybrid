@@ -90,8 +90,8 @@ android {
 val xybridLocal = providers.gradleProperty("xybridLocal").orNull?.toBoolean() ?: false
 
 dependencies {
-    // Xybrid SDK: by default the signed release from the Xybrid Maven
-    // repository; -PxybridLocal=true uses the local bindings/kotlin module.
+    // Xybrid SDK: by default the signed release from Maven Central;
+    // -PxybridLocal=true uses the local bindings/kotlin module.
     if (xybridLocal) {
         implementation(project(":xybrid"))
     } else {
