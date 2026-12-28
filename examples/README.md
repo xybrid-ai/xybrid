@@ -36,7 +36,7 @@ holding it and press **F5**. The directory wins over `XYBRID_GODOT_MODEL`, so no
 downloaded, and a bad directory is reported as an error rather than retried from the registry.
 
 ```bash
-XYBRID_GODOT_MODEL_DIR=/home/you/models/lfm2.5-230m godot --path examples/godot/starter
+XYBRID_GODOT_MODEL_DIR=/home/you/models/lfm2.5-230m godot --editor --path examples/godot/starter
 ```
 
 For a headless check without model weights, run the smoke script from the repository root.
