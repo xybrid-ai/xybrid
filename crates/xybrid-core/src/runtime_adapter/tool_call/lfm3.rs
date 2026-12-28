@@ -163,6 +163,20 @@ pub(super) fn parse_lfm3_block(content: &str, tools: &[Tool]) -> Option<ParsedCa
     parse_block(content, tools, ScalarSpelling::Json)
 }
 
+/// Read a function or parameter header, leaving its body untouched.
+fn header<'a>(text: &'a str, open: &str) -> Option<(&'a str, &'a str)> {
+    let (name, body) = text.trim_start().strip_prefix(open)?.split_once('>')?;
+    let name = name.trim();
+    (!name.is_empty() && !name.contains('\n')).then_some((name, body))
+}
+
+/// Whether a possibly incomplete call has reached its first argument.
+pub(crate) fn starts_argument(content: &str) -> bool {
+    header(content, FUNCTION_OPEN)
+        .and_then(|(_, body)| header(body, PARAMETER_OPEN))
+        .is_some()
+}
+
 /// [`parse_lfm3_block`] for a family whose values spell scalars as `spelling`
 /// says.
 pub(super) fn parse_block(
@@ -170,16 +184,9 @@ pub(super) fn parse_block(
     tools: &[Tool],
     spelling: ScalarSpelling,
 ) -> Option<ParsedCall> {
-    let rest = content.trim().strip_prefix(FUNCTION_OPEN)?;
-    let name_end = rest.find('>')?;
-    let name = rest[..name_end].trim();
-    if name.is_empty() || name.contains('\n') {
-        return None;
-    }
+    let (name, mut body) = header(content, FUNCTION_OPEN)?;
     let properties = parameter_properties(tools, name);
-
     let mut arguments = Map::new();
-    let mut body = &rest[name_end + 1..];
     loop {
         body = body.trim_start();
         if let Some(after) = body.strip_prefix(FUNCTION_CLOSE) {
@@ -189,13 +196,7 @@ pub(super) fn parse_block(
             });
         }
 
-        let after_open = body.strip_prefix(PARAMETER_OPEN)?;
-        let key_end = after_open.find('>')?;
-        let key = after_open[..key_end].trim();
-        if key.is_empty() || key.contains('\n') {
-            return None;
-        }
-        let value_and_rest = &after_open[key_end + 1..];
+        let (key, value_and_rest) = header(body, PARAMETER_OPEN)?;
         let value_end = parameter_value_end(value_and_rest)?;
         let raw = strip_one_newline(&value_and_rest[..value_end]);
         let schema = properties.and_then(|properties| properties.get(key));
