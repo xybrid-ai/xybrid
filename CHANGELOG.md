@@ -55,8 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   complete stop cuts it. The stream also keeps an ending that could have opened
   a tag, such as the `<th` of `<think>`, so it now ends like the returned text.
   An answer the token budget cuts short still drops the start of a stop, now all
-  of it (`##` of `###`). A custom stop with a non-ASCII character, such as
-  `Réponse:`, no longer panics.
+  of it (`##` of `###`). Line breaks on either side of a tool call are no longer
+  read as the stop `\n\n`, which ended the stream early. A custom stop with a
+  non-ASCII character, such as `Réponse:`, no longer panics.
 
 ## [0.25.0] - 2026-12-22
 

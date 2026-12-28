@@ -535,27 +535,31 @@ fn push_reasoning(buf: &mut String, block: &str) {
     buf.push_str(block);
 }
 
-/// Truncate `text` at the earliest complete occurrence of any pattern
-/// in `patterns`. Returns `true` if a stop was found and truncated.
+/// Truncate `text` at its first stop. Returns `true` if a stop was found and
+/// truncated.
+///
+/// The first stop to complete ends the text, whatever follows it: a stream has
+/// to end there too. If it completes inside what may be a longer stop, that one
+/// goes as well: with the stops `"END"` and `"[END]"`, `"x[END"` is cut to `"x"`.
 ///
 /// An empty pattern is skipped, as the native llama.cpp loop skips one:
 /// it would match at offset 0 and erase the whole text.
 pub(crate) fn truncate_at_first_stop<S: AsRef<str>>(text: &mut String, patterns: &[S]) -> bool {
-    let mut earliest: Option<usize> = None;
-    for p in patterns.iter().map(AsRef::as_ref).filter(|p| !p.is_empty()) {
-        if let Some(pos) = text.find(p) {
-            earliest = Some(match earliest {
-                None => pos,
-                Some(cur) => cur.min(pos),
-            });
-        }
-    }
-    if let Some(pos) = earliest {
-        text.truncate(pos);
-        true
-    } else {
-        false
-    }
+    let patterns = || patterns.iter().map(AsRef::as_ref);
+    let first = patterns()
+        .filter(|pattern| !pattern.is_empty())
+        .filter_map(|pattern| {
+            text.find(pattern)
+                .map(|start| (start + pattern.len(), start))
+        })
+        .min();
+    let Some((end, start)) = first else {
+        return false;
+    };
+    let longer = patterns().filter(|pattern| !CHAT_STOP_PATTERNS_BROKEN.contains(pattern));
+    let longer = find_potential_stop_start(&text[..end], longer);
+    text.truncate(longer.map_or(start, |longer| longer.min(start)));
+    true
 }
 
 /// Cut a finished turn's `text` where its answer ends: in front of its first
@@ -811,11 +815,9 @@ impl StreamingTextFilter {
         if self.suppress_tool_call_blocks {
             self.suppress_complete_tool_blocks();
         }
-        self.hit_stop_pattern = cut_at_stop(
-            &mut self.cumulative_text,
-            &self.stop_patterns,
-            truncated_by_budget,
-        );
+        let mut pending = self.cumulative_text.split_off(self.last_emitted_len);
+        self.hit_stop_pattern = cut_at_stop(&mut pending, &self.stop_patterns, truncated_by_budget);
+        self.cumulative_text.push_str(&pending);
         self.emit_up_to(self.cumulative_text.len())
     }
 
@@ -827,18 +829,27 @@ impl StreamingTextFilter {
             self.suppress_complete_tool_blocks();
         }
 
-        // Complete stop pattern observed? Cut at the earliest one, as the
+        // Complete stop pattern observed? Cut at the first one, as the
         // final-text cleanup does. The chunk that completes a stop can carry
         // text ahead of it ("The" completes the stop "he"), and all of that
         // text is emitted. Later pushes return nothing.
-        if truncate_at_first_stop(&mut self.cumulative_text, &self.stop_patterns) {
-            self.hit_stop_pattern = true;
+        //
+        // Only pending text is searched. Emitted text starts no stop: it was
+        // not held back, or a block followed it that has been taken out since.
+        let mut pending = self.cumulative_text.split_off(self.last_emitted_len);
+        self.hit_stop_pattern = truncate_at_first_stop(&mut pending, &self.stop_patterns);
+        let stops = self.stop_patterns.iter().map(String::as_str);
+        let potential_stop_start = find_potential_stop_start(&pending, stops);
+        self.cumulative_text.push_str(&pending);
+
+        // A thought opened after all of this text, so none of it can still
+        // become a stop or a tag.
+        if self.hit_stop_pattern || self.active_reasoning_close.is_some() {
             return self.emit_up_to(self.cumulative_text.len());
         }
 
-        let stops = self.stop_patterns.iter().map(String::as_str);
         let held = [
-            find_potential_stop_start(&self.cumulative_text, stops),
+            potential_stop_start.map(|start| self.last_emitted_len + start),
             self.potential_tag_start(),
         ];
         let safe_end = held.into_iter().flatten().min();
@@ -848,14 +859,6 @@ impl StreamingTextFilter {
     /// Emit the pending text in front of `end` and of a tool block that is
     /// still open.
     fn emit_up_to(&mut self, mut end: usize) -> Option<String> {
-        // A stop can complete at a position below text that was already
-        // emitted (a partial prefix under-held in an earlier chunk).
-        // Re-establish the boundary invariant
-        // (`last_emitted_len <= cumulative_text.len()`) exactly like the
-        // think-strip branch in `push`, or `cumulative_emitted()` slices out
-        // of bounds and panics.
-        self.last_emitted_len = self.last_emitted_len.min(self.cumulative_text.len());
-
         if self.suppress_tool_call_blocks {
             if let Some(start) = self.open_tool_block_start() {
                 end = end.min(start);
@@ -1048,8 +1051,8 @@ impl StreamingTextFilter {
 /// Per pattern the LONGEST matching tail prefix wins, and across patterns the
 /// earliest hold position wins: holding less than the longest match emits
 /// text that a later chunk can complete into a stop pattern *behind* the
-/// emission boundary (the user sees text past the stop, and the completion
-/// truncates `cumulative_text` below `last_emitted_len`). Comparison is
+/// emission boundary (the user sees the start of the stop, and the stream runs
+/// past it: only pending text is searched). Comparison is
 /// byte-wise so a multi-byte UTF-8 stop pattern can't slice mid-char; the
 /// returned hold is then rounded down to a char boundary (holding more is
 /// always safe, and callers slice `text` at this position).
@@ -1843,6 +1846,16 @@ mod tests {
         assert_eq!(text, "The");
     }
 
+    /// `end_of_turn>` counts only when it is complete: its "en" in "Then" is
+    /// text, and the stop "n" leaves the "e".
+    #[test]
+    fn truncate_at_first_stop_ignores_the_start_of_a_broken_marker() {
+        let mut text = String::from("Then");
+        let patterns = merge_stop_patterns(&["n"], CHAT_STOP_PATTERNS_BROKEN);
+        assert!(truncate_at_first_stop(&mut text, &patterns));
+        assert_eq!(text, "The");
+    }
+
     #[test]
     fn trim_partial_stop_suffix_removes_partial_prefix() {
         let mut text = String::from("response tail <|im_");
@@ -1946,6 +1959,59 @@ mod tests {
             ("x<|im_ab", "ab", "x<|im_"),
         ] {
             check_finished_turn(text, &[stop], false, kept);
+        }
+    }
+
+    /// The first stop to complete ends the text, whatever follows it: a stream
+    /// cannot wait and see. The start of a longer stop around it is not text.
+    #[test]
+    fn the_first_stop_to_complete_ends_the_text() {
+        for (text, stops, kept) in [
+            ("The rest", ["The rest", "he"], ""),
+            ("The cat", ["The rest", "he"], ""),
+            ("Hello.[END]", ["END", "[END]"], "Hello."),
+            ("Hello.[ENDING", ["END", "[END]"], "Hello."),
+            ("Hello. THE END.", ["END", "[END]"], "Hello. THE "),
+        ] {
+            check_finished_turn(text, &stops, false, kept);
+        }
+    }
+
+    /// A hidden call or thought stands between the text ahead of it and the text
+    /// after it, so the two make no stop, whole or cut short.
+    #[test]
+    fn a_stop_does_not_reach_across_a_hidden_block() {
+        let call = "\n<function=f>\n<parameter=x>\n1\n</parameter>\n</function>\n";
+        for (framing, block) in [
+            (OutputFraming::Plain, ["<tool_call>", call, "</tool_call>"]),
+            (OutputFraming::Qwen4, ["<tool_call>", call, "</tool_call>"]),
+            (OutputFraming::Qwen4, ["<think>", "thought", "</think>"]),
+        ] {
+            for (stop, after, truncated_by_budget) in [
+                ("ab", "b", false),
+                ("abc", "b", false),
+                ("abc", "b", true),
+                ("ab", "", true),
+            ] {
+                let patterns = merge_stop_patterns(&[stop], CHAT_STOP_PATTERNS);
+                let chunks = [["xa"].as_slice(), &block, &[after]].concat();
+                let kept = format!("xa{after}");
+                let case = format!("{chunks:?} with the stop {stop:?}");
+
+                let mut text = chunks.concat();
+                assert!(!cut_at_stop(&mut text, &patterns, truncated_by_budget));
+                let (answer, _) = framing.split_reasoning(&text, false, truncated_by_budget);
+                assert_eq!(strip_tool_calls(&answer), kept, "{case}");
+
+                let mut filter = framing.streaming_filter(patterns, false, true);
+                let mut streamed: String = chunks
+                    .iter()
+                    .filter_map(|chunk| filter.push(chunk))
+                    .collect();
+                streamed.extend(filter.finish(truncated_by_budget));
+                assert_eq!(streamed, kept, "{case}, streamed");
+                assert_eq!(filter.cumulative_emitted(), kept, "{case}");
+            }
         }
     }
 
@@ -2740,18 +2806,18 @@ mod tests {
         assert_eq!(f.cumulative_emitted(), "x");
     }
 
-    /// Tool suppression can splice a stop sequence together behind the emit
-    /// boundary. The boundary must follow the resulting truncation.
+    /// Tool suppression can join the text around a block into a stop the model
+    /// never wrote. It does not end the stream.
     #[test]
-    fn streaming_filter_clamps_emit_boundary_after_suppression_splices_stop() {
+    fn streaming_filter_reads_no_stop_across_a_suppressed_block() {
         let (start, end, _) = TOOL_BLOCK_MARKERS[2];
         let mut f = StreamingTextFilter::new(vec!["ab".to_string()]);
         f = f.with_tool_call_suppression();
 
         assert_eq!(f.push(&format!("a{start}")).as_deref(), Some("a"));
-        assert_eq!(f.push(&format!("payload{end}b")), None);
-        assert!(f.is_stopped());
-        assert_eq!(f.cumulative_emitted(), "");
+        assert_eq!(f.push(&format!("payload{end}b")).as_deref(), Some("b"));
+        assert!(!f.is_stopped());
+        assert_eq!(f.cumulative_emitted(), "ab");
     }
 
     /// Across patterns the EARLIEST hold position must win — holding for the
