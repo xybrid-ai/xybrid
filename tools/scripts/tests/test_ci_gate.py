@@ -21,6 +21,7 @@ from ci_gate import (
     PATH_FILTERS,
     PIPELINE_PATHS,
     SUB_LANES,
+    any_selected,
     bazel,
     check_jobs,
     classify,
@@ -292,6 +293,28 @@ class ChangeSelectionTests(unittest.TestCase):
         self.assertEqual(OPTIONAL_JOBS["check-llamacpp-vulkan"], "rust")
         outputs = classify("pull_request", pr_files("tools/scripts/install-vulkan-sdk-linux.sh"))
         self.assertEqual((outputs["rust"], outputs["rust_tests"]), ("true", "false"))
+
+    def test_the_bazel_llama_definition_runs_every_lane_that_builds_it(self):
+        # //bazel:llama.bzl and @llama_native_build pick the AAR's llama.cpp
+        # build and its single ggml; the zzz proof lanes link the engine beside it.
+        for path in ("bazel/llama.bzl", "bazel/native_build.bzl"):
+            with self.subTest(path=path):
+                self.assertTrue(any_selected(LANE_PATHS["android"], [path]))
+                self.assertTrue(any_selected(LANE_PATHS["apple"], [path]))
+                for workflow in ("test-zzz-android.yml", "test-zzz-apple.yml"):
+                    self.assertIn(path, push_paths(workflow))
+
+    def test_the_native_dependency_check_runs_where_its_jobs_probe(self):
+        for job in ("check-llamacpp-vulkan", "check-platform-macos"):
+            # An active step, not a comment, a step name or an echo.
+            self.assertRegex(job_text("ci.yml", job),
+                             r"(?m)^[ \t]*run: python3 tools/scripts/native_build_drift\.py(?:[ \t].*)?$")
+            self.assertEqual(OPTIONAL_JOBS[job], "rust")
+        for path in ("tools/scripts/native_build.py", "tools/scripts/native_build_drift.py",
+                     "crates/llama-cpp-sys/native-build.json", "vendor/llama-cpp"):
+            with self.subTest(path=path):
+                outputs = classify("pull_request", pr_files(path))
+                self.assertEqual(outputs["rust"], "true")
 
     def test_changes_outside_the_workspace_skip_the_cargo_jobs(self):
         for path in (
@@ -593,7 +616,12 @@ class LaneTests(unittest.TestCase):
             "tools/scripts/stage_unity_native.py": {"unity_editor"},
             "tools/scripts/write-buildbuddy-rc.sh": {"android", "apple", "react_native", "unity_editor"},
             "tools/scripts/bazel-remote-fallback.sh": {"apple", "react_native"},
+            # React Native's iOS job compares the app's notices with it.
+            "crates/llama-cpp-sys/NOTICE": {"android", "apple", "react_native"},
             ".github/workflows/build-android.yml": {"android"},
+            # The speech-free AAR gate and the engine contract it reads.
+            "tools/scripts/verify_zzz_android.py": {"android"},
+            "crates/zzz-sys/zzz_pull.py": {"android", "apple"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
             # Only verify-react-native-published.yml runs the published-package app.
@@ -810,7 +838,8 @@ class MergeQueueTests(unittest.TestCase):
         self.assertLess(check, job.index("ci_gate.py changes"))
         step = self.own_step(job, "ci_gate.py queue-strategy")
         self.assertIn("if: github.event_name == 'merge_group'", step)
-        self.assertIn('gh api "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100"', step)
+        self.assertIn('gh api --paginate --slurp "repos/$REPOSITORY/rules/branches/$BRANCH?per_page=100"', step)
+        self.assertIn("| jq 'add // []'", step, "every page joins into one list of rules")
         self.assertIn("shell: bash", step, "pipefail: a refused strategy must fail the step")
 
     @staticmethod
@@ -827,7 +856,7 @@ class MergeQueueTests(unittest.TestCase):
         self.assertIn("ALLGREEN", queue_strategy("master", rules))
 
     def test_a_queue_that_lands_failed_groups_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "ruleset 9.*'HEADGREEN'.*Only merge non-failing pull requests"):
+        with self.assertRaisesRegex(ValueError, "ruleset 9.*'HEADGREEN'.*Require all queue entries to pass required checks"):
             queue_strategy("master", [self.queue_rule("ALLGREEN"), self.queue_rule("HEADGREEN", ruleset_id=9)])
 
     def test_a_queue_whose_strategy_cannot_be_read_is_refused(self):

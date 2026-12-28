@@ -6,7 +6,7 @@
 //!
 //! # Vendor location (epic open decision §1, resolved)
 //!
-//! Pinned upstream commit `1579b02545274244eb159d204218d8dfab37baf0`.
+//! Pinned upstream commit `7b923e60af99239b876f33c192b736623ab573cf`.
 //! Source lives at workspace `vendor/llama-cpp/`, alongside
 //! `vendor/mlx-apple/` and `vendor/ort-{ios,android}/`. `.gitmodules`
 //! is updated to match.
@@ -30,24 +30,44 @@
 //!     this branch and never invokes cmake.
 //!   - If the feature is on, we resolve the source tree, run cmake, compile
 //!     the wrapper shim via `cc`, and emit link directives.
+//!
+//! # The native build definition
+//!
+//! `native-build.json` (read by `native_build.rs`) holds what every build
+//! system shares: the CMake options, the static archives each feature links
+//! in link order, which of them upstream installs and which this script
+//! stages, and the system libraries upstream links. This script resolves it
+//! once per build (OS, features, toolchain naming) and derives the CMake
+//! configuration, the staging, the link directives, the prebuilt
+//! completeness check and the ggml link metadata for whisper.cpp and
+//! transcribe.cpp from that one profile. Toolchain settings (CPU baselines,
+//! the NDK, the MSVC CRT) stay here.
 
+mod native_build;
+
+use std::collections::BTreeSet;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Duration;
+
+use native_build::{Definition, Profile};
 
 const LLAMA_CPP_REPO: &str = "https://github.com/ggml-org/llama.cpp";
 // Pinned llama.cpp upstream — keep in sync with the git submodule SHA in
 // .gitmodules / `git submodule status`. The fallback clone below uses this
 // exact commit so consumers without submodule support (e.g. Flutter pub
 // cache git deps, crates.io tarballs) get a reproducible build instead of
-// upstream HEAD.
-const LLAMA_CPP_COMMIT: &str = "1579b02545274244eb159d204218d8dfab37baf0";
+// upstream HEAD. A clone left in OUT_DIR by an earlier build is reused only
+// when it is checked out at this commit; any other is cloned again.
+const LLAMA_CPP_COMMIT: &str = "7b923e60af99239b876f33c192b736623ab573cf";
 
 fn main() {
     println!("cargo:rerun-if-changed=wrapper.cpp");
     println!("cargo:rerun-if-changed=wrapper.h");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=native_build.rs");
+    println!("cargo:rerun-if-changed={}", native_build::FILE);
     // NDK lookup pulls from several env vars; declare them so flipping any
     // one (e.g. switching between two NDK installs) properly invalidates
     // the build-script cache. Declared unconditionally so the cache-busting
@@ -253,6 +273,7 @@ struct BuildContext {
     workspace_root: PathBuf,
     target: String,
     target_os: String,
+    target_env: String,
     target_arch: String,
     android_ndk: Option<NdkDetectionResult>,
 }
@@ -266,6 +287,7 @@ impl BuildContext {
         let target = env::var("TARGET").expect("TARGET is always set by cargo");
         let target_os =
             env::var("CARGO_CFG_TARGET_OS").expect("CARGO_CFG_TARGET_OS is always set by cargo");
+        let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
         let target_arch =
             env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "aarch64".to_string());
         let workspace_root = workspace_root(&manifest_dir);
@@ -281,6 +303,7 @@ impl BuildContext {
             workspace_root,
             target,
             target_os,
+            target_env,
             target_arch,
             android_ndk,
         }
@@ -493,7 +516,11 @@ fn compile_llama_cpp() {
     let vision_enabled = env::var_os("CARGO_FEATURE_VISION").is_some();
     let vulkan_enabled = env_flag("XYBRID_LLAMA_CPP_VULKAN");
 
-    // Windows is deliberately excluded. ggml builds its GLSL compiler
+    let definition = Definition::load(&ctx.manifest_dir.join(native_build::FILE))
+        .unwrap_or_else(|error| fatal("Could not read the llama.cpp build definition", &[error]));
+    let feature_set = feature_set_name(vision_enabled, vulkan_enabled);
+    // native-build.json limits the Vulkan feature sets to Linux. Windows is
+    // deliberately excluded: ggml builds its GLSL compiler
     // (`vulkan-shaders-gen`) as a nested CMake ExternalProject, and under
     // cargo's `target/<profile>/build/<crate>-<hash>/out/` prefix the paths
     // MSBuild's FileTracker generates for it exceed Windows' 260-character
@@ -501,19 +528,26 @@ fn compile_llama_cpp() {
     // compiler"). Only ~17 characters remain for the repo root, so no
     // realistic checkout location builds. Re-enabling needs the Ninja
     // generator, which does not use FileTracker at all.
-    if vulkan_enabled && ctx.target_os != "linux" {
-        fatal(
-            "llama.cpp Vulkan backend is only supported by xybrid on Linux.",
-            &[
-                format!(
-                    "Target `{}` does not support `XYBRID_LLAMA_CPP_VULKAN=1`.",
-                    ctx.target
-                ),
-                String::new(),
-                "Unset `XYBRID_LLAMA_CPP_VULKAN` or set it to `0` for this target.".to_string(),
-            ],
-        );
-    }
+    let features = definition
+        .feature_set_features(&ctx.target_os, feature_set)
+        .unwrap_or_else(|error| {
+            if !vulkan_enabled {
+                fatal("Could not resolve the llama.cpp build definition", &[error]);
+            }
+            fatal(
+                "llama.cpp Vulkan backend is only supported by xybrid on Linux.",
+                &[
+                    format!(
+                        "Target `{}` does not support `XYBRID_LLAMA_CPP_VULKAN=1` ({error}).",
+                        ctx.target
+                    ),
+                    String::new(),
+                    "Unset `XYBRID_LLAMA_CPP_VULKAN` or set it to `0` for this target.".to_string(),
+                ],
+            )
+        });
+    let naming = definition.naming_for(&ctx.target, &ctx.target_os, &ctx.target_env);
+    let profile = definition.resolve(&ctx.target_os, &features, &naming);
 
     // Source-lookup order (see header comment for rationale):
     //   1. workspace/vendor/llama-cpp (canonical, declared in `.gitmodules`)
@@ -576,7 +610,7 @@ fn compile_llama_cpp() {
     //      a plain `cargo build` cheap for an external consumer.
     //   3. Source path: today's cmake build, also the fallback whenever
     //      either fast path misses for any reason.
-    let dst = match resolve_prebuilt(&ctx, vision_enabled, vulkan_enabled) {
+    let dst = match resolve_prebuilt(&ctx, &profile) {
         Some(prebuilt) => {
             println!(
                 "cargo:warning=llama.cpp: using prebuilt natives for {} ({})",
@@ -585,9 +619,8 @@ fn compile_llama_cpp() {
             );
             prebuilt
         }
-        None => resolve_downloaded(&ctx, vision_enabled, vulkan_enabled).unwrap_or_else(|| {
-            build_from_source(&ctx, &llama_cpp_dir, vision_enabled, vulkan_enabled)
-        }),
+        None => resolve_downloaded(&ctx, &profile, feature_set)
+            .unwrap_or_else(|| build_from_source(&ctx, &llama_cpp_dir, &profile, &features)),
     };
 
     emit_link_and_wrapper(
@@ -595,8 +628,8 @@ fn compile_llama_cpp() {
         &llama_cpp_dir,
         &wrapper_path,
         &dst,
-        vision_enabled,
-        vulkan_enabled,
+        &profile,
+        &features,
     );
 }
 
@@ -628,8 +661,8 @@ fn env_flag(name: &str) -> bool {
 fn build_from_source(
     ctx: &BuildContext,
     llama_cpp_dir: &Path,
-    vision_enabled: bool,
-    vulkan_enabled: bool,
+    profile: &Profile,
+    features: &BTreeSet<String>,
 ) -> PathBuf {
     if !check_cmake_available() {
         fatal(
@@ -645,42 +678,21 @@ fn build_from_source(
         );
     }
 
-    let mut metal_enabled = false;
     let mut ndk_path_used: Option<String> = None;
 
     let mut cmake_config = cmake::Config::new(llama_cpp_dir);
-    cmake_config
-        .define("BUILD_SHARED_LIBS", "OFF")
-        .define("CMAKE_INSTALL_LIBDIR", "lib")
-        .define("LLAMA_BUILD_EXAMPLES", "OFF")
-        .define("LLAMA_BUILD_TESTS", "OFF")
-        .define("LLAMA_BUILD_APP", "OFF")
-        .define("LLAMA_BUILD_COMMON", "OFF")
-        .define("LLAMA_BUILD_TOOLS", "OFF")
-        .define(
-            "LLAMA_BUILD_MTMD",
-            if vision_enabled { "ON" } else { "OFF" },
-        )
-        .define("LLAMA_BUILD_SERVER", "OFF")
-        .define("LLAMA_SUBPROCESS", "OFF")
-        .define("LLAMA_BUILD_IS_DEV", "OFF")
-        .define("LLAMA_CURL", "OFF")
-        // Default-ON upstream, but never let vendored cpp-httplib pick up a
-        // host OpenSSL: we only ship the static archives, so tool-binary TLS
-        // is dead weight — and on the arm64 macOS runners cross-building
-        // x86_64 it finds the arm64 homebrew libcrypto and the vision tools
-        // fail to link ("symbol(s) not found for architecture x86_64").
-        .define("LLAMA_OPENSSL", "OFF")
-        .define("GGML_OPENMP", "OFF")
-        // Distribution baseline: never optimize for the build machine's CPU.
-        // GGML_NATIVE defaults ON for non-cross builds and bakes
-        // -march=native / -mcpu=native into the archives. The published
-        // 2026-08-24 x86_64-linux vision slice picked up AVX-512 + AMX from a
-        // Sapphire-Rapids runner and SIGILLed every consumer without them,
-        // and the aarch64-linux slice carried Graviton SVE. Slices must run
-        // on any reasonable consumer CPU; publishers and consumers do not
-        // share hardware.
-        .define("GGML_NATIVE", "OFF");
+    // The options every build sets, from native-build.json: static libraries
+    // only, no tools, the feature options ON or OFF. Among them
+    // LLAMA_OPENSSL=OFF, so vendored cpp-httplib never picks up a host
+    // OpenSSL (on the arm64 macOS runners cross-building x86_64 it found the
+    // arm64 homebrew libcrypto and the vision tools failed to link), and
+    // GGML_NATIVE=OFF, the distribution baseline: GGML_NATIVE defaults ON for
+    // non-cross builds and bakes -march=native into the archives. The
+    // published 2026-08-24 x86_64-linux vision slice picked up AVX-512 + AMX
+    // from a Sapphire-Rapids runner and SIGILLed every consumer without them.
+    for (name, value) in &profile.cmake {
+        cmake_config.define(name, value);
+    }
 
     // GGML_NATIVE=OFF alone is not a baseline: llama.cpp then defaults every
     // x86 SIMD family (SSE4.2/AVX/AVX2/FMA/F16C/BMI2) to OFF for cross builds
@@ -705,26 +717,7 @@ fn build_from_source(
 
     if ctx.target_os == "android" {
         ndk_path_used = configure_android(&mut cmake_config, ctx);
-    } else if ctx.target_os == "macos" || ctx.target_os == "ios" {
-        cmake_config
-            .define("GGML_METAL", "ON")
-            .define("GGML_VULKAN", "OFF")
-            .define("GGML_ACCELERATE", "ON")
-            .define("GGML_BLAS", "OFF");
-        metal_enabled = true;
-    } else if ctx.target_os == "linux" {
-        cmake_config
-            .define("GGML_METAL", "OFF")
-            .define("GGML_CUDA", "OFF")
-            .define("GGML_VULKAN", if vulkan_enabled { "ON" } else { "OFF" });
     } else if ctx.target_os == "windows" {
-        // GGML_VULKAN stays OFF here: `vulkan_enabled` is rejected above for
-        // every non-Linux target, so this arm is only ever reached without it.
-        cmake_config
-            .define("GGML_METAL", "OFF")
-            .define("GGML_CUDA", "OFF")
-            .define("GGML_VULKAN", "OFF");
-
         // Force CMake Release build on Windows to match the cc crate's CRT choice.
         // The cc crate always emits /MD (release CRT) — it never emits /MDd, even in
         // debug cargo builds. CMake defaults to Debug (/MDd) for `cargo test`, creating
@@ -732,42 +725,51 @@ fn build_from_source(
         cmake_config.profile("Release");
     }
 
+    let enabled = |feature: &str| {
+        if features.contains(feature) {
+            "yes"
+        } else {
+            "no"
+        }
+    };
     println!(
         "cargo:warning=llama.cpp build: target={}, metal={}, vulkan={}, ndk={}",
         ctx.target,
-        if metal_enabled { "yes" } else { "no" },
-        if vulkan_enabled { "yes" } else { "no" },
+        enabled("metal"),
+        enabled("vulkan"),
         ndk_path_used.as_deref().unwrap_or("N/A")
     );
 
     let cmake_profile = cmake_config.get_profile().to_owned();
     let dst = cmake_config.build();
-    if vision_enabled {
-        // mtmd now depends on an internal archive that upstream does not install.
-        // Only MSVC uses .lib; MinGW uses the same lib*.a names as Unix.
-        let name = if ctx.target.ends_with("-msvc") {
-            "vendor-hash.lib"
+    stage_archives(&dst, &cmake_profile, profile);
+    export_prebuilt(ctx, &dst);
+    dst
+}
+
+/// Copy the archives upstream builds but does not install (`"install":
+/// "stage"` in native-build.json, such as mtmd's `vendor-hash`) from the build
+/// tree into the install prefix's `lib/`, where the link step and the
+/// prebuilt export look for them. Multi-config generators (MSVC) put them one
+/// directory deeper, under the configuration's name.
+fn stage_archives(dst: &Path, cmake_profile: &str, profile: &Profile) {
+    let lib = dst.join("lib");
+    for archive in profile.staged() {
+        let build = dst.join("build").join(&archive.build_dir);
+        let source = if build.join(&archive.build_file).is_file() {
+            build.join(&archive.build_file)
         } else {
-            "libvendor-hash.a"
+            build.join(cmake_profile).join(&archive.build_file)
         };
-        let build = dst.join("build/vendor/hash");
-        let source = if build.join(name).is_file() {
-            build.join(name)
-        } else {
-            build.join(cmake_profile).join(name)
-        };
-        let lib = dst.join("lib");
         if let Err(error) = std::fs::create_dir_all(&lib)
-            .and_then(|()| std::fs::copy(&source, lib.join(name)).map(|_| ()))
+            .and_then(|()| std::fs::copy(&source, lib.join(&archive.file)).map(|_| ()))
         {
             fatal(
-                "Could not stage the llama.cpp vision hashing archive",
+                &format!("Could not stage the llama.cpp archive `{}`", archive.name),
                 &[format!("{}: {error}", source.display())],
             );
         }
     }
-    export_prebuilt(ctx, &dst);
-    dst
 }
 
 /// Emit the link directives and compile the first-party `wrapper.cpp` shim
@@ -778,8 +780,8 @@ fn emit_link_and_wrapper(
     llama_cpp_dir: &Path,
     wrapper_path: &Path,
     dst: &Path,
-    vision_enabled: bool,
-    vulkan_enabled: bool,
+    profile: &Profile,
+    features: &BTreeSet<String>,
 ) {
     // Metadata for direct dependents. Because this crate declares
     // `links = "llama"`, cargo forwards these as `DEP_LLAMA_ROOT` /
@@ -790,6 +792,15 @@ fn emit_link_and_wrapper(
     // This is what keeps exactly one ggml in the binary.
     println!("cargo:root={}", dst.display());
     println!("cargo:src={}", llama_cpp_dir.display());
+    // `DEP_LLAMA_GGML_LINK_LIBS`: what a consumer of this ggml re-emits after
+    // its own archive, in link order, comma-separated `kind=name` entries:
+    // the ggml archives of this build's profile (backends included), then the
+    // libraries their objects need. Dependents turn `static=` into
+    // `static:-bundle=` so a staticlib keeps the single copy bundled here.
+    println!(
+        "cargo:ggml_link_libs={}",
+        ggml_link_libs(ctx, profile).join(",")
+    );
     // The resolved NDK, so a dependent's bindgen can point libclang at the
     // same sysroot. Without it, a cross-build's libclang resolves headers
     // against the HOST sysroot and fails on `<stdio.h>`. Emitted only when the
@@ -802,18 +813,16 @@ fn emit_link_and_wrapper(
     println!("cargo:rustc-link-search=native={}/lib64", dst.display());
     println!("cargo:rustc-link-search=native={}", dst.display());
 
-    if vision_enabled {
-        println!("cargo:rustc-link-lib=static=mtmd");
-        println!("cargo:rustc-link-lib=static=vendor-hash");
+    // Every archive of the profile, in native-build.json's link order (mtmd
+    // and its staged vendor archives with vision, a GPU backend with Metal or
+    // Vulkan). All of them are bundled into this rlib.
+    for archive in &profile.archives {
+        println!("cargo:rustc-link-lib=static={}", archive.name);
     }
-    println!("cargo:rustc-link-lib=static=llama");
-    println!("cargo:rustc-link-lib=static=ggml");
-    println!("cargo:rustc-link-lib=static=ggml-base");
-    println!("cargo:rustc-link-lib=static=ggml-cpu");
-    if vulkan_enabled {
-        println!("cargo:rustc-link-lib=static=ggml-vulkan");
+    if features.contains("vulkan") {
         emit_vulkan_sdk_link_search(&ctx.target_os);
     }
+    let vision_enabled = features.contains("vision");
 
     // Build our C++ wrapper (C++17 required by llama.cpp headers)
     // Note: The cc crate always uses /MD (release CRT) on MSVC — it never emits /MDd.
@@ -857,24 +866,44 @@ fn emit_link_and_wrapper(
 
     wrapper_build.compile("llama_wrapper");
 
-    if ctx.target_os == "android" {
-        println!("cargo:rustc-link-lib=c++_shared");
-        println!("cargo:rustc-link-lib=log");
-    } else if ctx.target_os == "linux" {
-        println!("cargo:rustc-link-lib=stdc++");
-        println!("cargo:rustc-link-lib=pthread");
-        if vulkan_enabled {
-            println!("cargo:rustc-link-lib=vulkan");
-        }
-    } else if ctx.target_os == "macos" || ctx.target_os == "ios" {
-        println!("cargo:rustc-link-lib=c++");
-        println!("cargo:rustc-link-lib=framework=Accelerate");
-
-        println!("cargo:rustc-link-lib=framework=Metal");
-        println!("cargo:rustc-link-lib=framework=Foundation");
-        println!("cargo:rustc-link-lib=framework=MetalKit");
-        println!("cargo:rustc-link-lib=static=ggml-metal");
+    for library in link_libraries(ctx, profile) {
+        println!("cargo:rustc-link-lib={library}");
     }
+}
+
+/// The libraries the native objects need beyond the archives: those upstream
+/// links on this OS for these features (native-build.json: `dl`, `m`,
+/// Vulkan's loader, Apple's frameworks), then the C++ runtime and the rest of
+/// what this crate's own objects need, which the definition leaves to each
+/// build system. As `kind=name`, the form `cargo:rustc-link-lib` takes.
+fn link_libraries(ctx: &BuildContext, profile: &Profile) -> Vec<String> {
+    let runtime: &[&str] = match ctx.target_os.as_str() {
+        // The NDK's shared libc++, and `log`, which the Android link line has
+        // always carried although no native source here calls it.
+        "android" => &["dylib=c++_shared", "dylib=log"],
+        "linux" => &["dylib=stdc++"],
+        "macos" | "ios" => &["dylib=c++"],
+        // MSVC links its C++ runtime through the objects' own directives.
+        _ => &[],
+    };
+    profile
+        .system_libraries
+        .iter()
+        .map(|library| library.directive())
+        .chain(runtime.iter().map(|library| library.to_string()))
+        .collect()
+}
+
+/// `DEP_LLAMA_GGML_LINK_LIBS` for whisper.cpp and transcribe.cpp: the ggml
+/// archives of this build's profile in link order, then [`link_libraries`].
+fn ggml_link_libs(ctx: &BuildContext, profile: &Profile) -> Vec<String> {
+    profile
+        .archives
+        .iter()
+        .filter(|archive| archive.ggml)
+        .map(|archive| format!("static={}", archive.name))
+        .chain(link_libraries(ctx, profile))
+        .collect()
 }
 
 fn emit_vulkan_sdk_link_search(target_os: &str) {
@@ -896,45 +925,45 @@ fn emit_vulkan_sdk_link_search(target_os: &str) {
     }
 }
 
-/// The static archives the link step requires for a target + feature set —
-/// must stay in sync with the `rustc-link-lib=static=` directives in
-/// [`emit_link_and_wrapper`]. Used to validate a prebuilt slice before
-/// trusting it.
-fn required_archives(target_os: &str, vision_enabled: bool, vulkan_enabled: bool) -> Vec<String> {
-    // MSVC names static libs `<name>.lib` (no `lib` prefix); every other target
-    // we build for is Unix-style `lib<name>.a`.
-    let (prefix, suffix) = if target_os == "windows" {
-        ("", ".lib")
-    } else {
-        ("lib", ".a")
-    };
-    let mut libs = vec![
-        format!("{prefix}llama{suffix}"),
-        format!("{prefix}ggml{suffix}"),
-        format!("{prefix}ggml-base{suffix}"),
-        format!("{prefix}ggml-cpu{suffix}"),
-    ];
-    if target_os == "macos" || target_os == "ios" {
-        // Apple links ggml-metal unconditionally (see emit_link_and_wrapper).
-        libs.push(format!("{prefix}ggml-metal{suffix}"));
-    }
-    if vulkan_enabled {
-        libs.push(format!("{prefix}ggml-vulkan{suffix}"));
-    }
-    if vision_enabled {
-        libs.push(format!("{prefix}mtmd{suffix}"));
-        libs.push(format!("{prefix}vendor-hash{suffix}"));
-    }
-    libs
-}
+/// The first bytes of every static archive, MSVC's `.lib` included.
+const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
 
-/// True if static archive `name` exists and is non-empty under any of the
-/// link-search roots [`emit_link_and_wrapper`] emits (`<dir>/lib`,
-/// `<dir>/lib64`, `<dir>`).
+/// The size of an archive member's header: name, mtime, uid, gid, mode, the
+/// member's size in ASCII decimal at bytes 48..58, then "`\n".
+const MEMBER_HEADER: usize = 60;
+
+/// True if static archive `name` is a real archive where the linker will find
+/// it: the first of the link-search roots [`emit_link_and_wrapper`] emits
+/// (`<dir>/lib`, `<dir>/lib64`, `<dir>`) that holds the file must hold an
+/// archive whose first member is whole, not an empty file, a bare archive
+/// header, a truncated member, or, say, an HTML error page saved under its
+/// name. `native_build.py check-slice` applies the same rule before a slice
+/// is published. A prebuilt slice is trusted only when every archive of the
+/// profile passes.
 fn archive_present(dir: &Path, name: &str) -> bool {
-    ["lib", "lib64", ""].iter().any(|sub| {
-        std::fs::metadata(dir.join(sub).join(name)).is_ok_and(|m| m.is_file() && m.len() > 0)
-    })
+    use std::io::Read;
+    let Some(path) = ["lib", "lib64", ""]
+        .iter()
+        .map(|sub| dir.join(sub).join(name))
+        .find(|path| path.is_file())
+    else {
+        return false;
+    };
+    let mut head = [0u8; ARCHIVE_MAGIC.len() + MEMBER_HEADER];
+    let Ok(len) = std::fs::File::open(&path).and_then(|mut file| {
+        file.read_exact(&mut head)?;
+        Ok(file.metadata()?.len())
+    }) else {
+        return false;
+    };
+    let (magic, header) = head.split_at(ARCHIVE_MAGIC.len());
+    let size = std::str::from_utf8(header[48..58].trim_ascii())
+        .ok()
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<u64>().ok());
+    magic == ARCHIVE_MAGIC
+        && header[58..] == *b"`\n"
+        && size.is_some_and(|size| head.len() as u64 + size <= len)
 }
 
 /// Fast path: if `XYBRID_NATIVES_PREBUILT_DIR` is set and holds a *complete*
@@ -948,11 +977,7 @@ fn archive_present(dir: &Path, name: &str) -> bool {
 /// full target triple lets one base dir serve a multi-ABI build (the Android
 /// build compiles every ABI from one cargo invocation, each running this
 /// script for its own `TARGET`).
-fn resolve_prebuilt(
-    ctx: &BuildContext,
-    vision_enabled: bool,
-    vulkan_enabled: bool,
-) -> Option<PathBuf> {
+fn resolve_prebuilt(ctx: &BuildContext, profile: &Profile) -> Option<PathBuf> {
     let base = env::var_os("XYBRID_NATIVES_PREBUILT_DIR")?;
     let base = PathBuf::from(base);
     if base.as_os_str().is_empty() {
@@ -967,10 +992,10 @@ fn resolve_prebuilt(
         return None;
     }
 
-    for archive in required_archives(&ctx.target_os, vision_enabled, vulkan_enabled) {
+    for archive in profile.files() {
         if !archive_present(&dir, &archive) {
             println!(
-                "cargo:warning=llama.cpp: prebuilt slice for {} incomplete (missing {archive}); compiling from source",
+                "cargo:warning=llama.cpp: prebuilt slice for {} incomplete (missing, empty or not an archive: {archive}); compiling from source",
                 ctx.target
             );
             return None;
@@ -1029,12 +1054,16 @@ struct NativesManifest {
     /// OCI repository the slices are published to, e.g.
     /// `ghcr.io/xybrid-ai/llama-natives`.
     registry: String,
-    /// Source identity the published slices were built from. All four must
-    /// match the local files or the manifest is stale and is ignored.
+    /// Source identity the published slices were built from. Every field
+    /// must match the local files or the manifest is stale and is ignored.
     llama_commit: String,
     wrapper_cpp: String,
     wrapper_h: String,
     build_rs: String,
+    /// `native-build.json` and its reader. Absent from manifests published
+    /// before the definition existed, which are stale by definition.
+    native_build: Option<String>,
+    native_build_rs: Option<String>,
     slices: Vec<ManifestSlice>,
 }
 
@@ -1076,6 +1105,8 @@ fn load_natives_manifest(manifest_dir: &Path) -> Option<NativesManifest> {
     let mut wrapper_cpp = None;
     let mut wrapper_h = None;
     let mut build_rs = None;
+    let mut native_build = None;
+    let mut native_build_rs = None;
     let mut slices = Vec::new();
 
     for line in text.lines() {
@@ -1099,6 +1130,8 @@ fn load_natives_manifest(manifest_dir: &Path) -> Option<NativesManifest> {
             "wrapper_cpp" => wrapper_cpp = fields.next().map(str::to_string),
             "wrapper_h" => wrapper_h = fields.next().map(str::to_string),
             "build_rs" => build_rs = fields.next().map(str::to_string),
+            "native_build" => native_build = fields.next().map(str::to_string),
+            "native_build_rs" => native_build_rs = fields.next().map(str::to_string),
             "slice" => {
                 let (Some(target), Some(features), Some(digest)) =
                     (fields.next(), fields.next(), fields.next())
@@ -1132,6 +1165,8 @@ fn load_natives_manifest(manifest_dir: &Path) -> Option<NativesManifest> {
         wrapper_cpp: wrapper_cpp?,
         wrapper_h: wrapper_h?,
         build_rs: build_rs?,
+        native_build,
+        native_build_rs,
         slices,
     })
 }
@@ -1140,24 +1175,32 @@ fn load_natives_manifest(manifest_dir: &Path) -> Option<NativesManifest> {
 /// on this machine.
 ///
 /// This is the guard that makes a *local* edit safe: change `wrapper.cpp`,
-/// `wrapper.h`, this script, or the pinned llama.cpp commit without
-/// republishing, and the manifest no longer describes what you are building,
-/// so the download is skipped and cmake runs. Each field is a plain hash of a
-/// single file — no derived formula — so the publisher script and this
-/// function cannot drift apart.
+/// `wrapper.h`, this script, `native-build.json`, its reader, or the pinned
+/// llama.cpp commit without republishing, and the manifest no longer
+/// describes what you are building, so the download is skipped and cmake
+/// runs. Each field is a plain hash of a single file — no derived formula —
+/// so the publisher script and this function cannot drift apart.
 fn manifest_matches_source(manifest: &NativesManifest, manifest_dir: &Path) -> bool {
+    let matches = |file: &str, recorded: Option<&String>| {
+        recorded.is_some_and(|recorded| {
+            sha256_file(&manifest_dir.join(file)).as_deref() == Some(recorded)
+        })
+    };
     manifest.llama_commit == LLAMA_CPP_COMMIT
-        && sha256_file(&manifest_dir.join("wrapper.cpp")).as_deref() == Some(&manifest.wrapper_cpp)
-        && sha256_file(&manifest_dir.join("wrapper.h")).as_deref() == Some(&manifest.wrapper_h)
-        && sha256_file(&manifest_dir.join("build.rs")).as_deref() == Some(&manifest.build_rs)
+        && matches("wrapper.cpp", Some(&manifest.wrapper_cpp))
+        && matches("wrapper.h", Some(&manifest.wrapper_h))
+        && matches("build.rs", Some(&manifest.build_rs))
+        && matches(native_build::FILE, manifest.native_build.as_ref())
+        && matches("native_build.rs", manifest.native_build_rs.as_ref())
 }
 
 /// Quiet completeness check: all archives the link step needs, plus headers.
 /// Mirrors [`resolve_prebuilt`]'s validation without its warnings, which are
 /// meant for a hand-staged directory rather than a cache entry.
-fn slice_complete(dir: &Path, target_os: &str, vision_enabled: bool, vulkan_enabled: bool) -> bool {
+fn slice_complete(dir: &Path, profile: &Profile) -> bool {
     dir.join("include").is_dir()
-        && required_archives(target_os, vision_enabled, vulkan_enabled)
+        && profile
+            .files()
             .iter()
             .all(|archive| archive_present(dir, archive))
 }
@@ -1267,11 +1310,7 @@ fn natives_cache_dir(ctx: &BuildContext) -> PathBuf {
 /// Fast path #2: resolve a published slice for this target + feature set,
 /// downloading it if it is not already cached, and return the install prefix
 /// to link. `None` on any miss — the caller compiles from source.
-fn resolve_downloaded(
-    ctx: &BuildContext,
-    vision_enabled: bool,
-    vulkan_enabled: bool,
-) -> Option<PathBuf> {
+fn resolve_downloaded(ctx: &BuildContext, profile: &Profile, features: &str) -> Option<PathBuf> {
     if env_flag("XYBRID_NATIVES_FORCE_SOURCE") {
         return None;
     }
@@ -1284,12 +1323,11 @@ fn resolve_downloaded(
     let manifest = load_natives_manifest(&ctx.manifest_dir)?;
     if !manifest_matches_source(&manifest, &ctx.manifest_dir) {
         println!(
-            "cargo:warning=llama.cpp: natives manifest does not match the local sources (edited wrapper/build.rs, or a bumped llama.cpp pin); compiling from source"
+            "cargo:warning=llama.cpp: natives manifest does not match the local sources (edited wrapper, build script or native-build.json, or a bumped llama.cpp pin); compiling from source"
         );
         return None;
     }
 
-    let features = feature_set_name(vision_enabled, vulkan_enabled);
     // A target with no published row is the common case for exotic triples —
     // stay silent, this is not a problem worth a warning.
     let slice = manifest
@@ -1304,7 +1342,7 @@ fn resolve_downloaded(
     let cache_root = natives_cache_dir(ctx);
     let dir = cache_root.join(hex);
 
-    if slice_complete(&dir, &ctx.target_os, vision_enabled, vulkan_enabled) {
+    if slice_complete(&dir, profile) {
         println!(
             "cargo:warning=llama.cpp: using cached prebuilt natives for {} ({features})",
             ctx.target
@@ -1328,7 +1366,7 @@ fn resolve_downloaded(
     }
     unpack_slice(&bytes, &cache_root, &dir)?;
 
-    if !slice_complete(&dir, &ctx.target_os, vision_enabled, vulkan_enabled) {
+    if !slice_complete(&dir, profile) {
         println!(
             "cargo:warning=llama.cpp: downloaded slice for {} is incomplete; compiling from source",
             ctx.target
@@ -1535,16 +1573,10 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The Android toolchain settings. The options every build shares, Android's
+/// GGML_LLAMAFILE=OFF among them, come from native-build.json.
 fn configure_android(cmake_config: &mut cmake::Config, ctx: &BuildContext) -> Option<String> {
-    cmake_config
-        .define("GGML_NATIVE", "OFF")
-        .define("GGML_METAL", "OFF")
-        .define("GGML_CUDA", "OFF")
-        .define("GGML_VULKAN", "OFF")
-        .define("GGML_CPU_HBM", "OFF")
-        // Disable llamafile SGEMM — its FP16 NEON intrinsics (vld1q_f16) require
-        // armv8.2-a+fp16 which the NDK doesn't enable by default.
-        .define("GGML_LLAMAFILE", "OFF");
+    cmake_config.define("GGML_CPU_HBM", "OFF");
 
     let ndk_result = ctx
         .android_ndk
@@ -1620,8 +1652,18 @@ fn clone_pinned_commit(out_dir: &Path) -> PathBuf {
             .unwrap_or(false)
     };
 
-    let already_initialized =
-        cloned.join(".git").exists() && cloned.join("CMakeLists.txt").exists();
+    // OUT_DIR outlives a pin move (same package version and features), so an
+    // earlier clone is reused only when it is checked out at the pinned commit.
+    // Any other checkout would build the old sources under the new pin's name.
+    let head = process::Command::new("git")
+        .args(["-C", &dir_str, "rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+    let already_initialized = cloned.join(".git").exists()
+        && cloned.join("CMakeLists.txt").exists()
+        && head.as_deref() == Some(LLAMA_CPP_COMMIT);
     let needs_clone = !already_initialized;
     if needs_clone && cloned.exists() {
         let _ = std::fs::remove_dir_all(&cloned);

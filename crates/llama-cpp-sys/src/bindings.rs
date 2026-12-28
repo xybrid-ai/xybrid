@@ -60,7 +60,8 @@ pub const ggml_type_GGML_TYPE_NVFP4: ggml_type = 40;
 pub const ggml_type_GGML_TYPE_Q1_0: ggml_type = 41;
 pub const ggml_type_GGML_TYPE_Q2_0: ggml_type = 42;
 pub const ggml_type_GGML_TYPE_F8_E4M3: ggml_type = 43;
-pub const ggml_type_GGML_TYPE_COUNT: ggml_type = 44;
+pub const ggml_type_GGML_TYPE_PTQ1_0: ggml_type = 143;
+pub const ggml_type_GGML_TYPE_COUNT: ggml_type = 144;
 pub type ggml_type = ::std::os::raw::c_uint;
 pub const ggml_op_GGML_OP_NONE: ggml_op = 0;
 pub const ggml_op_GGML_OP_DUP: ggml_op = 1;
@@ -330,6 +331,7 @@ pub const llama_ftype_LLAMA_FTYPE_MOSTLY_NVFP4: llama_ftype = 39;
 pub const llama_ftype_LLAMA_FTYPE_MOSTLY_Q1_0: llama_ftype = 40;
 pub const llama_ftype_LLAMA_FTYPE_MOSTLY_Q2_0: llama_ftype = 41;
 pub const llama_ftype_LLAMA_FTYPE_MOSTLY_F8_E4M3: llama_ftype = 42;
+pub const llama_ftype_LLAMA_FTYPE_MOSTLY_PTQ1_0: llama_ftype = 143;
 pub const llama_ftype_LLAMA_FTYPE_GUESSED: llama_ftype = 1024;
 pub type llama_ftype = ::std::os::raw::c_uint;
 pub const llama_rope_scaling_type_LLAMA_ROPE_SCALING_TYPE_UNSPECIFIED: llama_rope_scaling_type = -1;
@@ -838,6 +840,7 @@ pub const mtmd_gen_audio_type_MTMD_GEN_AUDIO_TYPE_MOSHI: mtmd_gen_audio_type = 1
 pub const mtmd_gen_audio_type_MTMD_GEN_AUDIO_TYPE_KOKORO: mtmd_gen_audio_type = 12;
 pub const mtmd_gen_audio_type_MTMD_GEN_AUDIO_TYPE_TINY_VOCA: mtmd_gen_audio_type = 13;
 pub const mtmd_gen_audio_type_MTMD_GEN_AUDIO_TYPE_VOXCPM2: mtmd_gen_audio_type = 14;
+pub const mtmd_gen_audio_type_MTMD_GEN_AUDIO_TYPE_REVERB: mtmd_gen_audio_type = 15;
 pub type mtmd_gen_audio_type = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -903,6 +906,8 @@ pub struct mtmd_helper_video_stream_info {
     pub fps: f32,
     pub n_frames: i32,
     pub duration: f32,
+    pub stored_width: u32,
+    pub stored_height: u32,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -951,11 +956,13 @@ pub struct mtmd_helper_video_init_params {
     pub timestamp_interval_ms: i64,
     pub no_soundtrack: bool,
     pub decoder: *const mtmd_helper_video_decoder,
+    pub no_pixel_aspect: bool,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mtmd_helper_init_opt {
     pub video_params: mtmd_helper_video_init_params,
+    pub audio_resample_sinc: bool,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

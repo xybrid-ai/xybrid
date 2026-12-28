@@ -28,12 +28,16 @@
 #             `xybrid_flutter: <version>`, runs `flutter pub get`,
 #             confirms it resolves from pub.dev.
 #   maven   — generates a minimal Gradle project that depends on
-#             `ai.xybrid:xybrid-kotlin:<version>`, runs `gradle
-#             dependencies`, confirms it resolves from Maven Central.
-#             Maven Central's mirror sync after publish is async (~10–60
-#             min); if the artifact isn't there yet, the test fails
-#             with a clear "not yet on Central" message rather than
-#             a generic resolve error.
+#             `ai.xybrid:xybrid-kotlin:<version>` and resolves its AAR
+#             exclusively from Maven Central. Gradle must resolve the AAR file
+#             itself; a report that merely names the coordinate is not enough.
+#             Central serves a release some time after it is published
+#             (~10-60 min); until then the test says it is not there yet.
+#             For full checksum/signature/resolution verification, run
+#             `python3 tools/scripts/maven.py verify --channel stable --version <v> --central`
+#             (it verifies signatures against tools/scripts/maven-signing-keys.asc;
+#             pass `--public-key <signing-key.asc>` or set GPG_PUBLIC_KEY to
+#             use another key).
 #
 # Toolchains not installed are skipped (not counted as failures). Exits
 # non-zero iff one or more attempted tests fail.
@@ -288,44 +292,54 @@ EOF
 }
 
 # =============================================================================
-# Maven Central — gradle dependencies against repo1.maven.org
+# Maven Central — Gradle resolution of the Kotlin SDK's AAR
 # =============================================================================
 test_maven() {
-    # Fast pre-check: is the POM live on Maven Central yet?
-    local pom_url="https://repo1.maven.org/maven2/ai/xybrid/xybrid-kotlin/${VERSION}/xybrid-kotlin-${VERSION}.pom"
+    local repository="https://repo.maven.apache.org/maven2"
+    local pom_url="${repository}/ai/xybrid/xybrid-kotlin/${VERSION}/xybrid-kotlin-${VERSION}.pom"
     if ! curl -sf -o /dev/null "$pom_url"; then
-        DETAIL[maven]="ai.xybrid:xybrid-kotlin:${VERSION} not yet on Maven Central (Sonatype mirror sync pending)"
+        DETAIL[maven]="ai.xybrid:xybrid-kotlin:${VERSION} not on Maven Central (yet?)"
         return 1
     fi
     local dir="$WORK/maven"
-    mkdir -p "$dir/src/main/kotlin"
-    cat > "$dir/settings.gradle.kts" <<'EOF'
+    mkdir -p "$dir"
+    cat > "$dir/settings.gradle.kts" <<EOF
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        maven {
+            url = uri("${repository}")
+            content { includeGroup("ai.xybrid") }
+        }
+        google { content { excludeGroup("ai.xybrid") } }
+        mavenCentral { content { excludeGroup("ai.xybrid") } }
+    }
+}
 rootProject.name = "verify"
 EOF
+    # resolve() fails the build on any unresolved dependency, unlike
+    # `gradle dependencies`, which exits 0 and prints the coordinate as FAILED.
     cat > "$dir/build.gradle.kts" <<EOF
-plugins {
-    application
-    kotlin("jvm") version "1.9.23"
+plugins { java }
+val xybrid by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
 }
-repositories { mavenCentral() }
-dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:${VERSION}")
+dependencies { add("xybrid", "ai.xybrid:xybrid-kotlin:${VERSION}") }
+tasks.register("resolveXybrid") {
+    doLast {
+        val aar = xybrid.resolve().firstOrNull { it.name == "xybrid-kotlin-${VERSION}.aar" }
+            ?: error("ai.xybrid:xybrid-kotlin:${VERSION} did not resolve its AAR")
+        println("XYBRID_RESOLVED_AAR=" + aar.name)
+    }
 }
-application { mainClass.set("AppKt") }
 EOF
-    cat > "$dir/src/main/kotlin/App.kt" <<'EOF'
-fun main() {}
-EOF
-    if (cd "$dir" && gradle dependencies --configuration runtimeClasspath --console=plain) \
-            > "$WORK/maven.log" 2>&1; then
-        if grep -q "ai.xybrid:xybrid-kotlin:${VERSION}" "$WORK/maven.log"; then
-            DETAIL[maven]="resolved ${VERSION} from Maven Central"
-        else
-            DETAIL[maven]="gradle ran but ${VERSION} not in runtimeClasspath"
-            return 1
-        fi
+    if (cd "$dir" && GRADLE_USER_HOME="$WORK/maven-gradle" gradle resolveXybrid --console=plain) \
+            > "$WORK/maven.log" 2>&1 \
+            && grep -qx "XYBRID_RESOLVED_AAR=xybrid-kotlin-${VERSION}.aar" "$WORK/maven.log"; then
+        DETAIL[maven]="resolved the ${VERSION} AAR from Maven Central"
     else
-        DETAIL[maven]="gradle dependencies failed (see $WORK/maven.log)"
+        DETAIL[maven]="Gradle did not resolve the ${VERSION} AAR from Maven Central (see $WORK/maven.log)"
         tail -30 "$WORK/maven.log" | sed 's/^/  | /'
         return 1
     fi

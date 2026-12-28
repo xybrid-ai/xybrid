@@ -53,6 +53,8 @@ automatically when you resolve the package.
 
 crates.io, pub.dev, and Maven Central serve packages over authenticated HTTPS
 and record per-package checksums; their tooling verifies integrity on install.
+The Kotlin SDK's artifacts are also GPG-signed, and the signed files and their
+manifest are attached to the GitHub Release as `xybrid-maven-v<version>.zip`.
 Always depend on a pinned version and let your lock file (`Cargo.lock`,
 `pubspec.lock`, etc.) record the resolved checksum.
 

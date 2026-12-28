@@ -34,6 +34,8 @@ class VulkanSdkInstallTests(unittest.TestCase):
         self.payload = self.sdk_archive()
         self.sha = hashlib.sha256(self.payload).hexdigest()
         self.requests = []
+        self.ranges = []  # each request's Range header, or None
+        self.serve_ranges = False
         self.release_stall = threading.Event()
 
         test = self
@@ -41,7 +43,19 @@ class VulkanSdkInstallTests(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 test.requests.append(self.path)
+                test.ranges.append(self.headers.get("Range"))
                 status, body, length = test.responses[min(len(test.requests) - 1, len(test.responses) - 1)]
+                requested = self.headers.get("Range")
+                if test.serve_ranges and requested and status == 200 and body is not None:
+                    start = int(requested.removeprefix("bytes=").rstrip("-"))
+                    rest = body[start:]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+                    self.send_header("Content-Length", str(len(rest)))
+                    self.end_headers()
+                    self.wfile.write(rest)
+                    self.close_connection = True
+                    return
                 self.send_response(status)
                 self.send_header("Content-Length", str(length))
                 self.end_headers()
@@ -122,10 +136,27 @@ class VulkanSdkInstallTests(unittest.TestCase):
         self.assert_installed(self.install())
         self.assertEqual(len(self.requests), 2)
 
-    def test_interrupted_transfer_restarts_without_appending_partial_bytes(self):
+    def test_interrupted_transfer_resumes_from_the_bytes_received(self):
+        # LunarG serves byte ranges: a CDN too slow for the whole archive in
+        # one attempt still finishes across attempts.
+        self.serve_ranges = True
         self.responses.insert(0, (200, self.payload[:16], len(self.payload)))
         self.assert_installed(self.install())
-        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.ranges, [None, "bytes=16-"])
+
+    def test_a_server_that_ignores_ranges_restarts_without_appending_partial_bytes(self):
+        self.responses.insert(0, (200, self.payload[:16], len(self.payload)))
+        self.assert_installed(self.install())
+        # The resume is refused (curl exit 33), so the next attempt starts
+        # from zero with no range.
+        self.assertEqual(self.ranges, [None, "bytes=16-", None])
+
+    def test_an_attempt_that_fails_after_the_last_byte_keeps_the_archive(self):
+        # The connection drops after the whole archive arrived (the length
+        # promised more). Resuming would ask for a range past the end.
+        self.responses = [(200, self.payload, len(self.payload) + 5)]
+        self.assert_installed(self.install())
+        self.assertEqual(len(self.requests), 1)
 
     def test_stalled_response_body_times_out_and_is_retried(self):
         self.responses.insert(0, (200, None, len(self.payload)))

@@ -36,14 +36,14 @@ waveform decoding of speech tokens.
 ## Build the local plugin
 
 Native artifacts use Bazel. Private engine slices are verified by `zzz_pull.py`
-against the rc.10 `phonon-kitten-tts2` profile checksum, receipt, notices, ABI and target. Keep
+against the rc.11 `phonon-kitten-tts2` profile checksum, receipt, notices, ABI and target. Keep
 engine archives, receipts and staging directories outside public artifacts and
 caches.
 
 ```bash
 # Python 3.11+, authenticated access to the pinned release as needed.
 python3 tools/scripts/zzz_pull.py --target aarch64-apple-darwin \
-  --archive /private/path/zzz-phonon-kitten-tts2-macos-arm64-v0.1.0-rc.10.tar.gz \
+  --archive /private/path/zzz-phonon-kitten-tts2-macos-arm64-v0.1.0-rc.11.tar.gz \
   > /tmp/xybrid-kitten-slice.txt
 bazel build -c opt --config=macos --//:tts_zzz=true \
   --repo_env=XYBRID_ZZZ_PREBUILT_DIR="$(cat /tmp/xybrid-kitten-slice.txt)" \
@@ -81,7 +81,8 @@ Android ARM64 API 29+. The complete cross-built macOS SDK plugin currently has
 `LC_BUILD_VERSION minos 14.0`; use macOS 14+ for that artifact and set the Unity
 player minimum accordingly. Inspect the linked plugin rather than deriving its
 minimum from the engine slice. Android's verified slice needs separate device
-validation. This adds no Windows/iOS/Metal Kitten support.
+validation. The Unity plugin adds no Windows/iOS/Metal Kitten support; on iOS, the Swift
+and React Native SDKs link the engine from 0.24.0.
 
 ## Install in a Unity project
 

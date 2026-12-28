@@ -496,6 +496,31 @@ pub(crate) struct RunSubject {
     pub output_modalities: Vec<Modality>,
     pub output_type: Option<&'static str>,
     pub is_llm: bool,
+    /// Whether the model writes its tool calls as Qwen4 does, spelling a
+    /// boolean or a null the way Python does (see [`prior_tool_calls`]).
+    pub qwen4_tool_calls: bool,
+}
+
+/// The `general.architecture` of a Qwen4 GGUF, which a model's metadata
+/// carries as `architecture`: a generated sidecar copies it from the GGUF
+/// header, and a load reads it there for a sidecar that names none
+/// ([`crate::metadata_gen::name_gguf_architecture`]).
+const QWEN4_ARCHITECTURE: &str = "qwen4exp";
+
+/// Whether `metadata` describes a Qwen4 chat model that llama.cpp runs.
+///
+/// Read from the architecture the weights declare, never from a model id or
+/// a file name. Core tells Qwen4 by the chat template it renders, which is
+/// not known before the run; the architecture stands in for it here.
+fn writes_qwen4_tool_calls(metadata: &ModelMetadata) -> bool {
+    matches!(
+        metadata.execution_template,
+        ExecutionTemplate::Gguf { .. } | ExecutionTemplate::VisionLanguage { .. }
+    ) && metadata
+        .metadata
+        .get("architecture")
+        .and_then(|v| v.as_str())
+        == Some(QWEN4_ARCHITECTURE)
 }
 
 /// Maps the runtime wire label to the contract's runtime name.
@@ -671,6 +696,7 @@ impl RunSubject {
             output_modalities: outputs,
             output_type,
             is_llm,
+            qwen4_tool_calls: writes_qwen4_tool_calls(metadata),
         }
     }
 
@@ -703,6 +729,7 @@ impl RunSubject {
                     output_modalities: vec![Modality::Audio],
                     output_type: Some("speech"),
                     is_llm: false,
+                    qwen4_tool_calls: false,
                 };
             }
             Some(_) => return Self::remote_chat(model),
@@ -719,6 +746,7 @@ impl RunSubject {
             output_modalities: Vec::new(),
             output_type: None,
             is_llm: false,
+            qwen4_tool_calls: false,
         }
     }
 
@@ -736,6 +764,7 @@ impl RunSubject {
             output_modalities: Vec::new(),
             output_type: None,
             is_llm: false,
+            qwen4_tool_calls: false,
         }
     }
 
@@ -752,6 +781,7 @@ impl RunSubject {
             output_modalities: vec![Modality::Text],
             output_type: None,
             is_llm: true,
+            qwen4_tool_calls: false,
         }
     }
 }
@@ -1287,7 +1317,13 @@ impl RunObservation {
         start.start_time = Some(started);
         let op = observer.start_inference(request, start);
 
-        let (system, messages) = input_messages(run.history, run.input);
+        // Replay Qwen4 calls using the same schema-aware parser as generation.
+        let offered_tools = run
+            .generation
+            .map(|config| config.tools.as_slice())
+            .unwrap_or_default();
+        let qwen4_tools = subject.qwen4_tool_calls.then_some(offered_tools);
+        let (system, messages) = input_messages(run.history, run.input, qwen4_tools);
         if !system.is_empty() {
             op.record_system_instructions(&system);
         }
@@ -1713,10 +1749,39 @@ fn is_empty_text(part: &Part) -> bool {
     matches!(part, Part::Text { content } if content.is_empty())
 }
 
+/// The tool calls of a prior assistant turn, read back from its text for the
+/// continuation that replays it.
+///
+/// The run that wrote the turn recorded its calls typed (`tool_calls` on its
+/// output), and the continuation's input should show those values. The text
+/// alone does not say which family wrote it: Qwen4 spells a boolean or a
+/// null the way Python does (`True`, `False`, `None`), which the generic
+/// parser keeps as text. `qwen4_tools` is the tools the request offers when
+/// the model is Qwen4 ([`RunSubject::qwen4_tool_calls`]): the turn is then
+/// read the way the llama.cpp backend read it, each value typed against its
+/// parameter's schema, so a string parameter keeps `True` as text. Any other
+/// model's turn is read with the generic parser.
+fn prior_tool_calls(
+    text: &str,
+    qwen4_tools: Option<&[xybrid_core::gateway::Tool]>,
+) -> Vec<xybrid_core::gateway::ToolCall> {
+    use xybrid_core::runtime_adapter::tool_call::{parse_qwen4_turn_tool_calls, parse_tool_calls};
+    match qwen4_tools {
+        Some(tools) => parse_qwen4_turn_tool_calls(text, tools),
+        None => parse_tool_calls(text),
+    }
+}
+
 /// Expands a tool-continuation envelope into the conversation it replays:
 /// the user turn, the assistant turn that requested the tools and one `tool`
 /// message per result. `None` when the envelope carries no tool results.
-fn tool_continuation_messages(envelope: &Envelope, role: &str) -> Option<Vec<InputMessage>> {
+/// `qwen4_tools` says how the assistant turn's calls are read
+/// ([`prior_tool_calls`]).
+fn tool_continuation_messages(
+    envelope: &Envelope,
+    role: &str,
+    qwen4_tools: Option<&[xybrid_core::gateway::Tool]>,
+) -> Option<Vec<InputMessage>> {
     let results: Vec<xybrid_core::ir::ToolCallResult> = envelope
         .metadata
         .get(Envelope::TOOL_RESPONSES_METADATA_KEY)
@@ -1733,7 +1798,7 @@ fn tool_continuation_messages(envelope: &Envelope, role: &str) -> Option<Vec<Inp
     let mut calls: Vec<Part> = envelope
         .metadata
         .get(Envelope::TOOL_PRIOR_TEXT_METADATA_KEY)
-        .map(|text| xybrid_core::runtime_adapter::tool_call::parse_tool_calls(text))
+        .map(|text| prior_tool_calls(text, qwen4_tools))
         .unwrap_or_default()
         .into_iter()
         .map(tool_call_part)
@@ -1771,15 +1836,18 @@ fn tool_continuation_messages(envelope: &Envelope, role: &str) -> Option<Vec<Inp
 }
 
 /// Builds the GenAI system instructions and input messages for a run.
+/// `qwen4_tools` is the tools the request offers when its model is Qwen4
+/// (see [`prior_tool_calls`]).
 fn input_messages(
     history: &[Envelope],
     input: Option<&Envelope>,
+    qwen4_tools: Option<&[xybrid_core::gateway::Tool]>,
 ) -> (Vec<Part>, Vec<InputMessage>) {
     let mut system = Vec::new();
     let mut messages = Vec::new();
     for envelope in history.iter().chain(input) {
         let role = role(envelope, "user");
-        if let Some(expanded) = tool_continuation_messages(envelope, &role) {
+        if let Some(expanded) = tool_continuation_messages(envelope, &role, qwen4_tools) {
             messages.extend(expanded);
             continue;
         }
@@ -3830,6 +3898,7 @@ mod tests {
                     output_modalities: vec![Modality::Text],
                     output_type: None,
                     is_llm: true,
+                    qwen4_tool_calls: false,
                 },
                 input: Some(&input),
                 history: &[system],
@@ -4133,6 +4202,7 @@ mod tests {
                     output_modalities: vec![Modality::Text],
                     output_type: None,
                     is_llm: true,
+                    qwen4_tool_calls: false,
                 },
                 input: None,
                 history: &[],
@@ -4194,6 +4264,7 @@ mod tests {
                 output_modalities: vec![Modality::Text],
                 output_type: None,
                 is_llm: true,
+                qwen4_tool_calls: false,
             },
             input: None,
             history: &[],
@@ -4580,6 +4651,191 @@ mod tests {
         }
     }
 
+    /// Metadata of a local chat GGUF whose sidecar names `architecture`.
+    fn gguf_chat_metadata(architecture: Option<&str>) -> ModelMetadata {
+        let mut metadata: ModelMetadata = serde_json::from_value(serde_json::json!({
+            "model_id": "local-chat",
+            "version": "1.0",
+            "execution_template": {
+                "type": "Gguf", "model_file": "model.gguf", "context_length": 8192
+            },
+            "preprocessing": [],
+            "postprocessing": [],
+            "files": ["model.gguf"],
+            "metadata": {"task": "text-generation", "backend": "llamacpp"}
+        }))
+        .unwrap();
+        if let Some(architecture) = architecture {
+            metadata
+                .metadata
+                .insert("architecture".into(), serde_json::json!(architecture));
+        }
+        metadata
+    }
+
+    #[test]
+    fn only_a_gguf_whose_metadata_names_qwen4_is_read_as_qwen4() {
+        let reads_as_qwen4 = |architecture: Option<&str>| {
+            RunSubject::from_metadata("local-chat", &gguf_chat_metadata(architecture))
+                .qwen4_tool_calls
+        };
+        assert!(reads_as_qwen4(Some("qwen4exp")));
+        for other in [Some("lfm3"), Some("qwen3"), Some("unknown"), None] {
+            assert!(!reads_as_qwen4(other), "{other:?}");
+        }
+
+        // Weights llama.cpp does not run are no Qwen4 chat model, whatever
+        // their metadata says, and a remote leg knows no architecture.
+        let mut onnx = ModelMetadata::onnx("local-onnx", "1.0", "model.onnx");
+        onnx.metadata
+            .insert("architecture".into(), serde_json::json!("qwen4exp"));
+        assert!(!RunSubject::from_metadata("local-onnx", &onnx).qwen4_tool_calls);
+        assert!(!RunSubject::remote_chat("remote").qwen4_tool_calls);
+    }
+
+    /// The calls a Qwen4 turn records are typed: `True`, `False` and `None`
+    /// are the boolean and the null they spell, unless the parameter is a
+    /// string. The continuation that replays the turn from its text shows the
+    /// same values, and another family's turn is read as it always was.
+    #[test]
+    fn a_continuation_replays_the_calls_its_prior_turn_recorded() {
+        use test_support::*;
+        use xybrid_core::gateway::Tool;
+        use xybrid_core::runtime_adapter::tool_call::{
+            parse_qwen4_turn_tool_calls, parse_tool_calls_with_tools,
+        };
+        use xybrid_core::runtime_adapter::types::GenerationConfig;
+
+        let config = GenerationConfig {
+            tools: vec![Tool::function(
+                "configure_device",
+                "Configure a smart home device",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "device": {"type": "string"},
+                        "enabled": {"type": "boolean"},
+                        "label": {"type": "string"},
+                        "night_mode": {"type": "boolean"},
+                        "schedule": {"type": ["string", "null"]}
+                    }
+                }),
+            )],
+            ..GenerationConfig::default()
+        };
+        // A turn as Qwen4 writes it, every boolean and null spelled Python's
+        // way. `label` is a string that happens to read `True`.
+        let prior = "<tool_call>\n<function=configure_device>\n\
+                     <parameter=device>\nhallway lamp\n</parameter>\n\
+                     <parameter=enabled>\nTrue\n</parameter>\n\
+                     <parameter=label>\nTrue\n</parameter>\n\
+                     <parameter=night_mode>\nFalse\n</parameter>\n\
+                     <parameter=schedule>\nNone\n</parameter>\n\
+                     </function>\n</tool_call>";
+        let typed = serde_json::json!({
+            "device": "hallway lamp", "enabled": true, "label": "True",
+            "night_mode": false, "schedule": null
+        });
+        let untyped = serde_json::json!({
+            "device": "hallway lamp", "enabled": "True", "label": "True",
+            "night_mode": "False", "schedule": "None"
+        });
+        let asked = "Switch the hallway lamp on.";
+        let question = Envelope::new(EnvelopeKind::Text(asked.into()));
+        let continuation = Envelope::tool_results(
+            asked,
+            prior,
+            &[xybrid_core::ir::ToolCallResult {
+                call_id: "call_0".into(),
+                name: "configure_device".into(),
+                content: serde_json::json!({"ok": true}),
+            }],
+        );
+        let answer = Envelope::new(EnvelopeKind::Text("The hallway lamp is on.".into()));
+
+        for (architecture, arguments) in [("qwen4exp", &typed), ("lfm3", &untyped)] {
+            // What the llama.cpp backend records on the turn that calls: a
+            // Qwen4 turn read as Qwen4's, any other by the shared scan.
+            let recorded = if architecture == "qwen4exp" {
+                parse_qwen4_turn_tool_calls(prior, &config.tools)
+            } else {
+                parse_tool_calls_with_tools(prior, &config.tools)
+            };
+            let mut called = Envelope::new(EnvelopeKind::Text(prior.into()));
+            called.metadata.insert(
+                Envelope::TOOL_CALLS_METADATA_KEY.into(),
+                serde_json::to_string(&recorded).unwrap(),
+            );
+
+            for capture in [true, false] {
+                let (session, memory, _provider) = memory_session();
+                let session = if capture {
+                    session
+                } else {
+                    ObservabilitySession::borrowed(
+                        Observer::builder()
+                            .tracer_provider(&_provider)
+                            .content_policy(ContentPolicy::metadata_only())
+                            .build(),
+                    )
+                };
+                let options = crate::RunOptions::default()
+                    .with_observation(ObservationOptions::default().with_session(&session));
+                let observe = |input: &Envelope, output: &Envelope| {
+                    let run = RunObservation::start(RunStart {
+                        subject: RunSubject::from_metadata(
+                            "local-chat",
+                            &gguf_chat_metadata(Some(architecture)),
+                        ),
+                        input: Some(input),
+                        history: &[],
+                        options: Some(&options),
+                        generation: Some(&config),
+                        streaming: false,
+                        location: Location::Local,
+                        parent: None,
+                        provider: None,
+                        server: None,
+                    });
+                    memory.by_ref(&run.succeed(output).unwrap())
+                };
+                let output = attr(&observe(&question, &called), semconv::attr::OUTPUT_MESSAGES);
+                let input = attr(
+                    &observe(&continuation, &answer),
+                    semconv::attr::INPUT_MESSAGES,
+                );
+                if !capture {
+                    assert_eq!(output, None, "{architecture}");
+                    assert_eq!(input, None, "{architecture}");
+                    continue;
+                }
+
+                let output: serde_json::Value = serde_json::from_str(&output.unwrap()).unwrap();
+                let call = output[0]["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|part| part["type"] == "tool_call")
+                    .expect("the turn's call is an output part");
+                assert_eq!(call["arguments"], *arguments, "{architecture}");
+
+                let input: serde_json::Value = serde_json::from_str(&input.unwrap()).unwrap();
+                let roles: Vec<&str> = input
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|message| message["role"].as_str().unwrap())
+                    .collect();
+                assert_eq!(roles, ["user", "assistant", "tool"], "{architecture}");
+                let replayed = &input[1]["parts"][0];
+                assert_eq!(replayed["type"], "tool_call", "{architecture}");
+                assert_eq!(replayed["id"], call["id"], "{architecture}");
+                assert_eq!(replayed["name"], "configure_device", "{architecture}");
+                assert_eq!(replayed["arguments"], *arguments, "{architecture}");
+            }
+        }
+    }
+
     #[test]
     fn lazy_reload_and_warmup_materializations_are_load_operations() {
         use test_support::*;
@@ -4911,6 +5167,7 @@ mod tests {
             output_modalities: vec![Modality::Text],
             output_type: None,
             is_llm: true,
+            qwen4_tool_calls: false,
         }
     }
 
@@ -5767,7 +6024,7 @@ mod tests {
         let history = vec![Envelope::new(EnvelopeKind::Text("be brief".into()))
             .with_role(xybrid_core::ir::MessageRole::System)];
         let input = Envelope::new(EnvelopeKind::Audio(vec![0; 64]));
-        let (system, messages) = input_messages(&history, Some(&input));
+        let (system, messages) = input_messages(&history, Some(&input), None);
         assert_eq!(system, vec![Part::text("be brief")]);
         assert_eq!(messages.len(), 1);
         match &messages[0].parts[0] {

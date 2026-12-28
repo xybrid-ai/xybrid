@@ -1,0 +1,55 @@
+{
+  "profile": "linux/base",
+  "host": "linux",
+  "feature_set": "base",
+  "features": [],
+  "schema": 1,
+  "cmake": "3.28.3",
+  "link": [
+    {
+      "kind": "archive",
+      "target": "llama",
+      "file": "libllama.a",
+      "build_dir": "src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml",
+      "file": "libggml.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=dl"
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-cpu",
+      "file": "libggml-cpu.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-base",
+      "file": "libggml-base.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=m"
+    }
+  ],
+  "external_builds": []
+}

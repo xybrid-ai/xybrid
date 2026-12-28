@@ -63,8 +63,8 @@ This document provides a comprehensive reference for all feature flags, platform
 - Bazel has its own Vulkan switch, `--config=linux-vulkan` (which sets
   `--//:vulkan=true`), because Bazel writes llama.cpp's cmake defines directly
   and never reads `XYBRID_LLAMA_CPP_VULKAN`. It selects `//:llama_vulkan`, a
-  locally-executed target — the exec machine needs `glslc`, the Vulkan headers
-  and the loader. This is the lane that matters for shipped Linux artifacts,
+  locally-executed target — the exec machine needs the Vulkan headers, a host
+  compiler and Python 3. This is the lane that matters for shipped Linux artifacts,
   since the CLI builds from Bazel; the published binaries are still CPU-only.
 
 ---

@@ -139,7 +139,7 @@ xybrid run --model kokoro-82m --input-text "Hello world" -o output.wav
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.23.0
+  xybrid_flutter: ^0.25.0
 ```
 
 **モデルを実行:**
@@ -156,9 +156,11 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.25.0")
 }
 ```
+
+SDK は Maven Central で公開しています。プロジェクトの依存関係リポジトリに `mavenCentral()` が必要です（新規の Android プロジェクトには最初から含まれています）。
 
 0.16.0 以降は Android 10（API 29）が必要です。アプリの `defaultConfig` で `minSdk` を 29 以上に設定してください。設定しないとマニフェストのマージでビルドが失敗します。
 
@@ -186,7 +188,7 @@ val pcm = result.audioBytes // 24 kHz モノラル PCM16、リトルエンディ
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.23.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.0")
 ]
 ```
 
@@ -235,7 +237,7 @@ var result = model.Run(Envelope.Text("Hello world"));
 
 ```toml
 [dependencies]
-xybrid = "0.23.0"
+xybrid = "0.25.0"
 ```
 
 **モデルを実行:**
@@ -358,12 +360,13 @@ Unity では `FromModelFile`、Python では `from_model_file` を使います�
 
 | モデル | レジストリ ID | 特長 |
 |--------|---------------|------|
-| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英語、ストリーミング、38 音声、Kotlin と React Native SDK の Android arm64 版 |
+| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英語、ストリーミング、38 音声、Kotlin と React Native SDK の Android arm64 版、0.24.0 以降は Swift と React Native SDK の iOS 版 |
 | **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | アメリカ英語とイギリス英語の 24 音声、全プラットフォーム |
 | **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M と約 500M パラメータ、英語のプリセット音声がそれぞれ 6 種類と 2 種類 |
+| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-6.8m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-4.5m-en-9voices`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) | **非商用利用のみ**（CC BY-NC 4.0）、英語、ストリーミング、38 音声（4.5M は内蔵の 9 音声）、Kotlin と React Native SDK の Android arm64 版、レジストリには未登録 |
 
-Xybrid は Gradium と協力し、Phonon の音声合成を Android に対応させました。Android 10 以降の arm64 デバイスでは、Kotlin と React Native のアプリで `phonon-31m-en` をオンデバイスで実行できます。
-音声の選択、ストリーミング、macOS と Linux 向けのカスタムビルドは [Phonon ガイド](docs/sdk/PHONON.md)で説明しています。
+Xybrid は Gradium と協力し、Phonon の音声合成を Android に対応させました。Android 10 以降の arm64 デバイスでは、Kotlin と React Native のアプリで `phonon-31m-en` をオンデバイスで実行できます。0.24.0 以降は、Swift と React Native のアプリでも iOS デバイスと arm64 の iOS シミュレーターで実行できます。
+音声の選択、ストリーミング、iOS アプリに同梱が必要なエンジンのライセンス表記、macOS と Linux 向けのカスタムビルドは [Phonon ガイド](docs/sdk/PHONON.md)で説明しています。
 
 ### 独自モデルの使用
 

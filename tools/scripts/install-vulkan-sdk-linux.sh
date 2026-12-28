@@ -26,12 +26,47 @@ verify_archive() {
 if ! verify_archive "$archive" 2>/dev/null; then
   echo "Downloading Vulkan SDK $version (up to 3 attempts, 5 minutes total)"
   # Recover HTTP, connection and interrupted-transfer errors. A slow/stalled
-  # body times out after 30s; each attempt is capped at 90s. The outer timeout
-  # also bounds retries and backoff, leaving time for apt and extraction.
-  timeout --kill-after=5 300 curl --fail --location --silent --show-error \
-    --connect-timeout 15 --max-time 90 --speed-limit 1024 --speed-time 30 \
-    --retry 2 --retry-all-errors --retry-delay 5 \
-    --output "$archive.part" "$url"
+  # body times out after 30s, and each attempt is capped at 90s. A later
+  # attempt resumes what the earlier ones received (LunarG serves byte
+  # ranges), so a CDN too slow for 366 MB in 90s still finishes across
+  # attempts; on 2026-12-16 attempts got 150-210 MB each and all three
+  # restarted from zero. A server that ignores the range (curl exit 33)
+  # restarts from zero rather than appending. The deadline bounds attempts
+  # and backoff, leaving time for apt and extraction.
+  rm -f "$archive.part"
+  deadline=$((SECONDS + 300))
+  downloaded=false
+  for attempt in 1 2 3; do
+    remaining=$((deadline - SECONDS))
+    if (( remaining <= 0 )); then
+      break
+    fi
+    status=0
+    timeout --kill-after=5 "$remaining" curl --fail --location --silent --show-error \
+      --connect-timeout 15 --max-time 90 --speed-limit 1024 --speed-time 30 \
+      --continue-at - --output "$archive.part" "$url" || status=$?
+    if (( status == 0 )); then
+      downloaded=true
+      break
+    fi
+    echo "Vulkan SDK download attempt $attempt of 3 failed (curl exit $status)" >&2
+    if (( status == 33 )); then
+      rm -f "$archive.part"
+    fi
+    # A timed-out attempt can stop on the last byte; a resume would then ask
+    # for a range past the end, so check what is already there first.
+    if verify_archive "$archive.part" 2>/dev/null; then
+      downloaded=true
+      break
+    fi
+    if (( attempt < 3 )); then
+      sleep 5
+    fi
+  done
+  if [[ "$downloaded" != true ]]; then
+    echo "Vulkan SDK download failed after 3 attempts" >&2
+    exit 1
+  fi
   if ! verify_archive "$archive.part"; then
     echo "Vulkan SDK archive SHA-256 mismatch" >&2
     exit 1

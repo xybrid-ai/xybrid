@@ -1,0 +1,79 @@
+{
+  "profile": "macos/base",
+  "host": "macos",
+  "feature_set": "base",
+  "features": [
+    "metal",
+    "accelerate"
+  ],
+  "schema": 1,
+  "cmake": "4.5.0",
+  "link": [
+    {
+      "kind": "archive",
+      "target": "llama",
+      "file": "libllama.a",
+      "build_dir": "src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml",
+      "file": "libggml.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-cpu",
+      "file": "libggml-cpu.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "framework=Accelerate"
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-metal",
+      "file": "libggml-metal.a",
+      "build_dir": "ggml/src/ggml-metal",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-base",
+      "file": "libggml-base.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=m"
+    },
+    {
+      "kind": "system",
+      "link": "framework=Foundation"
+    },
+    {
+      "kind": "system",
+      "link": "framework=Metal"
+    },
+    {
+      "kind": "system",
+      "link": "framework=MetalKit"
+    }
+  ],
+  "external_builds": []
+}

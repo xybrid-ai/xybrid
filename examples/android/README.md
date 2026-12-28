@@ -23,24 +23,10 @@ This is a native Android example app demonstrating how to integrate the Xybrid S
 
 ## Quick Start
 
-### 1. Build Native Libraries
+### 1. Open and Build (published SDK)
 
-The Xybrid SDK requires native `.so` libraries for Android:
-
-```bash
-# From the xybrid repo root — build the AAR, then stage its jniLibs where
-# this example's Gradle module looks (bindings/kotlin/libs/)
-bazel build -c opt //bindings/kotlin:xybrid_kotlin_aar
-rm -rf bindings/kotlin/libs && mkdir -p bindings/kotlin/libs /tmp/aar
-unzip -o -q bazel-bin/bindings/kotlin/xybrid-kotlin.aar 'jni/*' -d /tmp/aar
-cp -r /tmp/aar/jni/* bindings/kotlin/libs/
-```
-
-This stages `libxybrid_bolt.so`, `libonnxruntime.so`, and `libc++_shared.so` for each ABI (arm64-v8a, armeabi-v7a, x86_64) into `bindings/kotlin/libs/`.
-
-See [bindings/kotlin/README.md](../../bindings/kotlin/README.md) for detailed build instructions.
-
-### 2. Open and Build
+By default the example resolves `ai.xybrid:xybrid-kotlin` from Maven Central —
+no native build is needed:
 
 ```bash
 cd xybrid/examples/android
@@ -52,6 +38,27 @@ Or build from the command line:
 ```bash
 ./gradlew assembleDebug
 ```
+
+### Local working-tree SDK (`-PxybridLocal=true`)
+
+To build the SDK from this checkout instead of the published artifact, build
+the Bazel AAR and stage its jniLibs where `bindings/kotlin` expects them:
+
+```bash
+# From the xybrid repo root — build the AAR, then stage its jniLibs where
+# this example's Gradle module looks (bindings/kotlin/libs/)
+bazel build -c opt //bindings/kotlin:xybrid_kotlin_aar
+rm -rf bindings/kotlin/libs && mkdir -p bindings/kotlin/libs /tmp/aar
+unzip -o -q bazel-bin/bindings/kotlin/xybrid-kotlin.aar 'jni/*' -d /tmp/aar
+cp -r /tmp/aar/jni/* bindings/kotlin/libs/
+
+cd examples/android
+./gradlew -PxybridLocal=true assembleDebug
+```
+
+This stages `libxybrid_bolt.so`, `libonnxruntime.so`, and `libc++_shared.so` for each ABI (arm64-v8a, armeabi-v7a, x86_64) into `bindings/kotlin/libs/`.
+
+See [bindings/kotlin/README.md](../../bindings/kotlin/README.md) for detailed build instructions.
 
 ### 3. Set your API key (optional)
 
@@ -236,7 +243,7 @@ android/
 │   │   └── AndroidManifest.xml
 │   └── build.gradle.kts                 # App module build config
 ├── build.gradle.kts                     # Root build config
-├── settings.gradle.kts                  # Module includes (Xybrid SDK enabled)
+├── settings.gradle.kts                  # Repositories + local module switch
 ├── gradle.properties                    # Gradle settings
 ├── xybrid.properties.example            # API key file to push with adb
 └── README.md                            # This file

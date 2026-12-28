@@ -12,7 +12,7 @@ Add to your `build.gradle.kts`:
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.25.0")
 }
 ```
 
@@ -34,6 +34,20 @@ declares no permissions. Add this to your app's `AndroidManifest.xml`:
 ```xml
 <uses-permission android:name="android.permission.INTERNET" />
 ```
+
+### Publishing (maintainers)
+
+After staging the native libraries, generate the local Maven repository and
+validate it:
+
+```bash
+(cd bindings/kotlin && ./gradlew publishAllPublicationsToStagingRepository)
+python3 tools/scripts/maven.py validate --channel stable --version <version> \
+  --repo bindings/kotlin/build/maven-staging --allow-unsigned
+```
+
+Signing, publication to Maven Central, recovery and previews are in
+[docs/development/maven-distribution.md](../../docs/development/maven-distribution.md).
 
 ### Local Development
 

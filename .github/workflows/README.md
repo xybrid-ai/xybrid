@@ -202,6 +202,7 @@ Cut, validate, publish and announce a release.
 | [`release-notify.yml`](release-notify.yml) | Release: Announce on Discord | release (published) | none | Announce a published release on Discord. |
 | [`release-dryrun.yml`](release-dryrun.yml) | Release: Dry-run | push to `release/**`, pull_request to `master`, workflow_dispatch | none | Validate release packages before tagging: version sync, changelog, pub.dev and Kotlin/Maven dry-runs. |
 | [`llamacpp-update.yml`](llamacpp-update.yml) | Release: llama.cpp stable update | push to `master`, schedule (`43 7 * * *`), workflow_dispatch | none | Daily: open a PR for each new llama.cpp stable release; once it is validated and its natives are published, push the release branch. |
+| [`release-maven-preview.yml`](release-maven-preview.yml) | Release: Maven preview (manual) | workflow_dispatch | none | Manual: build a master-only speech-enabled Kotlin Maven preview and publish it to previews/. |
 | [`release-prep.yml`](release-prep.yml) | Release: Prepare | push to `release/v*`, workflow_dispatch | attestations, contents, id-token, pull-requests | Release step 1: build every artifact on a release/v* branch, create the draft release, open the release PR. |
 | [`release-publish.yml`](release-publish.yml) | Release: Publish | pull_request (closed) to `master`, workflow_dispatch | contents, id-token | Release step 2: when the release PR merges, publish the release and the language packages. |
 | [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on current Expo by running FunctionGemma in Release apps on an Android emulator and an iOS Simulator; weekly against npm latest. |
@@ -328,9 +329,10 @@ merge_group` and `ci_gate.py bazel merge_group` read the group's diff against
 its parent, which is master for the first queued pull request and the group
 ahead of it otherwise. Each group therefore runs what its own pull request
 needs, and a docs-only one still skips the matrix. That is sound only because
-every group must pass on its own: the queue's **Only merge non-failing pull
-requests** setting must stay on, or a failed group could land under a later
-one that never ran its jobs. `Detect CI-relevant changes` enforces it
+every group must pass on its own: the queue's **Require all queue entries to
+pass required checks** setting (**Only merge non-failing pull requests** in
+classic branch protection) must stay on, or a failed group could land under a
+later one that never ran its jobs. `Detect CI-relevant changes` enforces it
 (`ci_gate.py queue-strategy`): every group fails unless the queue's rule on
 master has that setting (`grouping_strategy` `ALLGREEN`). `GITHUB_TOKEN` can
 read a ruleset but not classic branch protection, so **configure the merge
@@ -359,34 +361,39 @@ reviewable push** on, so the reviewed code is the code that is queued.
 release branch (`ci_gate.py release-guard`, in `Detect CI-relevant changes`):
 release-prep built the draft's artifacts from the branch, and the queue,
 unlike the old up-to-date rule, never updates it. The guard compares trees
-only; that the push's release-prep run recreated the draft is still checked by
-hand. Master moves only through the queue, so the coordinator holds it for a
+only. That the draft was built from the branch head is checked before
+queueing, by `python3 tools/scripts/release_draft_check.py <version>` (with a
+token that has push access, which GitHub requires to list drafts). It passes
+only when no release-prep run on the branch is still going, the last `Create
+draft release` job that ran on the branch (any run, any attempt) succeeded on
+the branch head (or on the head's parent when the head is release-prep's own
+checksum commit, which GITHUB_TOKEN pushes and no run builds), and exactly
+one draft carries the tag, targets the branch and holds no asset uploaded
+before that job started and at least one uploaded by the time it completed.
+It reads the runs and the head again after the draft, and fails if either
+changed. A pass describes that moment: queue the release PR right after it,
+and re-run nothing on the branch in between. A dry-run dispatch never touches the draft, but it
+shares the branch's concurrency group and can cancel the run that would. When
+the head's own run failed or was cancelled, the script names it and how to
+recover: `gh run rerun <run-id> --failed` while the run's artifacts last (the
+Android zip and the XCFramework expire after three days), and otherwise a new
+commit on the branch (an empty one is enough), because a full re-run starts again from the
+run's original commit and its checksum push is then rejected.
+
+Master moves only through the queue, so the coordinator holds it for a
 release: (1) stop queueing and let the queue drain, (2) merge master into
-`release/v<version>` and push, (3) wait for that push's release-prep run to
-recreate the draft, (4) queue the release PR, which is now alone at the front,
-(5) resume queueing; pull requests queued behind it are fine. If the branch
-already holds master, step 2 pushes nothing and starts no run. Either way,
-before step 4 confirm that the latest push-triggered run succeeded on the
-branch head (`gh run list --workflow release-prep.yml --branch
-release/v<version> --event push --limit 1 --json
-databaseId,conclusion,headSha`; its `headSha` is the head, or the head's
-parent when the head is release-prep's own checksum commit, which starts no
-run) and that the draft exists (`gh release view v<version> --json isDraft`).
-An earlier success is not enough: a later attempt deletes the draft before
-recreating it, and a dry-run dispatch, which shares the branch's concurrency
-group, cancels a push-triggered run without recreating the draft. Re-run a
-cancelled run with `gh run rerun <run-id> --failed`: a full re-run starts
-again from the run's original commit, and its checksum push is rejected once
-the branch holds the checksum commit. A dispatch with `dry_run` off (rare
-and deliberate) also deletes and recreates the draft but is no push run: if
-one ran after the latest push run, check that dispatch the same way instead
-(`--event workflow_dispatch`). With **Only merge non-failing pull requests**
-on (see Merge queue), the release PR lands exactly its own group's commit even
-when merge limits merge it together with the pull requests behind it, so the
-guard on that group covers it.
-`gh pr merge` always queues at the back; to put a pull request at the front of
-a non-empty queue, use the UI's jump option (GraphQL `enqueuePullRequest` with
-`jump: true`), which rebuilds every group behind it.
+`release/v<version>` and push (if the branch already holds master, there is
+nothing to push and no run starts), (3) wait until
+`release_draft_check.py <version>` passes, (4) queue the release PR, which is
+now alone at the front, (5) resume queueing; pull requests queued behind it
+are fine. With **Require all queue entries to pass required checks** on (see
+Merge queue), the release PR lands exactly its own group's commit even when
+merge limits merge it together with the pull requests behind it, so the guard
+on that group covers it. GraphQL `enqueuePullRequest` queues at the back (the
+command is in AGENTS.md, "Landing pull requests"; `gh pr merge` cannot queue
+here, because it relies on auto-merge, which this repository has off). To put
+a pull request at the front of a non-empty queue, add `jump: true` (the UI's
+jump option), which rebuilds every group behind it.
 
 **Natives.** `build-natives.yml` compiles the llama.cpp static slices once per
 target and feature set and pushes them to `ghcr.io/xybrid-ai/llama-natives`. It
@@ -425,27 +432,49 @@ into its arm64-v8a slice. `release-prep.yml`'s Build Android job binds the
 `tools/scripts/verify_zzz_android.py` gates the AAR and the
 `xybrid-android-<tag>.zip` there, its Verify Android Gradle packaging job
 replays the Gradle publish on that zip before the draft exists, and
-`release-publish.yml` gates both again before Maven Central. The environment's
-branch rule admits `release/v*` refs, and GitHub checks only the run's ref: any
-workflow on a `release/v*` branch can bind it. Who may push `release/v*` is
-therefore what guards the engine credentials; a repository ruleset should
+`release-publish.yml`'s `maven-bundle` job gates both again before the
+signed bundle is preserved on the release and published to Maven Central
+(`docs/development/maven-distribution.md`). Build Android and
+Build XCFramework (see Apple speech) are the only jobs that bind `zzz-release`.
+The environment's branch rule admits `release/v*` refs, and GitHub checks only
+the run's ref: any workflow on a `release/v*` branch can bind it. Who may push
+`release/v*` is therefore what guards the engine credentials; a repository ruleset should
 limit it to maintainers and the release automation. `test-zzz-android.yml` proves the same
 build, gates and Gradle packaging on `master` with the master-only
-`zzz-engine` environment, which `test-zzz-engine.yml` and `trusted-zzz-sdk.yml`
-also use.
+`zzz-engine` environment, which `test-zzz-engine.yml`, `test-zzz-apple.yml` and
+`trusted-zzz-sdk.yml` also use.
 
 **Apple speech.** The same engine links into both iOS slices of
 `//bindings/apple:XybridFFI_zzz` (`--//:tts_zzz=true`), isolated so only its C
-API stays external. Pull requests have no engine: `build-apple.yml` gates the
-speech-free XCFramework with `tools/scripts/verify_zzz_apple.py --no-speech`
-and proves the isolation on a fake engine. `test-zzz-apple.yml` is the proof
-lane on `master`, with the master-only `zzz-engine` environment: it stages the
-device and simulator slices, builds the default and the speech XCFramework,
-gates both, deletes the staged inputs, then runs `SpeechRuntimeTests` (Phonon
-batch, streaming and cancellation) through the Swift package on an arm64 iOS
-Simulator, and fails if a Phonon test was skipped. Kitten TTS 2 needs private
-weights and is skipped there with a notice. Dispatching it on `master` uploads
-the speech XCFramework for on-device testing (kept one day).
+API stays external. `release-prep.yml`'s Build XCFramework job builds that
+target, so the `XybridFFI-<tag>.xcframework.zip` that Swift Package Manager and
+the React Native pod install carries speech on devices and the arm64
+simulator. The job binds `zzz-release` to stage the device and simulator
+slices, and fails without it. It deletes the staged inputs after the build,
+then gates the zip with `tools/scripts/verify_zzz_apple.py --speech` before it
+is attested and uploaded (kept three days). The zip carries the engine's
+fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
+`Notices/llama/NOTICE`; an app that ships the framework must include them.
+The React Native pod copies the folder into the app as
+`XybridNotices.bundle/Notices/`. `build-react-native.yml`'s iOS job fails
+unless the example app holds the framework's `Notices/` tree byte for byte; it
+builds the speech-free framework, whose tree holds llama.cpp's NOTICE alone, so
+no job checks the `zzz/` tree in an app yet. A Swift package app copies the
+folder's contents to `XybridNotices/` with the Run Script phase in
+`bindings/apple/README.md`.
+Pull requests have no engine: `build-apple.yml` gates the speech-free
+`:XybridFFI` with `--no-speech` and proves the isolation on a fake engine.
+`test-zzz-apple.yml` is the proof lane on `master`, with the master-only
+`zzz-engine` environment: it stages the device and simulator slices, builds the
+default and the speech XCFramework, gates both, deletes the staged inputs, then
+runs `SpeechRuntimeTests` (Phonon batch, streaming and cancellation) through
+the Swift package on an arm64 iOS Simulator, and fails if a Phonon test was
+skipped. Kitten TTS 2 needs private weights and is skipped there with a notice.
+A push runs it on `macos-26`; its `runner` dispatch input also offers
+`macos-15`, the Xcode 16.4 toolchain release-prep builds with, to prove the
+build and the gate under the release toolchain before a release branch is cut.
+Dispatching it on `master` uploads the speech XCFramework for on-device testing
+(kept one day).
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on

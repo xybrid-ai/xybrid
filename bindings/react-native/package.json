@@ -1,6 +1,6 @@
 {
   "name": "@xybrid/react-native",
-  "version": "0.23.0",
+  "version": "0.25.0",
   "description": "On-device (and optionally cloud) ML inference for React Native: LLM, ASR, TTS, embeddings and vision, backed by the Xybrid Rust SDK",
   "main": "lib/commonjs/index.js",
   "module": "lib/module/index.js",
@@ -20,7 +20,9 @@
     "react-native-xybrid.podspec",
     "README.md",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "app.plugin.js",
+    "plugin"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests/types",
@@ -71,7 +73,7 @@
     "typescript": "^5.9.3"
   },
   "xybrid": {
-    "iosXcframeworkSha256": "c9caac288b40639c66504b4fbdf1620429dbf4506e510bfbeda7f7b5a15a243f"
+    "iosXcframeworkSha256": "4f7da4450892e050dc159accd2e7cd50c8c2f68bf83e0a7bda528935124945b2"
   },
   "codegenConfig": {
     "name": "RNXybridSpec",

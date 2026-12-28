@@ -3521,6 +3521,8 @@ impl ModelLoader {
             });
         }
         Self::validate_native_execution_template(&metadata)?;
+        // Tool-call tracing needs the architecture before the first inference.
+        crate::metadata_gen::name_gguf_architecture(model_dir, &mut metadata);
 
         // Create executor with base path
         let mut executor = TemplateExecutor::with_base_path(model_dir.to_str().unwrap_or("."));

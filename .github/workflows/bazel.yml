@@ -623,10 +623,10 @@ jobs:
   # binary able to use a GPU.
   #
   # Mixed execution, like bazel-macos-metal: the Rust graph compiles on RBE and
-  # only //:llama_vulkan runs here, because ggml's Vulkan build needs glslc, the
-  # Vulkan headers/loader and a host compiler on the machine running cmake, and
-  # the RBE image is a bare ubuntu:22.04 that has none of them. Hence the SDK
-  # install step below.
+  # only //:llama_vulkan runs here, because ggml's Vulkan build needs the Vulkan
+  # headers/loader, a host compiler and Python (for Shaderc's glslang and
+  # SPIRV-Tools) on the machine running cmake, and the RBE image is a bare
+  # ubuntu:22.04 that has none of them. Hence the SDK install step below.
   #
   # Runs on PRs (unlike the metal/MSVC lanes): this lane is new, and llama.cpp
   # with GGML_VULKAN=ON is exactly the compile most likely to break on an
@@ -649,8 +649,7 @@ jobs:
       - name: Free disk space
         uses: ./.github/actions/free-disk-space
 
-      # glslc + libvulkan-dev, which is where //:llama_vulkan's pinned
-      # Vulkan_LIBRARY / Vulkan_GLSLC_EXECUTABLE point. Shared with ci.yml's
+      # The Vulkan headers the staging step below links in. Shared with ci.yml's
       # cargo Vulkan job.
       - name: Setup Vulkan SDK
         uses: ./.github/actions/setup-vulkan-sdk
@@ -676,16 +675,15 @@ jobs:
           # (ci.yml) builds against, so it is the proven header set.
           INC="${VULKAN_SDK:+$VULKAN_SDK/include}"
           if [ ! -d "${INC:-}" ]; then
-            # No usable SDK: fall back to apt. libvulkan-dev does not depend on
-            # spirv-headers, so ask for it explicitly.
-            sudo apt-get install -y spirv-headers
+            # No usable SDK: fall back to apt's libvulkan-dev.
             INC=/usr/include
           fi
           echo "headers: $INC"
           # vulkan/ is the obvious one; vk_video/ because vulkan_core.h includes
-          # the video codec headers; spirv/ because ggml-vulkan.cpp includes
-          # <spirv/unified1/spirv.hpp> for its cooperative-matrix paths.
-          for tree in vulkan vk_video spirv; do
+          # the video codec headers. Not spirv/: since llama.cpp v1.2.0,
+          # <spirv/unified1/spirv.hpp> comes from the Shaderc build, pinned with
+          # its other sources.
+          for tree in vulkan vk_video; do
             test -d "$INC/$tree" || { echo "missing $INC/$tree"; exit 1; }
             sudo ln -sfn "$INC/$tree" "/opt/xybrid-vulkan-include/$tree"
           done

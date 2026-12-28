@@ -43,11 +43,19 @@ npm install
 npx expo run:android
 ```
 
-The config plugin in `plugins/withXybridDevAndroid.js` puts `mavenLocal()`
-first, so the app links the Kotlin SDK you just published. It also sets
-`android.minSdkVersion=29` in `gradle.properties`, because the Kotlin SDK
-requires Android 10 (API 29); run the example on an Android 10+ device or
-emulator.
+The config plugin in `plugins/withXybridDevAndroid.js` composes the shipped
+opt-in plugin (API 29 minimum, optional `preview` selection with its filtered
+repository, and idempotent prebuilds) and puts `mavenLocal()` first, so
+the app links the Kotlin SDK you just published: in `allprojects.repositories`,
+or in `settings.gradle`'s `dependencyResolutionManagement.repositories` when
+settings owns the repositories (`PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS`). It
+adds a missing `allprojects.repositories` block; where it cannot place the line
+safely, the prebuild stops rather than build against a released SDK. The Kotlin
+SDK requires
+Android 10 (API 29); run the example on an Android 10+ device or emulator.
+Pass `["@xybrid/react-native/plugin", { "preview": "<exact-preview-version>" }]`
+style options through this plugin to test a published preview while keeping
+the local mavenLocal path for development.
 
 ## Choosing models
 

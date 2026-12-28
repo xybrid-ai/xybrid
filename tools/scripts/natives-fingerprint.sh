@@ -43,10 +43,14 @@ sha256() {
 #    clone-at-const is the source of record; key on that pinned commit.
 LLAMA_SHA="$(grep -E 'const LLAMA_CPP_COMMIT' "$SYS/build.rs" | grep -oE '[0-9a-f]{40}')"
 
-# 2. First-party inputs that change the compiled objects / link surface.
+# 2. First-party inputs that change the compiled objects / link surface:
+#    the wrapper, the build script, and the build definition it reads
+#    (native-build.json: CMake options, archives, staging) with its reader.
 WRAPPER_CPP="$(sha256 "$SYS/wrapper.cpp")"
 WRAPPER_H="$(sha256 "$SYS/wrapper.h")"
 BUILD_RS="$(sha256 "$SYS/build.rs")"
+NATIVE_BUILD="$(sha256 "$SYS/native-build.json")"
+NATIVE_BUILD_RS="$(sha256 "$SYS/native_build.rs")"
 NOTICE="$(sha256 "$SYS/NOTICE")"
 
 # 3. Toolchain identity — codegen depends on it, so a slice built by a
@@ -115,5 +119,5 @@ SUFFIX=""
 [ -n "$SDK_VER" ] && SUFFIX="${US}sdk=${SDK_VER}"
 [ -n "$DEPLOY" ] && SUFFIX="${SUFFIX}${US}deploy=${DEPLOY}"
 [ -n "$CRT" ] && SUFFIX="${US}crt=${CRT}"
-PAYLOAD="v1${US}llama=${LLAMA_SHA}${US}wrapper_cpp=${WRAPPER_CPP}${US}wrapper_h=${WRAPPER_H}${US}build_rs=${BUILD_RS}${US}notice=${NOTICE}${US}target=${TARGET}${US}features=${FEATURES}${US}profile=release${US}cmake=${CMAKE_VER}${US}cc=${CC_VER}${US}ndk=${NDK_REV}${SUFFIX}"
+PAYLOAD="v1${US}llama=${LLAMA_SHA}${US}wrapper_cpp=${WRAPPER_CPP}${US}wrapper_h=${WRAPPER_H}${US}build_rs=${BUILD_RS}${US}native_build=${NATIVE_BUILD}${US}native_build_rs=${NATIVE_BUILD_RS}${US}notice=${NOTICE}${US}target=${TARGET}${US}features=${FEATURES}${US}profile=release${US}cmake=${CMAKE_VER}${US}cc=${CC_VER}${US}ndk=${NDK_REV}${SUFFIX}"
 printf '%s' "$PAYLOAD" | sha256

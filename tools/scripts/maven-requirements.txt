@@ -1,0 +1,2 @@
+# Pinned R2 client for tools/scripts/maven.py publish.
+boto3==1.40.0

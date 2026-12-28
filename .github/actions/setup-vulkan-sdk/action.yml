@@ -1,5 +1,5 @@
 name: Setup Vulkan SDK
-description: Install Vulkan headers, loader, glslc, and expose VULKAN_SDK for llama.cpp Vulkan builds.
+description: Install Vulkan headers and loader, and expose VULKAN_SDK for llama.cpp Vulkan builds.
 
 # Pinned, not `latest`: Cargo and Bazel must compile against the same headers.
 # Update the Linux archive checksum alongside the version.
@@ -34,7 +34,7 @@ runs:
           return 1
         }
         apt_retry update
-        apt_retry install -y glslc libvulkan-dev
+        apt_retry install -y libvulkan-dev
 
     # Cache the compressed archive; the extracted SDK occupies several GB.
     # There is no fallback key: an SDK version/checksum change must miss.

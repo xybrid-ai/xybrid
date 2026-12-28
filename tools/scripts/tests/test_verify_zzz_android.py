@@ -912,7 +912,8 @@ TOOLING = ("bazelisk", "bazel-repo-cache", "write-buildbuddy-rc", "actions/cache
 
 
 class WorkflowHygieneTests(unittest.TestCase):
-    def assert_single_token_step(self, text, job_text, flag):
+    def assert_single_token_step(self, text, job_text, flag, shared_with=()):
+        """`shared_with`: the other jobs of `text` allowed the secrets, each held to its own test."""
         blocks = steps(job_text)
         with_secrets = [i for i, block in enumerate(blocks) if "secrets.ZZZ_" in block]
         self.assertEqual(len(with_secrets), 1)
@@ -932,8 +933,13 @@ class WorkflowHygieneTests(unittest.TestCase):
         comparisons = re.findall(r"secrets\.ZZZ_\w+( != '')?", header(job_text))
         self.assertTrue(comparisons)
         self.assertTrue(all(comparisons), "job env may only compare the secrets with ''")
+        # No other secret in the job env (every step would see it), and none
+        # read by index or as a whole.
+        self.assertEqual(header(job_text).count("secrets."), len(comparisons))
+        for spelling in ("secrets[", "toJSON(secrets"):
+            self.assertNotIn(spelling, job_text)
         self.assertIn(f"      {flag}: ${{{{ secrets.ZZZ_GITHUB_TOKEN != ''", header(job_text))
-        total = text.count("secrets.ZZZ_")
+        total = text.count("secrets.ZZZ_") - sum(job(text, other).count("secrets.ZZZ_") for other in shared_with)
         self.assertEqual(total, stage.count("secrets.ZZZ_") + header(job_text).count("secrets.ZZZ_"))
         self.assertEqual(stage.count("${{ secrets.ZZZ_GITHUB_TOKEN }}"), 1)
         self.assertEqual(stage.count("${{ secrets.ZZZ_RELEASE_REPOSITORY }}"), 1)
@@ -965,12 +971,20 @@ class WorkflowHygieneTests(unittest.TestCase):
         text = workflow("release-prep.yml")
         job_text = job(text, "build-android")
         self.assertIn("    environment: zzz-release\n", header(job_text))
-        self.assertEqual(text.count("environment: zzz-release"), 1)
+        # The release environment binds the two jobs that link the engine, and
+        # no other (build-xcframework: test_verify_zzz_apple.py).
+        jobs = re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", text.split("\njobs:\n", 1)[1], re.MULTILINE)
+        bound = [name for name in jobs if "    environment: zzz-release\n" in header(job(text, name))]
+        self.assertEqual(["build-xcframework", "build-android"], bound)
+        self.assertEqual(text.count("environment: zzz-release"), 2)
+        with_secrets = [name for name in jobs if "secrets.ZZZ_" in job(text, name)]
+        self.assertEqual(["build-xcframework", "build-android"], with_secrets)
         self.assertNotIn("zzz-engine\n", "\n".join(steps(job_text)))
         self.assertIn("    name: Build Android\n", header(job_text))
         self.assertIn("needs.check-release-branch.outputs.dry_run != 'true'", header(job_text))
         self.assertIn("id-token: write", header(job_text))
-        blocks, stage = self.assert_single_token_step(text, job_text, "ZZZ_RELEASE_ENABLED")
+        blocks, stage = self.assert_single_token_step(text, job_text, "ZZZ_RELEASE_ENABLED",
+                                                      shared_with=("build-xcframework",))
         # Fails closed: no `if:`, an ::error:: and exit when the flag is off.
         self.assertNotIn("        if:", blocks[stage])
         self.assertIn('if [ "$ZZZ_RELEASE_ENABLED" != "true" ]; then', blocks[stage])
@@ -1023,8 +1037,8 @@ class WorkflowHygieneTests(unittest.TestCase):
         gate = blocks[order[-1]]
         self.assertIn("bindings/kotlin/build/outputs/aar/xybrid-kotlin-release.aar", gate)
         self.assertIn("--readelf readelf --speech --min-sdk 29", gate)
-        # The same commands as release-publish.yml's publish-kotlin.
-        publish = steps(job(workflow("release-publish.yml"), "publish-kotlin"))
+        # The same commands as release-publish.yml's maven-bundle.
+        publish = steps(job(workflow("release-publish.yml"), "maven-bundle"))
         for needle in ('verify_zzz_android.py dist "$zip" --readelf readelf',
                        'verify_zzz_android.py stage-gradle "$zip" --kotlin-dir bindings/kotlin',
                        "./gradlew bundleReleaseAar --console=plain"):
@@ -1034,13 +1048,15 @@ class WorkflowHygieneTests(unittest.TestCase):
         draft = job(text, "create-draft-release")
         self.assertIn("      - verify-android-gradle\n", header(draft))
         create = steps(draft)[first(steps(draft), "gh release create")]
-        check = create.index('if [ ! -f "artifacts/xybrid-android-${TAG}.zip" ]; then')
+        check = create.index('for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do\n'
+                             '            if [ ! -f "artifacts/$zip" ]; then\n')
+        self.assertLess(check, create.index("exit 1"))
         self.assertLess(check, create.index("gh release delete"))
         self.assertLess(check, create.index("gh release create"))
 
     def test_release_publish_gates_before_maven(self):
         text = workflow("release-publish.yml")
-        job_text = job(text, "publish-kotlin")
+        job_text = job(text, "maven-bundle")
         self.assertNotIn("environment:", header(job_text))
         self.assertNotIn("ZZZ_", job_text)
         blocks = steps(job_text)
@@ -1048,12 +1064,22 @@ class WorkflowHygieneTests(unittest.TestCase):
         order = [first(blocks, needle) for needle in (
             "gh release download", "verify_zzz_android.py dist", "verify_zzz_android.py stage-gradle",
             "./gradlew bundleReleaseAar", "verify_zzz_android.py aar",
-            "./gradlew publishAndReleaseToMavenCentral --no-configuration-cache")]
+            "./gradlew publishAllPublicationsToStagingRepository", "maven.py validate --channel stable")]
         self.assertEqual(order, sorted(order))
-        self.assertEqual(len(set(order)), 5)  # dist + stage-gradle share one step
+        self.assertEqual(len(set(order)), 6)  # dist + stage-gradle share one step
         gate = blocks[first(blocks, "verify_zzz_android.py aar")]
         self.assertIn("bindings/kotlin/build/outputs/aar/xybrid-kotlin-release.aar", gate)
         self.assertIn("--readelf readelf --speech --min-sdk 29", gate)
+        # Central publication downloads the preserved bundle and holds no GPG
+        # key; the public verifier checks Central after publication.
+        publish = job(text, "publish-kotlin")
+        self.assertNotIn("GPG_PRIVATE_KEY", publish)
+        self.assertNotIn("GPG_PASSPHRASE", publish)
+        self.assertIn("gh release download", publish)
+        self.assertIn("maven.py validate --bundle --channel stable", publish)
+        self.assertIn("maven.py publish-central --version", publish)
+        verify = job(text, "verify-kotlin-maven")
+        self.assertIn("maven.py verify --channel stable", verify)
 
     def test_proof_lane(self):
         text = workflow("test-zzz-android.yml")
@@ -1129,6 +1155,35 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertIn("name: zzz-android-dlopen-gate", gate)
         self.assertNotIn("xybrid-kotlin-zzz-aar", gate)
         self.assertIn("api-level: 35", gate)
+
+    def test_pull_requests_gate_the_default_aar(self):
+        # The proof lane runs only on master, so a speech signal in the default
+        # AAR (#748's thread_local) failed there for a month before anyone saw
+        # it. The PR lane that builds the AAR gates it --no-speech.
+        text = workflow("build-android.yml")
+        for absent in ("environment:", "ZZZ_", "zzz-inputs"):
+            self.assertNotIn(absent, text)
+        blocks = steps(job(text, "build-android"))
+        build = first(blocks, "bazelisk build")
+        self.assertIn("//bindings/kotlin:xybrid_kotlin_aar", blocks[build])
+        gate = first(blocks, "verify_zzz_android.py aar")
+        self.assertIn("python3 tools/scripts/verify_zzz_android.py aar bazel-bin/bindings/kotlin/xybrid-kotlin.aar "
+                      "\\\n            --readelf readelf --no-speech --min-sdk 29", blocks[gate])
+        self.assertEqual(1, text.count("verify_zzz_android.py"))
+        self.assertLess(build, gate)
+        self.assertLess(gate, first(blocks, "upload-artifact@"))
+        # The lane runs when the gate or anything it reads changes.
+        spec = importlib.util.spec_from_file_location("ci_gate_for_zzz_android", ROOT / "tools/scripts/ci_gate.py")
+        ci_gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ci_gate)
+        read = [Path(GATE.__file__), Path(GATE.PULL.__file__), Path(GATE.API_LEVEL.__file__),
+                Path(GATE.JNI.__file__), Path(GATE.ELF.__file__), GATE.GGML_BZL, GATE.GLUE,
+                GATE.LLAMA_NOTICE_SOURCE, GATE.PROGUARD_SOURCE]
+        for path in read:
+            relative = path.resolve().relative_to(ROOT).as_posix()
+            with self.subTest(path=relative):
+                self.assertTrue(path.is_file())
+                self.assertTrue(ci_gate.path_selected(ci_gate.LANE_PATHS["android"], relative))
 
     def test_ci_environments_stay_master_only(self):
         # Comments may name zzz-release; no YAML line outside them may.

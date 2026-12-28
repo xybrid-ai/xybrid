@@ -28,12 +28,17 @@ version and the Kotlin SDK pin (`tools/scripts/version-sync.sh`).
      public;
    - `verify-spm-checksum` downloads the now-public zip and checks both pins
      again (`pin-ios-checksum.sh --check`);
-   - `publish-kotlin` verifies the Android AAR and requests automatic
-     publication on Maven Central after Sonatype validates it. A rerun skips
-     the upload if Maven Central already serves the version.
-   - After `publish-kotlin` succeeds, `publish-npm` tests the tagged package
-     and checks its tarball. It waits for Maven Central to serve the Android
-     dependency `ai.xybrid:xybrid-kotlin:<version>`, then runs
+   - `maven-bundle`, `maven-sign`, `maven-preserve` and `publish-kotlin`
+     stage, sign and preserve `xybrid-maven-v<version>.zip` on the GitHub
+     Release, then upload its signed files to Maven Central and wait until
+     Central has published them; an upload Central rejects fails
+     `publish-kotlin` with Central's reasons. `verify-kotlin-maven` waits for
+     Maven Central to serve the version, then verifies it, including
+     checksums, signatures and Gradle resolution. Retries reuse the preserved
+     bundle and skip a version Central already has.
+   - After `verify-kotlin-maven` succeeds, `publish-npm` tests the tagged
+     package and checks its tarball. It re-verifies the Android dependency
+     `ai.xybrid:xybrid-kotlin:<version>` on Maven Central, then runs
      `npm stage publish --provenance`. A maintainer
      approves the staged version on npmjs.com with 2FA. Versions with a
      prerelease suffix (`0.10.0-rc1`) go to the `next` dist-tag, others to
@@ -45,12 +50,15 @@ version and the Kotlin SDK pin (`tools/scripts/version-sync.sh`).
      an iOS Simulator. It also runs weekly against `latest`.
    - After the first stable release following a prerelease, remove `next` (`npm dist-tag rm @xybrid/react-native next`) or move it to that stable version so it cannot keep installing the old prerelease.
 
-If the Maven wait times out, check the Kotlin deployment in Sonatype. For
-older releases that used manual publication, select **Publish** once the
-deployment is **Validated**. If validation failed, inspect the reported errors.
-Once the version's POM is public, rerun the failed React Native job in the
-original release run (`gh run rerun <run-id> --failed`), then approve the staged
-package on npm. [Sonatype deployments](https://central.sonatype.com/publishing/deployments)
+If the Kotlin publication fails, read the `publish-kotlin` /
+`verify-kotlin-maven` logs, the deployment on
+[Sonatype](https://central.sonatype.com/publishing/deployments) and
+`docs/development/maven-distribution.md`. The preserved
+`xybrid-maven-v<version>.zip` release asset is the source of truth for
+recovery; never regenerate signatures once it exists. Once Maven Central serves
+the version, rerun the failed jobs in the original release run
+(`gh run rerun <run-id> --failed`), then approve the staged package on npm.
+This does not work for 0.25.0, whose jobs still publish to R2.
 
 `publish-npm` is **off** until the repository variable `NPM_PUBLISH_ENABLED`
 is `true`.

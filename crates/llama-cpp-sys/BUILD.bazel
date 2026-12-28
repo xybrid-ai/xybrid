@@ -7,6 +7,11 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@xybrid_version//:version.bzl", "XYBRID_VERSION")
+load("//bazel:llama.bzl", "LLAMA_VISION_PLATFORMS", "llama_backend")
+
+# The llama.cpp build definition Cargo's build.rs reads; MODULE.bazel loads it
+# into @llama_native_build for //bazel:llama.bzl.
+exports_files(["native-build.json"])
 
 # Full upstream notices retained as explicit native-package assembly inputs.
 filegroup(
@@ -15,23 +20,13 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-# Platforms with the vision (mtmd) backend: the wrapper compiles its mtmd
-# functions + the crate enables `vision`, and //:llama builds/installs libmtmd
-# for the same configs. Android (since #341) + desktop-linux (Flip 1 — the
-# shipped cargo CLI is platform-desktop = vision+huggingface, so the Bazel
-# artifact matches). Other platforms' committed bindings carry the mtmd
+# Platforms with the vision (mtmd) backend (LLAMA_VISION_PLATFORMS, from
+# native-build.json's platforms): the wrapper compiles its mtmd functions + the
+# crate enables `vision`, and //:llama builds/installs libmtmd for the same
+# configs. Today every platform Bazel builds llama.cpp for: Android, desktop
+# Linux, macOS, iOS and its simulator, and both Windows ABIs, matching the
+# shipped Cargo presets. Other platforms' committed bindings carry the mtmd
 # declarations but never call them (no libmtmd link).
-_VISION_PLATFORMS = [
-    "@rules_rs//rs/platforms/config:aarch64-linux-android",
-    "@rules_rs//rs/platforms/config:armv7-linux-androideabi",
-    "@rules_rs//rs/platforms/config:x86_64-linux-android",
-    "@rules_rs//rs/platforms/config:x86_64-unknown-linux-gnu",
-    "@rules_rs//rs/platforms/config:aarch64-apple-darwin",  # Flip 2: macOS parity
-    "@rules_rs//rs/platforms/config:aarch64-apple-ios",  # Apple parity: iOS vision
-    "@rules_rs//rs/platforms/config:aarch64-apple-ios-sim",  # G4a: iOS simulator vision
-    "@rules_rs//rs/platforms/config:x86_64-pc-windows-gnu",  # Windows .exe parity
-    "@rules_rs//rs/platforms/config:x86_64-pc-windows-msvc",  # Flutter/cargokit parity
-]
 
 # First-party C++ shim: defines the _c-suffixed symbols the Rust bindings call.
 # Links llama (CcInfo from rules_foreign_cc) and carries the llama headers.
@@ -47,7 +42,7 @@ cc_library(
     hdrs = ["wrapper.h"],
     defines = select({
         cfg: ["XYBRID_LLAMA_VISION"]
-        for cfg in _VISION_PLATFORMS
+        for cfg in LLAMA_VISION_PLATFORMS
     } | {"//conditions:default": []}),
     # Metal lane: the frameworks cargo's build.rs emits on apple (build.rs:
     # 675-680). The Rust crates' #[link] attrs already pull Metal/Foundation/
@@ -85,16 +80,11 @@ cc_library(
         ],
         "//conditions:default": [],
     }),
-    deps = ["//:llama_decision_jinja"] + select({
-        "@rules_rs//rs/platforms/config:wasm32-unknown-emscripten": ["//:llama_browser"],
-        # --//:metal=true swaps in the Metal llama (a separate, local-pinned
-        # target — see //:llama_metal), --//:vulkan=true the Vulkan one.
-        # Everything above these selects is identical between the lanes by design.
-        "//:metal_enabled": ["//:llama_metal"],
-        "//:vulkan_enabled": ["//:llama_vulkan"],
-        "//bazel/ggml:cpu_variants_enabled": ["//:llama_android_dl"],
-        "//conditions:default": ["//:llama"],
-    }),
+    # --//:metal=true swaps in the Metal llama (a separate, local-pinned target
+    # — see //:llama_metal), --//:vulkan=true the Vulkan one; WebAssembly links
+    # the browser build. Everything above this select is identical between the
+    # lanes by design.
+    deps = ["//:llama_decision_jinja"] + llama_backend(browser = "//:llama_browser"),
 )
 
 # The crate. `committed-bindings` makes lib.rs include! the committed
@@ -110,16 +100,10 @@ rust_library(
         "committed-bindings",
     ] + select({
         cfg: ["vision"]  # mtmd re-exports; matches the wrapper define + libmtmd
-        for cfg in _VISION_PLATFORMS
+        for cfg in LLAMA_VISION_PLATFORMS
     } | {"//conditions:default": []}),
     edition = "2021",
-    deps = [":wrapper_cc"] + select({
-        "@rules_rs//rs/platforms/config:wasm32-unknown-emscripten": ["//:llama_browser"],
-        "//:metal_enabled": ["//:llama_metal"],
-        "//:vulkan_enabled": ["//:llama_vulkan"],
-        "//bazel/ggml:cpu_variants_enabled": ["//:llama_android_dl"],
-        "//conditions:default": ["//:llama"],
-    }),
+    deps = [":wrapper_cc"] + llama_backend(browser = "//:llama_browser"),
     visibility = ["//visibility:public"],
 )
 

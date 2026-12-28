@@ -121,7 +121,7 @@ Each badge links to its platform setup. See the full
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.23.0
+  xybrid_flutter: ^0.25.0
 ```
 
 The plugin needs iOS 16.0, macOS 14.0 and Android 9 (API 28) or later; the [Flutter guide](https://docs.xybrid.dev/en/docs/sdks/flutter#requirements) shows how to raise your app's minimums.
@@ -140,9 +140,11 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.25.0")
 }
 ```
+
+The SDK is on Maven Central: your project's dependency repositories need `mavenCentral()`, which new Android projects already have.
 
 Releases 0.16.0 and later require Android 10 (API 29): set `minSdk = 29` or higher in your app's `defaultConfig`, or the build fails at the manifest merge.
 
@@ -170,7 +172,7 @@ val pcm = result.audioBytes // 24 kHz mono PCM16, little-endian
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.23.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.0")
 ]
 ```
 
@@ -187,7 +189,7 @@ let result = try await model.runAsync(envelope: Envelope.text("Hello world"))
 **Install** in a React Native 0.76+ app with the New Architecture (or an Expo SDK 52+ development build):
 
 ```sh
-npm install @xybrid/react-native@0.23.0
+npm install @xybrid/react-native@0.25.0
 ```
 
 For bare React Native, run `cd ios && pod install`. For Expo, run `npx expo prebuild`; Expo Go cannot load the native module.
@@ -246,7 +248,7 @@ var result = model.Run(Envelope.Text("Hello world"));
 
 ```toml
 [dependencies]
-xybrid = "0.23.0"
+xybrid = "0.25.0"
 ```
 
 **Run a model:**
@@ -388,13 +390,16 @@ feature ([`TranscribeCpp` template](docs/sdk/MODEL_METADATA.md#transcribecpp)).
 
 | Model | Registry IDs | Highlights |
 |-------|--------------|------------|
-| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | English, streaming, 38 voices; Android arm64 in the Kotlin and React Native SDKs |
+| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | English, streaming, 38 voices; Android arm64 in the Kotlin and React Native SDKs; iOS in the Swift and React Native SDKs from 0.24.0 |
 | **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | 24 American and British English voices; all platforms |
 | **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M and about 500M parameters; English, 6 and 2 preset voices |
+| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-6.8m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-4.5m-en-9voices`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) | **Non-commercial use only** (CC BY-NC 4.0); English, streaming, 38 voices (4.5M: 9 built-in voices); Android arm64 in the Kotlin and React Native SDKs; not in the registry yet |
 
 Xybrid worked with Gradium to bring Phonon text-to-speech to Android. `phonon-31m-en` runs
-on-device in Kotlin and React Native apps on arm64 devices with Android 10 or later. The
-[Phonon guide](docs/sdk/PHONON.md) covers voices, streaming, and custom builds for macOS and Linux.
+on-device in Kotlin and React Native apps on arm64 devices with Android 10 or later. From 0.24.0,
+it also runs in Swift and React Native apps on iOS devices and the arm64 iOS Simulator. The
+[Phonon guide](docs/sdk/PHONON.md) covers voices, streaming, the engine notices an iOS app must
+ship, and custom builds for macOS and Linux.
 
 ### Bring your own model
 

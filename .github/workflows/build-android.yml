@@ -206,6 +206,17 @@ jobs:
             done
           done
 
+      # The default AAR ships without speech. This is the gate release-prep runs
+      # with --speech on the speech-enabled AAR: no engine marker, zzz_embed_*
+      # name or PT_TLS segment in any slice, no engine notices, no initial-exec
+      # TLS, and the libc canary imported from bionic. arm64-v8a links at API 29,
+      # where clang compiles any C/C++ thread_local as native ELF TLS, so a new
+      # one fails here (see //:llama_decision_jinja) instead of in
+      # test-zzz-android.yml after it merges. GNU readelf, as the release gates.
+      - name: Gate the AAR (speech-free, libc canary)
+        run: |
+          python3 tools/scripts/verify_zzz_android.py aar bazel-bin/bindings/kotlin/xybrid-kotlin.aar \
+            --readelf readelf --no-speech --min-sdk 29
 
       - name: Upload Android .so artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -283,6 +294,33 @@ jobs:
       - name: Compile wrapper + run unit tests
         working-directory: bindings/kotlin
         run: ./gradlew compileReleaseKotlin compileDebugKotlin testDebugUnitTest --console=plain --stacktrace
+
+  # Android Maven publication integration: unit tests for the publisher plus a
+  # localhost-served Android app that resolves the stable and preview channels
+  # exclusively through isolated Gradle homes, compiles, checks all three ABIs
+  # and proves a missing artifact fails resolution. Builds no native code.
+  maven-repository-integration:
+    name: Maven repository integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Test the Maven publisher and Android integration
+        env:
+          XYBRID_MAVEN_INTEGRATION: '1'
+        run: |
+          python3 -m unittest tools.scripts.tests.test_maven tools.scripts.tests.test_maven_integration -v
 
   # The authoritative gate: actually dlopen the shipped libxybrid_bolt.so on an
   # emulator — as built AND after an AGP-style strip. This is the regression

@@ -1,0 +1,103 @@
+{
+  "profile": "macos/vision",
+  "host": "macos",
+  "feature_set": "vision",
+  "features": [
+    "vision",
+    "metal",
+    "accelerate"
+  ],
+  "schema": 1,
+  "cmake": "4.5.0",
+  "link": [
+    {
+      "kind": "archive",
+      "target": "mtmd",
+      "file": "libmtmd.a",
+      "build_dir": "tools/mtmd",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "llama",
+      "file": "libllama.a",
+      "build_dir": "src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml",
+      "file": "libggml.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-cpu",
+      "file": "libggml-cpu.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "framework=Accelerate"
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-metal",
+      "file": "libggml-metal.a",
+      "build_dir": "ggml/src/ggml-metal",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-base",
+      "file": "libggml-base.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=m"
+    },
+    {
+      "kind": "system",
+      "link": "framework=Foundation"
+    },
+    {
+      "kind": "system",
+      "link": "framework=Metal"
+    },
+    {
+      "kind": "system",
+      "link": "framework=MetalKit"
+    },
+    {
+      "kind": "archive",
+      "target": "vendor-hash",
+      "file": "libvendor-hash.a",
+      "build_dir": "vendor/hash",
+      "install": []
+    },
+    {
+      "kind": "archive",
+      "target": "vendor-wuffs",
+      "file": "libvendor-wuffs.a",
+      "build_dir": "vendor/wuffs",
+      "install": []
+    }
+  ],
+  "external_builds": []
+}

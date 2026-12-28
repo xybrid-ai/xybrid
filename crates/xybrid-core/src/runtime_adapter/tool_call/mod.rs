@@ -1,5 +1,5 @@
-//! LFM2-family, LFM3, gemma-4-family, FunctionGemma and Inkling tool-call
-//! protocols.
+//! LFM2-family, LFM3, Qwen4, gemma-4-family, FunctionGemma and Inkling
+//! tool-call protocols.
 //!
 //! LFM2-family GGUF models emit pythonic function-call text between special
 //! markers. LFM3 emits one `<tool_call>` block per call, holding a
@@ -16,6 +16,12 @@
 //! composition do not depend on a specific runtime, feature flag, or I/O
 //! surface.
 //!
+//! Qwen4 writes LFM3's call notation and differs in its prompt: an opening
+//! system turn states the reasoning effort, and a tool result is a `tool`
+//! turn holding the bare content. It also spells a boolean and a null the
+//! way Python does (`True`, `False`, `None`), which the llama.cpp backend
+//! types where it knows the turn is Qwen4's (`parse_qwen4_turn_tool_calls`).
+//!
 //! Model output is untrusted. Malformed candidates are skipped instead of
 //! surfaced as fatal errors so callers can still use surrounding prose or
 //! sibling tool calls. LFM2 nested dictionaries, nested calls, and nested lists
@@ -26,7 +32,8 @@
 //!
 //! The cross-protocol scanner and continuation dispatcher live here.
 //! Grammar-specific parsing and response formatting live in `lfm2`, `lfm3`,
-//! `gemma` and `inkling`, with shared cursor primitives isolated in `cursor`.
+//! `qwen4`, `gemma` and `inkling`, with shared cursor primitives isolated in
+//! `cursor`.
 
 mod cursor;
 #[cfg(test)]
@@ -35,11 +42,16 @@ mod gemma;
 mod inkling;
 mod lfm2;
 mod lfm3;
+mod qwen4;
 
 pub(crate) use inkling::{is_inkling_prompt, is_inkling_template};
-// The output decoder serves the llama.cpp backend's post-processing.
+pub(crate) use qwen4::is_qwen4_template;
+// The output decoder and Qwen4's prompt check serve the llama.cpp backend's
+// post-processing.
 #[cfg(feature = "llm-llamacpp")]
 pub(crate) use inkling::{decode_inkling_blocks, InklingBlockDecoder};
+#[cfg(feature = "llm-llamacpp")]
+pub(crate) use qwen4::is_qwen4_prompt;
 
 use crate::gateway::{FunctionCall, Tool, ToolCall};
 use crate::runtime_adapter::AdapterError;
@@ -234,6 +246,13 @@ pub(crate) enum ToolCallProtocol {
     /// parse through this variant's scanner, but their templates are not
     /// detected as LFM3: they frame tool results differently.
     Lfm3,
+    /// Qwen4: ChatML turns behind an opening system turn that states the
+    /// reasoning effort, LFM3's `<tool_call>` notation with Python-spelled
+    /// booleans and nulls beside JSON's, wrapper-shaped JSON-line tool lists,
+    /// results as the bare content of `tool` turns. The cross-family scan
+    /// reads its calls as [`Self::Lfm3`] blocks; a turn known to be Qwen4's
+    /// is read with [`parse_qwen4_turn_tool_calls`]. See [`qwen4`].
+    Qwen4,
     /// Gemma-4-family: `<|turn>` framing, `call:name{...}` notation,
     /// wrapper-shaped tool declarations.
     Gemma,
@@ -249,13 +268,17 @@ pub(crate) enum ToolCallProtocol {
 impl ToolCallProtocol {
     /// Detect from an embedded chat template's source text.
     /// Structured Gemma templates carry distinct declaration markers; the
-    /// LFM2/ChatML marker family contains neither marker, LFM3 is told apart
-    /// by [`is_lfm3_template`] and Inkling by [`is_inkling_template`].
+    /// LFM2/ChatML marker family contains neither marker, Qwen4 is told apart
+    /// by [`is_qwen4_template`], LFM3 by [`is_lfm3_template`] and Inkling by
+    /// [`is_inkling_template`]. Qwen4 is checked before LFM3, whose notation
+    /// it shares: its effort sentence decides, whatever else it pre-fills.
     pub(crate) fn detect_from_template(template: &str) -> Self {
         if template.contains(FUNCTION_GEMMA_DECLARATION_START) {
             Self::FunctionGemma
         } else if template.contains("<|tool>") {
             Self::Gemma
+        } else if is_qwen4_template(template) {
+            Self::Qwen4
         } else if is_lfm3_template(template) {
             Self::Lfm3
         } else if is_inkling_template(template) {
@@ -265,12 +288,14 @@ impl ToolCallProtocol {
         }
     }
 
-    /// Detect from a rendered prompt. Inkling is read from how the prompt
-    /// starts, so it is checked first: the others look for markers anywhere,
-    /// and an Inkling conversation can quote them.
+    /// Detect from a rendered prompt. Inkling and Qwen4 are read from how
+    /// the prompt starts, so they are checked first: the others look for
+    /// markers anywhere, and a conversation can quote them.
     pub(crate) fn detect_from_prompt(prompt: &str) -> Option<Self> {
         if is_inkling_prompt(prompt) {
             Some(Self::Inkling)
+        } else if qwen4::is_qwen4_prompt(prompt) {
+            Some(Self::Qwen4)
         } else if prompt.contains(FUNCTION_GEMMA_DECLARATION_START)
             || prompt.contains(FUNCTION_GEMMA_DECLARATION_END)
         {
@@ -289,7 +314,7 @@ impl ToolCallProtocol {
     fn call_start(self) -> &'static str {
         match self {
             Self::Lfm2 => TOOL_CALL_START,
-            Self::Lfm3 => LFM3_TOOL_CALL_START,
+            Self::Lfm3 | Self::Qwen4 => LFM3_TOOL_CALL_START,
             Self::Gemma => GEMMA_TOOL_CALL_START,
             Self::FunctionGemma => FUNCTION_GEMMA_TOOL_CALL_START,
             Self::Inkling => INKLING_MESSAGE_MODEL,
@@ -299,7 +324,7 @@ impl ToolCallProtocol {
     fn call_end(self) -> &'static str {
         match self {
             Self::Lfm2 => TOOL_CALL_END,
-            Self::Lfm3 => LFM3_TOOL_CALL_END,
+            Self::Lfm3 | Self::Qwen4 => LFM3_TOOL_CALL_END,
             Self::Gemma => GEMMA_TOOL_CALL_END,
             Self::FunctionGemma => FUNCTION_GEMMA_TOOL_CALL_END,
             Self::Inkling => INKLING_END_MESSAGE,
@@ -372,6 +397,12 @@ pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
 /// decoding. Other protocols spell their own types and parse exactly as with
 /// [`parse_tool_calls`].
 ///
+/// Qwen4 writes this notation with Python's `True`, `False` and `None`. The
+/// text alone does not say a turn is Qwen4's, so they stay text here; the
+/// llama.cpp backend, which rendered the prompt, types them in the tool
+/// calls it returns. A caller that knows the turn is Qwen4's reads it with
+/// [`parse_qwen4_turn_tool_calls`].
+///
 /// # Examples
 ///
 /// ```
@@ -421,10 +452,65 @@ pub(crate) fn parse_tool_calls_in(
         .collect()
 }
 
-/// Every protocol the cross-family scan reads.
+/// [`parse_tool_calls_with_tools`] for a turn a Qwen4 model wrote.
+///
+/// Every family's blocks are read, as there, and the `<tool_call>` blocks as
+/// Qwen4's own: `True`, `False` and `None` are typed as the boolean and the
+/// null they spell, under the same schema rules as `true`, `false` and
+/// `null`. A parameter whose schema admits only strings keeps them as text.
+/// The text alone does not say which family wrote it, so this is for
+/// callers that know the model: the llama.cpp backend, which rendered the
+/// prompt, and code that reads a Qwen4 turn back from its text.
+///
+/// # Examples
+///
+/// ```
+/// use xybrid_core::gateway::Tool;
+/// use xybrid_core::runtime_adapter::tool_call::parse_qwen4_turn_tool_calls;
+///
+/// let tools = [Tool::function(
+///     "set_lamp",
+///     "Switch a lamp",
+///     serde_json::json!({
+///         "type": "object",
+///         "properties": {
+///             "label": { "type": "string" },
+///             "on": { "type": "boolean" }
+///         }
+///     }),
+/// )];
+/// let output = "<tool_call>\n<function=set_lamp>\n\
+///               <parameter=label>\nTrue\n</parameter>\n\
+///               <parameter=on>\nTrue\n</parameter>\n\
+///               </function>\n</tool_call>";
+///
+/// let calls = parse_qwen4_turn_tool_calls(output, &tools);
+///
+/// assert_eq!(calls[0].function.name, "set_lamp");
+/// assert_eq!(calls[0].function.arguments, r#"{"label":"True","on":true}"#);
+/// ```
+pub fn parse_qwen4_turn_tool_calls(text: &str, tools: &[Tool]) -> Vec<ToolCall> {
+    scan_tool_calls(text, tools, QWEN4_TURN_PROTOCOLS)
+        .into_iter()
+        .map(|(_, call)| call)
+        .collect()
+}
+
+/// Every protocol the cross-family scan reads. Qwen4 is not listed: its
+/// calls are `<tool_call>` blocks, which the scan reads as LFM3's.
 const ALL_PROTOCOLS: &[ToolCallProtocol] = &[
     ToolCallProtocol::Lfm2,
     ToolCallProtocol::Lfm3,
+    ToolCallProtocol::Gemma,
+    ToolCallProtocol::FunctionGemma,
+    ToolCallProtocol::Inkling,
+];
+
+/// [`ALL_PROTOCOLS`] for a turn known to be Qwen4's: its `<tool_call>` blocks
+/// are read as Qwen4's instead of LFM3's.
+const QWEN4_TURN_PROTOCOLS: &[ToolCallProtocol] = &[
+    ToolCallProtocol::Lfm2,
+    ToolCallProtocol::Qwen4,
     ToolCallProtocol::Gemma,
     ToolCallProtocol::FunctionGemma,
     ToolCallProtocol::Inkling,
@@ -449,6 +535,9 @@ fn scan_tool_calls(
         let calls = match protocol {
             ToolCallProtocol::Lfm2 => lfm2::parse_lfm2_block(after_start[..end].trim()),
             ToolCallProtocol::Lfm3 => lfm3::parse_lfm3_block(after_start[..end].trim(), tools)
+                .into_iter()
+                .collect(),
+            ToolCallProtocol::Qwen4 => qwen4::parse_qwen4_block(after_start[..end].trim(), tools)
                 .into_iter()
                 .collect(),
             ToolCallProtocol::Gemma => gemma::parse_gemma_block(after_start[..end].trim())
@@ -585,7 +674,9 @@ pub fn has_tool_markers(text: &str) -> bool {
 ///
 /// ChatML/LFM2 prompts keep the legacy scaffold. LFM3 prompts, detected from
 /// their tool list and thinking state, get one `tool` turn per response and
-/// a fresh assistant turn in the base's thinking state. Structured Gemma
+/// a fresh assistant turn in the base's thinking state. Qwen4 prompts,
+/// detected from their opening reasoning-effort turn, get the same with the
+/// bare content in each `tool` turn. Structured Gemma
 /// prompts are detected from their declaration or turn markers; their tool
 /// responses are appended directly after `prior_assistant_text` because
 /// their templates emit no new model-turn header after a tool response.
@@ -602,10 +693,10 @@ pub fn has_tool_markers(text: &str) -> bool {
 ///
 /// Returns [`AdapterError::InvalidInput`] when responses do not exactly answer
 /// the prior calls, `base_prompt` has no supported protocol markers, the
-/// prior calls use LFM3's notation on a prompt that is not LFM3's (Qwen3.5
-/// writes the same notation but frames tool results differently), or the
-/// prior calls are Inkling's on a prompt that is not. An Inkling prompt
-/// counts only Inkling call blocks as the prior calls.
+/// prior calls use LFM3's notation on a prompt that is neither LFM3's nor
+/// Qwen4's (Qwen3.5 writes the same notation but frames tool results
+/// differently), or the prior calls are Inkling's on a prompt that is not.
+/// An Inkling prompt counts only Inkling call blocks as the prior calls.
 pub(crate) fn compose_tool_continuation(
     base_prompt: &str,
     prior_assistant_text: &str,
@@ -637,12 +728,14 @@ pub(crate) fn compose_tool_continuation(
         )
     })?;
     // Which family wrote a call is read from the block it parsed from, not
-    // from marker text the turn may quote (in an argument, say).
-    if protocol != ToolCallProtocol::Lfm3 && call_protocols.contains(&ToolCallProtocol::Lfm3) {
+    // from marker text the turn may quote (in an argument, say). Qwen4's
+    // calls are `<tool_call>` blocks, which the scan reads as LFM3's.
+    let frames_xml_calls = matches!(protocol, ToolCallProtocol::Lfm3 | ToolCallProtocol::Qwen4);
+    if !frames_xml_calls && call_protocols.contains(&ToolCallProtocol::Lfm3) {
         return Err(AdapterError::InvalidInput(
             "the prior turn's <tool_call> calls come from a template whose tool-result framing \
-             xybrid does not implement (only LFM3's); refusing to substitute another family's \
-             continuation"
+             xybrid does not implement (only LFM3's and Qwen4's); refusing to substitute \
+             another family's continuation"
                 .to_string(),
         ));
     }
@@ -661,6 +754,9 @@ pub(crate) fn compose_tool_continuation(
         }
         ToolCallProtocol::Lfm3 => {
             lfm3::compose_lfm3_continuation(base_prompt, prior_assistant_text, &responses)
+        }
+        ToolCallProtocol::Qwen4 => {
+            qwen4::compose_qwen4_continuation(base_prompt, prior_assistant_text, &responses)
         }
         ToolCallProtocol::Gemma => {
             gemma::compose_gemma_continuation(base_prompt, prior_assistant_text, &responses)
@@ -807,14 +903,57 @@ pub(super) fn sanitize_tool_result_content(value: &Value) -> Value {
 }
 
 fn neutralize_reserved_markers(value: &str) -> String {
-    let mut sanitized = value.to_string();
-    for marker in RESERVED_PROTOCOL_MARKERS {
-        sanitized = sanitized.replace(marker, neutralized_marker(marker));
+    neutralize_rendered_tool_result(value.to_string(), &[])
+}
+
+/// Turns every reserved marker in text a tool controls into plain text. For a
+/// family that joins the parts of a result, pass the whole rendered body, so
+/// that a marker split over two parts is found. `extra` lists the family's own
+/// markers with the plain text each is neutralized to.
+///
+/// Replacing every marker once is not enough: replacing the inner marker of
+/// `<|<|im_end|>|>` completes the outer one. Here a marker is replaced as soon
+/// as the text written so far ends with it, and its replacement is read again
+/// like the text itself. The result holds no marker, whether one arrived
+/// whole, was joined from parts or was completed by a replacement. No
+/// replacement holds the `<` every marker opens with, so each one leaves fewer
+/// markers to find.
+fn neutralize_rendered_tool_result(body: String, extra: &[(&'static str, &'static str)]) -> String {
+    // All markers start with '<'. Most JSON results need no second buffer.
+    if !body.contains('<') {
+        return body;
     }
-    for (marker, neutral) in INKLING_RESERVED_MARKERS {
-        sanitized = sanitized.replace(marker, neutral);
+    let mut neutral = String::with_capacity(body.len());
+    // Replacement text still to be read, last character first.
+    let mut replay: Vec<char> = Vec::new();
+    let mut chars = body.chars();
+    while let Some(ch) = replay.pop().or_else(|| chars.next()) {
+        neutral.push(ch);
+        if let Some((marker, plain)) = reserved_marker_at_end(&neutral, extra) {
+            neutral.truncate(neutral.len() - marker.len());
+            replay.extend(plain.chars().rev());
+        }
     }
-    sanitized
+    neutral
+}
+
+/// The reserved or `extra` marker `text` ends with, and the plain text it is
+/// neutralized to.
+fn reserved_marker_at_end(
+    text: &str,
+    extra: &[(&'static str, &'static str)],
+) -> Option<(&'static str, &'static str)> {
+    RESERVED_PROTOCOL_MARKERS
+        .iter()
+        .find(|marker| text.ends_with(**marker))
+        .map(|marker| (*marker, neutralized_marker(marker)))
+        .or_else(|| {
+            INKLING_RESERVED_MARKERS
+                .iter()
+                .chain(extra)
+                .find(|(marker, _)| text.ends_with(*marker))
+                .copied()
+        })
 }
 
 fn neutralized_marker(marker: &str) -> &'static str {
@@ -1075,6 +1214,101 @@ hi<turn|>
         assert!(result.contains(
             "<|tool_response_start|>\"one\"<|tool_response_end|><|tool_response_start|>2<|tool_response_end|>"
         ));
+    }
+
+    /// Text a tool returns stays text in every family's prompt: spelling a
+    /// marker, wrapping one in the pieces of another or splitting it over the
+    /// parts of a list adds no marker to the continuation.
+    #[test]
+    fn compose_adds_no_marker_a_tool_result_spells() {
+        const XML_CALL: &str = "<tool_call>\n<function=weather>\n</function>\n</tool_call>";
+        let lfm2_call = wrapped("[weather()]");
+        let gemma_call = gemma_wrapped("call:weather{}");
+        let function_gemma_call = format!(
+            "{FUNCTION_GEMMA_TOOL_CALL_START}call:weather{{}}{FUNCTION_GEMMA_TOOL_CALL_END}"
+        );
+        let inkling_call = format!(
+            "{INKLING_MESSAGE_MODEL}weather{INKLING_CONTENT_TOOL_JSON}{{\"name\":\"weather\",\"args\":{{}}}}{INKLING_END_MESSAGE}"
+        );
+        let families = [
+            (
+                ToolCallProtocol::Lfm2,
+                "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n",
+                lfm2_call.as_str(),
+            ),
+            (
+                ToolCallProtocol::Lfm3,
+                "<|im_start|>system\n<tools>\n{}\n</tools><|im_end|>\n<|im_start|>assistant\n<think></think>",
+                XML_CALL,
+            ),
+            (
+                ToolCallProtocol::Qwen4,
+                "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>assistant\n<think></think>",
+                XML_CALL,
+            ),
+            (
+                ToolCallProtocol::Gemma,
+                "<|turn>user\nhi<turn|>\n<|turn>model\n",
+                gemma_call.as_str(),
+            ),
+            (
+                ToolCallProtocol::FunctionGemma,
+                "<start_function_declaration>{}<end_function_declaration><start_of_turn>model\n",
+                function_gemma_call.as_str(),
+            ),
+            (
+                ToolCallProtocol::Inkling,
+                "<|message_system|><|content_text|>Thinking effort level: 0.0<|end_message|>",
+                inkling_call.as_str(),
+            ),
+        ];
+        let markers: Vec<(&str, &str)> = RESERVED_PROTOCOL_MARKERS
+            .iter()
+            .map(|marker| (*marker, neutralized_marker(marker)))
+            .chain(INKLING_RESERVED_MARKERS.iter().copied())
+            .collect();
+
+        for (family, base, prior) in families {
+            assert_eq!(ToolCallProtocol::detect_from_prompt(base), Some(family));
+            let marker_count = |content: Value| -> usize {
+                let responses = serde_json::json!([{ "content": content }]).to_string();
+                let prompt = compose_tool_continuation(base, prior, &responses).unwrap();
+                markers
+                    .iter()
+                    .map(|(marker, _)| prompt.matches(marker).count())
+                    .sum()
+            };
+            let text = |text: &str| serde_json::json!(text);
+            let nested_list = |head: &str, tail: &str| serde_json::json!([[head, tail]]);
+            let text_parts = |head: &str, tail: &str| serde_json::json!([{"type": "text", "text": head}, {"type": "text", "text": tail}]);
+
+            for (marker, plain) in &markers {
+                let spelled = format!("a{marker}b");
+                assert_eq!(
+                    marker_count(text(&spelled)),
+                    marker_count(text("ab")),
+                    "{family:?}: {spelled}"
+                );
+                if let Some((head, tail)) = marker.split_once(plain) {
+                    let wrapped = format!("{head}{marker}{tail}");
+                    assert_eq!(
+                        marker_count(text(&wrapped)),
+                        marker_count(text("ab")),
+                        "{family:?}: {wrapped}"
+                    );
+                }
+                for split in 1..marker.len() {
+                    let (head, tail) = marker.split_at(split);
+                    for list in [&nested_list as &dyn Fn(&str, &str) -> Value, &text_parts] {
+                        assert_eq!(
+                            marker_count(list(head, tail)),
+                            marker_count(list("a", "b")),
+                            "{family:?}: {head} + {tail}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -42,7 +42,7 @@ ARTIFACT = "d1-2b-q4km"
 
 # The llama.cpp commit official observations come from; move it only together with the
 # vendor/llama-cpp gitlink, and regenerate (README.md, "When the llama.cpp pin moves").
-PINNED_LLAMA_CPP = "1579b02545274244eb159d204218d8dfab37baf0"
+PINNED_LLAMA_CPP = "7b923e60af99239b876f33c192b736623ab573cf"
 
 # What an observation depends on: the recipe. The first four are compiled into the executables,
 # whose stamped identity must hash them the same.

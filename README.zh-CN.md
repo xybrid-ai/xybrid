@@ -139,7 +139,7 @@ xybrid run --model kokoro-82m --input-text "国破山河在，城春草木深" -
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.23.0
+  xybrid_flutter: ^0.25.0
 ```
 
 **运行模型：**
@@ -156,9 +156,11 @@ final result = await model.run(XybridEnvelope.text('国破山河在，城春草�
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.23.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.25.0")
 }
 ```
+
+SDK 发布在 Maven Central：项目的依赖仓库中需要有 `mavenCentral()`，新建的 Android 项目默认已包含。
 
 0.16.0 及更高版本需要 Android 10（API 29）：请在应用的 `defaultConfig` 中将 `minSdk` 设为 29 或更高，否则构建会在清单合并阶段失败。
 
@@ -185,7 +187,7 @@ val pcm = result.audioBytes // 24 kHz 单声道 PCM16，小端序
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.23.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.0")
 ]
 ```
 
@@ -234,7 +236,7 @@ var result = model.Run(Envelope.Text("国破山河在，城春草木深"));
 
 ```toml
 [dependencies]
-xybrid = "0.23.0"
+xybrid = "0.25.0"
 ```
 
 **运行模型：**
@@ -355,12 +357,13 @@ xybrid run --model-file ./my-model.gguf --input-text "Hello"                    
 
 | 模型 | 注册表 ID | 亮点 |
 |------|-----------|------|
-| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英语，流式合成，38 种音色；Kotlin 和 React Native SDK 的 Android arm64 版本 |
+| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | 英语，流式合成，38 种音色；Kotlin 和 React Native SDK 的 Android arm64 版本；自 0.24.0 起，Swift 和 React Native SDK 的 iOS 版本 |
 | **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | 24 种美式和英式英语音色；全平台 |
 | **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M 和约 500M 参数；英语，分别有 6 种和 2 种预设音色 |
+| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-6.8m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-4.5m-en-9voices`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) | **仅限非商业用途**（CC BY-NC 4.0）；英语，流式合成，38 种音色（4.5M 为 9 种内置音色）；Kotlin 和 React Native SDK 的 Android arm64 版本；尚未上架注册表 |
 
-Xybrid 与 Gradium 合作，将 Phonon 文本转语音带到 Android。在搭载 Android 10 或更高版本的 arm64 设备上，Kotlin 和 React Native 应用可以在本地运行 `phonon-31m-en`。
-[Phonon 指南](docs/sdk/PHONON.md)介绍了音色、流式合成，以及 macOS 和 Linux 的自定义构建。
+Xybrid 与 Gradium 合作，将 Phonon 文本转语音带到 Android。在搭载 Android 10 或更高版本的 arm64 设备上，Kotlin 和 React Native 应用可以在本地运行 `phonon-31m-en`。自 0.24.0 起，Swift 和 React Native 应用也可以在 iOS 设备和 arm64 iOS 模拟器上运行它。
+[Phonon 指南](docs/sdk/PHONON.md)介绍了音色、流式合成、iOS 应用必须附带的引擎许可声明，以及 macOS 和 Linux 的自定义构建。
 
 ### 自定义模型
 

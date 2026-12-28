@@ -1,0 +1,72 @@
+{
+  "profile": "linux/vulkan",
+  "host": "linux",
+  "feature_set": "vulkan",
+  "features": [
+    "vulkan"
+  ],
+  "schema": 1,
+  "cmake": "3.28.3",
+  "link": [
+    {
+      "kind": "archive",
+      "target": "llama",
+      "file": "libllama.a",
+      "build_dir": "src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml",
+      "file": "libggml.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=dl"
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-cpu",
+      "file": "libggml-cpu.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-vulkan",
+      "file": "libggml-vulkan.a",
+      "build_dir": "ggml/src/ggml-vulkan",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "archive",
+      "target": "ggml-base",
+      "file": "libggml-base.a",
+      "build_dir": "ggml/src",
+      "install": [
+        "lib"
+      ]
+    },
+    {
+      "kind": "system",
+      "link": "dylib=m"
+    },
+    {
+      "kind": "system",
+      "link": "dylib=vulkan"
+    }
+  ],
+  "external_builds": [
+    "vulkan-shaders-gen"
+  ]
+}

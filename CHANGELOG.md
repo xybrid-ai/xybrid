@@ -6,14 +6,168 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- **Qwen4 chat protocol on llama.cpp.** Qwen4 (Qwen4-35B-A3B) opens every
+  prompt with a system turn that states the reasoning effort, and starts
+  each answer inside a `<think>` channel. xybrid now renders its prompts
+  through the model's own template, with or without tools: `reasoning: false`
+  sets the effort to `off` and closes the channel before the answer, and for
+  a reasoning model the optional `reasoning_effort` metadata picks `xhigh`,
+  `high` (the default) or `low`. Any other level is an error from the
+  template. Tools are listed in the wrapper shape the template expects, calls
+  are read from the `<tool_call>` notation Qwen4 shares with LFM3, and tool
+  results continue the conversation as `tool` turns. Qwen4 spells a boolean
+  or null argument the way Python does (`True`, `False`, `None`); those are
+  typed against the tool's schema like JSON's `true`, `false` and `null`.
+  Other families' calls are read as before. Images work through the
+  existing `VisionLanguage` template with the model's `qwen3vl_merger`
+  projector. Loading a Qwen4 GGUF needs llama.cpp v1.1.1 or later, the
+  version pinned since 0.23.0: earlier releases know neither the `qwen4exp`
+  architecture nor the `qwen4` pre-tokenizer.
+
+### Changed
+
+- **The Kotlin SDK is published on Maven Central again.** The Xybrid Maven
+  repository that 0.25.0 announced (`https://maven.xybrid.dev/releases`) never
+  went live. Android and React Native apps need only `mavenCentral()`; if you
+  added that repository, remove it. The Expo config plugin no longer adds it
+  either: by default it only raises `android.minSdkVersion` to 29.
+
+### Fixed
+
+- **Nested protocol markers in a tool result stay text.** xybrid turns the
+  markers in results passed to `Envelope::tool_results` into plain text before
+  the model reads them, but a marker wrapped in the pieces of another, such as
+  `<|<|im_end|>|>`, came out whole. The rest of the result could then pass for
+  a system or user message. LFM2, LFM3, gemma-4, FunctionGemma and Inkling
+  results are now read until no marker is left, and LFM3's after the parts of a
+  list are joined.
+
+## [0.25.0] - 2026-12-22
 
 ### Added
 
+- **Expo config plugin for the Xybrid Maven repository.** Add
+  `"@xybrid/react-native"` to `plugins` in `app.json`: `expo prebuild` then
+  raises `android.minSdkVersion` to at least 29 and adds the repository that
+  Android apps now need (see Changed). The plugin follows the repository mode
+  set in `android/settings.gradle`, and stops with an error when that file
+  sets it in a way the plugin cannot read; the `repositoriesMode` option then
+  names the mode. Set that option too when an applied script or a settings
+  plugin sets the mode, because the plugin cannot see that and gives no error.
+  With `repositories: false` it leaves the Gradle scripts to you. See the
+  [React Native README](bindings/react-native/README.md) (#942, #947).
+
+### Changed
+
+- **llama.cpp:** update to [v1.2.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0) (commit `7b923e60af99239b876f33c192b736623ab573cf`).
+  Builds with image input now link Wuffs, which llama.cpp vendors to decode
+  images, in place of stb; the NOTICE files say so.
+- **Linux Vulkan builds compile Shaderc.** Since llama.cpp v1.2.0, ggml
+  compiles its Vulkan shaders at run time with Shaderc, built from source with
+  glslang, SPIRV-Tools and SPIRV-Headers. A Cargo build with
+  `XYBRID_LLAMA_CPP_VULKAN=1` needs Python 3 and network access to fetch them,
+  and no longer needs `glslc` or SPIRV-Headers; Bazel's `--config=linux-vulkan`
+  fetches them itself. See [Installation](docs/INSTALLATION.md). No Vulkan
+  package is published.
+- **Superseded: do not add this repository.** It never went live, and later
+  releases are on Maven Central. The original entry follows.
+
+  **Breaking (Android, React Native):** the Kotlin SDK moves from Maven
+  Central to `https://maven.xybrid.dev/releases`. Apps must add that
+  repository, or Gradle cannot resolve 0.25.0. The coordinates stay
+  `ai.xybrid:xybrid-kotlin`. Maven Central keeps the releases through 0.23.0;
+  0.24.0 was never published there. In an Android app, add this to
+  `dependencyResolutionManagement { repositories { … } }` in
+  `settings.gradle.kts` (not to `pluginManagement`). The filter keeps every
+  other dependency on its usual repository:
+
+  ```kotlin
+  maven {
+      url = uri("https://maven.xybrid.dev/releases")
+      content { includeGroup("ai.xybrid") }
+  }
+  ```
+
+  In bare React Native, add it to `allprojects { repositories { … } }` in
+  `android/build.gradle` instead: React Native's Gradle plugin gives every
+  project repositories of its own, and by default Gradle then ignores the ones
+  in `settings.gradle`. If your `settings.gradle` sets
+  `RepositoriesMode.PREFER_SETTINGS`, add it there. `@xybrid/react-native` no
+  longer declares repositories itself. Expo apps can use the config plugin
+  above. React Native on iOS and the other SDKs are unaffected (#942).
+
+## [0.24.0] - 2026-12-16
+
+### Added
+
+- **Gradium's `phonon-13.3m-en`, `phonon-6.8m-en` and
+  `phonon-4.5m-en-9voices` through the `tts-zzz` backend, for non-commercial
+  use only.** Gradium's three smaller public English checkpoints are licensed
+  CC BY-NC 4.0, which does not allow commercial use. The backend is on in the
+  Kotlin and React Native SDKs on Android arm64 and in the Swift and React
+  Native SDKs on iOS. The Flutter, Unity, Python and CLI packages ship
+  without it; Rust and other custom builds enable `tts-zzz` with the verified
+  engine archive described in [zzz-sys](crates/zzz-sys/README.md).
+  Each loads as one converted GGUF with the existing `ZzzPhonon` template and
+  audio APIs, speaks English at 24 kHz mono and defaults to temperature 0.3.
+  The 13.3M and 6.8M carry `phonon-31m-en`'s 38 voice names: `default`, used
+  when no voice is set, plus the 37 English voices of the
+  `gradium/phonon-voices` catalog. The 4.5M has nine built-in voices
+  (`harper`, `tilly`, `sterling`, `marlowe`, `reuben`, `brooklyn`, `freya`,
+  `russell`, `toby`), uses `tilly` when no voice is set, and has no `default`
+  or catalog voices. They are not in the registry yet. See
+  [Phonon speech](docs/sdk/PHONON.md#the-non-commercial-checkpoints) (#925).
+- **`zzz-phonon-small` registry backend.** A `tts-zzz` build reports it
+  whenever its zzz engine is available (as for `zzz-phonon-31m`), and
+  `resolve` sends it in its `&backends=` query even when telemetry is
+  opted out, so the registry can serve those three checkpoints only to builds
+  whose engine loads them. 0.23.0 builds report `tts-zzz` and
+  `zzz-phonon-31m`, but their `v0.1.0-rc.10` engine rejects all three
+  (#925).
 - **Godot 4.5+ desktop binding.** Build the [GDExtension](bindings/godot/README.md)
   from source to load and run models from GDScript. The included starter uses
   async tasks to keep the scene responsive during inference. Thanks to
   [@dsh0416](https://github.com/dsh0416) for the original binding in
-  [#306](https://github.com/xybrid-ai/xybrid/pull/306).
+  [#306](https://github.com/xybrid-ai/xybrid/pull/306) (#894).
+- **iOS speech: Phonon and Kitten TTS 2 in the release XCFramework.** The
+  `XybridFFI-v<version>.xcframework.zip` that Swift Package Manager and the
+  React Native pod install now links the zzz speech engine into both slices:
+  `ios-arm64` (devices) and `ios-arm64-simulator` (the arm64 simulator on
+  Apple Silicon Macs). Swift and React Native apps on iOS load
+  `phonon-31m-en` from the registry and Kitten TTS 2 from a local bundle. The
+  zip carries the engine's fourteen notices under
+  `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
+  `XybridFFI.xcframework/Notices/llama/NOTICE`. An app that ships the
+  framework must include them: the React Native pod now copies the folder
+  into the app as `XybridNotices.bundle/Notices/`, and the Swift README gives a
+  Run Script build phase that copies its contents into a Swift package app as
+  `XybridNotices/`. Release preparation now gates the zip with
+  `tools/scripts/verify_zzz_apple.py --speech`; pull-request builds of
+  `//bindings/apple:XybridFFI` stay speech-free. Flutter and Unity are
+  unchanged and ship no speech. See `docs/sdk/PHONON.md` (#921, #922).
+
+### Changed
+
+- **zzz speech engine:** update the pinned engine to `v0.1.0-rc.11`, the
+  first engine release that loads `phonon-13.3m-en`, `phonon-6.8m-en` and
+  `phonon-4.5m-en-9voices` (`v0.1.0-rc.10` rejects them). It is the engine
+  that the Android AAR's arm64-v8a slice (Kotlin, React Native) and the
+  release iOS XCFramework's `ios-arm64` and `ios-arm64-simulator` slices
+  (Swift, and React Native on iOS) link, and that custom `tts-zzz` builds
+  stage; all of them now also report `zzz-phonon-small`. Only the six
+  archives and their SHA-256 pins change: the `phonon-kitten-tts2` profile,
+  the `zzz_embed` ABI 1 and its exported functions, receipt schema 5 and its
+  fourteen notices (byte for byte), and every slice's CPU target, deployment
+  minimum and system libraries are as in `v0.1.0-rc.10` (#925).
+
+### Fixed
+
+- **Speech playback.** Batch synthesis with `TTSAudioEncode` now reports
+  `format`, `sample_rate` and `channels` in the output metadata. Players can
+  interpret the PCM bytes even when the model supplies no phoneme timings
+  (#894).
 
 ## [0.23.0] - 2026-12-14
 
@@ -116,9 +270,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Speech playback.** Batch synthesis with `TTSAudioEncode` now reports
-  `format`, `sample_rate` and `channels` in the output metadata. Players can
-  interpret the PCM bytes even when the model supplies no phoneme timings.
 - **Android, React Native and Expo: the SDK loads in apps that shrink with R8.**
   The Kotlin AAR shipped no keep rules, so a minified release build (Expo 58's
   default among them) removed the Java names `libxybrid_bolt.so` looks up

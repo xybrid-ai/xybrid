@@ -25,6 +25,8 @@ fn open(file: &str, voice: Option<&str>, settings: PhononSettings) -> Option<Pho
 }
 
 const CURRENT: &str = "Phonon-7e71a02d-200.gguf";
+/// Gradium's `phonon-4.5m-en-9voices`: nine built-in voices, no voice files.
+const NINE_VOICES: &str = "Phonon-4.5m-en-9voices.gguf";
 
 #[test]
 fn defaults_come_from_engine_and_zero_seed_is_valid() {
@@ -92,6 +94,13 @@ fn every_generation_uses_bundle_defaults_and_resets_seed_on_reuse() {
         (CURRENT, "freya", 0.3),
         ("Phonon-202605-beta1.gguf", "marlowe", 0.4),
         ("Phonon-31m-en.gguf", "default", 0.3),
+        // Gradium's CC BY-NC checkpoints (engine v0.1.0-rc.11 and later). The
+        // 6.8M and 13.3M bundles name their checkpoint voice `default`; the
+        // 4.5M bundle's default is its table voice `tilly`. The converter
+        // records temperature 0.3 for all three.
+        ("Phonon-6.8m-en.gguf", "default", 0.3),
+        ("Phonon-13.3m-en.gguf", "default", 0.3),
+        (NINE_VOICES, "tilly", 0.3),
     ] {
         let Some(mut session) = open(file, None, PhononSettings::default()) else {
             continue;
@@ -117,6 +126,39 @@ fn every_generation_uses_bundle_defaults_and_resets_seed_on_reuse() {
         assert_eq!(
             first.samples,
             explicit.synthesize("Hello there.", None).unwrap().samples
+        );
+    }
+}
+
+#[test]
+fn nine_voice_bundle_selects_a_named_voice_and_rejects_names_it_lacks() {
+    let Some(path) = model(NINE_VOICES) else {
+        return;
+    };
+    let open_voice = |voice| PhononSession::open_phonon(&path, voice, PhononSettings::default());
+    let tilly = open_voice(None)
+        .unwrap()
+        .synthesize("Hello there.", None)
+        .unwrap();
+    let harper = open_voice(Some("harper"))
+        .unwrap()
+        .synthesize("Hello there.", None)
+        .unwrap();
+    assert_eq!(harper.result.sample_rate, 24_000);
+    assert_eq!(harper.result.channels, 1);
+    assert!(harper.samples.len() > 2400);
+    assert!(harper.samples.iter().all(|value| value.is_finite()));
+    assert!(harper.samples.iter().any(|value| value.abs() > 0.001));
+    assert_ne!(tilly.samples, harper.samples);
+    // The table holds only its nine voices: no `default`, and none of the
+    // catalog voices the 6.8M and 13.3M bundles carry.
+    for voice in ["default", "zoey", "voice-not-in-gguf"] {
+        assert!(
+            matches!(
+                open_voice(Some(voice)),
+                Err(ZzzError::InvalidArgument { .. })
+            ),
+            "{voice}"
         );
     }
 }

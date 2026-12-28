@@ -57,17 +57,41 @@ every pull request queued up to and including yours on a temporary
 (`merge_group`; see "Merge queue" in `.github/workflows/README.md`). A branch
 therefore never needs updating just because master moved. Each group selects
 only its own PR's jobs, which is sound only while a PR lands on its own
-group's result: the queue lives in a repository ruleset with **Only merge
-non-failing pull requests** on, and every group fails otherwise
+group's result: the queue lives in a repository ruleset with **Require all
+queue entries to pass required checks** on, and every group fails otherwise
 (`ci_gate.py queue-strategy`).
 
 - **Implementing agents own their change and getting its checks green.** When
   a PR is approved and green, report it ready to the coordinator and move on.
-- **One coordinator owns merging.** It queues ready PRs
-  (`gh pr merge <n> --squash`; with the queue required, gh queues it at the
-  back instead of merging), watches the queue, and decides the order. Agents
-  do not queue or merge their own PRs unless they are that coordinator. A
-  human maintainer merges the `Release v<version>` PR.
+- **One coordinator owns merging.** It queues ready PRs, watches the queue,
+  and decides the order. Agents do not queue or merge their own PRs unless
+  they are that coordinator. A human maintainer merges the
+  `Release v<version>` PR.
+- **Queue through the API, not `gh pr merge`.** gh joins a merge queue by
+  turning on auto-merge, which this repository has off, so `gh pr merge`
+  fails with "Auto merge is not allowed for this repository". Queue a PR at
+  the back, pinned to the head you checked:
+
+  ```bash
+  gh pr view <n> --json id,headRefOid
+  gh api graphql -f id=<id> -f head=<headRefOid> -f query='
+    mutation($id: ID!, $head: GitObjectID!) {
+      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+        mergeQueueEntry { position }
+      }
+    }'
+  ```
+
+  A stacked PR (one based on another open PR's branch) refuses that call.
+  Queue it with `gh api -X PUT repos/xybrid-ai/xybrid/pulls/<n>/merge-async
+  -f sha=<head> -f merge_action=merge_queue`, which also queues every open PR
+  below it in the stack. `sha` pins only that PR's head, so first check that
+  every PR below it is approved and green at its current head. The call
+  answers `pending` with a `uuid`; poll
+  `gh api repos/xybrid-ai/xybrid/pulls/<n>/merge-async/<uuid>` while it says
+  `pending`. `enqueued` means the PRs are in the queue, not merged: the queue
+  can still remove them. Stop on any other status, or an error from either
+  call, and read its message before trying again.
 - **The coordinator holds the queue for a release.** Before master is merged
   into a `release/v*` branch, stop queueing and let the queue drain; queue
   nothing else until the release PR is queued, or it lands on a tree
@@ -177,8 +201,9 @@ module that `bindings/kotlin/bazel/jni/ggml_cpu_backend.cpp` loads at startup
 `//bazel/ggml:android_arm64_cpu_variants` platform, which only the AAR builds
 for — the Flutter arm64 cdylib keeps the static `//:llama`, because its
 precompiled package carries a single `.so`. Any new target that picks a llama
-build must select on `//bazel/ggml:cpu_variants_enabled` too, or the AAR would
-link two ggml copies. The shipped variant list lives in
+build must do it through `llama_backend()` (`//bazel:llama.bzl`), which selects
+on `//bazel/ggml:cpu_variants_enabled` among the lanes, or the AAR would link
+two ggml copies. The shipped variant list lives in
 `bazel/ggml/android.bzl` and must match the loader's (the `build-android.yml`
 gate fails otherwise). Two rules_foreign_cc traps are handled there:
 Android is configured as `CMAKE_SYSTEM_NAME=Linux`, so a CMake hook
@@ -203,11 +228,16 @@ the AAR's arm64 libraries and 28 for its other slices, and
 `verify_unity_android_natives.py` and release-prep's Flutter payload check
 require 28.
 
-**Speech ships only in the AAR's arm64 slice.** The Kotlin AAR (so Kotlin and
-React Native) is the only standard binary built with `--//:tts_zzz=true`: its
-arm64-v8a `libxybrid_bolt.so` links the private zzz engine (Phonon, Kitten TTS
-2) statically, and armeabi-v7a / x86_64 build without it through
-`//bazel/zzz:android_without_slice`. Every crate that forwards `tts-zzz`
+**Speech ships in the AAR's arm64 slice and both iOS slices.** Two standard
+binaries are built with `--//:tts_zzz=true`. In the Kotlin AAR (so Kotlin and
+React Native on Android), the arm64-v8a `libxybrid_bolt.so` links the private
+zzz engine (Phonon, Kitten TTS 2) statically, and armeabi-v7a / x86_64 build
+without it through `//bazel/zzz:android_without_slice`. For the release
+XCFramework (Swift Package Manager and React Native on iOS), release-prep's
+Build XCFramework job builds `//bindings/apple:XybridFFI_zzz`, which links the
+engine into the device and simulator slices; pull requests build and gate the
+speech-free `:XybridFFI`. v0.23.0 and earlier ship no iOS speech.
+Every crate that forwards `tts-zzz`
 (xybrid-core's features and zzz-sys dep, xybrid-sdk, both xybrid-bolt
 libraries, integration-tests' `tts_abort`) uses the identical select
 `{"//bazel/zzz:android_without_slice": [], "//:tts_zzz_enabled": [...],
@@ -218,20 +248,32 @@ that group, or every flag-on AAR build fails as incompatible. The flag is
 `scope = "target"` so build tools in the exec configuration never resolve the
 build host's slice; keep it. The engine's fourteen notices ride in the AAR at
 `assets/xybrid/zzz/<path>` (`//bazel/zzz:notices.bzl`) and are never committed.
-release-prep's Build Android job takes the engine secrets from the
-`zzz-release` environment and fails without them; `zzz-engine` stays
+In the XCFramework zip they sit at `XybridFFI.xcframework/Notices/zzz/<path>`,
+beside llama.cpp's `Notices/llama/NOTICE`. The React Native pod copies that
+folder into the app as `XybridNotices.bundle/Notices/` (its podspec's resource
+bundle). build-react-native.yml's iOS job fails unless the example app holds
+the folder byte for byte, but it builds the speech-free framework, whose folder
+holds llama.cpp's NOTICE alone: no job checks the `zzz/` tree in an app yet.
+Swift Package Manager copies nothing but the slices, so a Swift package app
+adds the Run Script phase in `bindings/apple/README.md` (Third-party notices),
+which copies the folder's contents to `XybridNotices/`;
+`test_spm_notices_script.py` runs its shell logic.
+release-prep's Build Android and Build XCFramework jobs take the engine secrets
+from the `zzz-release` environment and fail without them; `zzz-engine` stays
 master-only for test-zzz-engine.yml, trusted-zzz-sdk.yml and the
-test-zzz-android.yml proof lane. `zzz-release`'s branch rule admits `release/v*`
-refs and GitHub checks only the run's ref, so any workflow on a `release/v*`
-branch can bind it: never bind it outside Build Android, and treat push access
+test-zzz-android.yml and test-zzz-apple.yml proof lanes. `zzz-release`'s branch
+rule admits `release/v*` refs and GitHub checks only the run's ref, so any
+workflow on a `release/v*` branch can bind it: never bind it outside Build
+Android and Build XCFramework, and treat push access
 to `release/v*` as what guards the credentials (a repository ruleset should
 limit it to maintainers and the release automation). `tools/scripts/verify_zzz_android.py` gates the
 AAR, the `xybrid-android-<tag>.zip` and the Gradle-built AAR (speech in
 arm64-v8a only, the fourteen notices byte-exact, minSdk 29, no static TLS,
 libc imported from bionic) in
 release-prep, whose Verify Android Gradle packaging job replays the Gradle
-publish before the draft exists, and again in release-publish before Maven
-Central.
+publish before the draft exists, and again in release-publish's `maven-bundle`
+job before the signed bundle is preserved and uploaded to Maven Central
+(`docs/development/maven-distribution.md`).
 
 **The engine is isolated at build time: only `zzz_embed_*` stays global.** Its
 archive bundles its own runtime and defines memcpy, strlen, expf,
@@ -262,10 +304,50 @@ symbol is left. `tools/scripts/verify_zzz_apple.py` gates the XCFramework zip
 `--no-speech`: no engine name anywhere; both: no external memcpy, strlen,
 expf, ... and the libc canary still referenced). build-apple.yml runs the
 `--no-speech` gate and a Mach-O selftest on a fake engine
-(`//bazel/zzz/selftest:apple_selftest`) on every PR. The macOS, Linux and
+(`//bazel/zzz/selftest:apple_selftest`) on every PR. The release XCFramework
+links the real engine, and release-prep's Build XCFramework job gates it with
+`--speech`. The macOS, Linux and
 Linux ARM64 slices and every Cargo build still link the archive as is (a
 follow-up; see `crates/zzz-sys/README.md`).
 
+
+### The llama.cpp build definition (`native-build.json`)
+
+**`crates/llama-cpp-sys/native-build.json` is the one place a llama.cpp
+archive, shared CMake option, system library or published slice is
+declared.** It lists the static archives each feature links in link order,
+which ones upstream installs and which xybrid stages from the build tree, the
+CMake options every build sets, the system libraries upstream links, the
+published target and feature-set matrix, and the features each Bazel platform
+builds. Cargo's build script reads it (`native_build.rs`) and hands the ggml
+link line to whisper.cpp and transcribe.cpp as `DEP_LLAMA_GGML_LINK_LIBS`.
+Bazel loads it through the watched `@llama_native_build` repository rule, and
+`//bazel:llama.bzl` derives every `//:llama*` target's CMake options,
+`out_static_libs`, staging script and vision platforms from it (llama-cpp-sys
+and xybrid-llama take their `vision` feature from `LLAMA_VISION_PLATFORMS`),
+plus the one backend select (`llama_backend()`) every target linking ggml
+uses. xybrid-core's and xybrid-sdk's hand-written presets may enable
+`llm-llamacpp-vision` only on those platforms (`test_native_build.py`). The
+publisher's slice check, the release readiness check (`llamacpp_update.py`)
+and the decision conformance stager read it through
+`tools/scripts/native_build.py`. Toolchain settings (CPU baselines, the NDK,
+Xcode, the MSVC CRT, CMake system names) stay in each build system.
+
+- **Edit the definition, not a consumer.** A new upstream archive is one
+  entry; regenerate `crates/llama-cpp-sys/tests/native-build-profiles.json`
+  with `python3 tools/scripts/native_build.py profiles > <that file>` and
+  review its diff: it is every published slice's resolved profile, which the
+  Python tests and Cargo's reader (`tests/native_build.rs`) both check.
+- **`tools/scripts/native_build_drift.py` checks the definition against
+  upstream** through CMake's File API, without compiling. CI runs it first in
+  `check llama.cpp Vulkan (linux)` and `check (platform-macos, macos-latest)`.
+  It reports a difference with the entry that would describe it, and never
+  edits the definition: review what it found before copying it.
+- **The llama.cpp update bot runs it before compiling.** On a difference (or
+  a check that cannot run) `llamacpp-update.yml` opens the update PR as a
+  draft carrying the report, still regenerates the bindings, and leaves
+  `native-build.json` unchanged; the PR's CI fails until a maintainer makes
+  the definition match.
 
 ### Prebuilt llama.cpp natives (the cargo fast path)
 
@@ -287,10 +369,11 @@ slices, then its `publish-manifest` job regenerates the file via
 Two traps:
 
 - **The manifest goes stale on purpose.** It pins plain hashes of
-  `wrapper.cpp`, `wrapper.h`, `build.rs`, and the llama.cpp commit. Touch any
-  of them and every row is ignored until CI republishes — that is the guard
-  that stops a local edit from linking archives that predate it. A dropped
-  fast path after editing `build.rs` is expected, not a bug.
+  `wrapper.cpp`, `wrapper.h`, `build.rs`, `native-build.json`, its reader
+  `native_build.rs`, and the llama.cpp commit. Touch any of them and every row
+  is ignored until CI republishes — that is the guard that stops a local edit
+  from linking archives that predate it. A dropped fast path after editing
+  `build.rs` or the definition is expected, not a bug.
 - **Anonymous reachability is not covered by our own CI.** Every job here
   `oras login`s first, so a private package looks healthy internally and 401s
   for everyone outside. `tools/scripts/natives-verify-anon.sh` is the check
@@ -719,19 +802,22 @@ manifest against the merge commit's Flutter crate hash and native inputs
 digest. Those checks and the XCFramework checksum are the only ones: the
 draft's Android zip and web and observability archives are not compared with
 the merge commit. So after any push to a release branch, including merging
-master into it, queue the release PR only once that push's release-prep run
-has recreated the draft. The merge queue never updates a branch, so the
+master into it, queue the release PR only once
+`tools/scripts/release_draft_check.py <version>` passes: no prep run is still
+going, the last `Create draft release` job to run succeeded on the branch
+head (or on its parent, when the head is prep's own checksum commit), and the
+one draft with the tag targets the branch with no asset older than that job
+and at least one from while it ran. Queue right after it passes, and re-run
+nothing on the branch in between. On a failure it names the run to recover
+and how. The
+merge queue never updates a branch, so the
 release PR's queue group must test exactly its branch's tree: master merged
 in, no pull request queued ahead of it (`ci_gate.py release-guard` fails the
 group otherwise). The coordinator holds the queue: stop queueing and let it
-drain, merge master in and push, wait for prep, queue the release PR, then
-resume (`.github/workflows/README.md`, "A release PR in the queue"). Before
-queueing it, confirm that the latest push-triggered prep run succeeded on the
-branch head (or on the head's parent, when the head is prep's own checksum
-commit, which starts no run) and that the draft exists: a dry-run dispatch
-cancels a push run without recreating the draft (`gh run rerun <run-id>
---failed` recovers it), and a branch that already holds master has nothing to
-push and starts no prep run. When the Flutter check, or the
+drain, merge master in and push (a branch that already holds master has
+nothing to push), wait until the draft check passes, queue the release PR,
+then resume (`.github/workflows/README.md`, "A release PR in the queue").
+When the Flutter check, or the
 draft's XCFramework checksum, fails and the merge deleted
 `release/v<version>`, cut the release again at the merge commit, not at
 master: the publish job checks the new draft against that commit, and master
