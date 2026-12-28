@@ -1187,7 +1187,7 @@ jobs:
           test -f "$IMPLIB" || { echo "MISSING $IMPLIB"; exit 1; }
           file "$DLL"
           file "$DLL" | grep -q 'PE32+.*x86-64' || { echo "NOT a PE32+ x86-64 DLL"; exit 1; }
-          python3 -m pip install --quiet --user pefile
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
           # MSVC ABI: a MinGW DLL imports neither of these, and Flutter could
           # not link against it. vcruntime140_1.dll (the x64 C++ exception
           # handler, pulled in since llama.cpp v0.6.0) ships in the same VC++

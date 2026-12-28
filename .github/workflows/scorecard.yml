@@ -16,8 +16,30 @@ concurrency:
 permissions: read-all
 
 jobs:
+  # An expired SCORECARD_TOKEN fails the whole analysis with a 401, and code
+  # scanning then keeps showing the last good run. Test the token here:
+  # publish_results allows no `run` step in the analysis job itself.
+  token:
+    name: Check SCORECARD_TOKEN
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      usable: ${{ steps.probe.outputs.usable }}
+    steps:
+      - id: probe
+        env:
+          GH_TOKEN: ${{ secrets.SCORECARD_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ] && gh api "repos/$GITHUB_REPOSITORY" --silent; then
+            echo "usable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "usable=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::SCORECARD_TOKEN is missing or rejected, so Scorecard runs with the workflow token and cannot fully score Branch-Protection. Renew the secret to restore it."
+          fi
+
   analysis:
     name: Scorecard analysis
+    needs: [token]
     runs-on: ubuntu-latest
     permissions:
       security-events: write
@@ -35,9 +57,8 @@ jobs:
           # The default GITHUB_TOKEN cannot read branch-protection settings, so
           # the Branch-Protection check errors out. Supply a PAT with
           # Administration:read (secret SCORECARD_TOKEN) to score it fully.
-          # Falls back to the default token when the secret is absent, so this
-          # is safe to land before the secret exists.
-          repo_token: ${{ secrets.SCORECARD_TOKEN || github.token }}
+          # Falls back to the default token when the secret is absent or expired.
+          repo_token: ${{ needs.token.outputs.usable == 'true' && secrets.SCORECARD_TOKEN || github.token }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

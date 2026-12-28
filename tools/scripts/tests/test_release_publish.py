@@ -145,9 +145,9 @@ class PublishDependencyOrderTests(unittest.TestCase):
         self.assertIn('[ "$actual" != "$GATED_SHA256" ]', sign)
         # Nothing in a release needs the R2 repository, which is not live.
         self.assertNotRegex(WORKFLOW.read_text(), r"R2_MAVEN_|maven\.xybrid\.dev")
-        # The preview workflow's R2 client is pinned.
+        # The preview workflow's R2 client is pinned, by version and hash.
         requirements = (ROOT / "tools/scripts/maven-requirements.txt").read_text(encoding="utf-8")
-        self.assertRegex(requirements, r"(?m)^boto3==[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertRegex(requirements, r"(?m)^boto3==[0-9]+\.[0-9]+\.[0-9]+ \\\n    --hash=sha256:")
 
     def test_bundle_lookup_failure_never_reads_as_a_missing_bundle(self):
         check = next(step for step in steps(workflow_jobs()["maven-bundle"])
@@ -368,6 +368,20 @@ class ChecksumGateTests(unittest.TestCase):
         self.assertLess(tag, ancestor)
         self.assertLess(ancestor, outputs)
         self.assertIn("exit 1", meta[ancestor:outputs])
+
+    def test_merge_path_takes_the_tag_from_the_merged_manifest(self):
+        # Publishers check out this tag and run its code, so it must not be
+        # the branch name's text (CodeQL actions/cache-poisoning).
+        meta = next(step for step in steps(self.jobs["publish-release"]) if "id: meta" in step)
+        self.assertNotIn('TAG="${HEAD_REF', meta)
+        command = re.search(r'TAG="v\$\(git show "\$\{MERGE_SHA\}:Cargo\.toml" \|\s*(sed .+)\)"', meta)
+        self.assertIsNotNone(command)
+        manifest = (ROOT / "Cargo.toml").read_text()
+        version = subprocess.run(
+            ["bash", "-c", command.group(1)], input=manifest, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(version, tomllib.loads(manifest)["workspace"]["package"]["version"])
+        self.assertIn('if [ "release/${TAG}" != "$HEAD_REF" ]; then', meta)
 
     def test_flutter_publisher_waits_for_anonymous_verification_on_the_tag(self):
         gate = self.jobs[FLUTTER_GATE]
