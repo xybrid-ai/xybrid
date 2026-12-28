@@ -17,7 +17,7 @@ Open `examples/godot/starter/project.godot` in the editor. Launch Godot with `XY
 To run a model you already have on disk, set `XYBRID_GODOT_MODEL_DIR` to the directory holding it (the one containing `model_metadata.json`) and press **F5**:
 
 ```bash
-XYBRID_GODOT_MODEL_DIR=/home/you/models/lfm2.5-230m godot --path examples/godot/starter
+XYBRID_GODOT_MODEL_DIR=/home/you/models/lfm2.5-230m godot --editor --path examples/godot/starter
 ```
 
 The directory wins over `XYBRID_GODOT_MODEL`: if both are set, the local directory is used and nothing is downloaded. A directory that does not exist, or that holds no model, is reported as an error instead of falling back to a download. With `XYBRID_GODOT_MODEL_DIR` unset or blank, the starter uses the registry as before.
