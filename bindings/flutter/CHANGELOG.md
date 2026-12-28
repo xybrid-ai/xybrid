@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.25.1
+
+* Fixed in the native runtime: Qwen4 tool arguments that spell `<think>`,
+  `</think>` or `<tool_call>` no longer cut the call short, and an answer that
+  ends like the start of a custom stop sequence keeps its last letters.
+
 ## 0.25.0
 
 * Updated the native llama.cpp runtime to v1.2.0.

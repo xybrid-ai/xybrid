@@ -139,7 +139,7 @@ xybrid run --model kokoro-82m --input-text "Hello world" -o output.wav
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.25.0
+  xybrid_flutter: ^0.25.1
 ```
 
 **モデルを実行:**
@@ -156,7 +156,7 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.25.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.25.1")
 }
 ```
 
@@ -188,7 +188,7 @@ val pcm = result.audioBytes // 24 kHz モノラル PCM16、リトルエンディ
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.1")
 ]
 ```
 
@@ -237,7 +237,7 @@ var result = model.Run(Envelope.Text("Hello world"));
 
 ```toml
 [dependencies]
-xybrid = "0.25.0"
+xybrid = "0.25.1"
 ```
 
 **モデルを実行:**

@@ -10,7 +10,7 @@ import PackageDescription
 //
 // FOR EXTERNAL USERS (consuming via GitHub):
 //
-//   .package(url: "https://github.com/xybrid-ai/xybrid", from: "0.25.0")
+//   .package(url: "https://github.com/xybrid-ai/xybrid", from: "0.25.1")
 //
 // FOR LOCAL DEVELOPMENT:
 //
@@ -37,12 +37,12 @@ let useLocalNatives = false
 
 // Version for remote XybridFFI download (used when useLocalNatives = false).
 // Updated by the release workflow at tag time.
-let sdkVersion = "0.25.0"
+let sdkVersion = "0.25.1"
 
 // SHA-256 of XybridFFI-v<sdkVersion>.xcframework.zip on the GitHub release.
 // Updated by `bindings/apple/scripts/sync-spm-checksum.sh` (or the release
 // workflow) so the manifest at the tagged commit matches the published asset.
-let xybridFFIChecksum = "4f7da4450892e050dc159accd2e7cd50c8c2f68bf83e0a7bda528935124945b2"
+let xybridFFIChecksum = "e8cb34fce66bedd1201425eb67c4b0b65e04af4016b37715eb647e3c32316eb3"
 
 let package = Package(
     name: "Xybrid",
