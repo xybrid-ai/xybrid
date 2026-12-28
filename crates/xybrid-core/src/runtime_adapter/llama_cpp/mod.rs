@@ -273,8 +273,7 @@ fn emit_safe_text(
 }
 
 /// Emit what the framing decoder and the filter hold until generation has
-/// ended, attributed to the last generated token. `end` is why it ended. A
-/// no-op for plain output.
+/// ended, attributed to the last generated token. `end` is why it ended.
 fn finish_filtered_stream(
     decoder: &mut FramingDecoder,
     filter: &mut StreamingTextFilter,
@@ -1150,10 +1149,10 @@ impl LlmBackend for LlamaCppBackend {
             let final_stop_patterns = chat_stop_patterns(config, framing);
             log::debug!(target: "xybrid_core", "Searching for stop patterns: {:?}", final_stop_patterns);
             let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns);
             // `end` covers the stops the native loop ended on, including ones
             // whose decoded text the pattern scan above would not find.
             let truncated_by_budget = generation_truncated_by_budget(stopped_in_text, end);
+            trim_partial_stop_suffix(&mut text, &final_stop_patterns, truncated_by_budget);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1340,9 +1339,9 @@ impl LlmBackend for LlamaCppBackend {
                 ended_on_eog,
             ))?;
             let stopped_in_text = truncate_at_first_stop(&mut text, &stop_patterns);
-            trim_partial_stop_suffix(&mut text, &stop_patterns);
             let truncated_by_budget =
                 generation_truncated_by_budget(filter.is_stopped() || stopped_in_text, end);
+            trim_partial_stop_suffix(&mut text, &stop_patterns, truncated_by_budget);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1506,11 +1505,11 @@ impl LlmBackend for LlamaCppBackend {
                 ended_on_eog,
             ))?;
             let stopped_full = truncate_at_first_stop(&mut text, &final_patterns);
-            trim_partial_stop_suffix(&mut text, &final_patterns);
             // `end` covers the stops the native loop ended on, including ones
             // whose decoded text the pattern scan above would not find.
             let truncated_by_budget =
                 generation_truncated_by_budget(filter.is_stopped() || stopped_full, end);
+            trim_partial_stop_suffix(&mut text, &final_patterns, truncated_by_budget);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1754,8 +1753,8 @@ impl LlmBackend for LlamaCppBackend {
                 ended_on_eog,
             ))?;
             let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns);
             let truncated_by_budget = generation_truncated_by_budget(stopped_in_text, end);
+            trim_partial_stop_suffix(&mut text, &final_stop_patterns, truncated_by_budget);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1969,9 +1968,9 @@ impl LlmBackend for LlamaCppBackend {
                 ended_on_eog,
             ))?;
             let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns);
             let truncated_by_budget =
                 generation_truncated_by_budget(filter_stopped || stopped_in_text, end);
+            trim_partial_stop_suffix(&mut text, &final_stop_patterns, truncated_by_budget);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();

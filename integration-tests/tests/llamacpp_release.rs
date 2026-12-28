@@ -260,6 +260,54 @@ fn chat_answers_keep_a_final_e() {
     assert_eq!(terminal.cumulative_text, "true");
 }
 
+/// An answer the model ends itself comes back whole, in the text and in the
+/// stream, when its last letters could start one of the caller's stops: "It
+/// needs a GPU" lost its "U" to the stop "User:". The other stop used to
+/// panic, because the cleanup sliced it inside its "é".
+#[test]
+fn answers_keep_an_end_that_starts_like_a_stop() {
+    let Some(model_dir) = functiongemma_dir() else {
+        return;
+    };
+    let answer = "It needs a GPU";
+    let messages = [ChatMessage::user("What does it need?")];
+    let config = constrained(r#"root ::= "It needs a GPU""#, 16, &["Réponse:", "User:"]);
+    let whole = |path: &str, output: &GenerationOutput| {
+        assert_eq!(
+            (output.text.as_str(), output.finish_reason.as_str()),
+            (answer, "stop"),
+            "{path}"
+        );
+    };
+    let whole_stream = |path: &str, chunks: &[PartialToken]| {
+        let streamed: String = chunks.iter().map(|chunk| chunk.token.as_str()).collect();
+        assert_eq!(streamed, answer, "{path}");
+        let terminal = chunks
+            .last()
+            .expect("the stream ends with a terminal token");
+        assert_eq!(terminal.cumulative_text, answer, "{path}");
+    };
+
+    let output = functiongemma(&model_dir, false)
+        .generate(&messages, &config)
+        .expect("chat generation succeeds");
+    whole("generate", &output);
+
+    let mut chunks: Vec<PartialToken> = Vec::new();
+    let output = functiongemma(&model_dir, false)
+        .generate_streaming(&messages, &config, collect_into(&mut chunks))
+        .expect("streaming chat generation succeeds");
+    whole("generate_streaming", &output);
+    whole_stream("generate_streaming", &chunks);
+
+    let mut chunks: Vec<PartialToken> = Vec::new();
+    let output = functiongemma(&model_dir, false)
+        .generate_raw_streaming(RAW_PROMPT, &config, collect_into(&mut chunks))
+        .expect("streaming raw generation succeeds");
+    whole("generate_raw_streaming", &output);
+    whole_stream("generate_raw_streaming", &chunks);
+}
+
 /// A grammar converted from a JSON Schema leaves room for the whitespace the
 /// model writes. FunctionGemma writes `"day": "Friday"` as `":` then ` "`; when
 /// the converter allowed no whitespace at all, that token was banned, greedy
