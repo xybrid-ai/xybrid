@@ -586,9 +586,9 @@ pub(crate) fn trim_partial_stop_suffix<S: AsRef<str>>(
         if CHAT_STOP_PATTERNS_BROKEN.contains(&p) || !(truncated_by_budget || is_chat_marker(p)) {
             continue;
         }
-        // Text cannot end inside a character, so only whole-character
-        // prefixes can match.
-        for prefix_len in (1..p.len()).filter(|&len| p.is_char_boundary(len)) {
+        // The longest match is all there is of the stop. Text cannot end
+        // inside a character, so only whole-character prefixes can match.
+        for prefix_len in (1..p.len()).rev().filter(|&len| p.is_char_boundary(len)) {
             let prefix = &p[..prefix_len];
             if text.ends_with(prefix) {
                 text.truncate(text.len() - prefix_len);
@@ -787,8 +787,8 @@ impl StreamingTextFilter {
     }
 
     /// End the turn. Returns the text that only its end releases: the start of
-    /// a caller's stop, unless the budget may have cut that stop short, and
-    /// what follows thinking a Qwen4 turn never closed (see
+    /// a tag or of a caller's stop, unless the budget may have cut that short,
+    /// and what follows thinking a Qwen4 turn never closed (see
     /// [`split_qwen4_reasoning`]).
     pub fn finish(&mut self, truncated_by_budget: bool) -> Option<String> {
         if self.hit_stop_pattern {
@@ -806,8 +806,9 @@ impl StreamingTextFilter {
     /// Emit the pending text that is safe to show: complete tool blocks are
     /// suppressed, a stop pattern ends the text, and a tail that could still
     /// become a marker or a stop is held back. `unfinished` says that the tail
-    /// can be a caller's stop not yet complete: more text may come, or the
-    /// budget cut the turn short.
+    /// can be one not yet complete: more text may come, or the budget cut the
+    /// turn short. In any other turn the tail is text, except the start of a
+    /// chat marker.
     fn emit_pending(&mut self, unfinished: bool) -> Option<String> {
         if self.suppress_tool_call_blocks {
             self.suppress_complete_tool_blocks();
@@ -831,7 +832,7 @@ impl StreamingTextFilter {
 
         // Find the safe emission boundary (exclude potential partial
         // stop prefixes hanging off the tail, as `trim_partial_stop_suffix`
-        // trims them from the final text).
+        // trims them from the final text). No text follows a stop.
         let unfinished = unfinished && !self.hit_stop_pattern;
         let mut safe_end =
             find_potential_stop_start(&self.cumulative_text, &self.stop_patterns, unfinished)
@@ -840,23 +841,9 @@ impl StreamingTextFilter {
             if let Some(start) = self.open_tool_block_start() {
                 safe_end = safe_end.min(start);
             }
-            if let Some(start) =
-                find_potential_tool_start(&self.cumulative_text, self.tool_block_markers)
-            {
-                safe_end = safe_end.min(start);
-            }
         }
-        // Hold back a partial reasoning-opener prefix at the tail so a marker
-        // split across chunks isn't emitted before the block is recognized.
-        if let Some(start) =
-            find_potential_reasoning_start(&self.cumulative_text, self.reasoning_markers)
-        {
-            safe_end = safe_end.min(start);
-        }
-        if self.qwen4_thinking {
-            if let Some(start) =
-                find_potential_reasoning_start(&self.cumulative_text, STRAY_THINK_CLOSE)
-            {
+        if unfinished {
+            if let Some(start) = self.potential_tag_start() {
                 safe_end = safe_end.min(start);
             }
         }
@@ -991,6 +978,30 @@ impl StreamingTextFilter {
             }
             scan_start = start_index;
         }
+    }
+
+    /// Where a tag this filter splits the turn by could begin at the tail, so
+    /// one split across chunks isn't emitted before it is recognized.
+    fn potential_tag_start(&self) -> Option<usize> {
+        let text = self.cumulative_text.as_str();
+        let tools = if self.suppress_tool_call_blocks {
+            self.tool_block_markers
+        } else {
+            &[]
+        };
+        let stray_close = if self.qwen4_thinking {
+            STRAY_THINK_CLOSE
+        } else {
+            &[]
+        };
+        [
+            find_potential_tool_start(text, tools),
+            find_potential_reasoning_start(text, self.reasoning_markers),
+            find_potential_reasoning_start(text, stray_close),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Whether a complete call block holds a call this filter suppresses.
@@ -1287,6 +1298,21 @@ mod qwen4_thinking_tests {
             assert_eq!(
                 arguments,
                 [value, "Paris"].map(|city| serde_json::json!({ "city": city }).to_string())
+            );
+        }
+    }
+
+    /// The start of a tag is text in a turn that ended without the rest of it.
+    #[test]
+    fn a_finished_answer_shows_the_start_of_a_tag() {
+        for answer in ["if x <th", "a </thi", "a <tool_"] {
+            check(false, &[answer], answer, answer, "");
+            check(
+                true,
+                &["weighing</think>", answer],
+                answer,
+                answer,
+                "weighing",
             );
         }
     }
@@ -1697,6 +1723,7 @@ mod tests {
 
         assert_eq!(f.push("before "), Some("before ".to_string()));
         assert_eq!(f.push(&start[..8]), None);
+        assert_eq!(f.finish(true), None);
 
         assert_eq!(f.cumulative_emitted(), "before ");
         assert!(!f.saw_tool_call_block());
@@ -1710,6 +1737,7 @@ mod tests {
         assert_eq!(f.push("answer"), Some("answer".to_string()));
         assert_eq!(f.push(start), None);
         assert_eq!(f.push("response:get_weather{"), None);
+        assert_eq!(f.finish(false), None);
 
         assert_eq!(f.cumulative_emitted(), "answer");
         assert!(!f.saw_tool_call_block());
@@ -1841,14 +1869,20 @@ mod tests {
         let stopped = truncate_at_first_stop(&mut kept, &stops);
         trim_partial_stop_suffix(&mut kept, &stops, truncated_by_budget && !stopped);
 
-        let mut filter = StreamingTextFilter::new(stops);
-        let mut streamed = String::new();
-        for character in text.chars() {
-            streamed.extend(filter.push(&character.to_string()));
-        }
-        assert_eq!(filter.is_stopped(), stopped);
-        streamed.extend(filter.finish(truncated_by_budget && !stopped));
-        assert_eq!(filter.cumulative_emitted(), streamed);
+        let stream = |suppress_tools| {
+            let mut filter =
+                OutputFraming::Plain.streaming_filter(stops.clone(), false, suppress_tools);
+            let mut streamed = String::new();
+            for character in text.chars() {
+                streamed.extend(filter.push(&character.to_string()));
+            }
+            assert_eq!(filter.is_stopped(), stopped);
+            streamed.extend(filter.finish(truncated_by_budget && !stopped));
+            assert_eq!(filter.cumulative_emitted(), streamed);
+            streamed
+        };
+        let streamed = stream(false);
+        assert_eq!(stream(true), streamed, "with tools offered");
         (kept, streamed)
     }
 
@@ -1864,6 +1898,10 @@ mod tests {
             // So is the text in front of a stop that completes.
             ("YESSTOP", "STOP", "YES"),
             ("xaab", "ab", "xa"),
+            // The start of a tag is text too, whether or not it is a stop.
+            ("x<thin", "<think>", "x<thin"),
+            ("if x <th", "User:", "if x <th"),
+            ("if x <thSTOP", "STOP", "if x <th"),
         ] {
             assert_eq!(
                 finished_turn(text, stop, false),
@@ -1883,6 +1921,9 @@ mod tests {
             ("Hello.<|im_", "\nUser:", false),
             // Even when the caller lists the marker too.
             ("Hello.<|im_", "<|im_end|>", false),
+            ("Hello.<thin", "<think>", true),
+            // All of it, though "#" alone starts the stop as well.
+            ("Hello.##", "###", true),
         ] {
             assert_eq!(
                 finished_turn(text, stop, truncated_by_budget),

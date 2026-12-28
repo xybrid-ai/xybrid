@@ -52,9 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An answer that ends like a custom stop sequence keeps its last letters.** On
   llama.cpp, with the stop `User:`, an answer the model ended itself came back,
   and streamed, as `It needs a GP` instead of `It needs a GPU`. Now only a
-  complete stop cuts it. An answer the token budget cuts short still drops the
-  start of a stop. A custom stop with a non-ASCII character, such as
-  `Réponse:`, no longer panics.
+  complete stop cuts it. The stream also keeps an ending that could have opened
+  a tag, such as the `<th` of `<think>`. An answer the token budget cuts short
+  still drops the start of a stop, now all of it (`##` of `###`). A custom stop
+  with a non-ASCII character, such as `Réponse:`, no longer panics.
 
 ## [0.25.0] - 2026-12-22
 
