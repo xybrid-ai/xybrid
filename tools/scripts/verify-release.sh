@@ -347,7 +347,7 @@ EOF
 run_or_skip spm     "$RUN_SPM"     "command -v swift"      test_spm
 run_or_skip ios     "$RUN_IOS"     "command -v xcodebuild" test_ios
 run_or_skip cargo   "$RUN_CARGO"   "command -v cargo"      test_cargo
-run_or_skip flutter "$RUN_FLUTTER" "command -v flutter"    test_flutter
+run_or_skip flutter "$RUN_FLUTTER" "command -v flutter && command -v jq" test_flutter
 run_or_skip maven   "$RUN_MAVEN"   "command -v gradle"     test_maven
 
 echo "════════════════════════════════════════════════════════════════════"
