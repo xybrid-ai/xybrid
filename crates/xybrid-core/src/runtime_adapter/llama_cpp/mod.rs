@@ -41,9 +41,8 @@ use crate::runtime_adapter::llm::{
 };
 use crate::runtime_adapter::llm_telemetry::{StreamingTelemetry, StreamingTelemetryFields};
 use crate::runtime_adapter::streaming_postprocess::{
-    is_reasoning_primed, merge_stop_patterns, trim_partial_stop_suffix, truncate_at_first_stop,
-    FramingDecoder, OutputFraming, StreamingTextFilter, CHAT_STOP_PATTERNS,
-    CHAT_STOP_PATTERNS_BROKEN,
+    cut_at_stop, is_reasoning_primed, merge_stop_patterns, FramingDecoder, OutputFraming,
+    StreamingTextFilter, CHAT_STOP_PATTERNS, CHAT_STOP_PATTERNS_BROKEN,
 };
 use crate::runtime_adapter::AdapterError;
 #[cfg(feature = "llm-llamacpp-vision")]
@@ -817,6 +816,23 @@ fn generation_truncated_by_budget(stopped_in_text: bool, end: GenerationEnd) -> 
     !stopped_in_text && matches!(end, GenerationEnd::MaxTokens | GenerationEnd::Interrupted)
 }
 
+/// Cut a finished turn's text where its answer ends (see [`cut_at_stop`]), and
+/// return whether the budget cut the turn short. `stopped` says that the stream
+/// has met a stop.
+///
+/// `end` covers the stops the native loop ended on, including ones whose
+/// decoded text the pattern scan would not find.
+fn finish_text(
+    text: &mut String,
+    stop_patterns: &[String],
+    stopped: bool,
+    end: GenerationEnd,
+) -> bool {
+    let truncated_by_budget = generation_truncated_by_budget(stopped, end);
+    let stopped_in_text = cut_at_stop(text, stop_patterns, truncated_by_budget);
+    truncated_by_budget && !stopped_in_text
+}
+
 /// Whether a streaming run ends with the terminal token, the empty chunk that
 /// carries `finish_reason` and any parsed tool calls.
 ///
@@ -1148,11 +1164,7 @@ impl LlmBackend for LlamaCppBackend {
             // marker — safe only for final-text cleanup, not streaming.
             let final_stop_patterns = chat_stop_patterns(config, framing);
             log::debug!(target: "xybrid_core", "Searching for stop patterns: {:?}", final_stop_patterns);
-            let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            // `end` covers the stops the native loop ended on, including ones
-            // whose decoded text the pattern scan above would not find.
-            let truncated_by_budget = generation_truncated_by_budget(stopped_in_text, end);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns, truncated_by_budget);
+            let truncated_by_budget = finish_text(&mut text, &final_stop_patterns, false, end);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1338,10 +1350,8 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_in_text = truncate_at_first_stop(&mut text, &stop_patterns);
             let truncated_by_budget =
-                generation_truncated_by_budget(filter.is_stopped() || stopped_in_text, end);
-            trim_partial_stop_suffix(&mut text, &stop_patterns, truncated_by_budget);
+                finish_text(&mut text, &stop_patterns, filter.is_stopped(), end);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1504,12 +1514,8 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_full = truncate_at_first_stop(&mut text, &final_patterns);
-            // `end` covers the stops the native loop ended on, including ones
-            // whose decoded text the pattern scan above would not find.
             let truncated_by_budget =
-                generation_truncated_by_budget(filter.is_stopped() || stopped_full, end);
-            trim_partial_stop_suffix(&mut text, &final_patterns, truncated_by_budget);
+                finish_text(&mut text, &final_patterns, filter.is_stopped(), end);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1752,9 +1758,7 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
-            let truncated_by_budget = generation_truncated_by_budget(stopped_in_text, end);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns, truncated_by_budget);
+            let truncated_by_budget = finish_text(&mut text, &final_stop_patterns, false, end);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -1967,10 +1971,8 @@ impl LlmBackend for LlamaCppBackend {
                 &output_tokens,
                 ended_on_eog,
             ))?;
-            let stopped_in_text = truncate_at_first_stop(&mut text, &final_stop_patterns);
             let truncated_by_budget =
-                generation_truncated_by_budget(filter_stopped || stopped_in_text, end);
-            trim_partial_stop_suffix(&mut text, &final_stop_patterns, truncated_by_budget);
+                finish_text(&mut text, &final_stop_patterns, filter_stopped, end);
             let (clean, reasoning_content) =
                 thinking.split(framing, &text, primed, truncated_by_budget);
             let text = clean.trim().to_string();
@@ -2200,6 +2202,26 @@ mod tests {
             true,
             GenerationEnd::MaxTokens
         ));
+    }
+
+    /// A turn that met a stop, in its text or in the stream, was not cut short,
+    /// so its text keeps an end that could start one of the caller's stops.
+    #[test]
+    fn a_stop_ends_the_text_before_the_budget_does() {
+        let stops = ["User:".to_string()];
+        for (text, stream_stopped, kept, truncated) in [
+            ("a GPU", false, "a GP", true),
+            ("a GPUUser:", false, "a GPU", false),
+            ("a GPU", true, "a GPU", false),
+        ] {
+            let mut text = text.to_string();
+            let end = GenerationEnd::MaxTokens;
+            assert_eq!(
+                finish_text(&mut text, &stops, stream_stopped, end),
+                truncated
+            );
+            assert_eq!(text, kept);
+        }
     }
 
     /// A decode failure ends the native loop early, without an error code,

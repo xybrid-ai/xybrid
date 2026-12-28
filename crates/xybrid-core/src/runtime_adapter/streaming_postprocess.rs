@@ -8,9 +8,8 @@
 //!
 //! # Usage
 //!
-//! - Non-streaming path: call [`truncate_at_first_stop`],
-//!   [`trim_partial_stop_suffix`], and [`strip_thinking_tags`] on the
-//!   full output text.
+//! - Non-streaming path: call [`cut_at_stop`] and
+//!   [`strip_thinking_tags`] on the full output text.
 //! - Streaming path: instantiate [`StreamingTextFilter`] once, feed
 //!   raw chunk text in via [`StreamingTextFilter::push`], end the turn
 //!   with [`StreamingTextFilter::finish`], and emit whatever they
@@ -559,10 +558,27 @@ pub(crate) fn truncate_at_first_stop<S: AsRef<str>>(text: &mut String, patterns:
     }
 }
 
+/// Cut a finished turn's `text` where its answer ends: in front of its first
+/// complete stop or, without one, of a stop it ends inside (see
+/// [`trim_partial_stop_suffix`]). Returns whether it held a complete stop.
+///
+/// The final text and the end of a stream both go through here, so that they
+/// agree.
+pub(crate) fn cut_at_stop<S: AsRef<str>>(
+    text: &mut String,
+    patterns: &[S],
+    truncated_by_budget: bool,
+) -> bool {
+    let stopped = truncate_at_first_stop(text, patterns);
+    if !stopped {
+        trim_partial_stop_suffix(text, patterns, truncated_by_budget);
+    }
+    stopped
+}
+
 /// Trim a trailing partial-stop suffix from `text` — e.g. remove
-/// `<|im_` when the full pattern is `<|im_end|>`. Only strict
-/// prefixes (length `1..pattern.len()`) are trimmed; complete
-/// matches are the job of [`truncate_at_first_stop`].
+/// `<|im_` when the full pattern is `<|im_end|>`. Complete matches
+/// are the job of [`truncate_at_first_stop`].
 ///
 /// A caller's stop is trimmed only when `truncated_by_budget`: the budget may
 /// have cut the stop short. A turn that ended any other way was not going to
@@ -574,29 +590,21 @@ pub(crate) fn truncate_at_first_stop<S: AsRef<str>>(text: &mut String, patterns:
 /// ordinary text, and `end_of_turn>` trimmed the `e` off every answer
 /// ending in one (`"true"` came back as `"tru"`).
 ///
-/// Returns `true` on first trim and stops (matches the prior
-/// llama_cpp behavior).
-pub(crate) fn trim_partial_stop_suffix<S: AsRef<str>>(
+/// Returns whether it trimmed anything.
+fn trim_partial_stop_suffix<S: AsRef<str>>(
     text: &mut String,
     patterns: &[S],
     truncated_by_budget: bool,
 ) -> bool {
-    for pattern in patterns {
-        let p = pattern.as_ref();
-        if CHAT_STOP_PATTERNS_BROKEN.contains(&p) || !(truncated_by_budget || is_chat_marker(p)) {
-            continue;
-        }
-        // The longest match is all there is of the stop. Text cannot end
-        // inside a character, so only whole-character prefixes can match.
-        for prefix_len in (1..p.len()).rev().filter(|&len| p.is_char_boundary(len)) {
-            let prefix = &p[..prefix_len];
-            if text.ends_with(prefix) {
-                text.truncate(text.len() - prefix_len);
-                return true;
-            }
-        }
-    }
-    false
+    let patterns = patterns.iter().map(AsRef::as_ref).filter(|pattern| {
+        !CHAT_STOP_PATTERNS_BROKEN.contains(pattern)
+            && (truncated_by_budget || is_chat_marker(pattern))
+    });
+    let Some(start) = find_potential_stop_start(text, patterns) else {
+        return false;
+    };
+    text.truncate(start);
+    true
 }
 
 /// Stateful text filter for a streaming generation loop.
@@ -745,7 +753,7 @@ impl StreamingTextFilter {
 
         if self.qwen4_thinking {
             self.push_qwen4(chunk);
-            return self.emit_pending(true);
+            return self.emit_pending();
         }
 
         self.cumulative_text.push_str(chunk);
@@ -783,12 +791,12 @@ impl StreamingTextFilter {
             return None;
         }
 
-        self.emit_pending(true)
+        self.emit_pending()
     }
 
-    /// End the turn. Returns the text that only its end releases: the start of
-    /// a tag or of a caller's stop, unless the budget may have cut that short,
-    /// and what follows thinking a Qwen4 turn never closed (see
+    /// End the turn. Returns the text that only its end releases: what more
+    /// text could have turned into a tag or a stop, as far as [`cut_at_stop`]
+    /// keeps it, and what follows thinking a Qwen4 turn never closed (see
     /// [`split_qwen4_reasoning`]).
     pub fn finish(&mut self, truncated_by_budget: bool) -> Option<String> {
         if self.hit_stop_pattern {
@@ -800,57 +808,62 @@ impl StreamingTextFilter {
         if self.active_reasoning_close.is_some() {
             return None;
         }
-        self.emit_pending(truncated_by_budget)
+        if self.suppress_tool_call_blocks {
+            self.suppress_complete_tool_blocks();
+        }
+        self.hit_stop_pattern = cut_at_stop(
+            &mut self.cumulative_text,
+            &self.stop_patterns,
+            truncated_by_budget,
+        );
+        self.emit_up_to(self.cumulative_text.len())
     }
 
-    /// Emit the pending text that is safe to show: complete tool blocks are
-    /// suppressed, a stop pattern ends the text, and a tail that could still
-    /// become a marker or a stop is held back. `unfinished` says that the tail
-    /// can be one not yet complete: more text may come, or the budget cut the
-    /// turn short. In any other turn the tail is text, except the start of a
-    /// chat marker.
-    fn emit_pending(&mut self, unfinished: bool) -> Option<String> {
+    /// Emit the pending text that is safe to show while the turn goes on:
+    /// complete tool blocks are suppressed, a stop pattern ends the text, and a
+    /// tail that could still become a tag or a stop is held back.
+    fn emit_pending(&mut self) -> Option<String> {
         if self.suppress_tool_call_blocks {
             self.suppress_complete_tool_blocks();
         }
 
         // Complete stop pattern observed? Cut at the earliest one, as the
-        // final-text cleanup does, and fall through: the chunk that completes
-        // a stop can carry text ahead of it ("The" completes the stop "he"),
-        // and that text is emitted below like any other. Later pushes return
-        // nothing.
+        // final-text cleanup does. The chunk that completes a stop can carry
+        // text ahead of it ("The" completes the stop "he"), and all of that
+        // text is emitted. Later pushes return nothing.
         if truncate_at_first_stop(&mut self.cumulative_text, &self.stop_patterns) {
             self.hit_stop_pattern = true;
-            // The stop can complete at a position below text that was
-            // already emitted (a partial prefix under-held in an earlier
-            // chunk). Re-establish the boundary invariant
-            // (`last_emitted_len <= cumulative_text.len()`) exactly like the
-            // think-strip branch above, or `cumulative_emitted()` slices out
-            // of bounds and panics.
-            self.last_emitted_len = self.last_emitted_len.min(self.cumulative_text.len());
+            return self.emit_up_to(self.cumulative_text.len());
         }
 
-        // Find the safe emission boundary (exclude potential partial
-        // stop prefixes hanging off the tail, as `trim_partial_stop_suffix`
-        // trims them from the final text). No text follows a stop.
-        let unfinished = unfinished && !self.hit_stop_pattern;
-        let mut safe_end =
-            find_potential_stop_start(&self.cumulative_text, &self.stop_patterns, unfinished)
-                .unwrap_or(self.cumulative_text.len());
+        let stops = self.stop_patterns.iter().map(String::as_str);
+        let held = [
+            find_potential_stop_start(&self.cumulative_text, stops),
+            self.potential_tag_start(),
+        ];
+        let safe_end = held.into_iter().flatten().min();
+        self.emit_up_to(safe_end.unwrap_or(self.cumulative_text.len()))
+    }
+
+    /// Emit the pending text in front of `end` and of a tool block that is
+    /// still open.
+    fn emit_up_to(&mut self, mut end: usize) -> Option<String> {
+        // A stop can complete at a position below text that was already
+        // emitted (a partial prefix under-held in an earlier chunk).
+        // Re-establish the boundary invariant
+        // (`last_emitted_len <= cumulative_text.len()`) exactly like the
+        // think-strip branch in `push`, or `cumulative_emitted()` slices out
+        // of bounds and panics.
+        self.last_emitted_len = self.last_emitted_len.min(self.cumulative_text.len());
+
         if self.suppress_tool_call_blocks {
             if let Some(start) = self.open_tool_block_start() {
-                safe_end = safe_end.min(start);
+                end = end.min(start);
             }
         }
-        if unfinished {
-            if let Some(start) = self.potential_tag_start() {
-                safe_end = safe_end.min(start);
-            }
-        }
-
-        if safe_end > self.last_emitted_len {
-            let safe = self.cumulative_text[self.last_emitted_len..safe_end].to_string();
-            self.last_emitted_len = safe_end;
+        if end > self.last_emitted_len {
+            let safe = self.cumulative_text[self.last_emitted_len..end].to_string();
+            self.last_emitted_len = end;
             Some(safe)
         } else {
             None
@@ -1030,10 +1043,7 @@ impl StreamingTextFilter {
 
 /// Find the position where a potential partial-stop prefix begins at
 /// the tail of `text`, if any. Kept internal — callers use
-/// [`StreamingTextFilter`] instead.
-///
-/// Only an `unfinished` text can end in a caller's stop that is not complete.
-/// In any other, just the chat markers count.
+/// [`StreamingTextFilter`] or [`cut_at_stop`] instead.
 ///
 /// Per pattern the LONGEST matching tail prefix wins, and across patterns the
 /// earliest hold position wins: holding less than the longest match emits
@@ -1043,11 +1053,12 @@ impl StreamingTextFilter {
 /// byte-wise so a multi-byte UTF-8 stop pattern can't slice mid-char; the
 /// returned hold is then rounded down to a char boundary (holding more is
 /// always safe, and callers slice `text` at this position).
-fn find_potential_stop_start(text: &str, patterns: &[String], unfinished: bool) -> Option<usize> {
+fn find_potential_stop_start<'a>(
+    text: &str,
+    patterns: impl Iterator<Item = &'a str>,
+) -> Option<usize> {
     let text_bytes = text.as_bytes();
     patterns
-        .iter()
-        .filter(|pattern| unfinished || is_chat_marker(pattern))
         .filter_map(|pattern| {
             let pattern = pattern.as_bytes();
             (1..=pattern.len())
@@ -1302,18 +1313,16 @@ mod qwen4_thinking_tests {
         }
     }
 
-    /// The start of a tag is text in a turn that ended without the rest of it.
+    /// The start of a tag is text in a turn that ended without the rest of it,
+    /// whatever ended the turn.
     #[test]
     fn a_finished_answer_shows_the_start_of_a_tag() {
         for answer in ["if x <th", "a </thi", "a <tool_"] {
-            check(false, &[answer], answer, answer, "");
-            check(
-                true,
-                &["weighing</think>", answer],
-                answer,
-                answer,
-                "weighing",
-            );
+            for truncated in [false, true] {
+                check_turn(false, truncated, &[answer], answer, answer, "");
+                let thinking = ["weighing</think>", answer];
+                check_turn(true, truncated, &thinking, answer, answer, "weighing");
+            }
         }
     }
 
@@ -1717,15 +1726,16 @@ mod tests {
     }
 
     #[test]
-    fn streaming_filter_drops_partial_tool_start_marker_at_stream_end() {
+    fn streaming_filter_holds_partial_tool_start_marker_until_stream_end() {
         let (start, _, _) = TOOL_BLOCK_MARKERS[0];
         let mut f = StreamingTextFilter::new(vec![]).with_tool_call_suppression();
 
         assert_eq!(f.push("before "), Some("before ".to_string()));
         assert_eq!(f.push(&start[..8]), None);
-        assert_eq!(f.finish(true), None);
-
         assert_eq!(f.cumulative_emitted(), "before ");
+
+        // The final text keeps it too: no tool call follows.
+        assert_eq!(f.finish(true), Some(start[..8].to_string()));
         assert!(!f.saw_tool_call_block());
     }
 
@@ -1861,29 +1871,32 @@ mod tests {
         }
     }
 
-    /// The final text of a turn and its stream, fed one character at a time.
-    fn finished_turn(text: &str, stop: &str, truncated_by_budget: bool) -> (String, String) {
-        let stops = merge_stop_patterns(&[stop], CHAT_STOP_PATTERNS);
+    /// Checks that a finished turn keeps `kept` of its `text`, in the final text
+    /// and in the stream: in one chunk or one character at a time, with tools
+    /// offered or not.
+    fn check_finished_turn(text: &str, stops: &[&str], truncated_by_budget: bool, kept: &str) {
+        let patterns = merge_stop_patterns(stops, CHAT_STOP_PATTERNS);
+        let case = format!("{text:?} with the stops {stops:?}");
 
-        let mut kept = text.to_string();
-        let stopped = truncate_at_first_stop(&mut kept, &stops);
-        trim_partial_stop_suffix(&mut kept, &stops, truncated_by_budget && !stopped);
+        let mut cut = text.to_string();
+        let stopped = cut_at_stop(&mut cut, &patterns, truncated_by_budget);
+        assert_eq!(cut, kept, "{case}");
 
-        let stream = |suppress_tools| {
-            let mut filter =
-                OutputFraming::Plain.streaming_filter(stops.clone(), false, suppress_tools);
-            let mut streamed = String::new();
-            for character in text.chars() {
-                streamed.extend(filter.push(&character.to_string()));
+        let characters: Vec<&str> = text.split_inclusive(|_: char| true).collect();
+        for chunks in [&[text], characters.as_slice()] {
+            for suppress_tools in [false, true] {
+                let mut filter =
+                    OutputFraming::Plain.streaming_filter(patterns.clone(), false, suppress_tools);
+                let mut streamed: String = chunks
+                    .iter()
+                    .filter_map(|chunk| filter.push(chunk))
+                    .collect();
+                assert_eq!(filter.is_stopped(), stopped, "{case}");
+                streamed.extend(filter.finish(truncated_by_budget));
+                assert_eq!(streamed, kept, "{case}, streamed as {chunks:?}");
+                assert_eq!(filter.cumulative_emitted(), kept, "{case}");
             }
-            assert_eq!(filter.is_stopped(), stopped);
-            streamed.extend(filter.finish(truncated_by_budget && !stopped));
-            assert_eq!(filter.cumulative_emitted(), streamed);
-            streamed
-        };
-        let streamed = stream(false);
-        assert_eq!(stream(true), streamed, "with tools offered");
-        (kept, streamed)
+        }
     }
 
     /// The start of a caller's stop is ordinary text in a turn the model ended
@@ -1891,23 +1904,13 @@ mod tests {
     /// final text and in the stream.
     #[test]
     fn a_finished_turn_keeps_text_that_starts_like_a_custom_stop() {
-        for (text, stop, kept) in [
-            ("It needs a GPU", "User:", "It needs a GPU"),
-            ("C#", "###", "C#"),
-            ("Oui, c'est la Ré", "Réponse:", "Oui, c'est la Ré"),
-            // So is the text in front of a stop that completes.
-            ("YESSTOP", "STOP", "YES"),
-            ("xaab", "ab", "xa"),
-            // The start of a tag is text too, whether or not it is a stop.
-            ("x<thin", "<think>", "x<thin"),
-            ("if x <th", "User:", "if x <th"),
-            ("if x <thSTOP", "STOP", "if x <th"),
+        for (text, stop) in [
+            ("It needs a GPU", "User:"),
+            ("C#", "###"),
+            ("Oui, c'est la Ré", "Réponse:"),
+            ("x<thin", "<think>"),
         ] {
-            assert_eq!(
-                finished_turn(text, stop, false),
-                (kept.to_string(), kept.to_string()),
-                "{text:?} with the stop {stop:?}"
-            );
+            check_finished_turn(text, &[stop], false, text);
         }
     }
 
@@ -1915,21 +1918,44 @@ mod tests {
     /// turn inside a chat marker. Neither is part of the text.
     #[test]
     fn a_stop_cut_short_is_not_text() {
-        for (text, stop, truncated_by_budget) in [
-            ("Hello.\nUs", "\nUser:", true),
-            ("Hello.<|im_", "\nUser:", true),
-            ("Hello.<|im_", "\nUser:", false),
+        for (text, stops, truncated_by_budget) in [
+            ("Hello.\nUs", ["\nUser:"].as_slice(), true),
+            ("Hello.<thin", &["<think>"], true),
+            ("Hello.<|im_", &["\nUser:"], true),
+            ("Hello.<|im_", &["\nUser:"], false),
             // Even when the caller lists the marker too.
-            ("Hello.<|im_", "<|im_end|>", false),
-            ("Hello.<thin", "<think>", true),
-            // All of it, though "#" alone starts the stop as well.
-            ("Hello.##", "###", true),
+            ("Hello.<|im_", &["<|im_end|>"], false),
+            // All of it, though "#" alone starts a stop as well.
+            ("Hello.##", &["###"], true),
+            ("Hello.##", &["#x", "###"], true),
+            ("Hello.##", &["###", "#x"], true),
         ] {
-            assert_eq!(
-                finished_turn(text, stop, truncated_by_budget),
-                ("Hello.".to_string(), "Hello.".to_string()),
-                "{text:?} with the stop {stop:?}"
-            );
+            check_finished_turn(text, stops, truncated_by_budget, "Hello.");
+        }
+    }
+
+    /// Text in front of a complete stop is whole, also where it starts like a
+    /// stop or a marker: the turn went on, and not with the rest of it.
+    #[test]
+    fn a_complete_stop_leaves_the_text_before_it_whole() {
+        for (text, stop, kept) in [
+            ("YESSTOP", "STOP", "YES"),
+            ("xaab", "ab", "xa"),
+            ("if x <thSTOP", "STOP", "if x <th"),
+            ("template <\n", "\n", "template <"),
+            ("x<|im_ab", "ab", "x<|im_"),
+        ] {
+            check_finished_turn(text, &[stop], false, kept);
+        }
+    }
+
+    /// The start of a tag is text once the turn is over, whatever ended it. The
+    /// stream used to drop it, and the final text did not.
+    #[test]
+    fn a_finished_turn_keeps_the_start_of_a_tag() {
+        for text in ["if x <th", "Hello.<|channel>tho", "Hello.<tool_"] {
+            check_finished_turn(text, &["User:"], false, text);
+            check_finished_turn(text, &["User:"], true, text);
         }
     }
 
@@ -2781,23 +2807,5 @@ mod tests {
         let mut f = StreamingTextFilter::new(vec!["B".to_string(), "A".to_string()]);
         assert_eq!(f.push("xAyBz"), Some("x".to_string()));
         assert_eq!(f.cumulative_emitted(), "x");
-    }
-
-    /// Text before the stop that could be the start of a caller's stop is
-    /// emitted with it, as the final-text cleanup keeps it. The start of a
-    /// chat marker stays held back, as the cleanup trims it.
-    #[test]
-    fn streaming_filter_holds_only_a_partial_marker_left_before_the_stop() {
-        for (chunk, kept) in [("xaab", "xa"), ("x<|im_ab", "x")] {
-            let stops = ["ab", "<|im_end|>"];
-            let mut f = StreamingTextFilter::new(stops.map(str::to_string).to_vec());
-            assert_eq!(f.push(chunk), Some(kept.to_string()));
-            assert_eq!(f.cumulative_emitted(), kept);
-
-            let mut text = chunk.to_string();
-            assert!(truncate_at_first_stop(&mut text, &stops));
-            trim_partial_stop_suffix(&mut text, &stops, false);
-            assert_eq!(text, kept);
-        }
     }
 }

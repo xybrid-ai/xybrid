@@ -308,6 +308,61 @@ fn answers_keep_an_end_that_starts_like_a_stop() {
     whole_stream("generate_raw_streaming", &chunks);
 }
 
+/// Wherever the budget cuts an answer short, the stream adds up to the text.
+/// Both drop all of a stop it ends inside, and keep the start of a tag: "##"
+/// came back as "#", and "<th" was not streamed.
+#[test]
+fn an_answer_cut_short_is_streamed_as_returned() {
+    let Some(model_dir) = functiongemma_dir() else {
+        return;
+    };
+    let backend = functiongemma(&model_dir, false);
+    let messages = [ChatMessage::user("Say it.")];
+    for (answer, stops, cut_short) in [
+        ("Set ##", ["#x", "###"], "Set"),
+        ("if x <th", ["User:", "STOP"], "if x <th"),
+    ] {
+        let grammar = format!(r#"root ::= "{answer}""#);
+        for raw in [false, true] {
+            // A token writes at least one character, and the last one ends the
+            // turn.
+            let outputs: Vec<GenerationOutput> = (1..=answer.len() + 1)
+                .map(|max_tokens| {
+                    let config = constrained(&grammar, max_tokens, &stops);
+                    let mut chunks: Vec<PartialToken> = Vec::new();
+                    let on_token = collect_into(&mut chunks);
+                    let output = if raw {
+                        backend.generate_raw_streaming(RAW_PROMPT, &config, on_token)
+                    } else {
+                        backend.generate_streaming(&messages, &config, on_token)
+                    }
+                    .expect("streaming generation succeeds");
+                    let streamed: String =
+                        chunks.iter().map(|chunk| chunk.token.as_str()).collect();
+                    assert_eq!(
+                        streamed.trim(),
+                        output.text,
+                        "{answer:?} within {max_tokens} tokens"
+                    );
+                    output
+                })
+                .collect();
+
+            let last = outputs.last().expect("a budget of one token ran");
+            assert_eq!(
+                (last.text.as_str(), last.finish_reason.as_str()),
+                (answer, "stop")
+            );
+            // The longest answer cut short lacks only the token that ends it.
+            let longest = outputs
+                .iter()
+                .rfind(|output| output.finish_reason == "length")
+                .expect("a budget of one token cuts the answer short");
+            assert_eq!(longest.text, cut_short);
+        }
+    }
+}
+
 /// A grammar converted from a JSON Schema leaves room for the whitespace the
 /// model writes. FunctionGemma writes `"day": "Friday"` as `":` then ` "`; when
 /// the converter allowed no whitespace at all, that token was banned, greedy
