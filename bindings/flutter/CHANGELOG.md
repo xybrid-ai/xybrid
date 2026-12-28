@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.25.1
+
+* No changes to the Flutter SDK. The version follows the other Xybrid SDKs.
+
 ## 0.25.0
 
 * Updated the native llama.cpp runtime to v1.2.0.

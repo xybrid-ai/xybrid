@@ -139,7 +139,7 @@ xybrid run --model kokoro-82m --input-text "国破山河在，城春草木深" -
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.25.0
+  xybrid_flutter: ^0.25.1
 ```
 
 **运行模型：**
@@ -156,7 +156,7 @@ final result = await model.run(XybridEnvelope.text('国破山河在，城春草�
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.25.0")
+    implementation("ai.xybrid:xybrid-kotlin:0.25.1")
 }
 ```
 
@@ -187,7 +187,7 @@ val pcm = result.audioBytes // 24 kHz 单声道 PCM16，小端序
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.0")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.1")
 ]
 ```
 
@@ -236,7 +236,7 @@ var result = model.Run(Envelope.Text("国破山河在，城春草木深"));
 
 ```toml
 [dependencies]
-xybrid = "0.25.0"
+xybrid = "0.25.1"
 ```
 
 **运行模型：**

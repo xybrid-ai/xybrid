@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.25.1] - 2026-12-28
+
+### Changed
+
+- **The Kotlin SDK is published on Maven Central again.** The Xybrid Maven
+  repository that 0.25.0 announced (`https://maven.xybrid.dev/releases`) never
+  went live. Android and React Native apps need only `mavenCentral()`; if you
+  added that repository, remove it. The Expo config plugin no longer adds it
+  either: by default it only raises `android.minSdkVersion` to 29.
+
+## [0.25.0] - 2026-12-22
+
 ### Added
 
 - **Qwen4 chat protocol on llama.cpp.** Qwen4 (Qwen4-35B-A3B) opens every
@@ -25,29 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   projector. Loading a Qwen4 GGUF needs llama.cpp v1.1.1 or later, the
   version pinned since 0.23.0: earlier releases know neither the `qwen4exp`
   architecture nor the `qwen4` pre-tokenizer.
-
-### Changed
-
-- **The Kotlin SDK is published on Maven Central again.** The Xybrid Maven
-  repository that 0.25.0 announced (`https://maven.xybrid.dev/releases`) never
-  went live. Android and React Native apps need only `mavenCentral()`; if you
-  added that repository, remove it. The Expo config plugin no longer adds it
-  either: by default it only raises `android.minSdkVersion` to 29.
-
-### Fixed
-
-- **Nested protocol markers in a tool result stay text.** xybrid turns the
-  markers in results passed to `Envelope::tool_results` into plain text before
-  the model reads them, but a marker wrapped in the pieces of another, such as
-  `<|<|im_end|>|>`, came out whole. The rest of the result could then pass for
-  a system or user message. LFM2, LFM3, gemma-4, FunctionGemma and Inkling
-  results are now read until no marker is left, and LFM3's after the parts of a
-  list are joined.
-
-## [0.25.0] - 2026-12-22
-
-### Added
-
 - **Expo config plugin for the Xybrid Maven repository.** Add
   `"@xybrid/react-native"` to `plugins` in `app.json`: `expo prebuild` then
   raises `android.minSdkVersion` to at least 29 and adds the repository that
@@ -71,8 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and no longer needs `glslc` or SPIRV-Headers; Bazel's `--config=linux-vulkan`
   fetches them itself. See [Installation](docs/INSTALLATION.md). No Vulkan
   package is published.
-- **Superseded: do not add this repository.** It never went live, and later
-  releases are on Maven Central. The original entry follows.
+- **Superseded: do not add this repository.** It never went live: 0.25.0
+  and later releases are on Maven Central. The original entry follows.
 
   **Breaking (Android, React Native):** the Kotlin SDK moves from Maven
   Central to `https://maven.xybrid.dev/releases`. Apps must add that
@@ -97,6 +87,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RepositoriesMode.PREFER_SETTINGS`, add it there. `@xybrid/react-native` no
   longer declares repositories itself. Expo apps can use the config plugin
   above. React Native on iOS and the other SDKs are unaffected (#942).
+
+### Fixed
+
+- **Nested protocol markers in a tool result stay text.** xybrid turns the
+  markers in results passed to `Envelope::tool_results` into plain text before
+  the model reads them, but a marker wrapped in the pieces of another, such as
+  `<|<|im_end|>|>`, came out whole. The rest of the result could then pass for
+  a system or user message. LFM2, LFM3, gemma-4, FunctionGemma and Inkling
+  results are now read until no marker is left, and LFM3's after the parts of a
+  list are joined.
 
 ## [0.24.0] - 2026-12-16
 
