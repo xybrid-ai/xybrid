@@ -9,6 +9,7 @@
 //! 4. For ONNX models: inspecting input/output tensor names and shapes via ort
 //! 5. Falling back to a generic template if auto-detection fails
 
+use crate::gguf_files::{gguf_model_parts, is_gguf_companion};
 use crate::model::{SdkError, SdkResult};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -71,7 +72,7 @@ pub fn inspect_and_generate(
     // 4. Inspect model files for metadata
     let gguf_info = model_files
         .iter()
-        .find(|f| f.format == ModelFormat::Gguf && !is_gguf_companion_filename(&f.filename))
+        .find(|f| f.format == ModelFormat::Gguf && !is_gguf_companion(&f.filename))
         .map(|f| read_gguf_metadata(&dir.join(&f.filename)))
         .transpose()?
         .flatten();
@@ -104,7 +105,7 @@ pub fn inspect_and_generate(
     let all_files = list_model_files(dir);
 
     // 8. Build metadata from collected info
-    let metadata = build_metadata(
+    let mut metadata = build_metadata(
         &model_id,
         &model_files,
         model_card.as_ref(),
@@ -115,6 +116,7 @@ pub fn inspect_and_generate(
         &all_files,
         dir,
     );
+    list_split_model_parts(&mut metadata, &model_files);
 
     Ok((metadata, task_inference))
 }
@@ -432,7 +434,78 @@ pub(crate) struct ModelFileInfo {
     pub size_bytes: u64,
 }
 
+/// Find the model files in `dir`, best candidate first.
+///
+/// Looks at the top level of `dir`. Only when no model is there does it look
+/// for GGUF files in subdirectories, where some Hugging Face repositories keep
+/// one folder per quantization; those are named by their path below `dir`.
 fn detect_model_files(dir: &Path) -> Vec<ModelFileInfo> {
+    let mut files = detect_top_level_model_files(dir);
+    let has_model = files
+        .iter()
+        .any(|file| file.format != ModelFormat::Gguf || !is_gguf_companion(&file.filename));
+    if !has_model {
+        files.extend(
+            list_snapshot_files(dir)
+                .into_iter()
+                .filter(|path| {
+                    path.contains('/')
+                        && path.ends_with(".gguf")
+                        // Other cached revisions live in hidden directories.
+                        && !path.split('/').any(|component| component.starts_with('.'))
+                })
+                .filter_map(|filename| {
+                    let metadata = std::fs::metadata(dir.join(&filename)).ok()?;
+                    metadata.is_file().then_some(ModelFileInfo {
+                        filename,
+                        format: ModelFormat::Gguf,
+                        size_bytes: metadata.len(),
+                    })
+                }),
+        );
+    }
+    sort_model_files(&mut files);
+    files
+}
+
+/// Recursively list the files under `dir` as repo-relative paths (POSIX
+/// separators), sorted for determinism.
+///
+/// Symlink entries are listed even when their target is missing, so callers
+/// can distinguish "snapshot has this file" (entry present) from "the file's
+/// payload is actually readable" (see the completeness check in
+/// `cache::hf_shared::select_snapshot_files`).
+pub(crate) fn list_snapshot_files(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if file_type.is_dir() {
+                walk(&entry.path(), &relative, out);
+            } else if file_type.is_file() || file_type.is_symlink() {
+                out.push(relative);
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    walk(dir, "", &mut files);
+    files
+}
+
+fn detect_top_level_model_files(dir: &Path) -> Vec<ModelFileInfo> {
     let mut files = Vec::new();
 
     let entries = match std::fs::read_dir(dir) {
@@ -476,7 +549,14 @@ fn detect_model_files(dir: &Path) -> Vec<ModelFileInfo> {
         });
     }
 
-    // Sort GGUF files by quantization preference (Q4_K_M first), others by size descending.
+    files
+}
+
+/// Sort GGUF files by quantization preference (Q4_K_M first), others by size descending.
+///
+/// Equal preference falls back to the name, which puts the first part of a
+/// split model, the one llama.cpp loads from, ahead of the others.
+fn sort_model_files(files: &mut [ModelFileInfo]) {
     // This ensures auto-generation picks the best edge-friendly variant, not the largest.
     const GGUF_QUANT_PREFERENCE: &[&str] = &[
         "Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_M", "Q5_K_S", "Q6_K", "Q8_0", "Q1_0", "F16", "BF16",
@@ -494,13 +574,32 @@ fn detect_model_files(dir: &Path) -> Vec<ModelFileInfo> {
                 .iter()
                 .position(|q| b.filename.to_uppercase().contains(q))
                 .unwrap_or(usize::MAX);
-            rank_a.cmp(&rank_b)
+            rank_a
+                .cmp(&rank_b)
+                .then_with(|| a.filename.cmp(&b.filename))
         } else {
             // Non-GGUF: sort by size descending (largest first)
             b.size_bytes.cmp(&a.size_bytes)
         }
     });
-    files
+}
+
+/// Lists every detected part of a split GGUF in `files`, not only the first.
+fn list_split_model_parts(metadata: &mut ModelMetadata, model_files: &[ModelFileInfo]) {
+    let Some(first) = metadata
+        .files
+        .first()
+        .filter(|file| file.ends_with(".gguf"))
+    else {
+        return;
+    };
+    let other_parts: Vec<String> = gguf_model_parts(first)
+        .into_iter()
+        .filter(|part| {
+            !metadata.files.contains(part) && model_files.iter().any(|file| file.filename == *part)
+        })
+        .collect();
+    metadata.files.splice(1..1, other_parts);
 }
 
 // ============================================================================
@@ -555,11 +654,6 @@ fn set_transcribe_template(metadata: &mut ModelMetadata, model_file: &str) {
 
 fn is_vision_projector_filename(filename: &str) -> bool {
     filename.to_ascii_lowercase().contains("mmproj")
-}
-
-fn is_gguf_companion_filename(filename: &str) -> bool {
-    let filename = filename.to_ascii_lowercase();
-    filename.contains("mmproj") || filename.contains("drafter") || filename.contains("dspark")
 }
 
 // GGUF value types
@@ -1138,9 +1232,7 @@ fn build_metadata(
 ) -> ModelMetadata {
     let primary = model_files
         .iter()
-        .find(|file| {
-            file.format != ModelFormat::Gguf || !is_gguf_companion_filename(&file.filename)
-        })
+        .find(|file| file.format != ModelFormat::Gguf || !is_gguf_companion(&file.filename))
         .unwrap_or(&model_files[0]);
 
     // Determine task: prefer task inference, then model card, then tags
@@ -2478,6 +2570,48 @@ mod tests {
             }
             other => panic!("Expected LiteRtLm execution template, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn split_model_in_a_subdirectory_is_the_model_not_its_projector() {
+        let first = "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
+        let second = "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf";
+        let dir = TempDir::new().unwrap();
+        for file in [
+            second,
+            first,
+            "mmproj-BF16.gguf",
+            // Left behind by an SDK that took the drafter for the model.
+            "MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf",
+            // Another cached revision of the same repository.
+            ".revisions/abc/Qwen4-35B-A3B-Q4_K_M.gguf",
+        ] {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"dummy gguf").unwrap();
+        }
+
+        let (metadata, _) = generate_metadata(dir.path(), "unsloth/Qwen4-35B-A3B-GGUF").unwrap();
+
+        assert_eq!(metadata.files, [first, second]);
+        match metadata.execution_template {
+            xybrid_core::execution::ExecutionTemplate::Gguf { model_file, .. } => {
+                assert_eq!(model_file, first);
+            }
+            other => panic!("Expected Gguf execution template, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_top_level_model_hides_gguf_files_in_subdirectories() {
+        let dir = TempDir::new().unwrap();
+        std::fs::create_dir(dir.path().join("other")).unwrap();
+        std::fs::write(dir.path().join("model-Q8_0.gguf"), b"dummy").unwrap();
+        std::fs::write(dir.path().join("other/model-Q4_K_M.gguf"), b"dummy").unwrap();
+
+        let (metadata, _) = generate_metadata(dir.path(), "org/model").unwrap();
+
+        assert_eq!(metadata.files, ["model-Q8_0.gguf"]);
     }
 
     #[test]

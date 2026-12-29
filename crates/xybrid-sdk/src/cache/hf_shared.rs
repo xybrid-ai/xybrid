@@ -34,6 +34,7 @@
 //! [`find_shared_snapshot`] is a stub returning `None`, keeping their
 //! behavior unchanged.
 
+use crate::metadata_gen::list_snapshot_files;
 use std::path::{Path, PathBuf};
 
 /// A snapshot of a model repo found in the shared Hugging Face hub cache.
@@ -396,43 +397,6 @@ fn is_model_weight_file(filename: &str) -> bool {
     filename.ends_with(".gguf") || filename.ends_with(".onnx") || filename.ends_with(".safetensors")
 }
 
-/// Recursively list the files under `dir` as repo-relative paths (POSIX
-/// separators), sorted for determinism.
-///
-/// Symlink entries are listed even when their target is missing, so callers
-/// can distinguish "snapshot has this file" (entry present) from "the file's
-/// payload is actually readable" (see the completeness check in
-/// [`select_snapshot_files`]).
-pub(crate) fn list_snapshot_files(dir: &Path) -> Vec<String> {
-    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = entries.flatten().collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let relative = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
-            if file_type.is_dir() {
-                walk(&entry.path(), &relative, out);
-            } else if file_type.is_file() || file_type.is_symlink() {
-                out.push(relative);
-            }
-        }
-    }
-
-    let mut files = Vec::new();
-    walk(dir, "", &mut files);
-    files
-}
-
 /// Run the same file-selection pipeline the network download path uses
 /// against a shared-cache snapshot, and return the selected files only when
 /// every one of them is a readable file inside the snapshot.
@@ -464,7 +428,7 @@ pub(crate) fn select_snapshot_files(
     let gguf_files: Vec<&str> = all_gguf_files
         .iter()
         .copied()
-        .filter(|filename| !crate::model::is_gguf_companion(filename))
+        .filter(|filename| !crate::gguf_files::is_gguf_companion(filename))
         .collect();
 
     // Mirrors the download path's guard: companion-only snapshots (e.g. an

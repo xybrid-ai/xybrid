@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Split GGUF models load straight from Hugging Face.** The SDK downloaded only
+  the first part of a model published in several files, such as
+  `ggml-org/Qwen4-35B-A3B-GGUF`. It now downloads every part, and names the
+  missing ones when a repository is incomplete. Models kept in a subfolder, such
+  as `unsloth/Qwen4-35B-A3B-GGUF`, are found too.
+- **Draft files are no longer mistaken for the model.** Loading from Hugging
+  Face skips separate DFlash and MTP files. A copy cached with the wrong or an
+  incomplete model is rebuilt on the next load.
+
 ## [0.25.1] - 2026-12-28
 
 ### Changed
