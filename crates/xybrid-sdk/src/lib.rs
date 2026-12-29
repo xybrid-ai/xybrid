@@ -161,6 +161,7 @@ pub mod cache;
 mod ci;
 pub mod device;
 pub mod download;
+mod gguf_files;
 pub mod llm;
 pub mod metadata_gen;
 pub mod model;
