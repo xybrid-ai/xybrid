@@ -1515,24 +1515,48 @@ fn cached_gguf_model_is_complete(dir: &Path) -> bool {
         || missing_gguf_parts(model_file, |part| dir.join(part).is_file()).is_empty()
 }
 
-/// Whether a commit-keyed cached copy can be loaded as it is.
-///
 /// Drops the metadata of a copy that names the wrong or an incomplete model,
-/// so refilling the directory generates it again.
+/// so filling the directory generates it again. Returns whether it did so.
 #[cfg(feature = "huggingface")]
-fn cached_huggingface_revision_is_usable(dir: &Path) -> bool {
-    if !cached_gguf_model_is_complete(dir) {
-        log::warn!(
-            target: "xybrid_sdk",
-            "Cached copy at {} does not hold a complete language model; rebuilding it",
-            dir.display()
-        );
-        if let Err(e) = std::fs::remove_file(dir.join("model_metadata.json")) {
-            log::warn!(target: "xybrid_sdk", "Failed to remove stale metadata in {}: {}", dir.display(), e);
-        }
+fn drop_incomplete_model_metadata(dir: &Path) -> bool {
+    if cached_gguf_model_is_complete(dir) {
         return false;
     }
-    crate::cache::hf_shared::remove_dangling_files(dir) == 0
+    log::warn!(
+        target: "xybrid_sdk",
+        "Cached copy at {} does not hold a complete language model; rebuilding it",
+        dir.display()
+    );
+    if let Err(e) = std::fs::remove_file(dir.join("model_metadata.json")) {
+        log::warn!(target: "xybrid_sdk", "Failed to remove stale metadata in {}: {}", dir.display(), e);
+    }
+    true
+}
+
+/// Whether a commit-keyed cached copy can be loaded as it is.
+#[cfg(feature = "huggingface")]
+fn cached_huggingface_revision_is_usable(dir: &Path) -> bool {
+    !drop_incomplete_model_metadata(dir) && crate::cache::hf_shared::remove_dangling_files(dir) == 0
+}
+
+/// Empties the unpinned copy in a repository's cache directory.
+///
+/// The same directory holds the cached revisions and their references in
+/// hidden entries, which stay.
+#[cfg(feature = "huggingface")]
+fn clear_unpinned_huggingface_copy(repo_dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(repo_dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn huggingface_materialized_cache_dir(
@@ -2930,6 +2954,7 @@ impl ModelLoader {
                 variant,
             );
             std::fs::create_dir_all(&cache_dir)?;
+            drop_incomplete_model_metadata(&cache_dir);
             let shared_files: Vec<&str> = shared_files.iter().map(String::as_str).collect();
             crate::cache::hf_shared::materialize_from_shared(&snapshot, &shared_files, &cache_dir)
                 .map_err(|e| {
@@ -3030,10 +3055,10 @@ impl ModelLoader {
                 // would mix commits in one directory. This unpinned dir is
                 // not commit-keyed, so the only safe repair is rebuilding it
                 // from scratch at a single resolved commit.
-                if let Err(e) = std::fs::remove_dir_all(&cache_dir) {
+                if let Err(e) = clear_unpinned_huggingface_copy(&cache_dir) {
                     log::warn!(
                         target: "xybrid_sdk",
-                        "Failed to remove corrupt cache dir {}: {}",
+                        "Failed to clear corrupt cache dir {}: {}",
                         cache_dir.display(),
                         e
                     );
@@ -3277,6 +3302,7 @@ impl ModelLoader {
 
         // Create cache directory
         std::fs::create_dir_all(&cache_dir)?;
+        drop_incomplete_model_metadata(&cache_dir);
 
         // Shared Hugging Face cache snapshot at the exact commit the Hub API
         // just resolved, if the user already has one (via `huggingface-cli
@@ -7283,6 +7309,28 @@ mod tests {
 
         cache("model-Q4_K_M.gguf");
         assert!(cached_huggingface_revision_is_usable(dir.path()));
+    }
+
+    #[cfg(feature = "huggingface")]
+    #[test]
+    fn clearing_the_unpinned_copy_keeps_cached_revisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = [".repo-id", ".refs/main", ".revisions/abc/model.gguf"];
+        let cleared = ["model_metadata.json", "MTP/dflash-model.gguf"];
+        for file in kept.iter().chain(&cleared) {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+
+        clear_unpinned_huggingface_copy(dir.path()).unwrap();
+
+        for file in kept {
+            assert!(dir.path().join(file).exists(), "{file}");
+        }
+        for file in cleared {
+            assert!(!dir.path().join(file).exists(), "{file}");
+        }
     }
 
     #[test]
