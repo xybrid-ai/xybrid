@@ -140,7 +140,7 @@ jobs:
 
       - name: Install LLVM and NASM (Windows)
         if: matrix.platform == 'windows'
-        run: choco install llvm nasm
+        run: choco install llvm nasm --require-checksums
 
       - name: Add NASM to PATH (Windows)
         if: matrix.platform == 'windows'

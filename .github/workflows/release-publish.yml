@@ -118,7 +118,15 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="$INPUT_TAG"
           else
-            TAG="${HEAD_REF#release/}"
+            # The tag names the version the merge commit's manifest carries,
+            # not the text of the branch name. release-prep already holds the
+            # two equal.
+            TAG="v$(git show "${MERGE_SHA}:Cargo.toml" |
+              sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p')"
+            if [ "release/${TAG}" != "$HEAD_REF" ]; then
+              echo "::error::The merged branch ${HEAD_REF} does not match ${TAG}, the version in ${MERGE_SHA}'s Cargo.toml."
+              exit 1
+            fi
           fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Expected a versioned release tag, for example v0.22.0."

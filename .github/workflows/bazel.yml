@@ -435,7 +435,7 @@ jobs:
           echo "resolved windows bolt DLL: $DLL"
           file "$DLL"
           file "$DLL" | grep -q 'PE32+.*x86-64' || { echo "NOT a PE32+ x86-64 DLL"; exit 1; }
-          python3 -m pip install --quiet --user pefile
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
           # Two namespaces here, and boltffi 0.29 only renamed one of them:
           # crate exports gained a `boltffi_function_<crate>_` prefix, while the
           # Bolt runtime ABI (free_buf, last_error_message) kept its flat names.
@@ -826,7 +826,7 @@ jobs:
           echo "resolved import library: $IMPLIB"
           file "$DLL"
           file "$DLL" | grep -q 'PE32+.*x86-64' || { echo "NOT a PE32+ x86-64 DLL"; exit 1; }
-          python3 -m pip install --quiet --user pefile
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
           # vcruntime140_1.dll (the x64 C++ exception handler, pulled in since
           # llama.cpp v0.6.0) ships in the same VC++ redistributable as the two
           # required DLLs, and Flutter's Windows deployment docs already have

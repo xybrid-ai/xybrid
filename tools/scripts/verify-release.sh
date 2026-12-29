@@ -238,14 +238,13 @@ test_flutter() {
     # not, give a clear diagnostic (pub.dev mirror sync, or the manual
     # `flutter pub publish -f` hasn't been done yet) rather than letting
     # the failure surface as an opaque pubspec.lock-not-found parse error.
-    local pub_version
-    pub_version=$(curl -sf "https://pub.dev/api/packages/xybrid_flutter" 2>/dev/null \
-                  | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["latest"]["version"])' 2>/dev/null \
-                  || echo "")
+    local pub_info="$WORK/xybrid_flutter.json" pub_version=""
+    if curl -sf -o "$pub_info" "https://pub.dev/api/packages/xybrid_flutter" 2>/dev/null; then
+        pub_version=$(jq -r '.latest.version' "$pub_info" 2>/dev/null || echo "")
+    fi
     if [ -n "$pub_version" ] && [ "$pub_version" != "$VERSION" ]; then
         # Check whether the requested version exists at all (not just as latest).
-        if ! curl -sf "https://pub.dev/api/packages/xybrid_flutter" 2>/dev/null \
-             | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if any(v['version']=='$VERSION' for v in d.get('versions',[])) else 1)" 2>/dev/null; then
+        if ! jq -e --arg v "$VERSION" 'any(.versions[]?; .version == $v)' "$pub_info" >/dev/null 2>&1; then
             DETAIL[flutter]="xybrid_flutter ${VERSION} not on pub.dev yet (latest = ${pub_version}); awaiting manual \`flutter pub publish -f\` or pub.dev mirror sync"
             return 1
         fi
@@ -348,7 +347,7 @@ EOF
 run_or_skip spm     "$RUN_SPM"     "command -v swift"      test_spm
 run_or_skip ios     "$RUN_IOS"     "command -v xcodebuild" test_ios
 run_or_skip cargo   "$RUN_CARGO"   "command -v cargo"      test_cargo
-run_or_skip flutter "$RUN_FLUTTER" "command -v flutter"    test_flutter
+run_or_skip flutter "$RUN_FLUTTER" "command -v flutter && command -v jq" test_flutter
 run_or_skip maven   "$RUN_MAVEN"   "command -v gradle"     test_maven
 
 echo "════════════════════════════════════════════════════════════════════"
