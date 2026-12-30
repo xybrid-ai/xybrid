@@ -1,0 +1,25 @@
+bindings/apple/README.md
+  s_2c57a95e7f4470::t_392866aa8b9258 522-523,561-567
+bindings/apple/Tests/XybridTests/SpeechRuntimeTests.swift
+  s_2c57a95e7f4470::t_27f18296fb9728 10-12,26-28,32-33,35-37,220,227-244,355-376
+bindings/kotlin/consumer-smoke/app/src/androidTest/kotlin/ai/xybrid/smoke/SpeechDeviceTest.kt
+  s_2c57a95e7f4470::t_2029b3ba2189b1 13,27-33,54-59,62,66-79
+tools/scripts/tests/test_verify_zzz_apple.py
+  s_2c57a95e7f4470::t_af4b015b7da240 759-760,762
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "8df7d9e341c8e473d9ce4b8ddda27d03fe1df96c",
+  "prompts": {},
+  "sessions": {
+    "s_2c57a95e7f4470": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5de8b3f9-7003-4adf-8685-52bb406ff45b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
