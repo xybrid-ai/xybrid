@@ -1,0 +1,47 @@
+CHANGELOG.md
+  s_2c57a95e7f4470::t_b8f511fede3bab 12-24,27-29,35-36,40-42,47-50
+README.ja-JP.md
+  s_2c57a95e7f4470::t_3cb15823d9a3a1 364
+README.md
+  s_2c57a95e7f4470::t_f2b9c2aed3e8bf 394
+README.zh-CN.md
+  s_2c57a95e7f4470::t_3c0c5e84f54ffa 361
+bindings/apple/README.md
+  s_2c57a95e7f4470::t_1f274af5796c40 125-128,131,133,136-147
+bindings/flutter/CHANGELOG.md
+  s_2c57a95e7f4470::t_51c038cd3d615a 6-14
+bindings/kotlin/README.md
+  s_2c57a95e7f4470::t_b18c51bcca6f26 157-158,161-162,165-175
+bindings/react-native/README.md
+  s_2c57a95e7f4470::t_a28025a38091ab 347-352,355-358
+docs/content/docs/(integration)/sdks/android.mdx
+  s_2c57a95e7f4470::t_9c774ed2c6ad69 325-332
+docs/content/docs/(integration)/sdks/android.zh.mdx
+  s_2c57a95e7f4470::t_e2d25eebd2886f 296-302
+docs/content/docs/(integration)/sdks/ios.mdx
+  s_2c57a95e7f4470::t_9a39588dbcb231 371-379
+docs/content/docs/(integration)/sdks/ios.zh.mdx
+  s_2c57a95e7f4470::t_3cc66bfe3671f5 335-342
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_2c57a95e7f4470::t_ffd1f218f8b882 128-130
+docs/sdk/PHONON.md
+  s_2c57a95e7f4470::t_5ad2952dec4c1e 45-48,51-57,64-65,79,190-192,198-222,226-227,230,233-235,238-239,244-264,333-337,353-373,440-448,461-463
+docs/telemetry/registry.md
+  s_2c57a95e7f4470::t_1da974f954c47b 181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "4f63d45ae6775064ec3a6d6af5bc9cbfc301994e",
+  "prompts": {},
+  "sessions": {
+    "s_2c57a95e7f4470": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5de8b3f9-7003-4adf-8685-52bb406ff45b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
