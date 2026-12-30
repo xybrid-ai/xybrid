@@ -338,6 +338,7 @@ pub(crate) fn pending_load_label(runtime: &dyn ModelRuntime, path: &Path) -> Opt
     let label = match runtime.name() {
         "whispercpp" => "whispercpp",
         "transcribecpp" => "transcribecpp",
+        "tinyasr" => "tinyasr",
         "zzz" => "zzz",
         "candle" => "candle",
         _ => return None,
@@ -611,6 +612,8 @@ impl TemplateExecutor {
             ExecutionTemplate::GgmlWhisper { model_file, .. } => ("whispercpp", model_file),
             #[cfg(feature = "asr-transcribecpp")]
             ExecutionTemplate::TranscribeCpp { model_file } => ("transcribecpp", model_file),
+            #[cfg(feature = "asr-tinyasr")]
+            ExecutionTemplate::TinyAsr { model_file, .. } => ("tinyasr", model_file),
             #[cfg(feature = "tts-zzz")]
             ExecutionTemplate::ZzzEmbed { model_file, .. } => ("zzz", model_file),
             #[cfg(feature = "tts-zzz")]
@@ -948,8 +951,8 @@ impl TemplateExecutor {
         // Gated rather than always-declared-and-never-assigned: without the
         // feature there is no arm to set it, and an unconditional `mut` binding
         // would be an unused-mut lint the crate would then have to silence.
-        #[cfg(feature = "asr-whispercpp")]
-        let mut whisper_defaults: Option<Vec<(String, String)>> = None;
+        #[cfg(any(feature = "asr-whispercpp", feature = "asr-tinyasr"))]
+        let mut asr_defaults: Option<Vec<(String, String)>> = None;
 
         let (runtime_type, model_file) = match &metadata.execution_template {
             #[cfg(feature = "candle")]
@@ -1049,7 +1052,7 @@ impl TemplateExecutor {
                 if *translate {
                     defaults.push(("task".to_string(), "translate".to_string()));
                 }
-                whisper_defaults = Some(defaults);
+                asr_defaults = Some(defaults);
 
                 ("whispercpp", model_file.clone())
             }
@@ -1067,6 +1070,22 @@ impl TemplateExecutor {
             ExecutionTemplate::TranscribeCpp { .. } => {
                 return Err(AdapterError::RuntimeError(
                     "TranscribeCpp execution requires the 'asr-transcribecpp' feature".to_string(),
+                ));
+            }
+            #[cfg(feature = "asr-tinyasr")]
+            ExecutionTemplate::TinyAsr {
+                model_file,
+                vad_file,
+                language,
+            } => {
+                self.prepare_tinyasr(vad_file);
+                asr_defaults = Some(vec![("language".to_string(), language.clone())]);
+                ("tinyasr", model_file.clone())
+            }
+            #[cfg(not(feature = "asr-tinyasr"))]
+            ExecutionTemplate::TinyAsr { .. } => {
+                return Err(AdapterError::RuntimeError(
+                    "TinyAsr execution requires the 'asr-tinyasr' feature".to_string(),
                 ));
             }
             #[cfg(feature = "tts-zzz")]
@@ -1144,10 +1163,10 @@ impl TemplateExecutor {
             // Standard execution path
             debug!(target: "xybrid_core", "Using standard execution path");
             #[cfg_attr(
-                not(feature = "asr-whispercpp"),
+                not(any(feature = "asr-whispercpp", feature = "asr-tinyasr")),
                 expect(
                     unused_mut,
-                    reason = "only the whisper.cpp arm below mutates the envelope metadata"
+                    reason = "only the ASR arm below mutates the envelope metadata"
                 )
             )]
             let mut runtime_input = preprocessed.to_envelope()?;
@@ -1158,12 +1177,12 @@ impl TemplateExecutor {
             //
             // The restore step is necessary because `to_envelope()` builds a
             // fresh envelope from the preprocessed payload and does not carry
-            // the input's metadata across. Scoped to the whisper path rather
-            // than done unconditionally: the other runtimes have never seen
+            // the input's metadata across. Scoped to the runtimes that
+            // read request options rather than done unconditionally: the other runtimes have never seen
             // request metadata here, and widening that silently would change
             // behaviour well beyond ASR.
-            #[cfg(feature = "asr-whispercpp")]
-            if let Some(defaults) = whisper_defaults {
+            #[cfg(any(feature = "asr-whispercpp", feature = "asr-tinyasr"))]
+            if let Some(defaults) = asr_defaults {
                 for (key, value) in &input.metadata {
                     runtime_input.metadata.insert(key.clone(), value.clone());
                 }
@@ -1200,7 +1219,7 @@ impl TemplateExecutor {
         // metadata alongside the postprocessed text.
         let metadata_keys: &[&str] = match runtime_type {
             "whispercpp" => &[Envelope::DETECTED_LANGUAGE_METADATA_KEY],
-            "transcribecpp" => &[
+            "transcribecpp" | "tinyasr" => &[
                 Envelope::TRANSCRIPT_TIMESTAMPS_METADATA_KEY,
                 Envelope::TRANSCRIPT_TIMESTAMPS_ERROR_METADATA_KEY,
             ],
@@ -3495,6 +3514,24 @@ impl TemplateExecutor {
     }
 
     /// Resolve Phonon template defaults and request overrides before opening or reusing a session.
+    /// Registers a TinyASR runtime for the bundle's VAD model, keeping the
+    /// current one, and its loaded weights, when it already uses that file.
+    #[cfg(feature = "asr-tinyasr")]
+    fn prepare_tinyasr(&mut self, vad_file: &str) {
+        use crate::runtime_adapter::TinyAsrRuntime;
+        let vad_path = Path::new(&self.base_path).join(vad_file);
+        let current = self.runtimes.get("tinyasr").is_some_and(|runtime| {
+            runtime
+                .as_any()
+                .downcast_ref::<TinyAsrRuntime>()
+                .is_none_or(|runtime| runtime.vad_path() == vad_path)
+        });
+        if !current {
+            self.runtimes
+                .insert("tinyasr".into(), Box::new(TinyAsrRuntime::new(vad_path)));
+        }
+    }
+
     #[cfg(feature = "tts-zzz")]
     fn prepare_phonon(
         &mut self,
@@ -5723,6 +5760,24 @@ mod tests {
             }
             other => panic!("expected MissingArtifact for missing mmproj, got {other:?}"),
         }
+    }
+
+    #[cfg(not(feature = "asr-tinyasr"))]
+    #[test]
+    fn tinyasr_bundle_requires_the_opt_in_backend() {
+        let metadata = test_model_metadata(ExecutionTemplate::TinyAsr {
+            model_file: "en.tzf".into(),
+            vad_file: "vad.onnx".into(),
+            language: "en".into(),
+        });
+        let input = Envelope::new(EnvelopeKind::Audio(Vec::new()));
+        let mut executor = TemplateExecutor::new(".");
+
+        assert!(!executor.is_model_loaded(&metadata));
+        let error = executor.execute(&metadata, &input, None).unwrap_err();
+        assert!(
+            matches!(error, AdapterError::RuntimeError(message) if message.contains("asr-tinyasr"))
+        );
     }
 
     #[cfg(not(feature = "asr-transcribecpp"))]

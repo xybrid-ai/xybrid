@@ -627,6 +627,34 @@
           ]
         },
         {
+          "description": "Batch speech recognition with the TinyASR engine.",
+          "type": "object",
+          "properties": {
+            "language": {
+              "description": "Language used when a request names none: one of the pack's codes\n(e.g. `\"en\"`). The engine recognizes exactly one per request and\nnever detects it.",
+              "type": "string"
+            },
+            "model_file": {
+              "description": "TinyASR language pack (`.tzf` or `.tzf.gz`) relative to the bundle\nroot.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "TinyAsr"
+            },
+            "vad_file": {
+              "description": "Silero VAD model (ONNX v5 or v6, optionally gzipped) relative to\nthe bundle root.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "model_file",
+            "vad_file",
+            "language"
+          ]
+        },
+        {
           "description": "Vision-language model execution for image+text LLM inputs.",
           "type": "object",
           "properties": {

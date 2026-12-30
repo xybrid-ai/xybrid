@@ -84,6 +84,11 @@ provide fewer levels or return `Ok(None)` when they have no alignment.
 If timestamp extraction or decoding fails, `transcript_timestamps()` returns
 the error and `text()` still returns the transcript.
 
+TinyASR runs the same way with the `asr-tinyasr` feature, which needs no
+submodule. `./integration-tests/download.sh tinyasr-en-ru-uk` prepares a bundle
+for English, Russian and Ukrainian; set the envelope's `language` metadata to
+`ru` or `uk` to leave the English default. It returns segments and words.
+
 ### Using Common Types
 
 ```rust

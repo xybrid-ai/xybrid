@@ -158,6 +158,7 @@ Source: `xybrid_sdk::current_platform()` (`crates/xybrid-sdk/src/platform.rs`). 
 
 | Value | Cargo feature | Notes |
 |-------|---------------|-------|
+| `asr-tinyasr` | `asr-tinyasr` | Opt-in CPU batch speech recognition with TinyASR. The registry serves no TinyASR pack yet, so `resolve` does not send it. |
 | `asr-transcribecpp` | `asr-transcribecpp` | Opt-in CPU batch speech recognition with transcribe.cpp. Enabled builds include this capability in the registry header and the resolve request’s `backends` parameter so they can receive compatible speech GGUFs. |
 | `asr-whispercpp` | `asr-whispercpp` | whisper.cpp speech recognition; in every `platform-*` preset. Pulls `llm-llamacpp` transitively — whisper.cpp links the ggml that llama.cpp builds |
 | `asr-whispercpp-coreml` | `asr-whispercpp` + `coreml`, iOS only | The build can run whisper.cpp's encoder through Core ML (iOS 16 and later). The registry serves the `ios-arm64` Whisper bundles, which carry the encoder, only to clients that list it, so `resolve` also sends it in its query (see [When the header is sent](#when-the-header-is-sent)) |

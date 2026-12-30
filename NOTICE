@@ -47,6 +47,12 @@ license texts in crates/transcribe-cpp-sys/NOTICE.
 
 --------------------------------------------------------------------------------
 
+TinyASR (vendored in crates/tinyasr)
+Licensed under the Apache License 2.0
+https://github.com/dkaraush/tinyasr
+
+--------------------------------------------------------------------------------
+
 ONNX Runtime
 Copyright (c) Microsoft Corporation
 Licensed under the MIT License

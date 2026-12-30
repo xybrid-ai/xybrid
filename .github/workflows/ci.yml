@@ -696,11 +696,12 @@ jobs:
           cache-key: transcribecpp-batch
           components: clippy
       - name: Lint the enabled transcription backend and SDK
-        run: cargo clippy -p xybrid-core -p xybrid-sdk --all-targets --features asr-transcribecpp -- -D warnings
+        run: cargo clippy -p xybrid-core -p xybrid-sdk --all-targets --features asr-transcribecpp,asr-tinyasr -- -D warnings
       - name: Test the transcription adapter and native ABI
         run: |
           cargo test -p xybrid-core --features asr-transcribecpp --lib runtime_adapter::transcribe_cpp
           cargo test --locked -p xybrid-transcribe-sys --features committed-bindings --lib --test bindings_snapshot
+          cargo test -p xybrid-core --features asr-tinyasr --lib runtime_adapter::tinyasr
       - name: Check the Cargo package includes the pinned native sources
         run: |
           cargo package --offline --list -p xybrid-transcribe-sys > "$RUNNER_TEMP/package-files"
@@ -719,12 +720,17 @@ jobs:
           model: moonshine-streaming-tiny
           file: model.gguf
           sha256: 38ad83ec7a9db0b23be02f71fea1615ef8403eb28e79a915668d26026415d5f6
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: tinyasr-en-ru-uk
+          file: model.tzf.gz
+          sha256: 5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53
       - name: Check batch transcription through the Rust SDK
         env:
           XYBRID_REQUIRE_MODELS: 1
         run: |
-          cargo test -p integration-tests --features asr-transcribecpp \
-            --test transcribecpp_batch --test transcribecpp_moonshine
+          cargo test -p integration-tests --features asr-transcribecpp,asr-tinyasr \
+            --test transcribecpp_batch --test transcribecpp_moonshine --test tinyasr_batch
 
   # Drives the real `xybrid` binary through a policy-routed hybrid stage: the
   # local leg is a real GGUF model (FunctionGemma 270M), the cloud leg is a

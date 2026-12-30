@@ -3552,6 +3552,16 @@ impl ModelLoader {
                     hint: "Enable the asr-transcribecpp feature to run this model".into(),
                 });
             }
+            ExecutionTemplate::TinyAsr { .. }
+                if !xybrid_core::features::enabled().contains(&"asr-tinyasr") =>
+            {
+                return Err(SdkError::UnsupportedBackendCapability {
+                    model_id: metadata.model_id.clone(),
+                    backend: "tinyasr".into(),
+                    capability: "speech recognition".into(),
+                    hint: "Enable the asr-tinyasr feature to run this model".into(),
+                });
+            }
             ExecutionTemplate::TfLite { .. } => "TFLite",
             ExecutionTemplate::LiteRtLm { .. } => "LiteRT-LM",
             ExecutionTemplate::ZzzEmbed { .. } | ExecutionTemplate::ZzzPhonon { .. } => {
@@ -3601,6 +3611,7 @@ impl ModelLoader {
             ExecutionTemplate::ChoiceScorer { .. }
                 | ExecutionTemplate::Decision(_)
                 | ExecutionTemplate::TranscribeCpp { .. }
+                | ExecutionTemplate::TinyAsr { .. }
         ) {
             return false;
         }
@@ -3644,7 +3655,7 @@ impl ModelLoader {
         if Self::is_llm_template(metadata)
             || matches!(
                 metadata.execution_template,
-                ExecutionTemplate::TranscribeCpp { .. }
+                ExecutionTemplate::TranscribeCpp { .. } | ExecutionTemplate::TinyAsr { .. }
             )
         {
             return OutputType::Text;
@@ -4451,7 +4462,7 @@ impl XybridModel {
         let expects_audio = self.handle.read().is_ok_and(|handle| {
             matches!(
                 handle.metadata.execution_template,
-                ExecutionTemplate::TranscribeCpp { .. }
+                ExecutionTemplate::TranscribeCpp { .. } | ExecutionTemplate::TinyAsr { .. }
             ) || (ModelLoader::check_streaming_support(&handle.metadata)
                 && !ModelLoader::is_llm_template(&handle.metadata))
         });
@@ -7734,24 +7745,40 @@ mod tests {
     }
 
     #[test]
-    fn transcribe_models_return_batch_text_and_require_the_compiled_backend() {
-        let mut metadata = ModelMetadata::onnx("asr", "1", "model.gguf");
-        metadata.execution_template = ExecutionTemplate::TranscribeCpp {
-            model_file: "model.gguf".into(),
-        };
-        metadata
-            .metadata
-            .insert("task".into(), serde_json::json!("asr"));
-        assert_eq!(ModelLoader::infer_output_type(&metadata), OutputType::Text);
-        assert!(!ModelLoader::check_streaming_support(&metadata));
-        let result = ModelLoader::validate_native_execution_template(&metadata);
-        if xybrid_core::features::enabled().contains(&"asr-transcribecpp") {
-            assert!(result.is_ok());
-        } else {
-            assert!(matches!(
-                result,
-                Err(SdkError::UnsupportedBackendCapability { .. })
-            ));
+    fn batch_speech_models_return_text_and_require_the_compiled_backend() {
+        let templates = [
+            (
+                "asr-transcribecpp",
+                ExecutionTemplate::TranscribeCpp {
+                    model_file: "model.gguf".into(),
+                },
+            ),
+            (
+                "asr-tinyasr",
+                ExecutionTemplate::TinyAsr {
+                    model_file: "en.tzf".into(),
+                    vad_file: "vad.onnx".into(),
+                    language: "en".into(),
+                },
+            ),
+        ];
+        for (feature, template) in templates {
+            let mut metadata = ModelMetadata::onnx("asr", "1", "model.gguf");
+            metadata.execution_template = template;
+            metadata
+                .metadata
+                .insert("task".into(), serde_json::json!("asr"));
+            assert_eq!(ModelLoader::infer_output_type(&metadata), OutputType::Text);
+            assert!(!ModelLoader::check_streaming_support(&metadata));
+            let result = ModelLoader::validate_native_execution_template(&metadata);
+            if xybrid_core::features::enabled().contains(&feature) {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(SdkError::UnsupportedBackendCapability { .. })
+                ));
+            }
         }
     }
 

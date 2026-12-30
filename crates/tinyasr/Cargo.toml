@@ -1,0 +1,27 @@
+[package]
+name = "xybrid-tinyasr"
+version.workspace = true
+# Upstream's edition: its sources are kept byte for byte.
+edition = "2024"
+license = "Apache-2.0"
+repository.workspace = true
+description = "Vendored copy of the TinyASR speech recognition engine (github.com/dkaraush/tinyasr), used by xybrid's opt-in asr-tinyasr feature."
+readme = "README.md"
+include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
+
+[lib]
+# Upstream's crate name, which its sources and doctests use.
+name = "tinyasr"
+
+[features]
+default = ["std"]
+std = []
+
+# Third-party sources: upstream does not hold them to this repository's lints.
+[lints.rust]
+unused = { level = "allow", priority = -1 }
+# Upstream's C API, which xybrid does not build.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("c-api"))'] }
+
+[lints.clippy]
+all = "allow"

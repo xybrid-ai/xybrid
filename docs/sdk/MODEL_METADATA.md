@@ -108,6 +108,38 @@ Pass a recording as an audio envelope. The CPU runtime returns transcript
 text and, when the model supplies alignment, timestamps in milliseconds
 from the beginning of the recording.
 
+### `TinyAsr`
+
+Use this template for batch speech recognition with
+[TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), Telegram's compact
+speech models. Enable `asr-tinyasr` in Cargo. It has no Bazel flag yet, so the
+prebuilt SDKs do not include it.
+
+```json
+{
+  "type": "TinyAsr",
+  "model_file": "en-ru-uk.tzf.gz",
+  "vad_file": "silero_vad.onnx.gz",
+  "language": "en"
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `model_file` | string | yes | Language pack, `.tzf` or `.tzf.gz` |
+| `vad_file` | string | yes | Silero VAD model (ONNX v5 or v6), optionally gzipped |
+| `language` | string | yes | Language used when a request names none; one of the pack's codes |
+
+Pass a recording as an audio envelope. The CPU runtime returns punctuated text
+with segment and word timestamps in milliseconds from the beginning of the
+recording. Set the envelope's `language` metadata to choose another of the
+pack's languages. TinyASR does not detect the language, and a code the pack
+lacks is an error that lists the ones it has. Live transcription is not
+supported with this template.
+
+Uncompressed files use less memory while loading, because a gzipped pack is
+unpacked in memory first.
+
 ### `ZzzPhonon`
 
 Phonon speech from one GGUF through the opt-in `tts-zzz` CPU backend. The

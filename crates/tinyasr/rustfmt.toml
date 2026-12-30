@@ -1,0 +1,2 @@
+# Vendored sources stay byte for byte as upstream wrote them (README.md).
+disable_all_formatting = true

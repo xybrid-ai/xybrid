@@ -19,6 +19,7 @@ const WHISPER_COREML: bool = false;
 // parallel Cargo.toml edit.
 #[allow(unexpected_cfgs)]
 const ALL_FEATURES: &[(&str, bool)] = &[
+    ("asr-tinyasr", cfg!(feature = "asr-tinyasr")),
     ("asr-transcribecpp", cfg!(feature = "asr-transcribecpp")),
     ("asr-whispercpp", cfg!(feature = "asr-whispercpp")),
     ("asr-whispercpp-coreml", WHISPER_COREML),

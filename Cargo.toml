@@ -11,6 +11,7 @@ members = [
     "crates/llama-cpp-sys",
     "crates/whisper-cpp-sys",
     "crates/transcribe-cpp-sys",
+    "crates/tinyasr",
     "crates/zzz-sys",
     "crates/xybrid-llama",
     "crates/xybrid-whisper",
@@ -56,5 +57,10 @@ tokio = { version = "1.0", features = ["rt", "rt-multi-thread", "sync"] }
 # Android cargokit build exceeded 45 GB); workspace crates keep their
 # debuginfo, dependencies keep their names in backtraces via symbols only.
 [profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# Inference kernels too, but a workspace member, which "*" leaves out.
+[profile.dev.package.xybrid-tinyasr]
 opt-level = 3
 debug = false

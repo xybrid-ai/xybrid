@@ -6551,6 +6551,7 @@ dependencies = [
  "criterion",
  "dirs",
  "filetime",
+ "flate2",
  "hf-hub",
  "hound",
  "httpmock",
@@ -6601,6 +6602,7 @@ dependencies = [
  "windows-sys 0.59.0",
  "xybrid-llama",
  "xybrid-llama-sys",
+ "xybrid-tinyasr",
  "xybrid-transcribe-sys",
  "xybrid-whisper",
  "xybrid-zzz-sys",
@@ -6715,6 +6717,10 @@ dependencies = [
  "xybrid-macros",
  "xybrid-observability",
 ]
+
+[[package]]
+name = "xybrid-tinyasr"
+version = "0.25.1"
 
 [[package]]
 name = "xybrid-transcribe-sys"

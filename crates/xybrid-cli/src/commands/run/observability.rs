@@ -171,6 +171,7 @@ fn request(metadata: &ModelMetadata, input: &Envelope) -> InferenceRequest {
     let operation = match &metadata.execution_template {
         ExecutionTemplate::Gguf { .. } | ExecutionTemplate::VisionLanguage { .. } => "chat",
         ExecutionTemplate::TranscribeCpp { .. }
+        | ExecutionTemplate::TinyAsr { .. }
         | ExecutionTemplate::GgmlWhisper { .. }
         | ExecutionTemplate::ZzzEmbed { .. }
         | ExecutionTemplate::ZzzPhonon { .. } => "generate_content",

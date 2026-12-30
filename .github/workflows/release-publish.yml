@@ -420,6 +420,7 @@ jobs:
           publish_crate xybrid-whisper-sys
           publish_crate xybrid-transcribe-sys
           publish_crate xybrid-whisper
+          publish_crate xybrid-tinyasr
           publish_crate xybrid-zzz-sys
           publish_crate xybrid-observability
           publish_crate xybrid-core

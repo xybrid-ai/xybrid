@@ -154,6 +154,22 @@ pub enum ExecutionTemplate {
         model_file: String,
     },
 
+    /// Batch speech recognition with the TinyASR engine.
+    TinyAsr {
+        /// TinyASR language pack (`.tzf` or `.tzf.gz`) relative to the bundle
+        /// root.
+        model_file: String,
+
+        /// Silero VAD model (ONNX v5 or v6, optionally gzipped) relative to
+        /// the bundle root.
+        vad_file: String,
+
+        /// Language used when a request names none: one of the pack's codes
+        /// (e.g. `"en"`). The engine recognizes exactly one per request and
+        /// never detects it.
+        language: String,
+    },
+
     /// Vision-language model execution for image+text LLM inputs.
     VisionLanguage {
         /// Path to the language model file (usually GGUF) relative to bundle root.
@@ -812,6 +828,7 @@ pub fn backend_label_from_template(
         // deferring to the hint like the GGUF arms above.
         ExecutionTemplate::GgmlWhisper { .. } => Some("whispercpp"),
         ExecutionTemplate::TranscribeCpp { .. } => Some("transcribecpp"),
+        ExecutionTemplate::TinyAsr { .. } => Some("tinyasr"),
         // The template fixes the runtime to the pinned zzz engine slice; no
         // hint participates.
         ExecutionTemplate::ZzzEmbed { .. } | ExecutionTemplate::ZzzPhonon { .. } => Some("zzz"),
@@ -898,6 +915,7 @@ pub fn quantization_label_from_metadata(metadata: &ModelMetadata) -> Option<Stri
         | ExecutionTemplate::TfLite { .. }
         | ExecutionTemplate::ModelGraph { .. }
         | ExecutionTemplate::GgmlWhisper { .. }
+        | ExecutionTemplate::TinyAsr { .. }
         | ExecutionTemplate::ZzzEmbed { .. }
         | ExecutionTemplate::ZzzPhonon { .. }
         | ExecutionTemplate::ChoiceScorer { .. } => None,
@@ -988,7 +1006,7 @@ pub fn span_kind_from_template(template: &ExecutionTemplate) -> &'static str {
             // remains excluded), so the swim-lane colour is fixed.
             "cpu"
         }
-        ExecutionTemplate::TranscribeCpp { .. } => "cpu",
+        ExecutionTemplate::TranscribeCpp { .. } | ExecutionTemplate::TinyAsr { .. } => "cpu",
         // ONNX Runtime on its CPU provider, like the plain ONNX arm.
         ExecutionTemplate::ChoiceScorer { .. } | ExecutionTemplate::Decision(_) => "cpu",
         ExecutionTemplate::Onnx { .. }

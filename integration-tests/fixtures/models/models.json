@@ -83,6 +83,40 @@
         }
       }
     },
+    "tinyasr-en-ru-uk": {
+      "description": "TinyASR int4 pack for timestamped English, Russian and Ukrainian transcription",
+      "source": "url",
+      "size_mb": 34,
+      "task": "speech-recognition",
+      "feature_gate": "asr-tinyasr",
+      "files": [
+        {
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-ru-uk.tzf.gz",
+          "output": "model.tzf.gz",
+          "sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+        },
+        {
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "output": "silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+        }
+      ],
+      "model_metadata": {
+        "model_id": "tinyasr-en-ru-uk",
+        "version": "1.0",
+        "execution_template": {
+          "type": "TinyAsr",
+          "model_file": "model.tzf.gz",
+          "vad_file": "silero_vad.onnx.gz",
+          "language": "en"
+        },
+        "files": ["model.tzf.gz", "silero_vad.onnx.gz"],
+        "metadata": {
+          "task": "speech-recognition",
+          "license": "Apache-2.0"
+        }
+      }
+    },
     "whisper-ggml-tiny-en": {
       "description": "Whisper tiny.en, GGML Q5_1 - fast English ASR via whisper.cpp on the shared ggml",
       "source": "url",

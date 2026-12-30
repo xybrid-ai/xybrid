@@ -147,6 +147,11 @@ pub use llama_cpp::LlamaCppBackend;
 #[cfg(feature = "llm-llamacpp")]
 pub use llama_cpp::{llama_log_get_verbosity, llama_log_set_verbosity};
 
+#[cfg(feature = "asr-tinyasr")]
+mod tinyasr;
+#[cfg(feature = "asr-tinyasr")]
+pub use self::tinyasr::TinyAsrRuntime;
+
 #[cfg(feature = "asr-transcribecpp")]
 mod transcribe_cpp;
 #[cfg(feature = "asr-transcribecpp")]

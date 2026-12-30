@@ -541,6 +541,7 @@ class LaneTests(unittest.TestCase):
             "crates/xybrid-core/src/runtime_adapter/candle/whisper.rs": {"candle", "policy_routing"},
             "crates/xybrid-sdk/Cargo.toml": {"candle", "policy_routing", "transcribecpp"},
             "crates/transcribe-cpp-sys/build.rs": {"transcribecpp"},
+            "crates/tinyasr/src/lib.rs": {"transcribecpp"},
             "vendor/transcribe-cpp": {"transcribecpp"},
             "integration-tests/tests/transcribecpp_batch.rs": {"candle", "policy_routing", "transcribecpp"},
             # The whisper.cpp lane reads one suite of integration-tests, not the crate.

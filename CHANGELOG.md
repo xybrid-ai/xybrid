@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **TinyASR speech recognition in Rust.** Enable `asr-tinyasr` to transcribe
+  recordings with Telegram's compact models through the `TinyAsr` template. A
+  30 to 38 MiB language pack returns punctuated text with segment and word
+  timestamps, on the CPU and without llama.cpp. Each request runs in one
+  language, set by the bundle or the request.
+
 ## [0.25.1] - 2026-12-28
 
 ### Changed
