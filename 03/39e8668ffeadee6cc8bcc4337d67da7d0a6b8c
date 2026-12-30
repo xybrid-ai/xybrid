@@ -1,0 +1,19 @@
+docs/sdk/PHONON.md
+  s_2c57a95e7f4470::t_e2843d1b493eff 207-210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "0339e8668ffeadee6cc8bcc4337d67da7d0a6b8c",
+  "prompts": {},
+  "sessions": {
+    "s_2c57a95e7f4470": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5de8b3f9-7003-4adf-8685-52bb406ff45b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
