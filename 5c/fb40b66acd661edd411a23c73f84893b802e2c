@@ -1,0 +1,29 @@
+bindings/apple/README.md
+  s_2c57a95e7f4470::t_7bd7fbcbcc9725 127,136-137,145
+bindings/react-native/README.md
+  s_2c57a95e7f4470::t_9fceff669bd593 350-353,357
+docs/content/docs/(integration)/sdks/ios.mdx
+  s_2c57a95e7f4470::t_c03adb957021e6 373-375,379
+docs/content/docs/(integration)/sdks/ios.zh.mdx
+  s_2c57a95e7f4470::t_389f304930a4af 337-338,342
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_2c57a95e7f4470::t_e254681a2b2b9d 128,130
+docs/sdk/PHONON.md
+  s_2c57a95e7f4470::t_793840fdd4ff1d 218-221,226-227,234-237
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "5cfb40b66acd661edd411a23c73f84893b802e2c",
+  "prompts": {},
+  "sessions": {
+    "s_2c57a95e7f4470": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5de8b3f9-7003-4adf-8685-52bb406ff45b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
