@@ -187,8 +187,8 @@ jobs:
           bazelisk build --nobuild \
             //crates/... //bindings/... //macros/... //xtask/... //integration-tests/... //:llama
 
-      # Speech (--//:tts_zzz=true) ships in the Kotlin AAR's arm64-v8a slice
-      # only; see AGENTS.md. No secrets and no staged engine slice, so fork PRs
+      # Speech (--//:tts_zzz=true) ships on Android arm64 and supported
+      # desktops. No secrets and no staged engine slice, so fork PRs
       # run it too. The offline tests come first: ci.yml runs them only when
       # tools/scripts/ changes, and a BUILD-only edit that desynchronises the
       # per-crate selects compiles fine. The release gate's tests also read
@@ -197,21 +197,18 @@ jobs:
       #  (a) armeabi-v7a and x86_64 have no path to zzz-sys under the flag. The
       #      same query on the windows cdylib must find one, so (a) cannot pass
       #      vacuously.
-      #  (b) the arm64 slice selects the engine, through the isolation of
-      #      //bazel/zzz:android_engine: without a staged slice its analysis
-      #      must fail with repositories.bzl's staging message, never drop
-      #      speech silently. The whole AAR fails the same way.
+      #  (b) the AAR, standalone Android arm64 libraries, and desktop
+      #      packages must each require their own isolated engine. Without
+      #      staged inputs, analysis fails with repositories.bzl's message.
       #  (c) an explicitly requested unsupported desktop target still fails as
       #      incompatible, through zzz-sys.
-      #  (d) the engine isolation itself (bazel/zzz/isolate.bzl), on a fake
-      #      engine: the only thing this step builds, in seconds, with the NDK
-      #      the analysis above already fetched. It fails unless only the
-      #      zzz_embed_* API stays global and a library linked from it imports
-      #      memcpy, strlen and expf from bionic (bazel/zzz/selftest).
+      #  (d) isolated fake engines for Android and Linux must expose only
+      #      the zzz_embed_* API. Android also checks bionic imports in the
+      #      linked library. The Apple toolchain tests run in build-apple.
       # cquery, not query (see the ggml step below), and somepath to the exact
       # zzz-sys label: filter("zzz", ...) would also match the //:tts_zzz flag
       # and the //bazel/zzz settings.
-      - name: Speech reaches only the AAR's arm64 slice (analysis, isolation self-test)
+      - name: Verify speech dependencies and engine isolation
         run: |
           set -euo pipefail
           python3 -m unittest tools/scripts/tests/test_zzz_feature_wiring.py \
@@ -256,6 +253,27 @@ jobs:
             //bindings/kotlin:bolt_so_arm64-v8a
           expect_failure "The AAR must require the staged slice" \
             "Stage the pinned slice" -- //bindings/kotlin:xybrid_kotlin_aar
+          # Check each target separately. A single failing dependency in a
+          # multi-target build would mask a package that lost speech.
+          require_engine() {
+            local engine=$1 target=$2
+            shift 2
+            expect_failure "$target must select the isolated $engine engine" \
+              "Stage the pinned slice" "zzz_${engine}//:zzz" "//bazel/zzz:${engine}_engine" -- \
+              "$@" "$target"
+          }
+          bolt=//crates/xybrid-bolt:xybrid_bolt_cdylib
+          flutter=//bindings/flutter/rust:xybrid_flutter_ffi
+          cli=//crates/xybrid-cli:xybrid
+          for target in "$bolt" "${flutter}_cdylib"; do
+            require_engine android "$target" --config=android-arm64
+          done
+          for target in "$bolt" "${flutter}_cdylib" "$cli"; do
+            require_engine linux "$target" -c opt
+          done
+          for target in "$bolt" "${flutter}_staticlib" "$cli"; do
+            require_engine macos "$target" --config=macos-metal -c opt
+          done
           # (a)'s positive control, then (c)
           path=$(zzz_sys_path //crates/xybrid-bolt:xybrid_bolt_cdylib --config=windows)
           grep -q '^//crates/zzz-sys:xybrid_zzz_sys ' <<<"$path" || {
@@ -265,9 +283,10 @@ jobs:
           expect_failure "An unsupported desktop target must be incompatible" \
             "is incompatible and cannot be built" "//crates/zzz-sys:xybrid_zzz_sys" -- \
             --config=windows //crates/xybrid-bolt:xybrid_bolt_cdylib
-          echo "Speech graph: arm64-v8a only, loud elsewhere ✅"
+          echo "Speech dependencies verified for Android, Linux, macOS and Windows"
           # (d)
           bazelisk build --platforms=//bazel/ggml:android_arm64_cpu_variants //bazel/zzz/selftest
+          bazelisk build -c opt //bazel/zzz/selftest:linux_selftest
           echo "Engine isolation self-test: only the zzz_embed_* API stays global ✅"
 
       # Every first-party Rust target must stamp the workspace version: without
@@ -480,9 +499,8 @@ jobs:
           bazelisk build --config=remote --config=android-x86_64 \
             //bindings/flutter/rust:xybrid_flutter_ffi_cdylib
 
-      # The Unity Android natives are otherwise built only by build-unity.yml,
-      # which runs after a release is tagged. Keep their static C++ runtime a
-      # standing gate: stage each ABI as the release does and run the verifier
+      # Unity release preparation uses these same targets with speech on arm64.
+      # Check their static C++ runtime by staging each ABI and running the verifier
       # (no libc++_shared.so, no C++ runtime imports or exports, bionic still
       # dynamic, 16 KB alignment). Same cache-shared Rust graph as above.
       - name: Build + verify Unity android natives on RBE (3 ABIs)

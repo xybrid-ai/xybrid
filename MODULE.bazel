@@ -255,12 +255,8 @@ python.toolchain(
 
 android_ndk = use_extension("@rules_android_ndk//:extension.bzl", "android_ndk_repository_extension")
 android_ndk.configure(
-    # Android 9 (API 28) is the floor for every Bazel Android native EXCEPT the
-    # Kotlin AAR's arm64 slice (below): the Flutter precompiled libraries, the
-    # Unity plugin (--config=android-*) and the AAR's armeabi-v7a / x86_64
-    # slices all build here. It matches the cargo path's cmake ANDROID_PLATFORM
-    # (crates/llama-cpp-sys/build.rs). Raising it would move all of them to
-    # Android 10.
+    # Keep armeabi-v7a and x86_64 linked for API 28. Only the arm64
+    # libraries use native ELF TLS and require the API-29 toolchain below.
     api_level = 28,
     # The NDK itself is DOWNLOADED as a pinned repo input (rules_android_ndk.patch:
     # XYBRID_NDK_URL/SHA256 in .bazelrc) — no local install. A local NDK via
@@ -268,9 +264,8 @@ android_ndk.configure(
 )
 use_repo(android_ndk, "androidndk")
 
-# The same pinned NDK at API 29 (Android 10), for the Kotlin AAR's arm64 slice
-# only: //bazel/ggml:android_arm64_cpu_variants carries
-# //bazel/toolchains/android:api29, and only that toolchain accepts it. The
+# The same pinned NDK at API 29 (Android 10). Both the Kotlin AAR's arm64
+# platform and //bazel/toolchains/android:arm64_api29 carry :api29. The
 # extension above supports one hardcoded repository, so instantiate its
 # (patched) repository rule directly with an explicit name and API level.
 #
@@ -289,7 +284,7 @@ android_ndk_api29(
 
 # ORDER MATTERS. @androidndk's toolchains constrain only os + cpu, so they also
 # match a platform carrying :api29. Root-module registration order is priority:
-# the API-29 toolchain must come first to win on the AAR's arm64 platform. On
+# the API-29 toolchain must come first to win on both arm64 platforms. On
 # every other Android platform (default :api28) it does not match at all.
 register_toolchains("//bazel/toolchains/android:all")
 

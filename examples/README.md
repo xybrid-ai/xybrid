@@ -69,7 +69,7 @@ Cross-platform example app for iOS, Android, and macOS using the Flutter SDK bin
 | Xcode | 15.0+ | Mac App Store (for iOS/macOS) |
 | Android Studio | Hedgehog+ | [developer.android.com/studio](https://developer.android.com/studio) (for Android) |
 | Deployment Target | iOS 16.0+, macOS 14.0+ (Apple Silicon) | - |
-| Android SDK | API 28+ (Android 9) | Via SDK Manager |
+| Android SDK | API 29+ (Android 10) | Via SDK Manager |
 
 ### Getting Started
 
@@ -268,7 +268,7 @@ Native libraries need to be built from Rust before the SDK works:
 |-------|----------|
 | "SDK location not found" (Android) | Set `ANDROID_HOME` environment variable |
 | "Target 'aarch64-apple-ios' not installed" | Run `rustup target add aarch64-apple-ios` |
-| "minSdk is too high" (Android) | Use a device/emulator at or above the example's minimum: Android 10 (API 29) for Android (Kotlin), Android 9 (API 28) for Flutter and Unity |
+| "minSdk is too high" (Android) | Use Android 10 (API 29) or later for the Kotlin, Flutter and Unity examples |
 | Xcode signing errors | Configure development team in Xcode |
 
 ### Microphone permission denied

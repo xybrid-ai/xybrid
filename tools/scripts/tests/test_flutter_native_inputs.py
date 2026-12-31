@@ -31,6 +31,7 @@ class PathRulesTests(unittest.TestCase):
                      ".gitmodules", "Cargo.toml", "Cargo.lock", "MODULE.bazel", "MODULE.bazel.lock",
                      "BUILD.bazel", ".bazelrc", ".bazelversion", "rules_rs.patch", "bazel/ggml/android.bzl",
                      ".cargo/config.toml", "bindings/flutter/rust/BUILD.bazel", FLUTTER_SRC,
+                     "tools/scripts/zzz_release.py",
                      "bindings/flutter/cargokit/build_tool/lib/src/android_environment.dart"):
             with self.subTest(path=path):
                 self.assertTrue(guard.feeds_libraries(path))

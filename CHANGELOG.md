@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Phonon and Kitten TTS 2 in native releases.** Flutter and Unity get the
+  engine on Android arm64, iOS arm64, Apple Silicon Macs and Linux x86-64-v3.
+  Flutter also supports the arm64 iOS simulator. Desktop CLI downloads and
+  new CPython 3.10–3.14 wheels include speech on macOS arm64 and Linux x86_64.
+  Windows packages still omit ZZZ. See the [speech guide](docs/sdk/PHONON.md)
+  for notices, supported CPUs and the separate Kitten model bundle.
+- Release preparation checks the Swift package and installed React Native
+  tarball on the iOS simulator, preserves that tarball for npm staging, and
+  builds the Unity resolver bundles before the draft is created.
+
+### Changed
+
+- **Flutter and Unity require Android 10 (API 29).** Set Flutter's `minSdk`
+  and Unity's **Minimum API Level** to 29 or higher. The arm64-v8a speech
+  engine needs native thread-local storage. Other Android ABIs omit ZZZ.
+
 ### Fixed
 
 - **Split GGUF models load straight from Hugging Face.** The SDK downloaded only

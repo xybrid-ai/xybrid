@@ -72,12 +72,16 @@ class AndroidMinSdkTests(unittest.TestCase):
     def test_min_sdk_matches_the_linked_api_level(self):
         gradle = read(ANDROID_GRADLE)
         min_sdk = only(r"^\s*minSdkVersion (\d+)\s*$", gradle, "minSdkVersion")
+        self.assertEqual("29", min_sdk)
+        payload = workflow_step("Verify Flutter payloads")
+        self.assertIn("verify_android_api_level.py --api 28 "
+                      "prebuilt/{armv7-linux-androideabi,x86_64-linux-android}/libxybrid_flutter_ffi.so", payload)
         pins = {
             "CARGOKIT_RUST_MIN_SDK_VERSION (cargo builds)": only(
                 r"ext\.set\('CARGOKIT_RUST_MIN_SDK_VERSION', '(\d+)'\)", gradle, "Rust min SDK"),
-            "release-prep's Bazel library gate": only(
-                r"verify_android_api_level\.py --api (\d+)",
-                workflow_step("Verify Flutter payloads"), "API level gate"),
+            "release-prep's arm64 speech library": only(
+                r"verify_android_api_level\.py --api (\d+) prebuilt/aarch64-linux-android/libxybrid_flutter_ffi\.so",
+                payload, "arm64 API level gate"),
             "release-prep's cargokit i686 build": only(
                 r"--android-min-sdk-version (\d+)",
                 workflow_step("Stage Flutter linux/android binaries (cargokit)"),

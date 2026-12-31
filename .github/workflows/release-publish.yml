@@ -62,6 +62,11 @@ on:
         description: "Release tag to publish/republish, e.g. v0.1.0-rc4 (must already exist on origin)"
         required: true
         type: string
+      react_native_only:
+        description: "Retry only React Native npm staging for the latest public stable release. Dispatch on master."
+        required: false
+        default: false
+        type: boolean
       flutter_only:
         description: "Internal: publish ONLY to pub.dev. Set by the auto re-dispatch from the merge path (pub.dev needs a workflow_dispatch-from-tag token). Leave false for manual full recovery — that republishes crates.io / Maven / swift too."
         required: false
@@ -112,6 +117,9 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
           INPUT_TAG: ${{ inputs.tag }}
+          RN_ONLY: ${{ inputs.react_native_only }}
+          FLUTTER_ONLY: ${{ inputs.flutter_only }}
+          NPM_ENABLED: ${{ vars.NPM_PUBLISH_ENABLED }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -164,6 +172,16 @@ jobs:
               exit 1
               ;;
           esac
+
+          if [[ "$RN_ONLY" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/master || "$FLUTTER_ONLY" == true ||
+                  "$NPM_ENABLED" != true || "$ALREADY_PUBLISHED" != true ||
+                  "$TAG" != "$(gh release view --json tagName -q .tagName)" ||
+                  ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::React Native recovery requires master, npm staging enabled and the latest published stable tag. Clear flutter_only."
+              exit 1
+            fi
+          fi
 
           echo "tag=${TAG}"                              >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}"                      >> "$GITHUB_OUTPUT"
@@ -299,6 +317,7 @@ jobs:
 
   verify-flutter-natives:
     name: Verify published Flutter natives
+    if: ${{ !inputs.react_native_only }}
     # Runs on the merge path and on the flutter_only dispatch from the tag.
     needs: [publish-release]
     runs-on: ubuntu-latest
@@ -347,7 +366,7 @@ jobs:
     name: Publish to crates.io
     # Skip on the flutter_only auto re-dispatch (pub.dev-only run). Still runs
     # on the merge path and on a manual full-recovery dispatch.
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only) }}
     needs: [publish-release, verify-spm-checksum]
     runs-on: ubuntu-latest
     steps:
@@ -453,10 +472,11 @@ jobs:
     # Only the workflow_dispatch-from-tag context can satisfy pub.dev's OIDC
     # binding (see comment above). On the pull_request merge path this job is
     # skipped and dispatch-flutter-publish re-fires the workflow from the tag.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.react_native_only
     runs-on: ubuntu-latest
     environment: pub-dev-publish
     permissions:
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -467,6 +487,15 @@ jobs:
       # (mirrors the SHA the upstream pub.dev publish workflow uses; no
       # corresponding release tag exists on flutter-actions/setup-flutter).
       - uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc
+      - name: Include the verified speech notices in the plugin and Flutter apps
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.publish-release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --pattern "xybrid-android-$TAG.zip" --dir "$RUNNER_TEMP"
+          python3 tools/scripts/zzz_release.py flutter-notices \
+            "$RUNNER_TEMP/xybrid-android-$TAG.zip" bindings/flutter/NOTICES
       - name: Install dependencies
         run: dart pub get
         working-directory: bindings/flutter
@@ -533,49 +562,8 @@ jobs:
           echo "::notice::Re-dispatched release-publish (flutter_only) from tag ${TAG} to publish Flutter to pub.dev."
 
   # =========================================================================
-  # Dispatch build-unity from the freshly-created tag so the Unity native
-  # resolver bundles (xybrid-unity-native-*.zip + manifest) get built and
-  # uploaded to the release. build-unity.yml triggers on `push: tags: v*`, but
-  # the tag is created here via GITHUB_TOKEN, which does NOT trigger downstream
-  # workflows (loop prevention) — so we re-dispatch explicitly. Like the pub.dev
-  # dispatch above, this needs a PAT; without RELEASE_PAT we print the one-liner.
-  # =========================================================================
-  dispatch-unity-natives:
-    name: Dispatch Unity native bundles from tag
-    # Not gated on verify-spm-checksum: build-unity builds from the tag's
-    # source and never reads the XybridFFI zip, and OpenUPM serves the Unity
-    # package from the tag either way, so holding back the bundles would only
-    # leave that version without natives.
-    needs:
-      - publish-release
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Dispatch build-unity from the tag ref (or print recovery one-liner)
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          REPO: ${{ github.repository }}
-          TAG: ${{ needs.publish-release.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ### Unity native bundles need one manual step
-
-          The release tag was created with \`GITHUB_TOKEN\`, which cannot trigger
-          \`build-unity.yml\` (GitHub loop-prevention). Run this to build and
-          upload the Unity native resolver bundles (or set \`RELEASE_PAT\` to automate it):
-
-          \`\`\`
-          gh workflow run build-unity.yml --ref ${TAG}
-          \`\`\`
-          EOF
-            echo "::warning::Unity native bundle publish skipped — no RELEASE_PAT. See the job summary."
-            exit 0
-          fi
-          gh workflow run build-unity.yml --repo "$REPO" --ref "$TAG"
-          echo "::notice::Dispatched build-unity from tag ${TAG} to publish Unity native bundles."
-
+  # Unity bundles are prepared from the same gated libraries in release-prep.
+  # Tag publication exposes the complete manifest and all five bundles.
   # =========================================================================
   # Publish the Kotlin SDK to Maven Central.
   #
@@ -619,7 +607,7 @@ jobs:
   # =========================================================================
   maven-bundle:
     name: Stage Kotlin Maven repository
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only) }}
     needs: [publish-release, verify-spm-checksum]
     runs-on: ubuntu-latest
     permissions:
@@ -749,7 +737,7 @@ jobs:
 
   maven-sign:
     name: Sign Kotlin Maven bundle
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only) }}
     needs: [publish-release, verify-spm-checksum, maven-bundle]
     runs-on: ubuntu-latest
     environment: maven-signing
@@ -821,7 +809,7 @@ jobs:
 
   maven-preserve:
     name: Attach Kotlin Maven bundle to release
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only) }}
     needs: [publish-release, verify-spm-checksum, maven-bundle, maven-sign]
     runs-on: ubuntu-latest
     permissions:
@@ -890,7 +878,7 @@ jobs:
 
   publish-kotlin:
     name: Publish Kotlin SDK to Maven repository
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only) }}
     needs: [publish-release, verify-spm-checksum, maven-preserve]
     runs-on: ubuntu-latest
     environment: maven-publish
@@ -995,7 +983,7 @@ jobs:
   # Inert until the repository variable NPM_PUBLISH_ENABLED is 'true' — the
   # one-time setup (npm package, trusted publisher) is in
   # bindings/react-native/RELEASING.md. Authenticates with npm trusted
-  # publishing (GitHub OIDC, no stored token) or a stage-only NPM_TOKEN and
+  # publishing (GitHub OIDC) or a stage-only token and
   # attaches provenance. A maintainer approves the staged version with 2FA.
   # Runs after verify-spm-checksum, which already proves the package's pinned
   # XCFramework checksum matches the public asset
@@ -1003,7 +991,7 @@ jobs:
   # =========================================================================
   publish-npm:
     name: Publish React Native (npm)
-    if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.flutter_only) }}
+    if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only)) }}
     needs: [publish-release, verify-spm-checksum, verify-kotlin-maven]
     runs-on: ubuntu-latest
     permissions:
@@ -1027,11 +1015,27 @@ jobs:
       - name: Update npm
         run: npm install -g npm@11
 
-      - name: Install and test
+      - name: Test the tagged React Native SDK
         run: |
           npm ci --no-audit --no-fund
           npm test
-          node scripts/check-pack.mjs
+
+      - name: Retrieve the simulator-tested archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.publish-release.outputs.tag }}
+          VERSION: ${{ needs.publish-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          archive="xybrid-react-native-$VERSION.tgz"
+          gh release download "$TAG" --pattern "$archive" --pattern "$archive.sha256" --dir "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          test "$(sha256sum "$archive")" = "$(cat "$archive.sha256")"
+
+      - name: Verify both native pins in the npm tarball
+        env:
+          VERSION: ${{ needs.publish-release.outputs.version }}
+        run: node scripts/check-pack.mjs "$RUNNER_TEMP/xybrid-react-native-$VERSION.tgz"
 
       # Verify the whole published artifact, not only that a POM exists:
       # Maven Central must serve complete checksummed, signed files and Gradle
@@ -1051,34 +1055,129 @@ jobs:
       - name: Stage for npm approval
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_REACT_NATIVE_TOKEN || secrets.NPM_TOKEN }}
+        run: scripts/stage-npm.sh
+
+  # Retry after fixing npm authentication or Maven publication. Never create
+  # a new tarball for a release with a tested archive. Tags through v0.25.1
+  # need a one-time build from their exact tagged sources.
+  verify-rn-recovery:
+    name: Qualify the released React Native package for npm recovery
+    if: inputs.react_native_only
+    needs: [publish-release, verify-spm-checksum]
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      XYBRID_CI: '1'
+      TAG: ${{ needs.publish-release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.publish-release.outputs.merge_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Bring only the test harness forward. The package, native dependency
+      # pins, Swift sources, prepack script and lockfiles come from the tag.
+      - name: Install the current consumer checks
+        run: |
+          git restore --source="$GITHUB_WORKFLOW_SHA" -- \
+            bindings/apple/scripts/test-speech.sh \
+            bindings/react-native/consumer-smoke \
+            bindings/react-native/scripts/{check-pack.mjs,test-candidate-ios.sh,test-consumer-ios.sh} \
+            tools/scripts/{check_speech.py,rn_consumer_smoke}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: functiongemma-270m-it
+          sha256: 83940d4dd9676710856f43523bed096164a595a96f6b34771610a03937de5270
+          file: functiongemma-270m-it-q8_0.gguf
+      - name: Retrieve the original archive when the tagged workflow preserves one
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          test "$(node -p "require('./package.json').version")" = "$VERSION"
-          if npm view "@xybrid/react-native@${VERSION}" version >/dev/null 2>&1; then
-            echo "::notice::@xybrid/react-native@${VERSION} is already on npm — skipping."
+          # Read the tag, since the working copy now has the current harness.
+          # A missing release asset must never trigger a rebuild.
+          if ! git cat-file -e HEAD:bindings/react-native/scripts/test-candidate-ios.sh; then
+            echo "This tag predates preserved React Native archives."
             exit 0
           fi
-          DIST_TAG=latest
-          case "$VERSION" in *-*) DIST_TAG=next ;; esac
-          npm stage publish --provenance --access public --tag "$DIST_TAG"
-
-      # The staged version is private until a maintainer approves it, so the
-      # published-package smoke cannot start from here. Point at it instead.
-      - name: Point at the published-package smoke
-        env:
-          VERSION: ${{ needs.publish-release.outputs.version }}
+          archive="xybrid-react-native-${TAG#v}.tgz"
+          gh release download "$TAG" --pattern "$archive" --pattern "$archive.sha256" --dir "$RUNNER_TEMP/original"
+          echo "XYBRID_RN_ARCHIVE_DIR=$RUNNER_TEMP/original" >> "$GITHUB_ENV"
+      - name: Install the public XCFramework through SwiftPM and CocoaPods
         run: |
-          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ### Qualify @xybrid/react-native ${VERSION} after approving it on npm
+          set -euo pipefail
+          sim="$(bindings/apple/scripts/boot-ci-simulator.sh 'Xybrid npm recovery')"
+          bindings/apple/scripts/test-speech.sh "" "$sim"
+          bindings/react-native/scripts/test-candidate-ios.sh "$sim" "$RUNNER_TEMP/react-native-npm"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recovered-react-native-npm
+          path: ${{ runner.temp }}/react-native-npm/*.tgz*
+          if-no-files-found: error
+          retention-days: 3
 
-          Once the staged version is approved on npmjs.com, run the Expo
-          consumer smoke against it (Android emulator + iOS Simulator):
-
-          \`\`\`
-          gh workflow run verify-react-native-published.yml -f version=${VERSION}
-          \`\`\`
-          EOF
+  stage-rn-recovery:
+    name: Verify Maven Central and stage the recovered npm archive
+    needs: [publish-release, verify-spm-checksum, verify-rn-recovery]
+    if: inputs.react_native_only && vars.NPM_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.publish-release.outputs.version }}
+      TAG: ${{ needs.publish-release.outputs.tag }}
+      MERGE_SHA: ${{ needs.publish-release.outputs.merge_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Match the public Kotlin dependency to the signed GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --pattern "xybrid-maven-$TAG.zip" --dir "$RUNNER_TEMP"
+          bundle="$RUNNER_TEMP/xybrid-maven-$TAG.zip"
+          python3 tools/scripts/maven.py validate --bundle --channel stable \
+            --version "$VERSION" --repo "$bundle" --commit "$MERGE_SHA" \
+            --public-key tools/scripts/maven-signing-keys.asc
+          python3 tools/scripts/maven.py verify --channel stable --version "$VERSION" \
+            --central --wait-minutes 10 --bundle "$bundle" \
+            --public-key tools/scripts/maven-signing-keys.asc
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm install -g npm@11
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: recovered-react-native-npm
+          path: ${{ runner.temp }}
+      - name: Verify the exact tested archive against the tag
+        run: |
+          set -euo pipefail
+          git restore --source="$MERGE_SHA" -- bindings/react-native/{package.json,android/build.gradle}
+          archive="xybrid-react-native-$VERSION.tgz"
+          (cd "$RUNNER_TEMP" && test "$(sha256sum "$archive")" = "$(cat "$archive.sha256")")
+          node bindings/react-native/scripts/check-pack.mjs "$RUNNER_TEMP/$archive"
+      - name: Stage for npm approval
+        working-directory: bindings/react-native
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_REACT_NATIVE_TOKEN || secrets.NPM_TOKEN }}
+        run: scripts/stage-npm.sh
 
   # =========================================================================
   # Stage the shared JS instrumentation before its web consumer. Enabling web
@@ -1087,7 +1186,7 @@ jobs:
   # =========================================================================
   publish-observability-npm:
     name: Publish Observability SDK (npm)
-    if: ${{ (vars.NPM_OBSERVABILITY_PUBLISH_ENABLED == 'true' || vars.NPM_WEB_PUBLISH_ENABLED == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.flutter_only) }}
+    if: ${{ (vars.NPM_OBSERVABILITY_PUBLISH_ENABLED == 'true' || vars.NPM_WEB_PUBLISH_ENABLED == 'true') && (github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only)) }}
     needs: [publish-release, verify-spm-checksum]
     runs-on: ubuntu-latest
     permissions:
@@ -1164,7 +1263,7 @@ jobs:
   # =========================================================================
   publish-web-npm:
     name: Publish Web SDK (npm)
-    if: ${{ vars.NPM_WEB_PUBLISH_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.flutter_only) }}
+    if: ${{ vars.NPM_WEB_PUBLISH_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only)) }}
     needs: [publish-release, verify-spm-checksum, publish-observability-npm]
     runs-on: ubuntu-latest
     permissions:
@@ -1261,7 +1360,7 @@ jobs:
     # Skip on the flutter_only auto re-dispatch — avoids a second force-push of
     # the swift branch racing the merge run's. Runs on the merge path and on a
     # manual full-recovery dispatch.
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.flutter_only }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.flutter_only && !inputs.react_native_only) }}
     permissions:
       contents: write   # force-pushes the swift distribution branch
     needs: [publish-release, verify-spm-checksum]

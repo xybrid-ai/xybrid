@@ -320,7 +320,9 @@ adds `ios-arm64` resolution of the existing Phonon GGUF with
 Of the standard prebuilt SDK artifacts, the Android AAR's arm64-v8a library
 ships the speech engine, and so, from 0.24.0, do both slices of
 the iOS XCFramework that Swift Package Manager and React Native on iOS install.
-Flutter builds ship without it; see [Phonon speech](../sdk/PHONON.md).
+Release preparation also enables it for Flutter, Unity, Python
+wheels and the CLI on [supported targets](../sdk/PHONON.md#prebuilt-packages).
+An unsupported Linux CPU omits the ZZZ backends even with the engine linked.
 
 ## Setting `binding` from a custom client
 

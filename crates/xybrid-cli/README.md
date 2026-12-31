@@ -45,6 +45,22 @@ xybrid run --model lfm2-vl-450m --input-text "Describe this image" --input-image
 xybrid run --huggingface "unsloth/SmolLM2-360M-Instruct-GGUF:Q4_K_M" --input-text "Hello!"
 ```
 
+## Phonon and Kitten TTS 2
+
+Choose a CLI release that lists Phonon. It includes ZZZ on macOS arm64
+and Linux x86-64-v3. The installer keeps `xybrid.NOTICE` beside the binary.
+Keep this file when redistributing it. Windows and default Cargo builds
+omit the ZZZ engine.
+
+```bash
+xybrid run --model phonon-31m-en --input-text "Hello from Xybrid." --output phonon.wav
+xybrid run --directory /path/to/kitten-tts-2 --input-text "Hello from Kitten." --output kitten.wav
+```
+
+The first command downloads Phonon on first use. The second needs a
+[converted Kitten directory](../../bindings/unity/Samples~/KittenTts/README.md)
+with a `ZzzEmbed` manifest and its four model and voice files.
+
 ## Observability
 
 Cloud authentication (`--api-key`, `XYBRID_API_KEY`, or the key `xybrid connect`

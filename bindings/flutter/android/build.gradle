@@ -54,12 +54,8 @@ android {
     }
 
     defaultConfig {
-        // API 28 (Android 9) minimum: the precompiled libraries are linked
-        // for API 28 (release-prep's Flutter payload check runs
-        // verify_android_api_level.py --api 28), and the NDK supports a
-        // library only from the API level it was linked for. Declaring it
-        // makes an app with a lower minSdk fail the manifest merge.
-        minSdkVersion 28
+        // The arm64-v8a speech engine uses Android 10 native TLS.
+        minSdkVersion 29
 
         // Target ABIs - cargokit builds these automatically
         // arm64-v8a: Primary target (most Android devices, 99%+ of market)
@@ -88,12 +84,8 @@ android {
     }
 }
 
-// Rust build requires API 28+ for aws-lc-sys (used by mistral.rs for TLS)
-// aws-lc-sys uses getentropy() which is only available on Android API 28+
-// It matches minSdkVersion above, which the precompiled libraries need too.
-// See: https://github.com/tauri-apps/tauri/issues/11964
-// See: https://github.com/huggingface/candle/issues/1625
-ext.set('CARGOKIT_RUST_MIN_SDK_VERSION', '28')
+// Keep CargoKit source builds at the same floor as the plugin.
+ext.set('CARGOKIT_RUST_MIN_SDK_VERSION', '29')
 
 // ORT native library — pulled from Maven Central at build time.
 // The ort Rust crate (load-dynamic feature) calls dlopen("libonnxruntime.so")

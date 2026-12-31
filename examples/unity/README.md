@@ -74,7 +74,7 @@ All examples require:
 
 Platform-specific requirements:
 - **iOS**: Xcode 14+, iOS 16.0+ target
-- **Android**: Android SDK, NDK (via Unity Hub), API 28+
+- **Android**: Android SDK, NDK (via Unity Hub), API 29+ (Android 10)
 - **macOS**: For editor testing
 
 ## Building Native Libraries

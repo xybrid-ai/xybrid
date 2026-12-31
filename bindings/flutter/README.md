@@ -59,6 +59,30 @@ export is off until you explicitly configure observability.
 Key prefixes and scopes, what gets exported, and provisional workspaces:
 [API keys](https://docs.xybrid.dev/en/docs/concepts/api-keys).
 
+## Phonon and Kitten TTS 2
+
+Choose a precompiled plugin that lists Phonon in its changelog.
+It includes ZZZ on Android arm64, iOS
+arm64 devices and simulators, Apple Silicon Macs and Linux x86-64-v3.
+Windows and other Android ABIs omit the engine. Flutter includes the
+package's `NOTICES` in the app's license registry.
+
+```dart
+final model = await Xybrid.model('phonon-31m-en').load();
+try {
+  final audio = await model.run(XybridEnvelope.text('Hello from Xybrid.'));
+  final wav = audio.audioAsWav(sampleRate: 24000);
+  print(wav?.length);
+} finally {
+  await model.unload();
+}
+```
+
+For Kitten TTS 2, use `await XybridModelLoader.fromDirectory(kittenDir).load()`
+with a [converted local bundle](https://github.com/xybrid-ai/xybrid/tree/master/bindings/unity/Samples~/KittenTts).
+Both models also support `model.runTtsStreaming`. A local CargoKit source
+build still needs a separately enabled engine.
+
 ## Observability
 
 ```dart
@@ -485,7 +509,7 @@ precompiled libraries do not include Candle.
 
 - **macOS**: 14.0+, Xcode 15+, Apple Silicon
 - **iOS**: 16.0+, Xcode 15+
-- **Android**: Android 9 (API 28)+, NDK r25+, 64-bit only
+- **Android**: Android 10 (API 29)+, NDK r25+
 - **Linux/Windows**: x86_64
 
 The precompiled libraries are built for these versions, and the plugin
@@ -493,7 +517,7 @@ declares them, so an app that targets an older one fails at build time:
 `pod install` rejects the plugin, or the Android manifest merge fails. Raise
 your app's minimums:
 
-- **Android**: `minSdk = 28` in `defaultConfig` of
+- **Android**: `minSdk = 29` in `defaultConfig` of
   `android/app/build.gradle.kts` (Flutter's default, `flutter.minSdkVersion`,
   is lower).
 - **iOS**: `platform :ios, '16.0'` in `ios/Podfile`, and an iOS Deployment

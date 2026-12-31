@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rn_consumer_smoke import run_android, run_ios
 from rn_consumer_smoke.report import (
     REPORT_SCHEMA_VERSION,
+    REPORT_FILE_NAME,
     REQUIRED_STEP_IDS,
     ReportError,
     validate_report,
@@ -92,6 +94,17 @@ class ValidateReportTests(unittest.TestCase):
 
 
 class WaitForReportTests(unittest.TestCase):
+    def test_ignores_previous_device_reports_even_with_a_later_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "report.json"
+            reports = iter([ok_report(runId="previous", success=False), ok_report(runId="current")])
+
+            def pull():
+                dest.write_text(json.dumps(next(reports)))
+
+            wait_for_report(pull, dest, timeout_s=1, poll_s=0.01, expected_run_id="current")
+            validate_report_file(dest, expected_run_id="current")
+
     def test_returns_when_a_valid_report_appears(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "report.json"
@@ -166,6 +179,82 @@ class WaitForReportTests(unittest.TestCase):
                 )
 
 
+class IosSpeechTests(unittest.TestCase):
+    def test_legacy_npm_smoke_and_required_speech(self):
+        report = ok_report()
+        run_ios.check_speech(report, require_kitten=False)
+        with self.assertRaisesRegex(ReportError, "phonon"):
+            run_ios.check_speech(report, require_kitten=False, require_phonon=True)
+        report["versions"]["npmPackage"] = "0.24.0"
+        with self.assertRaisesRegex(ReportError, "phonon"):
+            run_ios.check_speech(report, require_kitten=False)
+        report["results"].append({"id": "phonon", "ok": False})
+        with self.assertRaisesRegex(ReportError, "phonon"):
+            run_ios.check_speech(report, require_kitten=False)
+        report["results"][-1]["ok"] = True
+        run_ios.check_speech(report, require_kitten=False)
+        with self.assertRaisesRegex(ReportError, "kitten"):
+            run_ios.check_speech(report, require_kitten=True)
+
+    def test_phonon_cannot_substitute_for_kitten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "model_metadata.json").write_text(
+                json.dumps({"execution_template": {"type": "ZzzPhonon"}}))
+            with self.assertRaisesRegex(ValueError, "Kitten"):
+                run_ios.stage_speech(Path(tmp), tmp)
+
+    def test_device_stages_only_requested_weights_and_requires_a_fresh_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model, kitten = root / "gemma", root / "kitten"
+            model.mkdir()
+            (model / "model_metadata.json").write_text("{}")
+            (model / "model.gguf").touch()
+            kitten.mkdir()
+            metadata = (Path(__file__).resolve().parents[3] /
+                        "bindings/unity/Samples~/KittenTts/model_metadata.json").read_text()
+            (kitten / "model_metadata.json").write_text(metadata)
+            files = json.loads(metadata)["files"]
+            for name in files + ["unrelated.gguf"]:
+                (kitten / name).touch()
+            actions = []
+            config = {}
+
+            def devicectl(command, *, env, check):
+                self.assertEqual(command[:3], ["xcrun", "devicectl", "device"])
+                self.assertIn("phone-1", command)
+                self.assertEqual(env["DEVICECTL_CHILD_XYBRID_CI"], "1")
+                action = " ".join(command[3:5])
+                actions.append(action)
+                if action.startswith("copy"):
+                    self.assertIn("dev.xybrid.custom", command)
+                    self.assertIn("appDataContainer", command)
+                    source = command[command.index("--source") + 1]
+                    dest = command[command.index("--destination") + 1]
+                    if action == "copy to":
+                        self.assertEqual(dest, "Documents/models")
+                        staged = Path(source)
+                        self.assertTrue((staged / "functiongemma-270m-it/model.gguf").is_file())
+                        self.assertCountEqual([p.name for p in (staged / "kitten-tts-2").iterdir()],
+                                              files + ["model_metadata.json"])
+                        config.update(json.loads((staged / "speech.json").read_text()))
+                        self.assertTrue(config["kitten"])
+                    else:
+                        self.assertEqual(source, "Documents/" + REPORT_FILE_NAME)
+                        report = ok_report(runId=config["runId"])
+                        report["results"].extend([{"id": name, "ok": True} for name in ("phonon", "kitten")])
+                        Path(dest).write_text(json.dumps(report))
+
+            with (patch.object(run_ios.subprocess, "run", side_effect=devicectl),
+                  patch.dict(os.environ, XYBRID_KITTEN_DIR=str(kitten))):
+                result = run_ios.main(["--app", tmp, "--device", "phone-1", "--out-dir", tmp,
+                                       "--model-dir", str(model), "--bundle-id", "dev.xybrid.custom",
+                                       "--timeout", "1"])
+            self.assertEqual(result, 0)
+            self.assertEqual(actions, ["install app", "copy to", "process launch", "copy from"])
+            validate_report_file(root / REPORT_FILE_NAME, expected_run_id=config["runId"])
+
+
 class RunnerDiagnosticsTests(unittest.TestCase):
     def test_android_install_failure_collects_logcat(self):
         install_error = subprocess.CalledProcessError(1, ["adb", "install"])
@@ -203,6 +292,7 @@ class RunnerDiagnosticsTests(unittest.TestCase):
                     tempfile.TemporaryDirectory() as tmp,
                     patch.object(run_ios, "simctl", side_effect=simctl) as simctl_mock,
                     patch.object(run_ios, "stage_ios"),
+                    patch.object(run_ios, "stage_speech"),
                 ):
                     with self.assertRaises(subprocess.CalledProcessError) as caught:
                         run_ios.main(

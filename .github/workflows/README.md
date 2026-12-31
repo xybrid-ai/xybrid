@@ -205,8 +205,8 @@ Cut, validate, publish and announce a release.
 | [`release-maven-preview.yml`](release-maven-preview.yml) | Release: Maven preview (manual) | workflow_dispatch | none | Manual: build a master-only speech-enabled Kotlin Maven preview and publish it to previews/. |
 | [`release-prep.yml`](release-prep.yml) | Release: Prepare | push to `release/v*`, workflow_dispatch | attestations, contents, id-token, pull-requests | Release step 1: build every artifact on a release/v* branch, create the draft release, open the release PR. |
 | [`release-publish.yml`](release-publish.yml) | Release: Publish | pull_request (closed) to `master`, workflow_dispatch | contents, id-token | Release step 2: when the release PR merges, publish the release and the language packages. |
-| [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on current Expo by running FunctionGemma in Release apps on an Android emulator and an iOS Simulator; weekly against npm latest. |
-| [`build-unity.yml`](build-unity.yml) | Release: Unity bundles | push of tags `v*`, workflow_dispatch | contents | On a v* tag, build the Unity native libraries for every platform and upload the bundles to the release. |
+| [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on Expo with FunctionGemma, Android arm64 speech packaging and iOS speech synthesis. Runs weekly against npm latest. |
+| [`build-unity.yml`](build-unity.yml) | Release: Unity bundles | called by `release-prep.yml`, workflow_dispatch | none | Package all Unity native bundles for the release draft, or rehearse without private engine inputs on a manual run. |
 
 ### Security
 
@@ -417,12 +417,14 @@ are in [docs/development/llamacpp-updates.md](../../docs/development/llamacpp-up
 draft release, opens the release PR) and `release-dryrun.yml` (version sync,
 changelog, pub.dev and Kotlin dry-runs; it builds no artifacts and does not
 exercise prep or publish). Merging the release PR starts `release-publish.yml`,
-which publishes the release and the language packages. Two steps re-dispatch by
-file name. pub.dev accepts only a dispatch from the tag, so publish re-runs
-itself with `flutter_only`. `build-unity.yml` triggers on `push: tags: v*`,
-which a tag created with `GITHUB_TOKEN` does not fire, so publish dispatches it.
-Both need `RELEASE_PAT`; without it the job summary prints the
-`gh workflow run` command. `release-notify.yml` announces on the
+which publishes the release and the language packages. pub.dev accepts only a
+dispatch from the tag, so publish re-runs itself with `flutter_only`. This
+needs `RELEASE_PAT`. Without it the job summary prints the command.
+Release preparation calls `build-unity.yml` to assemble the five plug-in
+bundles and manifest before the draft. Its manual run rehearses packaging
+without speech and uploads no release assets. The [React Native npm recovery
+mode](../../bindings/react-native/RELEASING.md#retry-react-native-staging)
+checks the latest public stable tag from master and only stages npm. `release-notify.yml` announces on the
 `release: published` event. The full flow is in [AGENTS.md](../../AGENTS.md),
 Releases.
 
@@ -458,8 +460,9 @@ fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
 The React Native pod copies the folder into the app as
 `XybridNotices.bundle/Notices/`. `build-react-native.yml`'s iOS job fails
 unless the example app holds the framework's `Notices/` tree byte for byte; it
-builds the speech-free framework, whose tree holds llama.cpp's NOTICE alone, so
-no job checks the `zzz/` tree in an app yet. A Swift package app copies the
+builds the speech-free framework with llama.cpp's NOTICE. Release preparation
+compares the full tree including `zzz/` in the installed Expo app and tests
+Phonon through SwiftPM and the npm candidate. A Swift package app copies the
 folder's contents to `XybridNotices/` with the Run Script phase in
 `bindings/apple/README.md`.
 Pull requests have no engine: `build-apple.yml` gates the speech-free
@@ -475,6 +478,13 @@ A push runs it on `macos-26`; its `runner` dispatch input also offers
 build and the gate under the release toolchain before a release branch is cut.
 Dispatching it on `master` uploads the speech XCFramework for on-device testing
 (kept one day).
+
+**Other speech packages.** The same two trusted jobs build Flutter and Unity
+libraries, the desktop Bolt libraries shared with the Python wheels and
+the two desktop CLIs. Packaging jobs run the [installed speech
+checks](../../docs/sdk/PHONON.md#check-an-installed-package) before a draft.
+They get the notices from the verified Android zip. No other job needs
+the private archives.
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on

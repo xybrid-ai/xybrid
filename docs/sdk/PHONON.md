@@ -1,34 +1,119 @@
 # Phonon speech
 
-Phonon runs locally through the optional `tts-zzz` backend on macOS ARM64,
-Linux x86-64-v3, Android ARM64 and iOS ARM64 (devices and the arm64
-simulator). Of the standard prebuilt SDK artifacts, two enable it:
+Phonon and Kitten TTS 2 run locally on the CPU. **The engine and model
+weights ship separately.** Load `phonon-31m-en` from the registry, or load
+a converted bundle from a local directory. Kitten TTS 2 requires the
+[converted model, decoder and two voice files](../../bindings/unity/Samples~/KittenTts/README.md#assets-and-metadata)
+beside a [ZzzEmbed manifest](../../bindings/unity/Samples~/KittenTts/model_metadata.json).
+KittenTTS 0.8 uses a different backend.
 
-- **Android:** the arm64-v8a library of `ai.xybrid:xybrid-kotlin` (which
-  React Native also uses on Android) links the engine, and its armeabi-v7a
-  and x86_64 libraries do not (see the
-  [Kotlin README](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2)).
-- **iOS, from 0.24.0:** the release XCFramework that the Swift package and
-  the React Native pod install, `XybridFFI-v<version>.xcframework.zip`, links
-  the engine into both slices: `ios-arm64` (devices) and
-  `ios-arm64-simulator` (the arm64 simulator on Apple Silicon Macs); see the
-  [Swift README](../../bindings/apple/README.md#speech-phonon--kitten-tts-2).
-  0.23.0 and earlier ship no iOS speech. The zip carries the engine's
-  fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside
-  llama.cpp's `XybridFFI.xcframework/Notices/llama/NOTICE`. An app that
-  ships the framework must include them. The React Native pod copies the
-  folder into your app as `XybridNotices.bundle/Notices/`; with Swift Package
-  Manager, add the Run Script phase in the
-  [Swift README](../../bindings/apple/README.md#third-party-notices).
+## Prebuilt packages
 
-The Flutter SDK (on every platform) and the Unity SDK ship without the
-engine. Elsewhere, build a custom native SDK with the verified engine archive
-described in [zzz-sys](../../crates/zzz-sys/README.md).
-Registry availability does not establish native SDK support.
-The engine has platform minimums of macOS 13, glibc 2.28, Android API 29 and
-iOS 16 for the corresponding slices;
-the final linked SDK can require a newer OS. Linux consumers need an
-x86-64-v3 CPU for the x86_64 slice. This backend does not support Windows or Metal.
+Through v0.25.1, only the Android AAR and iOS XCFramework contain ZZZ.
+For Flutter, Unity, Python wheels and the CLI, check that the
+[release notes](https://github.com/xybrid-ai/xybrid/releases) list Phonon
+for your package. On npm, approval can lag the GitHub release.
+
+| Package | Speech targets | Where the engine notices go |
+|---|---|---|
+| [Kotlin](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2) | Android 10+ arm64-v8a | The AAR merges `assets/xybrid/zzz/` into the APK |
+| [Swift](../../bindings/apple/README.md#speech-phonon--kitten-tts-2) | iOS 16+ arm64 device and simulator since 0.24.0 | Add the [SwiftPM copy phase](../../bindings/apple/README.md#third-party-notices) |
+| [React Native](../../bindings/react-native/README.md#phonon-and-kitten-tts-2) | Same Android AAR and iOS XCFramework. iOS requires npm package 0.24.0+ | The pod copies `XybridNotices.bundle/Notices/` on iOS |
+| [Flutter](../../bindings/flutter/README.md) | Android 10+ arm64, iOS 16+ arm64 device and simulator, macOS 14+ arm64, Linux x86-64-v3 | The pub.dev package's `NOTICES` enters Flutter's app license registry |
+| [Unity](../../bindings/unity/README.md) | Same as Flutter except iOS is device only | The player build adds `StreamingAssets/Xybrid/Notices/zzz/` |
+| [Python wheels](../../bindings/python/README.md) | CPython 3.10–3.14 on macOS 14+ arm64 and Linux x86-64-v3 | Preserve `xybrid/notices/zzz/` when freezing or redistributing an app |
+| [CLI](../../crates/xybrid-cli/README.md) | macOS arm64 and Linux x86-64-v3 | Keep the release's matching `.NOTICE` sidecar |
+
+The fourteen notices include the runtime terms. Preserve them in distributed
+applications, including statically linked apps. The model and voice licences
+apply separately. Speech uses neither Metal nor a cloud service.
+
+The Linux x86_64 engine needs an x86-64-v3 CPU and glibc 2.28 or newer.
+The linked SDK can have a higher OS floor. On older CPUs, the SDK omits
+the ZZZ capabilities. The pinned rc.11 release has no engine slice for
+Windows or Android ABIs other than arm64-v8a. The pinned Linux arm64
+slice is available for custom builds.
+Default source builds leave `tts-zzz` off. See [zzz-sys](../../crates/zzz-sys/README.md)
+for private builds.
+
+## Check an installed package
+
+Use a clean consumer project with the matching release package. For manual
+qualification, set `XYBRID_CI=1`. To exercise Kitten too, set
+`XYBRID_KITTEN_DIR` to the absolute path of the converted directory. Leave
+it unset for a Phonon-only run. A successful Phonon run gives no evidence
+of Kitten execution.
+
+```bash
+# Run at the repository root with the wheel installed in the active environment.
+export XYBRID_CI=1
+python -I tools/scripts/check_speech.py
+python -I tools/scripts/check_speech.py --cli "$(command -v xybrid)"
+
+# On an Apple Silicon Mac with Xcode and an iOS simulator runtime.
+bindings/apple/scripts/test-speech.sh
+```
+
+The Swift check resolves the package's pinned release by default. Pass a
+candidate XCFramework zip as its first argument to test before publication.
+Set `XYBRID_SPEECH_RESULTS` to an existing directory to retain the WAVs and
+counters. The simulator check requires fresh Phonon batch, streaming and
+cancellation results, plus Kitten batch when requested. The [Expo consumer
+instructions](../../bindings/react-native/consumer-smoke/README.md) cover a
+signed iPhone build and the installed npm tarball.
+
+Before creating a draft, release preparation also checks audible PCM and
+stream completion in an installed Flutter Linux app, the extracted Unity
+Linux bundle through C#, and each desktop wheel. It verifies the WAV
+from each stripped desktop CLI. These Linux and simulator checks do not
+establish physical-device coverage.
+
+### Verified Phonon installs
+
+The iOS checks used the [v0.25.0 XCFramework](https://github.com/xybrid-ai/xybrid/releases/tag/v0.25.0)
+on an arm64 iOS 27.3 simulator. They checked mono PCM16 at 24 kHz and
+confirmed that the model could speak again after cancelling a stream.
+
+| Date | Installation | Result |
+|---|---|---|
+| 2026-12-27 | SwiftPM, remote binary target | 101,760 samples in batch and 101,760 across 53 streamed packets. Cancellation stopped the stream after one packet. |
+| 2026-12-28 | Expo 58.0.25, React Native 0.88.1, the packed SDK and CocoaPods | 65,280 streamed samples and 65,280 in the batch after cancellation. The installed notice tree matched the framework, including all 14 ZZZ files. |
+
+The Expo app installed a tarball built from the v0.25.0 tag (SHA-256
+`82648cca13df5981f04198d0eca76fb36906de70d63e811330aba19fb208105f`).
+The [published-package check](../../bindings/react-native/consumer-smoke/README.md)
+runs separately after npm approval. The matching Android arm64 Expo APK
+resolved the signed Kotlin 0.25.0 AAR from Maven Central. The APK check
+verified API 29, the ten native libraries, all fourteen ZZZ notices and
+all 200 names used by JNI after minification.
+
+On 2026-12-31, the Expo consumer installed a tarball built from
+[v0.25.1](https://github.com/xybrid-ai/xybrid/releases/tag/v0.25.1) (SHA-256
+`4866b1985f81699c8d447927e7d0f8a3ea0ea2a98b541a7b31f0a47e08932cf8`).
+Both the arm64-only and the arm64 + x86_64 minified APKs passed the same
+packaging checks against Kotlin 0.25.1 from Maven Central. Only arm64
+contained the engine.
+
+A native probe loaded the arm64 libraries from the AAR and then from the
+minified APK under QEMU with Android 10's bionic runtime. For
+`phonon-31m-en`, batch and streaming produced byte-identical mono PCM16
+across both runs (65,280 samples at 24 kHz, 34 packets, peak 13,214).
+The APK probe cancelled a second stream after 1,920 samples, received
+`tts_status=cancelled` and completed the next batch on the same model.
+This exercised the Bolt API directly. Android JavaScript execution and
+physical-device synthesis remain unverified by this probe.
+
+On 2026-12-28, local Apple Silicon builds with the pinned rc.11 engine
+passed these desktop checks with `phonon-31m-en`. These were candidate
+builds. The public desktop packages through v0.25.1 lack this engine.
+
+| Candidate | Phonon result |
+|---|---|
+| Stripped macOS CLI | The WAV contained 65,280 mono PCM16 samples at 24 kHz, with a peak magnitude of 13,214. |
+| Unity C# API with the macOS Bolt library | Batch and streaming returned matching sample counts. The check ran under .NET outside the Unity Editor. |
+| Installed macOS arm64 Python wheels | Batch and streaming passed separately on CPython 3.10, 3.11, 3.12, 3.13 and 3.14. |
+
+Physical iPhone and Kitten TTS 2 validation remain pending for this rollout.
 
 ## Checkpoints
 
@@ -75,8 +160,8 @@ tokenizer and voices.
   `ios-arm64`. Every entry requires `zzz-phonon-31m`; clients missing that
   backend receive a structured HTTP 404. The Android SDK advertises it from
   its arm64-v8a library only, and from 0.24.0 the iOS XCFramework (Swift and
-  React Native) from both slices. The standard Flutter and Unity binaries do
-  not advertise it, so the registry does not serve them `phonon-31m-en`.
+  React Native) from both slices. The new Flutter, Unity, Python and CLI
+  release binaries advertise it on the supported platforms above.
 
   ```rust,ignore
   let model = ModelLoader::from_registry("phonon-31m-en").load()?;

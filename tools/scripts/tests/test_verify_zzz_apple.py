@@ -488,6 +488,7 @@ class ContractTests(unittest.TestCase):
 WORKFLOWS = ROOT / ".github/workflows"
 SPEECH_TESTS = ROOT / "bindings/apple/Tests/XybridTests/SpeechRuntimeTests.swift"
 IOS_TARGETS = ("aarch64-apple-ios", "aarch64-apple-ios-sim")
+APPLE_RELEASE_TARGETS = (*IOS_TARGETS, "aarch64-apple-darwin")
 PHONON_MARKERS = ("phonon-batch", "phonon-stream", "phonon-cancel")
 
 
@@ -674,7 +675,7 @@ class WorkflowHygieneTests(unittest.TestCase):
                 self.assertEqual("./.github/actions/bazel-repo-cache", used, block)
             for needle in AFTER_DELETION:
                 self.assertNotIn(needle, block)
-        for needle in ("xcodebuild", "set-natives-mode", "boot-ci-simulator", "upload-artifact"):
+        for needle in ("test-speech.sh", "upload-artifact"):
             uses = [i for i, block in enumerate(blocks) if needle in block]
             self.assertTrue(uses, needle)
             self.assertTrue(all(i > delete for i in uses), needle)
@@ -726,29 +727,23 @@ class WorkflowHygieneTests(unittest.TestCase):
 
     def test_the_simulator_runs_the_speech_xcframework_and_every_phonon_test(self):
         blocks, delete = self.blocks, self.delete
-        order = [first_step(blocks, needle) for needle in (
-            DELETE, 'unzip -q -o "$RUNNER_TEMP/xcframeworks/speech.zip" -d "$DEST"', "xcodebuild test",
-            "for test in phonon-", "upload-artifact@")]
-        self.assertEqual(sorted(set(order)), order)
-        self.assertEqual(delete, order[0])
-        stage = blocks[order[1]]
-        self.assertIn('DEST="bindings/apple/XCFrameworks"', stage)
-        self.assertIn("./bindings/apple/scripts/set-natives-mode.sh --set-local", stage)
-        run = blocks[order[2]]
-        for needle in ('SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"', "TEST_RUNNER_XYBRID_SPEECH=1 \\",
-                       "TEST_RUNNER_XYBRID_CI=1 \\", '"TEST_RUNNER_XYBRID_SPEECH_RESULTS=$results" \\',
-                       "-scheme Xybrid", '-destination "platform=iOS Simulator,id=$SIM_ID"',
-                       '-derivedDataPath "$RUNNER_TEMP/DerivedData"',
-                       "-only-testing:XybridTests/SpeechRuntimeTests", "-skipPackagePluginValidation",
-                       "CODE_SIGNING_ALLOWED=NO", "timeout-minutes:"):
+        script = "bindings/apple/scripts/test-speech.sh"
+        invocation = first_step(blocks, script)
+        self.assertLess(delete, invocation)
+        self.assertLess(invocation, first_step(blocks, "upload-artifact@"))
+        self.assertIn(f'{script} "$RUNNER_TEMP/xcframeworks/speech.zip"', blocks[invocation])
+        self.assertIn("timeout-minutes:", blocks[invocation])
+        run = (ROOT / script).read_text()
+        for needle in ('unzip -q "$1" -d "$dest/XCFrameworks"', 'set-natives-mode.sh" --set-local',
+                       "boot-ci-simulator.sh", "TEST_RUNNER_XYBRID_SPEECH=1", "TEST_RUNNER_XYBRID_CI=1",
+                       'TEST_RUNNER_XYBRID_SPEECH_RESULTS="$results"', "TEST_RUNNER_XYBRID_KITTEN_DIR",
+                       "xcodebuild test -scheme Xybrid", '-destination "platform=iOS Simulator,id=$sim"',
+                       '-derivedDataPath "$work/DerivedData"', "-only-testing:XybridTests/SpeechRuntimeTests",
+                       "-skipPackagePluginValidation", "CODE_SIGNING_ALLOWED=NO",
+                       f"required=({' '.join(PHONON_MARKERS)})", "required+=(kitten-batch)",
+                       'for name in "${required[@]}"', '! -s "$results/$name.txt"', '! -s "$results/$name.wav"',
+                       "exit 1", "::notice"):
             self.assertIn(needle, run)
-        check = blocks[order[3]]
-        self.assertIn(f"for test in {' '.join(PHONON_MARKERS)}; do", check)
-        self.assertIn('if [ -s "$results/$test.txt" ]; then', check)
-        self.assertIn("::error", check)
-        self.assertIn('exit "$missing"', check)
-        self.assertIn('if [ -s "$results/kitten-batch.txt" ]; then', check)
-        self.assertIn("::notice", check)
 
     def test_markers_and_gates_match_speech_runtime_tests(self):
         swift = SPEECH_TESTS.read_text()
@@ -854,7 +849,7 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         self.assertLess(guard, stage.index("::error title=Speech engine unavailable::"))
         self.assertLess(guard, stage.index("zzz_pull.py"))
         for needle in ("set -euo pipefail", "umask 077", 'inputs="$RUNNER_TEMP/zzz-inputs"',
-                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(IOS_TARGETS)}; do",
+                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(APPLE_RELEASE_TARGETS)}; do",
                        'python3 -I tools/scripts/zzz_pull.py --target "$target"',
                        '--cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging"',
                        'if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then',
@@ -869,14 +864,14 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         self.assertEqual(2, self.job.count("secrets.ZZZ_GITHUB_TOKEN"))
         self.assertNotIn("set -x", self.job)
 
-    def test_the_two_ios_slices_verified_without_credentials(self):
+    def test_the_three_apple_slices_verified_without_credentials(self):
         named = set(re.findall(r"\b(?:aarch64|x86_64|armv7|i686)-[a-z0-9_-]+", without_comments(self.job)))
-        self.assertEqual(set(IOS_TARGETS), named)
+        self.assertEqual(set(APPLE_RELEASE_TARGETS), named)
         verify = first_step(self.blocks, "--verify-only")
         self.assertEqual(2, verify, "verification follows the staging step")
         block = self.blocks[verify]
         self.assertIn('test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700', block)
-        self.assertIn(f"for target in {' '.join(IOS_TARGETS)}; do", block)
+        self.assertIn(f"for target in {' '.join(APPLE_RELEASE_TARGETS)}; do", block)
         self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', block)
         self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', block)
 
@@ -932,9 +927,16 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         self.assertNotIn("--no-speech", self.text)
         self.assertIn("subject-path: dist/XybridFFI-${{ needs.check-release-branch.outputs.tag }}.xcframework.zip",
                       blocks[order[2]])
-        # One upload: the gated zip. The Bazel disk cache holds the isolated
-        # engine archive and must never leave the runner.
-        self.assertEqual([order[3]], [i for i, block in enumerate(blocks) if "upload-artifact@" in block])
+        # Only the gated zip and the checked SDK payloads may leave the runner.
+        # The Bazel disk cache holds a private isolated archive.
+        verify = first_step(blocks, "zzz_release.py verify apple")
+        self.assertLess(order[1], verify)
+        self.assertLess(verify, order[2])
+        self.assertEqual([order[3], order[3] + 1],
+                         [i for i, block in enumerate(blocks) if "upload-artifact@" in block])
+        for needle in (f"uses: {UPLOAD}", "name: sdks-apple", "path: ${{ runner.temp }}/sdks-apple/",
+                       "if-no-files-found: error", "retention-days: 3"):
+            self.assertIn(needle, blocks[order[3] + 1])
         upload = blocks[order[3]]
         self.assertIn(f"uses: {UPLOAD}", upload)
         for needle in ("name: xcframework", "path: dist/XybridFFI-*.xcframework.zip",

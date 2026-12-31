@@ -3,16 +3,33 @@
 // the tarball, and nothing that must not ship is (the XCFramework is fetched
 // at `pod install`; tests, the example and local build state stay home).
 //
-// Usage: node scripts/check-pack.mjs   (runs prepack, like the real publish)
+// Usage: node scripts/check-pack.mjs [candidate.tgz]
+// With no argument, run prepack. A supplied archive must match the checked
+// out release's native dependency pins and is inspected without rebuilding.
 
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+const archive = process.argv[2] && resolve(process.argv[2]);
 const [report] = JSON.parse(
-  execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: root, encoding: 'utf8' }),
+  execFileSync('npm', ['pack', '--dry-run', '--json', ...(archive ? ['--ignore-scripts', archive] : [])],
+    { cwd: root, encoding: 'utf8' }),
 );
 const files = new Set(report.files.map((file) => file.path));
+if (archive) {
+  const expected = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+  const read = (name) => execFileSync('tar', ['-xOf', archive, `package/${name}`]);
+  const actual = JSON.parse(read('package.json').toString());
+  const pin = actual.xybrid?.iosXcframeworkSha256;
+  if (report.name !== expected.name || report.version !== expected.version ||
+      !/^[a-f0-9]{64}$/.test(pin) || pin !== expected.xybrid.iosXcframeworkSha256 ||
+      !read('android/build.gradle').equals(readFileSync(resolve(root, 'android/build.gradle')))) {
+    throw new Error('React Native tarball does not match the release version and native pins');
+  }
+}
 
 const required = [
   'package.json',

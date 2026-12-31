@@ -170,6 +170,9 @@ jobs:
           set -euo pipefail
           tools/scripts/bazel-remote-fallback.sh build --config=ios-sim //bazel/zzz/selftest:apple_selftest
           cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt
+          # The macOS targets use hermetic LLVM and need Xcode's Mach-O tools
+          # for the relocatable link. Exercise this separate toolchain too.
+          tools/scripts/bazel-remote-fallback.sh build --config=macos-metal -c opt //bazel/zzz/selftest:macos_selftest
 
       - name: Compile Swift binding wrapper (iOS Simulator)
         # Compiles the hand-written Xybrid.swift + the bolt-generated

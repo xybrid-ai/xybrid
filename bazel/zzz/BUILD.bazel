@@ -1,5 +1,5 @@
 load("@bazel_skylib//lib:selects.bzl", "selects")
-load(":isolate.bzl", "ZZZ_EMBED_API", "zzz_isolated_engine")
+load(":isolate.bzl", "LINUX_ELF_TOOLS", "ZZZ_EMBED_API", "zzz_isolated_engine")
 
 config_setting(
     name = "macos_enabled",
@@ -92,8 +92,7 @@ selects.config_setting_group(
 # zzz-sys's android_enabled arm names it. No target_compatible_with: rules_rust
 # also configures zzz-sys's deps in the exec configuration (proc_macro_deps,
 # never built from there), and an incompatible dep would make every flag-on
-# AAR build incompatible. The desktop slices still link their archive as is
-# (see crates/zzz-sys/README.md).
+# AAR build incompatible.
 zzz_isolated_engine(
     name = "android_engine",
     api = ZZZ_EMBED_API,
@@ -125,6 +124,36 @@ zzz_isolated_engine(
     arch = "arm64",
     engine = "@zzz_ios_sim//:zzz",
     object_format = "macho",
+    tags = ["manual"],
+    visibility = ["//crates/zzz-sys:__pkg__"],
+)
+
+# These back both standalone tools and libraries loaded into host processes.
+# Keep the private runtime local even when the host links a Flutter staticlib.
+zzz_isolated_engine(
+    name = "macos_engine",
+    api = ZZZ_EMBED_API,
+    arch = "arm64",
+    engine = "@zzz_macos//:zzz",
+    object_format = "macho",
+    tags = ["manual"],
+    visibility = ["//crates/zzz-sys:__pkg__"],
+)
+
+zzz_isolated_engine(
+    name = "linux_engine",
+    api = ZZZ_EMBED_API,
+    elf_tools = LINUX_ELF_TOOLS,
+    engine = "@zzz_linux//:zzz",
+    tags = ["manual"],
+    visibility = ["//crates/zzz-sys:__pkg__"],
+)
+
+zzz_isolated_engine(
+    name = "linux_arm64_engine",
+    api = ZZZ_EMBED_API,
+    elf_tools = LINUX_ELF_TOOLS,
+    engine = "@zzz_linux_arm64//:zzz",
     tags = ["manual"],
     visibility = ["//crates/zzz-sys:__pkg__"],
 )

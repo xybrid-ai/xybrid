@@ -7,7 +7,7 @@
 # LD, NM and LIBTOOL are the Apple C++ toolchain's ld (ld64 / ld-prime), nm
 # (Apple's LLVM nm) and libtool (apple_support's wrapper around
 # `xcrun libtool`). ARCH is the slice's -arch name (arm64). PLATFORM, MIN_OS
-# and SDK are ld's -platform_version (ios or ios-simulator, then two versions):
+# and SDK are ld's -platform_version (macos, ios or ios-simulator, then two versions):
 # given -arch alone, ld takes the platform from the environment
 # (IPHONEOS_DEPLOYMENT_TARGET names the device) and refuses the simulator's
 # objects. API_LIST holds one C symbol name per line, without Mach-O's leading
@@ -85,8 +85,8 @@ case "$arch" in
   *) fail "unsupported -arch '$arch'" ;;
 esac
 case "$platform" in
-  ios | ios-simulator) ;;
-  *) fail "unsupported platform '$platform' (not an iOS target?)" ;;
+  macos | ios | ios-simulator) ;;
+  *) fail "unsupported platform '$platform'" ;;
 esac
 for version in "$min_os" "$sdk"; do
   [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] \

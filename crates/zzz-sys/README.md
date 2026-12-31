@@ -100,10 +100,9 @@ manifest entry must pin the exact schema-5 `notice_files` map; the receipt map
 and every notice's bytes must match it before staging. Changing notice bytes
 requires a new receipt schema. All six current archives were independently
 compared with their published counterparts and inspected, staged and reverified
-through the packaged helper. Pin adoption alone does not enable speech in
-standard SDK binaries or qualify installed SDK applications. Only the Android
-SDK's arm64-v8a library and, from 0.24.0, both slices of the iOS
-XCFramework opt in; see [Android SDK](#android-sdk) and
+through the packaged helper. Speech in a release requires an explicit Bazel flag and verification of
+the linked artifact. For the release matrix and consumer checks, see
+[SDK releases](#sdk-releases), [Android SDK](#android-sdk) and
 [iOS XCFramework](#ios-xcframework).
 
 ### Additional static platforms
@@ -135,28 +134,39 @@ verification, and any attempted new target row (including a malformed or
 duplicate pin) takes the verifier path. A selected target cannot silently omit
 the engine.
 
-Outside the Android SDK's arm64-v8a library and the release iOS XCFramework,
-native SDK Cargo/Bazel linking and installed SDK runtime qualification remain
-required. Pin adoption does not
-change defaults, activate standard binaries, or qualify minimum iOS/glibc
-execution. Offline tests use synthetic archives and notices; actual published
-archive staging was verified separately.
-
 `PhononSettings::default()` reads the linked engine's defaults. Temperature `0`
 selects the GGUF's default; a positive finite value overrides it. Seed `0` is
 valid. Omitting the voice lets the engine select a bundled voice; this surface
 does not load external voice files or clone voices. Keep mapped model files
 unchanged until all session/cancellation handles are gone.
 
+## SDK releases
+
+Through 0.25.1, the Android AAR and iOS XCFramework are the only standard
+packages with ZZZ. Release preparation now also builds speech into Flutter,
+Unity, Python wheels and the CLI. See the [platform matrix and installed-package
+tests](../../docs/sdk/PHONON.md). The default Cargo and Bazel builds still
+work without the private engine. Linux arm64 has a verified build target
+but no standard release artifact. Windows has no pinned slice.
+
+`tools/scripts/zzz_release.py` builds the additional libraries and executables
+in the same two trusted jobs, after the AAR or XCFramework. The jobs delete
+staged inputs and verify the exact set of linked binaries before upload.
+The Python wheels and Unity bundles share a stripped desktop Bolt library.
+The separate packaging jobs verify all fourteen notices against the pins
+using the release Android zip. It holds the same notice set as every slice.
+They preserve those bytes in Flutter's `NOTICES`, Unity's
+`<platform>/Notices/zzz/`, Python's `xybrid/notices/zzz/` and the CLI's
+`.NOTICE` sidecar. The Unity player hook adds them to StreamingAssets.
+
 ## Android SDK
 
 The Android SDK (the `ai.xybrid:xybrid-kotlin` AAR, which React Native also
 uses) links the engine, as does the iOS XCFramework (see
 [iOS XCFramework](#ios-xcframework)). The AAR's release build
-passes `--//:tts_zzz=true` and stages only the pinned `aarch64-linux-android`
-slice, which is linked statically into the AAR's arm64-v8a
-`libxybrid_bolt.so` (Android 10, API 29, the AAR's floor). Flutter, Unity,
-Python and the CLI still ship without it.
+passes `--//:tts_zzz=true` and statically links the pinned
+`aarch64-linux-android` slice into its arm64-v8a `libxybrid_bolt.so`.
+All four Android SDKs require Android 10 (API 29) in the new release builds.
 
 - armeabi-v7a and x86_64 have no pinned slice. Under the flag they build
   without speech through `//bazel/zzz:android_without_slice`, so one flag-on
@@ -168,10 +178,10 @@ Python and the CLI still ship without it.
 - The flag is target-scoped (`scope = "target"`), so build tools in the exec
   configuration never select the engine. A Bazel build therefore resolves only
   its target platform's slice, not the build host's.
-- A custom flag-on `--config=android-arm64` build (the Flutter library or the
-  Unity plugin) links the same slice, but with the API-28 toolchain those
-  libraries use. The engine still needs Android 10, so such a build must not
-  claim a lower floor.
+- Flutter and Unity use `--config=android-arm64`, whose platform
+  `//bazel/toolchains/android:arm64_api29` selects the same API-29 toolchain
+  as the AAR and keeps llama.cpp static. Flutter uses shared libc++.
+  Unity links libc++ statically. Their other Bazel ABIs stay at API 28.
 - The fourteen notices travel in the AAR at `assets/xybrid/zzz/<path>`
   (`//bazel/zzz:notices.bzl`). Analysis fails unless the verified slice
   exports exactly those files. Android merges library assets into the APK, so
@@ -215,10 +225,12 @@ Python and the CLI still ship without it.
   memcpy, strlen, expf, ..., the libc canary still referenced, the notices
   byte-exact), and `//bazel/zzz/selftest:apple_selftest` proves the mechanism
   on a fake engine in build-apple.yml.
-- The other slices still link their archive as is: the Bazel macOS, Linux and
-  Linux ARM64 arms of `BUILD.bazel`, and every Cargo build (`build.rs` links
-  `static=zzz_embed`). Their bundled runtime can interpose on the host's libc
-  in the same way; isolating them is a follow-up.
+- `//bazel/zzz:macos_engine` uses the same Mach-O isolation with Apple's
+  tools on a Mac. `//bazel/zzz:linux_engine` and `:linux_arm64_engine` use
+  the ELF rule with the hermetic LLVM executables. Both desktop toolchains
+  have synthetic self-tests under `//bazel/zzz/selftest`. Cargo's `build.rs`
+  still links `static=zzz_embed` directly, so its bundled runtime can
+  interpose on the host's libc.
 
 ## iOS XCFramework
 
