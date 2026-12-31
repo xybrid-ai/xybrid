@@ -173,6 +173,10 @@ Apache-2.0 license in the published POM covers xybrid's own sources; the
 engine linked into arm64-v8a comes under those runtime terms and licenses
 instead.
 
+The Android zip and the AAR also carry ONNX Runtime's MIT license and
+third-party notices under `assets/xybrid/onnxruntime/`. Keep that directory
+in your app even when building without speech.
+
 ### Speech Recognition (ASR)
 
 ```kotlin

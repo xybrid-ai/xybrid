@@ -55,7 +55,7 @@ namespace Xybrid.Editor
                 EnsureIosFrameworkDependencies("Assets/Xybrid/Plugins/iOS/libxybrid_bolt.a");
             }
 
-            AddSpeechNotices("Assets/Xybrid/Plugins", platform, speech, context.AddAdditionalPathToStreamingAssets);
+            AddNativeNotices("Assets/Xybrid/Plugins", platform, speech, context.AddAdditionalPathToStreamingAssets);
         }
 
         internal static void CheckAndroidVersion(int minimum)
@@ -68,7 +68,7 @@ namespace Xybrid.Editor
 
         // Include only this target's terms, without changing the project's
         // StreamingAssets or copying Unity's .meta files.
-        internal static void AddSpeechNotices(string plugins, string platform, bool required,
+        internal static void AddNativeNotices(string plugins, string platform, bool speech,
             System.Action<string, string> add)
         {
             var directory = platform switch
@@ -77,29 +77,44 @@ namespace Xybrid.Editor
                 "ios" => "iOS",
                 "macos" => "macOS",
                 "linux" => "Linux",
+                "windows" => "Windows",
                 _ => null
             };
             if (directory == null) return;
-            var notices = Path.Combine(plugins, directory, "Notices", "zzz");
+            var root = Path.Combine(plugins, directory, "Notices");
+            var files = new List<string>();
+            var zzz = Path.Combine(root, "zzz");
             // A locally staged library may have a version-only marker.
             // Always copy its notices if present.
-            if (!required && !Directory.Exists(notices)) return;
-            var files = new List<string>
+            if (platform != "windows" && (speech || Directory.Exists(zzz)))
             {
-                Path.Combine(notices, "RUNTIME_TERMS.md"),
-                Path.Combine(notices, "THIRD_PARTY_NOTICES.md")
-            };
-            var licenses = Path.Combine(notices, "LICENSES");
-            if (Directory.Exists(licenses)) files.AddRange(Directory.GetFiles(licenses, "*.txt"));
-            // The resolver verifies the entire zip on download. Catch missing
-            // files in the unpacked project even when its version marker matches.
-            if (files.Count != 14 || !files.TrueForAll(path => File.Exists(path) && new FileInfo(path).Length > 0))
-                throw new BuildFailedException(
-                    "[Xybrid] Incomplete speech notices. Download the target again from Xybrid > Native Libraries.");
+                files.Add(Path.Combine(zzz, "RUNTIME_TERMS.md"));
+                files.Add(Path.Combine(zzz, "THIRD_PARTY_NOTICES.md"));
+                var licenses = Path.Combine(zzz, "LICENSES");
+                if (Directory.Exists(licenses)) files.AddRange(Directory.GetFiles(licenses, "*.txt"));
+                // Check the speech inventory before adding any other licenses.
+                if (files.Count != 14 || !files.TrueForAll(path => File.Exists(path) && new FileInfo(path).Length > 0))
+                    throw new BuildFailedException(
+                        "[Xybrid] Incomplete speech notices. Download the target again from Xybrid > Native Libraries.");
+            }
+
+            // Older and locally staged libraries may lack this directory.
+            var ort = Path.Combine(root, "onnxruntime");
+            if (Directory.Exists(ort))
+            {
+                foreach (var name in new[] { "LICENSE", "ThirdPartyNotices.txt" })
+                {
+                    var path = Path.Combine(ort, name);
+                    if (!File.Exists(path) || new FileInfo(path).Length == 0)
+                        throw new BuildFailedException(
+                            "[Xybrid] Incomplete ONNX Runtime notices. Download the target again from Xybrid > Native Libraries.");
+                    files.Add(path);
+                }
+            }
             foreach (var path in files)
             {
-                var relative = path.Substring(notices.Length + 1).Replace('\\', '/');
-                add(path, "Xybrid/Notices/zzz/" + relative);
+                var relative = path.Substring(root.Length + 1).Replace('\\', '/');
+                add(path, "Xybrid/Notices/" + relative);
             }
         }
 

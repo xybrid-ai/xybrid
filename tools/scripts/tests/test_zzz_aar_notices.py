@@ -124,6 +124,16 @@ class AarNoticeTests(unittest.TestCase):
         self.assertEqual(14, len(info["dest_src_map"]))
         self.assertEqual(files, default["files"])
 
+    def test_aar_always_packages_both_onnxruntime_notices(self):
+        targets = kotlin_targets()
+        self.assertIn(":aar_ort_notices", targets["xybrid_kotlin_aar"]["srcs"])
+        notices = targets["aar_ort_notices"]
+        prefix = "assets/xybrid/onnxruntime"
+        self.assertEqual(notices["prefix"], prefix)
+        self.assertCountEqual(notices["srcs"], [
+            f"src/main/{prefix}/LICENSE", f"src/main/{prefix}/ThirdPartyNotices.txt",
+        ])
+
     def test_aar_packages_the_android_notices_only_with_the_flag(self):
         targets = kotlin_targets()
         notices = targets["aar_zzz_notices"]

@@ -6,8 +6,8 @@ also consumes) links the zzz speech engine statically into
 arm64-v8a/libxybrid_bolt.so and nowhere else. armeabi-v7a and x86_64 ship
 without speech. The engine's 14 notices travel inside the package at
 `assets/xybrid/zzz/<path>`, byte for byte the schema-5 inventory pinned in
-crates/zzz-sys/zzz_pull.py (SCHEMA5_NOTICE_FILES). This tool proves all of
-that from the artifact itself, wherever it is built or repackaged.
+crates/zzz-sys/zzz_pull.py (SCHEMA5_NOTICE_FILES). Both speech and non-speech
+packages must carry the llama.cpp and ONNX Runtime notices unchanged.
 
 Subcommands:
 
@@ -37,16 +37,16 @@ Subcommands:
       Repackage an AAR as the release zip (xybrid-android-<tag>.zip): its
       jni/<abi>/ directories at the zip root, which is exactly what
       bindings/kotlin/libs/ (the Gradle jniLibs srcDir) expects, plus
-      assets/xybrid/zzz/. Run `aar` before and `dist` after.
+      the notices under assets/xybrid/. Run `aar` before and `dist` after.
 
   dist <file.zip> [--readelf R]
       The release zip: the `aar --speech` checks minus the manifest. Only the
-      three ABI directories and assets/xybrid/zzz/ may appear.
+      three ABI directories and the notices under assets/xybrid/ may appear.
 
   stage-gradle <file.zip> --kotlin-dir bindings/kotlin
       Put a release zip where Gradle packages it: <abi>/*.so into
       <kotlin-dir>/libs/<abi>/ and the notices into
-      <kotlin-dir>/src/main/assets/xybrid/zzz/. Revalidates the layout and
+      <kotlin-dir>/src/main/assets/xybrid/. Revalidates the layout and
       notice bytes first, never writes anywhere else, and refuses non-empty
       libs/<abi>/ directories, notice directories holding anything but the
       exact notices, and any other file under src/main/assets/.
@@ -176,6 +176,13 @@ GLUE = ROOT / "bindings/kotlin/bazel/jni/jni_glue.c"
 NOTICE_ROOT = "assets/xybrid/zzz/"
 LLAMA_NOTICE = "assets/xybrid/llama/NOTICE"
 LLAMA_NOTICE_SOURCE = ROOT / "crates/llama-cpp-sys/NOTICE"
+ORT_ROOT = "assets/xybrid/onnxruntime/"
+NATIVE_NOTICES = {
+    LLAMA_NOTICE: LLAMA_NOTICE_SOURCE,
+    **{ORT_ROOT + name: ROOT / "bindings/kotlin/src/main" / ORT_ROOT / name
+       for name in ("LICENSE", "ThirdPartyNotices.txt")},
+}
+NATIVE_DIRS = {"assets", "assets/xybrid"} | {name.rsplit("/", 1)[0] for name in NATIVE_NOTICES}
 # The keep rules for consumers that shrink with R8 (the names jni_glue.c
 # resolves from Java); both AAR builds ship them unchanged as proguard.txt.
 PROGUARD = "proguard.txt"
@@ -515,7 +522,7 @@ def classify(package: Package, layout: str, report: Report) -> Dict[str, Dict[st
             natives[parts[0]][parts[1]] = package.files[name]
         elif layout == "dist" and parts[0] not in ABIS:
             report.fail(f"{shown(name)}: unexpected entry (the release zip holds only "
-                        f"{', '.join(ABIS)} and {NOTICE_ROOT})")
+                        f"{', '.join(ABIS)} and notices under assets/xybrid/)")
         else:
             report.fail(f"{shown(name)}: unexpected native payload (only <abi>/<lib>.so "
                         f"for {', '.join(ABIS)})")
@@ -547,20 +554,20 @@ def classify(package: Package, layout: str, report: Report) -> Dict[str, Dict[st
 def check_notices(package: Package, speech: bool, report: Report) -> None:
     notices = PULL.SCHEMA5_NOTICE_FILES
     found = {}
-    llama = package.files.get(LLAMA_NOTICE)
-    if llama is None:
-        report.fail(f"{LLAMA_NOTICE}: missing native notice")
-    elif llama.file_size > MAX_NOTICE or package.copy(llama) != hashlib.sha256(LLAMA_NOTICE_SOURCE.read_bytes()).hexdigest():
-        report.fail(f"{LLAMA_NOTICE}: bytes differ from the pinned native notice")
+    for name, source in NATIVE_NOTICES.items():
+        info = package.files.get(name)
+        if info is None:
+            report.fail(f"{name}: missing native notice")
+        elif info.file_size > MAX_NOTICE or package.copy(info) != hashlib.sha256(source.read_bytes()).hexdigest():
+            report.fail(f"{name}: bytes differ from the pinned native notice")
     for name in sorted(package.files):
-        if name == LLAMA_NOTICE:
+        if name in NATIVE_NOTICES:
             continue
         elif name.startswith(NOTICE_ROOT):
             found[name[len(NOTICE_ROOT):]] = package.files[name]
         elif name.startswith("assets/"):
-            report.fail(f"{shown(name)}: unexpected asset (only the engine notices "
-                        f"ship under {NOTICE_ROOT})")
-    notice_dirs = {"assets", "assets/xybrid", "assets/xybrid/llama"}
+            report.fail(f"{shown(name)}: unexpected asset")
+    notice_dirs = NATIVE_DIRS.copy()
     if speech:
         notice_dirs |= {NOTICE_ROOT.rstrip("/")} | {
             (NOTICE_ROOT + name).rsplit("/", 1)[0] for name in notices}
@@ -774,9 +781,9 @@ def pack_dist(aar: Path, output: Path) -> int:
         for name in sorted(package.files):
             if name.startswith("jni/"):
                 entries.append((name[len("jni/"):], package.files[name]))
-            elif name.startswith(NOTICE_ROOT) or name == LLAMA_NOTICE:
+            elif name.startswith(NOTICE_ROOT) or name in NATIVE_NOTICES:
                 entries.append((name, package.files[name]))
-        require(entries, f"{aar.name}: no jni/ or {NOTICE_ROOT} entries to package")
+        require(entries, f"{aar.name}: no jni/ or notice entries to package")
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         try:
             descriptor = os.open(output, flags, 0o644)
@@ -841,9 +848,9 @@ def stage_gradle(release_zip: Path, kotlin_dir: Path) -> int:
             and (kotlin_dir / "build.gradle.kts").is_file(),
             "--kotlin-dir must be the Kotlin binding (bindings/kotlin, with build.gradle.kts)")
     libs = kotlin_dir / "libs"
-    assets = kotlin_dir / "src" / "main" / "assets"
+    main = kotlin_dir / "src" / "main"
+    assets = main / "assets"
     notices = assets / "xybrid" / "zzz"
-    llama_notice = kotlin_dir / "src" / "main" / LLAMA_NOTICE
     for part in (kotlin_dir / "src", kotlin_dir / "src" / "main"):
         require(_plain_directory(part, part.name), f"{part.name}: missing Kotlin source directory")
     libs_exist = _plain_directory(libs, "libs")
@@ -865,26 +872,31 @@ def stage_gradle(release_zip: Path, kotlin_dir: Path) -> int:
         existing: Set[str] = set()
         if _plain_directory(assets, "src/main/assets"):
             for current, dirnames, filenames in os.walk(assets, followlinks=False):
-                relative = Path(current).relative_to(assets).as_posix()
                 for entry in dirnames + filenames:
-                    child = entry if relative == "." else f"{relative}/{entry}"
-                    require(child in ("xybrid", "xybrid/zzz", "xybrid/llama", "xybrid/llama/NOTICE") or child.startswith("xybrid/zzz/"),
+                    child = (Path(current) / entry).relative_to(main).as_posix()
+                    require(child in NATIVE_DIRS or child in NATIVE_NOTICES
+                            or child == NOTICE_ROOT.rstrip("/") or child.startswith(NOTICE_ROOT),
                             "src/main/assets: holds other assets, which would ship in the AAR")
                     require(not (Path(current) / entry).is_symlink(), "src/main/assets: holds a link")
             if _plain_directory(assets / "xybrid", "src/main/assets/xybrid") \
                     and _plain_directory(notices, NOTICE_ROOT):
                 existing = _existing_notices(notices)
-        if llama_notice.exists():
-            require(llama_notice.is_file() and llama_notice.read_bytes() == LLAMA_NOTICE_SOURCE.read_bytes(),
-                    "existing native notice differs from the pinned source")
+        for name, source in NATIVE_NOTICES.items():
+            path = main / name
+            if path.exists():
+                require(path.is_file() and path.read_bytes() == source.read_bytes(),
+                        f"{name}: existing native notice differs from the pinned source")
 
         written = 0
-        if not llama_notice.exists():
-            for directory in (assets, assets / "xybrid", assets / "xybrid" / "llama"):
+        for name in NATIVE_NOTICES:
+            path = main / name
+            if path.exists():
+                continue
+            for directory in (assets, assets / "xybrid", path.parent):
                 if not _plain_directory(directory, "native notice directory"):
                     directory.mkdir()
-            with os.fdopen(_create(llama_notice, assets), "wb") as target:
-                package.copy(package.files[LLAMA_NOTICE], target)
+            with os.fdopen(_create(path, assets), "wb") as target:
+                package.copy(package.files[name], target)
             written += 1
         if not libs_exist:
             libs.mkdir()
@@ -909,7 +921,7 @@ def stage_gradle(release_zip: Path, kotlin_dir: Path) -> int:
                 package.copy(package.files[NOTICE_ROOT + relative], target)
             written += 1
     print(f"{release_zip.name}: staged {written} file(s) into libs/<abi>/ and "
-          f"src/main/{NOTICE_ROOT}")
+          "src/main/assets/xybrid/")
     return 0
 
 

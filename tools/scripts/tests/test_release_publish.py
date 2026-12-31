@@ -8,6 +8,7 @@ import tempfile
 import textwrap
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 
 
@@ -552,6 +553,31 @@ class SpeechReleaseTests(unittest.TestCase):
         ):
             self.assertIn(f'zzz_release.py check-binary --without-speech "{path}"', job)
             self.assertNotIn("--//:tts_zzz=true", job)
+
+    @unittest.skipUnless(shutil.which("zip") and shutil.which("unzip") and shutil.which("shasum"),
+                         "Unity bundle packaging requires zip, unzip and shasum")
+    def test_unity_bundles_include_onnxruntime_notices_even_without_speech(self):
+        job = self.unity["package-unity"]
+        step = next(s for s in steps(job) if "Package Unity native resolver bundles" in s)
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        script = script.replace("${{ steps.version.outputs.version }}", "1.2.3")
+        source = Path("bindings/kotlin/src/main/assets/xybrid/onnxruntime")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(ROOT / source, root / source)
+            plugins = root / "bindings/unity/Runtime/Plugins"
+            for name in ("Windows/xybrid_bolt.dll", "Linux/libxybrid_bolt.so", "macOS/libxybrid_bolt.dylib",
+                         "iOS/libxybrid_bolt.a", "Android/arm64-v8a/libxybrid_bolt.so"):
+                (plugins / name).parent.mkdir(parents=True)
+                (plugins / name).write_bytes(b"plugin")
+            result = subprocess.run(["bash", "-c", script], cwd=root, text=True, capture_output=True,
+                                    env={**os.environ, "GITHUB_WORKSPACE": directory, "RELEASE_TAG": ""})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for platform in ("Windows", "Linux", "macOS", "iOS", "Android"):
+                with zipfile.ZipFile(root / "dist" / f"xybrid-unity-native-{platform.lower()}-v1.2.3.zip") as bundle:
+                    for name in ("LICENSE", "ThirdPartyNotices.txt"):
+                        self.assertEqual(bundle.read(f"{platform}/Notices/onnxruntime/{name}"),
+                                         (ROOT / source / name).read_bytes())
 
     def test_installed_desktop_checks_consume_the_linked_release_binaries(self):
         wheel = self.prep["python-wheels"]

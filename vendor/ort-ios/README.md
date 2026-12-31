@@ -26,7 +26,8 @@ The library is automatically detected by xtask commands that build for iOS targe
 1. Download the new version from [HuggingFace](https://huggingface.co/csukuangfj/ios-onnxruntime)
 2. Extract and replace the contents of `onnxruntime.xcframework/`
 3. Update this README with the new version number
-4. Test with `bazel build --config=ios //bindings/apple:XybridFFI`
+4. On a version change, replace the [shared license and third-party notices](../../bindings/kotlin/src/main/assets/xybrid/onnxruntime/) and update the [upstream hashes](../../tools/scripts/tests/test_verify_zzz_android.py).
+5. Test with `bazel build --config=ios //bindings/apple:XybridFFI`
 
 ## Symlinks
 
