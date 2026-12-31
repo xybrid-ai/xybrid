@@ -1,4 +1,4 @@
-# Purpose: Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests.
+# Purpose: Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, run Phonon through Rust and Unity C# on Windows x64 and compare every pin with the engine release's assets and digests.
 name: "CI: zzz engine"
 
 # The speech-only pins (crates/zzz-sys/natives-manifest.json) define the
@@ -11,8 +11,8 @@ name: "CI: zzz engine"
 #
 # Design contract (crates/zzz-sys/README.md): default and fork builds never
 # require private assets. The secrets-gated steps below skip (with a loud
-# notice) if ZZZ_GITHUB_TOKEN is unset. Every other CI lane treats the zzz
-# crate as its no-op default build.
+# notice) if ZZZ_GITHUB_TOKEN is unset in the matrix and inventory jobs.
+# Windows runs only on the upstream master and requires its pinned slice.
 #
 # Both secrets live only in the `zzz-engine` environment, which admits
 # refs/heads/master and nothing else. GitHub matches that rule against the
@@ -23,11 +23,8 @@ name: "CI: zzz engine"
 # tool change is proven by the push to master that lands it; stage it
 # locally first with `zzz_pull.py --use-gh-auth`.
 #
-# Weights stay out of scope here: the real-synthesis tests loudly skip
-# without the converted Kitten GGUFs + voice fixture pair, which are private
-# model-store assets (the engine's private repository owns that e2e coverage
-# today). Adding weights to CI is a follow-up with its own distribution
-# decision.
+# Only Windows downloads the public Phonon 31M fixture. Private Kitten
+# fixtures and game assets stay out of CI.
 
 on:
   push:
@@ -45,6 +42,13 @@ on:
       - 'crates/xybrid-sdk/src/registry_client.rs'
       - 'crates/xybrid-sdk/tests/zzz_phonon.rs'
       - 'crates/xybrid-ffi-facade/**'
+      - 'crates/xybrid-bolt/**'
+      - 'crates/xybrid-sdk/Cargo.toml'
+      - 'bindings/unity/Runtime/**'
+      - 'tools/unity-bolt-compile-check/**'
+      - 'tools/scripts/test-unity-windows-speech.ps1'
+      - 'tools/scripts/stage_unity_desktop_ort.py'
+      - '.github/workflows/build-unity.yml'
       - 'tools/scripts/zzz_pull.py'
       - 'tools/scripts/zzz_inventory.py'
       - 'tools/scripts/tests/test_zzz_pull.py'
@@ -211,6 +215,59 @@ jobs:
         if: env.ZZZ_CI_ENABLED != 'true'
         run: |
           echo "::notice title=zzz engine lane skipped::ZZZ_GITHUB_TOKEN/ZZZ_RELEASE_REPOSITORY not available on this run (secrets unset); the zzz crate stays in its default no-op build, per the private-assets contract."
+
+  windows-speech:
+    name: Windows x64 speech (MSVC, SDK and Unity C#)
+    if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'
+    environment: zzz-engine
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Stage the pinned Windows engine with private ACLs
+        env:
+          ZZZ_GITHUB_TOKEN: ${{ secrets.ZZZ_GITHUB_TOKEN }}
+          ZZZ_RELEASE_REPOSITORY: ${{ secrets.ZZZ_RELEASE_REPOSITORY }}
+        run: |
+          $python = Get-ChildItem "$env:RUNNER_TOOL_CACHE/Python/3.13*/x64/python.exe" | Select-Object -First 1
+          if (!$python) { throw 'Python 3.13 required for private Windows staging' }
+          $slice = & $python.FullName -I tools/scripts/zzz_pull.py --target x86_64-pc-windows-msvc --cache-dir "$env:RUNNER_TEMP/zzz-cache" --dest "$env:RUNNER_TEMP/zzz-stage"
+          if ($LASTEXITCODE -or !$slice) { throw 'Windows engine staging failed' }
+          "XYBRID_ZZZ_PYTHON=$($python.FullName)" >> $env:GITHUB_ENV
+          "XYBRID_ZZZ_PREBUILT_DIR=$slice" >> $env:GITHUB_ENV
+
+      - name: Verify the slice and test Windows permissions and ABI
+        run: |
+          & $env:XYBRID_ZZZ_PYTHON -I tools/scripts/zzz_pull.py --target x86_64-pc-windows-msvc --verify-only
+          if ($LASTEXITCODE) { throw 'Staged pin mismatch' }
+          & $env:XYBRID_ZZZ_PYTHON -m unittest discover -s tools/scripts/tests -p test_zzz_pull.py -k windows_owner_rights
+          if ($LASTEXITCODE) { throw 'Windows staging permission regression' }
+          cargo test --locked -p xybrid-zzz-sys --features bindings --target x86_64-pc-windows-msvc --lib
+
+      # This native test build stays on the runner. Release preparation
+      # separately exercises the Bazel-built DLL from the actual Unity ZIP.
+      - name: Run public Phonon through the Unity API
+        run: |
+          cargo build --locked -p xybrid_bolt --features tts-zzz
+          if ($LASTEXITCODE) { throw 'Native Bolt build failed' }
+          & $env:XYBRID_ZZZ_PYTHON tools/scripts/stage_unity_desktop_ort.py windows target/debug
+          if ($LASTEXITCODE) { throw 'ONNX Runtime staging failed' }
+          ./tools/scripts/test-unity-windows-speech.ps1 -PluginDir target/debug
+
+      - name: Require offline SDK batch and streaming parity
+        env:
+          ZZZ_REQUIRE_FIXTURES: '1'
+        run: |
+          $fixtures = New-Item -ItemType Directory -Force "$HOME/.zzz/models"
+          Copy-Item "$env:RUNNER_TEMP/phonon-31m-en/Phonon-31m-en.gguf" $fixtures
+          cargo test --locked -p xybrid-sdk --features tts-zzz --test zzz_phonon zzz_phonon_31m_offline_dialogue -- --exact | Tee-Object -Variable report
+          if ($LASTEXITCODE -or !($report -match '1 passed')) { throw 'Expected one passing Phonon test' }
 
   # Release inventory: every pin must name exactly one uploaded asset whose
   # GitHub-computed digest is "sha256:" + the pinned checksum. A speech archive

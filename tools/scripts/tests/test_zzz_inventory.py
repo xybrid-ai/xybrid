@@ -1327,13 +1327,31 @@ class WorkflowHygieneTests(unittest.TestCase):
     def test_every_secret_reference_in_the_file_is_accounted_for(self):
         # Each job: its env flag plus its one credential step; nothing else.
         total = 0
-        for job_id in ("test-zzz-engine", "zzz-inventory"):
+        for job_id in ("test-zzz-engine", "windows-speech", "zzz-inventory"):
             text = job(self.text, job_id)
             blocks = steps(text)
             holders = [block for block in blocks if "secrets.ZZZ_" in block]
             self.assertEqual(1, len(holders), job_id)
             total += header(text).count("secrets.ZZZ_") + holders[0].count("secrets.ZZZ_")
         self.assertEqual(self.text.count("secrets.ZZZ_"), total)
+
+    def test_windows_runs_real_sdk_and_csharp_speech_only_on_trusted_master(self):
+        windows = job(self.text, "windows-speech")
+        self.assertIn("if: github.ref == 'refs/heads/master' && github.repository == 'xybrid-ai/xybrid'", header(windows))
+        self.assertIn("environment: zzz-engine", header(windows))
+        self.assertIn("runs-on: windows-2025", header(windows))
+        self.assertNotRegex(windows, "upload-artifact|actions/cache|continue-on-error")
+        blocks = steps(windows)
+        self.assertIn(CHECKOUT, blocks[0])
+        self.assertIn("persist-credentials: false", blocks[0])
+        self.assertIn("secrets.ZZZ_GITHUB_TOKEN", blocks[1])
+        self.assertIn("-I tools/scripts/zzz_pull.py --target x86_64-pc-windows-msvc", blocks[1])
+        order = [windows.index(text) for text in (
+            "--verify-only", "windows_owner_rights", "xybrid-zzz-sys --features bindings",
+            "xybrid_bolt --features tts-zzz", "stage_unity_desktop_ort.py windows",
+            "test-unity-windows-speech.ps1 -PluginDir target/debug", "ZZZ_REQUIRE_FIXTURES: '1'",
+            "zzz_phonon_31m_offline_dialogue -- --exact", "1 passed")]
+        self.assertEqual(order, sorted(order))
 
     def test_triggers_purpose_and_paths(self):
         lines = self.text.splitlines()

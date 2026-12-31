@@ -545,11 +545,10 @@ class SpeechReleaseTests(unittest.TestCase):
             self.assertLess(assemble, android.index(check))
             self.assertLess(android.index(check), emulator)
 
-    def test_windows_packages_keep_msvc_speech_opt_in(self):
+    def test_windows_cli_and_flutter_stay_speech_free(self):
         for job, path in (
             (self.prep["precompile-flutter-windows"], "$DLL"),
             (self.prep["build-cli-windows"], "$EXE"),
-            (self.unity["build-unity-windows"], "$PLUGINS/xybrid_bolt.dll"),
         ):
             self.assertIn(f'zzz_release.py check-binary --without-speech "{path}"', job)
             self.assertNotIn("--//:tts_zzz=true", job)
@@ -578,6 +577,28 @@ class SpeechReleaseTests(unittest.TestCase):
                     for name in ("LICENSE", "ThirdPartyNotices.txt"):
                         self.assertEqual(bundle.read(f"{platform}/Notices/onnxruntime/{name}"),
                                          (ROOT / source / name).read_bytes())
+
+    def test_unity_windows_release_requires_the_packaged_dll_on_a_native_runner(self):
+        trusted = self.prep["build-android"]
+        self.assertEqual(trusted.count("x86_64-pc-windows-msvc; do"), 2)
+        order = [trusted.index(text) for text in (
+            "zzz_release.py build windows", "Delete the staged", "zzz_release.py verify windows",
+            "name: unity-windows-bolt", "/sdks-windows/bolt/x86_64-pc-windows-msvc/xybrid_bolt.dll")]
+        self.assertEqual(order, sorted(order))
+        build = self.unity["build-unity-windows"]
+        self.assertIn("if: inputs.release_tag == ''", next(s for s in steps(build) if "bazelisk build" in s))
+        self.assertIn("if: inputs.release_tag != ''", next(s for s in steps(build) if "name: unity-windows-bolt" in s))
+        self.assertIn('check-binary "$PLUGINS/xybrid_bolt.dll"', build)
+        self.assertIn('check-binary --without-speech "$PLUGINS/xybrid_bolt.dll"', build)
+        self.assertNotIn('"$KEY" != windows', self.unity["package-unity"])
+        smoke = self.unity["windows-speech"]
+        self.assertEqual(needs(smoke), {"package-unity"})
+        self.assertIn("if: inputs.release_tag != ''", smoke)
+        self.assertIn("runs-on: windows-2025", smoke)
+        self.assertIn("name: unity-native-bundles", smoke)
+        self.assertIn("xybrid-unity-native-windows-$env:RELEASE_TAG.zip", smoke)
+        self.assertIn('test-unity-windows-speech.ps1 -PluginDir "$env:RUNNER_TEMP/consumer/Windows"', smoke)
+        self.assertNotRegex(smoke, IGNORE_FAILURE)
 
     def test_installed_desktop_checks_consume_the_linked_release_binaries(self):
         wheel = self.prep["python-wheels"]

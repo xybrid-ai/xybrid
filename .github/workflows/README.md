@@ -169,7 +169,7 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 | [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, merge_group (checks_requested), schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master. |
 | [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Gate Android and Linux speech builds on master, check Gradle packaging, test the AAR on an emulator and run Phonon with the Linux CLI. |
 | [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Gate Apple speech builds on master, then run Phonon with the macOS CLI and the Swift package on the arm64 iOS Simulator. |
-| [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests. |
+| [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, run Phonon through Rust and Unity C# on Windows x64 and compare every pin with the engine release's assets and digests. |
 
 ### SDK
 
@@ -446,6 +446,15 @@ limit it to maintainers and the release automation. `test-zzz-android.yml` prove
 build, gates and Gradle packaging on `master` with the master-only
 `zzz-engine` environment, which `test-zzz-engine.yml`, `test-zzz-apple.yml` and
 `trusted-zzz-sdk.yml` also use.
+
+**Windows speech.** On relevant pushes to `master`, `test-zzz-engine.yml`
+checks the Windows MSVC archive, Rust SDK and Unity C# API on Windows Server
+2025. It requires the public Phonon 31M fixture and uploads nothing.
+During release preparation, Build Android also cross-compiles the Windows
+Unity DLL locally on Linux. Only that DLL goes to the Unity packaging job.
+A Windows runner extracts the resolver ZIP and checks streaming and batch
+PCM through C# before the draft can be created. Manual Unity rehearsals
+keep speech disabled.
 
 **Apple speech.** The same engine links into both iOS slices of
 `//bindings/apple:XybridFFI_zzz` (`--//:tts_zzz=true`), isolated so only its C

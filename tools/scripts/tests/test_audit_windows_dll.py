@@ -23,6 +23,11 @@ class AuditWindowsDllTests(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertTrue(any("Windows-system-only" in line for line in result.lines))
 
+    def test_speech_api_stays_private(self):
+        result = audit(SYSTEM_IMPORTS, BOLT_EXPORTS + ["zzz_embed_open"], required_exports=BOLT_EXPORTS)
+        self.assertFalse(result.ok)
+        self.assertTrue(any("speech engine API" in line for line in result.lines))
+
     def test_forbidden_runtime_carrier_fails(self):
         result = audit(
             SYSTEM_IMPORTS + ["libc++.dll"],

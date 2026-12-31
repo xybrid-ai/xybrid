@@ -37,6 +37,13 @@ BUILDS = {
         ("aarch64-apple-darwin", ("--config=macos-metal", "-c", "opt", "--config=flutter-precompile"),
          (FLUTTER + "staticlib",)),
     ),
+    # The Windows cdylib also produces an import library. Unity needs only
+    # the DLL. Keep this cross-build local, as for private MSVC builds.
+    "windows": (
+        ("x86_64-pc-windows-msvc", ("--config=windows-msvc", "-c", "opt",
+                                    "--remote_executor=", "--remote_cache=", "--disk_cache="),
+         (BOLT + "cdylib",)),
+    ),
     "elf": (
         ("aarch64-linux-android", ("--config=remote", "--config=android-arm64"),
          (BOLT + "cdylib",)),
@@ -56,6 +63,8 @@ def destination(triple: str, label: str) -> Path:
     if label.startswith(FLUTTER):
         name = "libxybrid_flutter_ffi.a" if "-apple-" in triple else "libxybrid_flutter_ffi.so"
         return Path("flutter", triple, name)
+    if triple.endswith("-windows-msvc"):
+        return Path("bolt", triple, "xybrid_bolt.dll")
     suffix = "dylib" if triple.endswith("darwin") else "a" if triple.endswith("-ios") else "so"
     return Path("bolt", triple, f"libxybrid_bolt.{suffix}")
 
@@ -70,9 +79,10 @@ def build(group: str, out: Path) -> None:
         subprocess.run(["bazelisk", "build", *flags, *targets], cwd=ROOT, check=True)
         for target in targets:
             # Resolve before the next configuration moves bazel-bin.
-            source = subprocess.check_output(
-                ["tools/scripts/bazel-output.sh", target, *flags], cwd=ROOT, text=True).strip()
             dest = out / destination(triple, target)
+            select = ["--ext", "dll"] if dest.suffix == ".dll" else []
+            source = subprocess.check_output(
+                ["tools/scripts/bazel-output.sh", *select, target, *flags], cwd=ROOT, text=True).strip()
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / source, dest)
 

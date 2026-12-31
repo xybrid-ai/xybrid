@@ -96,11 +96,11 @@ namespace Xybrid.Tests.Editor
         [TestCase("linux", "Linux")]
         [TestCase("android", "Android")]
         [TestCase("ios", "iOS")]
+        [TestCase("windows", "Windows")]
         public void OnlyTheTargetsSpeechNoticesReachStreamingAssets(string platform, string folder)
         {
             var player = new Dictionary<string, string>();
             void Add(string source, string path) => player.Add(path, File.ReadAllText(source));
-            NativeLibraryBuildHook.AddNativeNotices(_directory, "windows", false, Add);
             NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add);
             Assert.IsEmpty(player);
             Assert.Throws<BuildFailedException>(() =>

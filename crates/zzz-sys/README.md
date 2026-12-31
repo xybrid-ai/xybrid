@@ -69,7 +69,8 @@ bazel build --config=windows-msvc -c opt --//:tts_zzz=true \
   --remote_executor= --remote_cache= --disk_cache= //crates/xybrid-bolt:xybrid_bolt_cdylib
 ```
 
-Windows speech is opt-in. No standard Windows package links the engine.
+Unity releases listing Windows speech include the MSVC engine. Windows
+CLI, Flutter and default source builds leave speech disabled.
 The GNU Windows target has no engine archive.
 
 ### Python and prebuilt directory selection

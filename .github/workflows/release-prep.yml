@@ -40,8 +40,9 @@ name: "Release: Prepare"
 # Once the PR merges, release-publish.yml takes over.
 #
 # Speech: build-android links the private Phonon/Kitten TTS 2 engine into the
-# arm64-v8a and Linux x86_64 binaries. build-xcframework links it into both
-# iOS slices and the macOS arm64 binaries. Only checked SDK binaries go to
+# arm64-v8a and Linux x86_64 binaries and the Windows Unity DLL.
+# build-xcframework links it into both iOS slices and the macOS arm64
+# binaries. Only checked SDK binaries go to
 # packaging jobs. verify-android-gradle then replays
 # release-publish.yml's Gradle packaging and gate on the release zip, so a
 # packaging failure stops the draft instead of a half-published release. The
@@ -803,7 +804,7 @@ jobs:
       # resolves per target, as the trusted Apple producer stages
       # engine-inputs/<target> (tools/scripts/zzz_sdk_stage.py). The archive
       # cache and the emptied staging tree go right away.
-      - name: Stage the pinned speech engine (Android and Linux)
+      - name: Stage the pinned speech engine (Android, Linux and Windows)
         env:
           ZZZ_GITHUB_TOKEN: ${{ secrets.ZZZ_GITHUB_TOKEN }}
           ZZZ_RELEASE_REPOSITORY: ${{ secrets.ZZZ_RELEASE_REPOSITORY }}
@@ -816,7 +817,7 @@ jobs:
           umask 077
           inputs="$RUNNER_TEMP/zzz-inputs"
           mkdir -m 0700 "$inputs"
-          for target in aarch64-linux-android x86_64-unknown-linux-gnu; do
+          for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
             slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
               --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
             mv -T -- "$slice" "$inputs/$target"
@@ -829,7 +830,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(stat -c %a "$RUNNER_TEMP/zzz-inputs")" = 700
-          for target in aarch64-linux-android x86_64-unknown-linux-gnu; do
+          for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
             XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target" \
               python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only > /dev/null
           done
@@ -877,6 +878,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/android"
           cp -L "$aar" "$RUNNER_TEMP/android/xybrid-kotlin.aar"
           python3 tools/scripts/zzz_release.py build elf "$RUNNER_TEMP/sdks-elf"
+          python3 tools/scripts/zzz_release.py build windows "$RUNNER_TEMP/sdks-windows"
 
       # Nothing after this needs the private inputs; later steps run
       # third-party actions. always(): a failed step must not leave them either.
@@ -913,6 +915,9 @@ jobs:
       - name: Verify Android and Linux speech SDK payloads
         run: python3 tools/scripts/zzz_release.py verify elf "$RUNNER_TEMP/sdks-elf"
 
+      - name: Verify the Windows Unity speech DLL
+        run: python3 tools/scripts/zzz_release.py verify windows "$RUNNER_TEMP/sdks-windows"
+
       - name: Attest Android artifact provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -935,6 +940,14 @@ jobs:
         with:
           name: sdks-elf
           path: ${{ runner.temp }}/sdks-elf/
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload the verified Windows DLL for Unity
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unity-windows-bolt
+          path: ${{ runner.temp }}/sdks-windows/bolt/x86_64-pc-windows-msvc/xybrid_bolt.dll
           if-no-files-found: error
           retention-days: 3
 
@@ -1847,7 +1860,7 @@ jobs:
             echo
             echo "### Artifacts"
             echo
-            echo "Flutter and Unity now require Android 10 (API 29). Download speech model weights separately. Windows packages omit ZZZ."
+            echo "Flutter and Unity now require Android 10 (API 29). Download speech model weights separately. On Windows, only Unity includes ZZZ."
             echo
             echo "**Android**"
             echo "- Maven Central: \`ai.xybrid:xybrid-kotlin:${TAG#v}\` (signed, minSdk 29, Android 10); arm64-v8a includes Phonon/Kitten TTS 2 speech"
@@ -1858,7 +1871,7 @@ jobs:
             echo "- Flutter uses the signed \`xybrid-flutter-${TAG}.manifest.json\` to download and verify the libraries it needs from ten gzip assets. Phonon and Kitten TTS 2 are included on Android arm64, iOS arm64 devices and simulators, Apple Silicon Macs and Linux x86-64-v3."
             echo
             echo "**Unity**"
-            echo "- Install with \`openupm add ai.xybrid.sdk\`. The SDK fetches verified \`xybrid-unity-native-<platform>-${TAG}.zip\` bundles at import. Phonon and Kitten TTS 2 are included on Android arm64, iOS arm64 devices, Apple Silicon Macs and Linux x86-64-v3."
+            echo "- Install with \`openupm add ai.xybrid.sdk\`. The SDK fetches verified \`xybrid-unity-native-<platform>-${TAG}.zip\` bundles at import. Phonon and Kitten TTS 2 are included on Android arm64, iOS arm64 devices, Apple Silicon Macs, Linux x86-64-v3 and Windows 10+ x86-64-v3."
             echo
             echo "**Swift (iOS 16+)**"
             echo "- SPM: \`.package(url: \"https://github.com/${{ github.repository }}\", from: \"${TAG#v}\")\`"
