@@ -21,7 +21,7 @@ import zipfile
 
 from verify_apple_min_os import library_objects, macho_versions, parse_version
 from verify_zzz_apple import MACHO_ARM64
-from zzz_release import ROOT, check_binary, notices, stage_notices
+from zzz_release import ROOT, check_binary, notices, ort_notice, stage_notices
 
 MACOS_TARGET = "14.0"
 MACOS_PLATFORM = f"macosx-{MACOS_TARGET}-arm64"
@@ -63,8 +63,7 @@ def verify_wheel(wheel: Path, bolt: Path, binaries: tuple[str, str]) -> None:
     for name in libraries:
         check(bolt / name)
     files = {f"xybrid/_bolt/{name}": bolt / name for name in libraries}
-    if not darwin:
-        files[f"xybrid/notices/{ORT_NOTICE}"] = bolt.parent / "notices" / ORT_NOTICE
+    files[f"xybrid/notices/{ORT_NOTICE}"] = bolt.parent / "notices" / ORT_NOTICE
     with zipfile.ZipFile(wheel) as built:
         entries = built.namelist()
         metadata = built.read(f"{distribution}-{version}.dist-info/WHEEL").decode().splitlines()
@@ -100,7 +99,10 @@ def package(library: Path, android_zip: Path, output: Path, python: str) -> Path
         bolt = package_dir / "_bolt"
         shutil.copyfile(library, bolt / expected)
         stage_notices(android_zip, package_dir / "notices/zzz")
-        if not darwin:
+        if darwin:
+            # macOS links ONNX Runtime into Bolt. Linux ships it beside Bolt.
+            (package_dir / "notices" / ORT_NOTICE).write_bytes(ort_notice())
+        else:
             shutil.copyfile(library.with_name(ORT_LIBRARY), bolt / ORT_LIBRARY)
             shutil.copyfile(library.with_name(ORT_NOTICE), package_dir / "notices" / ORT_NOTICE)
         # The checked-in bridge includes "../boltffi.h". The JNI glue

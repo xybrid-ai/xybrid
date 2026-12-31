@@ -617,6 +617,11 @@ class SpeechReleaseTests(unittest.TestCase):
             cli = self.prep[job]
             self.assertLess(cli.index("zzz_release.py cli-notice"), cli.index("check_speech.py --cli"))
             self.assertLess(cli.index("check_speech.py --cli"), cli.index("actions/upload-artifact"))
+        mac = self.prep["build-cli-macos"]
+        ort = mac.index('zzz_release.py append-ort-notice "$BIN.NOTICE"')
+        self.assertLess(mac.index("zzz_release.py cli-notice"), ort)
+        self.assertLess(ort, mac.index("actions/upload-artifact"))
+        self.assertNotIn("append-ort-notice", self.prep["build-cli-linux"])
         self.assertIn("XYBRID_SPEECH_ANDROID_ZIP", self.prep["verify-flutter-natives"])
         flutter = self.publish["publish-flutter"]
         self.assertLess(flutter.index("zzz_release.py flutter-notices"), flutter.index("dart pub publish"))
