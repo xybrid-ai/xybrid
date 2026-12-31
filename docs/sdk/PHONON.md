@@ -181,12 +181,15 @@ tokenizer and voices.
   let model = ModelLoader::from_registry("phonon-31m-en").load()?;
   ```
 
-- **Bring your own converted bundle.** Place it in a directory beside a
-  `model_metadata.json` (below) and load it with
-  `ModelLoader::from_directory`. The reference conversion is
-  `Phonon-31m-en.gguf`, 74,446,144 bytes, SHA-256
-  `749244c33060d81af3ea5b66bef627bf9fdd05d6f2a2c86dfcb943dc4b63e2e6`, built
-  from `gradium/phonon-31m-en` at revision
+- **Load a local bundle.** Download the converted
+  [`Phonon-31m-en.gguf`](https://huggingface.co/xybrid-ai/Phonon-31M-EN/resolve/6cee2abde9d77efa2453e053b3e212c8e1b7fd56/Phonon-31m-en.gguf)
+  and save the JSON below as `model_metadata.json` in the same directory.
+  Pass that directory to `Xybrid.ModelLoader.FromDirectory` in Unity or
+  `ModelLoader::from_directory` in Rust.
+
+  The file is 74,446,144 bytes with SHA-256
+  `749244c33060d81af3ea5b66bef627bf9fdd05d6f2a2c86dfcb943dc4b63e2e6`.
+  It was built from `gradium/phonon-31m-en` at revision
   `52433c46975bfa13144c56204c9f4ee1c5b148aa` and `gradium/phonon-voices` at
   revision `da6c9ec0d47be8df5c87c730a3aa97187f3229c3`.
 
