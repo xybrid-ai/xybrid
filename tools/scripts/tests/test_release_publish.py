@@ -484,7 +484,7 @@ class SpeechReleaseTests(unittest.TestCase):
         self.assertLess(download, installer.index('[IO.File]::Move($Exe, $Dest)'))
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell required to run the Windows installer")
-    def test_windows_installer_rolls_back_failed_replacements(self):
+    def test_windows_installer_handles_failed_replacements_and_cleanup(self):
         # Omit one staged file to fail its move on any host, even without Windows file locks.
         installer = (ROOT / "install.ps1").read_text()
         download = installer[installer.index("# --- Download ---"):installer.index("# --- Add to PATH ---")]
@@ -494,17 +494,24 @@ class SpeechReleaseTests(unittest.TestCase):
             $Platform = 'windows-x86_64'
             $Version = 'v1.0.0'
             function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
-                if ([IO.Path]::GetFileName($OutFile) -ne $env:OMIT) {
+                if ([IO.Path]::GetFileName($OutFile) -ne $env:FAIL_STEP) {
                     [IO.File]::WriteAllText($OutFile, 'new')
                 }
             }
-        """) + download
+            if ($env:FAIL_STEP -eq 'cleanup') {
+                function Remove-Item {
+                    [CmdletBinding()]
+                    param($LiteralPath, [switch]$Recurse, [switch]$Force)
+                    Write-Error 'previous.exe is still running'
+                }
+            }
+        """) + download + "\nWrite-Host 'Installation continued'"
         pair = {"xybrid.exe": "old exe", "xybrid.NOTICE": "old notice"}
-        for original, omit in (
-            (pair, "xybrid.exe"), (pair, "xybrid.NOTICE"),
+        for original, fail in (
+            (pair, "cleanup"), (pair, "xybrid.exe"), (pair, "xybrid.NOTICE"),
             ({"xybrid.exe": "old exe"}, "xybrid.exe"), ({}, "xybrid.exe"), (pair, ""),
         ):
-            with self.subTest(original=original, omit=omit), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(original=original, fail=fail), tempfile.TemporaryDirectory() as tmp:
                 profile = Path(tmp) / "test profile"
                 dest = profile / ".xybrid/bin"
                 dest.mkdir(parents=True)
@@ -512,12 +519,17 @@ class SpeechReleaseTests(unittest.TestCase):
                     (dest / name).write_text(content)
                 result = subprocess.run(
                     ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
-                    env={**os.environ, "USERPROFILE": str(profile), "OMIT": omit},
+                    env={**os.environ, "USERPROFILE": str(profile), "FAIL_STEP": fail},
                     capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode != 0, bool(omit), result.stderr)
-                expected = original if omit else {name: "new" for name in pair}
-                self.assertEqual({p.name: p.read_text() for p in dest.iterdir()}, expected)
+                self.assertEqual(result.returncode != 0, fail in pair, result.stderr)
+                expected = original if fail in pair else {name: "new" for name in pair}
+                self.assertEqual({p.name: p.read_text() for p in dest.iterdir() if p.is_file()}, expected)
+                staging = [p for p in dest.iterdir() if p.is_dir()]
+                if fail == "cleanup":
+                    self.assertEqual((staging[0] / "previous.exe").read_text(), "old exe")
+                else:
+                    self.assertEqual(staging, [])
 
     def test_published_android_smoke_checks_the_minified_apk_before_running_it(self):
         published = workflow_jobs(WORKFLOW.with_name("verify-react-native-published.yml"))

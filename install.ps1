@@ -57,8 +57,8 @@ try {
     Invoke-WebRequest -Uri $Url -OutFile $Exe -UseBasicParsing
     Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice -UseBasicParsing
 
-    # Move the old pair aside on the same volume. If Windows has locked the
-    # executable, fail before touching the notice.
+    # Move the old pair aside on the same volume. If Windows blocks the
+    # rename, fail before touching the notice.
     if ([IO.File]::Exists($Dest)) { [IO.File]::Move($Dest, $PreviousExe) }
     if ([IO.File]::Exists($NoticeDest)) { [IO.File]::Move($NoticeDest, $PreviousNotice) }
     [IO.File]::Move($Notice, $NoticeDest)
@@ -77,7 +77,10 @@ try {
     Write-Error "Could not install the CLI and its license notice. $InstallError`nTry: cargo install --git https://github.com/$Repo xybrid-cli"
     exit 1
 } finally {
-    if (-not $KeepStaging) { Remove-Item -LiteralPath $Staging -Recurse -Force }
+    # Windows can allow renaming a running executable but block its deletion.
+    if (-not $KeepStaging) {
+        Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # --- Add to PATH ---
