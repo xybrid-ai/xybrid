@@ -480,8 +480,44 @@ class SpeechReleaseTests(unittest.TestCase):
         installer = code((ROOT / "install.ps1").read_text())
         self.assertIn('$NoticeDest = Join-Path $InstallDir "$BinaryName.NOTICE"', installer)
         download = installer.index('Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice')
-        self.assertLess(download, installer.index('Move-Item -LiteralPath $Notice -Destination $NoticeDest'))
-        self.assertLess(download, installer.index('Move-Item -LiteralPath $Exe -Destination $Dest'))
+        self.assertLess(download, installer.index('[IO.File]::Move($Notice, $NoticeDest)'))
+        self.assertLess(download, installer.index('[IO.File]::Move($Exe, $Dest)'))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell required to run the Windows installer")
+    def test_windows_installer_rolls_back_failed_replacements(self):
+        # Omit one staged file to fail its move on any host, even without Windows file locks.
+        installer = (ROOT / "install.ps1").read_text()
+        download = installer[installer.index("# --- Download ---"):installer.index("# --- Add to PATH ---")]
+        script = textwrap.dedent("""\
+            $ErrorActionPreference = 'Stop'
+            $BinaryName = 'xybrid'
+            $Platform = 'windows-x86_64'
+            $Version = 'v1.0.0'
+            function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
+                if ([IO.Path]::GetFileName($OutFile) -ne $env:OMIT) {
+                    [IO.File]::WriteAllText($OutFile, 'new')
+                }
+            }
+        """) + download
+        pair = {"xybrid.exe": "old exe", "xybrid.NOTICE": "old notice"}
+        for original, omit in (
+            (pair, "xybrid.exe"), (pair, "xybrid.NOTICE"),
+            ({"xybrid.exe": "old exe"}, "xybrid.exe"), ({}, "xybrid.exe"), (pair, ""),
+        ):
+            with self.subTest(original=original, omit=omit), tempfile.TemporaryDirectory() as tmp:
+                profile = Path(tmp) / "test profile"
+                dest = profile / ".xybrid/bin"
+                dest.mkdir(parents=True)
+                for name, content in original.items():
+                    (dest / name).write_text(content)
+                result = subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
+                    env={**os.environ, "USERPROFILE": str(profile), "OMIT": omit},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode != 0, bool(omit), result.stderr)
+                expected = original if omit else {name: "new" for name in pair}
+                self.assertEqual({p.name: p.read_text() for p in dest.iterdir()}, expected)
 
     def test_published_android_smoke_checks_the_minified_apk_before_running_it(self):
         published = workflow_jobs(WORKFLOW.with_name("verify-react-native-published.yml"))

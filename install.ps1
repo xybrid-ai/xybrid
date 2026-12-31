@@ -47,18 +47,37 @@ Write-Host "==> Downloading xybrid $Version for $Platform..." -ForegroundColor B
 # asset ends in .exe.NOTICE, but the installed sidecar is xybrid.NOTICE.
 $Staging = Join-Path $InstallDir ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $Staging | Out-Null
+$PreviousExe = Join-Path $Staging "previous.exe"
+$PreviousNotice = Join-Path $Staging "previous.NOTICE"
+$NoticeInstalled = $false
+$KeepStaging = $false
 try {
     $Exe = Join-Path $Staging "$BinaryName.exe"
     $Notice = Join-Path $Staging "$BinaryName.NOTICE"
     Invoke-WebRequest -Uri $Url -OutFile $Exe -UseBasicParsing
     Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice -UseBasicParsing
-    Move-Item -LiteralPath $Notice -Destination $NoticeDest -Force
-    Move-Item -LiteralPath $Exe -Destination $Dest -Force
+
+    # Move the old pair aside on the same volume. If Windows has locked the
+    # executable, fail before touching the notice.
+    if ([IO.File]::Exists($Dest)) { [IO.File]::Move($Dest, $PreviousExe) }
+    if ([IO.File]::Exists($NoticeDest)) { [IO.File]::Move($NoticeDest, $PreviousNotice) }
+    [IO.File]::Move($Notice, $NoticeDest)
+    $NoticeInstalled = $true
+    [IO.File]::Move($Exe, $Dest)
 } catch {
-    Write-Error "Could not install the CLI and its license notice. $($_.Exception.Message)`nTry: cargo install --git https://github.com/$Repo xybrid-cli"
+    $InstallError = $_.Exception.Message
+    try {
+        if ($NoticeInstalled) { [IO.File]::Delete($NoticeDest) }
+        if ([IO.File]::Exists($PreviousNotice)) { [IO.File]::Move($PreviousNotice, $NoticeDest) }
+        if ([IO.File]::Exists($PreviousExe)) { [IO.File]::Move($PreviousExe, $Dest) }
+    } catch {
+        $KeepStaging = $true
+        Write-Warning "Could not restore the previous installation. Recover the backups from $Staging. $($_.Exception.Message)"
+    }
+    Write-Error "Could not install the CLI and its license notice. $InstallError`nTry: cargo install --git https://github.com/$Repo xybrid-cli"
     exit 1
 } finally {
-    Remove-Item -LiteralPath $Staging -Recurse -Force
+    if (-not $KeepStaging) { Remove-Item -LiteralPath $Staging -Recurse -Force }
 }
 
 # --- Add to PATH ---
