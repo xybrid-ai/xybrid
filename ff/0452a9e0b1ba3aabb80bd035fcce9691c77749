@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_2c57a95e7f4470::t_8042bf7e7c77fc 18-21,34-40
+README.ja-JP.md
+  s_2c57a95e7f4470::t_75623a44d0f074 364
+README.md
+  s_2c57a95e7f4470::t_32119a719b4e2e 394
+README.zh-CN.md
+  s_2c57a95e7f4470::t_6ed512d85a746e 361
+bindings/apple/README.md
+  s_2c57a95e7f4470::t_c9797973e8927a 125-130
+bindings/flutter/CHANGELOG.md
+  s_2c57a95e7f4470::t_7084e3351b50a4 6-8
+bindings/react-native/README.md
+  s_2c57a95e7f4470::t_91e3c8d37fff59 349-350
+docs/content/docs/(integration)/sdks/ios.mdx
+  s_2c57a95e7f4470::t_4bc5e1965df739 373-374
+docs/content/docs/(integration)/sdks/ios.zh.mdx
+  s_2c57a95e7f4470::t_c7d13751e156f7 337-338
+docs/content/docs/(integration)/sdks/react-native.mdx
+  s_2c57a95e7f4470::t_705730f926a5cd 128
+docs/sdk/PHONON.md
+  s_2c57a95e7f4470::t_13780fb8ae4e0b 201-204,212-213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "ff0452a9e0b1ba3aabb80bd035fcce9691c77749",
+  "prompts": {},
+  "sessions": {
+    "s_2c57a95e7f4470": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5de8b3f9-7003-4adf-8685-52bb406ff45b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+crates/xybrid-sdk/tests/zzz_phonon.rs
+  s_2c57a95e7f4470::t_67f9425b15ea16 56-65
+crates/zzz-sys/tests/phonon.rs
+  s_2c57a95e7f4470::t_9d6bf99dd38813 69-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "28a57c9a91f587eed4240524d88029d73de30b9e",
+  "prompts": {},
+  "sessions": {
+    "s_2c57a95e7f4470": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5de8b3f9-7003-4adf-8685-52bb406ff45b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
