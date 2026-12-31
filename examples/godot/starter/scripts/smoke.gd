@@ -6,6 +6,10 @@ extends SceneTree
 # the async chain (load_async, then run_async if the load succeeds) must end
 # with ok == false. A second model exercises ONNX Runtime with real weights.
 # Every task must emit `completed` exactly once.
+#
+# Bad input is checked too: the binding refuses a blank model ID and two
+# unusable envelopes while it reads GDScript input. Those calls are
+# synchronous, so they must leave the async task counters alone.
 
 var _started := 0
 var _completions := 0
@@ -17,6 +21,9 @@ func _initialize() -> void:
 	var init_result := runtime.init("", "", OS.get_user_data_dir().path_join("xybrid-cache"))
 	if not init_result.ok:
 		_fail("init: %s" % init_result.message)
+		return
+
+	if not _check_invalid_input(runtime):
 		return
 
 	var model_dir := OS.get_environment("XYBRID_GODOT_SMOKE_MODEL_DIR")
@@ -70,6 +77,58 @@ func _initialize() -> void:
 
 	print("xybrid godot smoke ok")
 	quit(0)
+
+
+# Bad input the binding refuses before it reaches a backend. Each case is
+# synchronous and returns the documented failure dictionary: ok == false,
+# code == 0, retryable == false and a nonempty message. The text of the
+# message is not matched, only that it says something.
+#
+# The third case replaces the out-of-range byte of issue #917. Godot converts
+# an Array to a PackedByteArray before the binding reads it, and that
+# conversion wraps out-of-range values instead of rejecting them:
+# PackedByteArray([256]) is [0] and PackedByteArray([-1]) is [255]. The
+# binding therefore never sees a byte outside 0..=255, so an envelope with
+# bytes [256] is accepted. A multipart part that is not a Dictionary is the
+# closest reachable mistake of the same shape.
+func _check_invalid_input(runtime: XybridRuntime) -> bool:
+	var context := XybridConversationContext.new()
+	var started_before := _started
+	var completions_before := _completions
+
+	if not _check_failure("model_from_registry with a blank model ID",
+			runtime.model_from_registry("   ")):
+		return false
+	if not _check_failure("context.push with an unsupported envelope kind",
+			context.push({"kind": "unknown"})):
+		return false
+	if not _check_failure("context.push with a multipart part that is not a Dictionary",
+			context.push({"kind": "multipart", "parts": [1]})):
+		return false
+
+	# These calls are synchronous, so they must not start or finish a task.
+	if _started != started_before or _completions != completions_before:
+		_fail("the invalid-input checks changed the task counters")
+		return false
+	return true
+
+
+# Assert one failure dictionary. The counters stay untouched: these calls are
+# synchronous and start no task.
+func _check_failure(case: String, result: Dictionary) -> bool:
+	if result.ok:
+		_fail("%s: expected a failure, got ok" % case)
+		return false
+	if int(result.code) != 0:
+		_fail("%s: expected code 0, got %d" % [case, int(result.code)])
+		return false
+	if bool(result.retryable):
+		_fail("%s: expected retryable false" % case)
+		return false
+	if String(result.message).is_empty():
+		_fail("%s: expected a nonempty message" % case)
+		return false
+	return true
 
 
 func _complete(task: XybridTask) -> Dictionary:
