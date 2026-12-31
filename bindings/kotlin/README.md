@@ -12,7 +12,7 @@ Add to your `build.gradle.kts`:
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.25.1")
+    implementation("ai.xybrid:xybrid-kotlin:0.26.0")
 }
 ```
 

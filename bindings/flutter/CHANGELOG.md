@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.26.0
+
 * **Android now requires Android 10 (API 29).** Set `minSdk = 29` or higher
   in your app's `android/app/build.gradle.kts`.
 * The precompiled plugin includes Phonon and Kitten TTS 2 on Android arm64,
