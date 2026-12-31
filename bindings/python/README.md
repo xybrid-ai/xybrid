@@ -10,11 +10,11 @@ Python >= 3.10; `pytest` is used for tests.
 
 ### Release wheels
 
-The release workflow builds CPython 3.10–3.14 wheels for
-macOS 14+ on Apple Silicon and Linux x86_64. Choose a wheel on the
+The release workflow builds CPython 3.10–3.14 wheels for macOS 14+ on
+Apple Silicon and Linux x86_64 with glibc 2.28 or later. Choose a wheel on the
 [GitHub release](https://github.com/xybrid-ai/xybrid/releases) that matches
 your interpreter and OS. For example, CPython 3.12 uses `cp312-cp312` and
-the platform suffix `macosx_14_0_arm64` or `linux_x86_64`. In a directory
+the platform suffix `macosx_14_0_arm64` or `manylinux_2_28_x86_64`. In a directory
 containing only that wheel, run
 
 ```sh
@@ -22,9 +22,13 @@ python -m pip install ./xybrid-*.whl
 ```
 
 These wheels include the native speech engine. Linux speech requires an
-x86-64-v3 CPU. Preserve `xybrid/notices/zzz/` when bundling the SDK with
-an application. These are GitHub release assets. The source build below
-keeps the private backend optional.
+x86-64-v3 CPU. The Linux wheel also includes ONNX Runtime. When you import
+`xybrid`, it sets `ORT_DYLIB_PATH` to the bundled library if the variable is
+unset. Set it before import to use your own compatible runtime.
+
+Preserve `xybrid/notices/` when bundling the SDK with an application. On
+Linux, `onnxruntime-NOTICE.txt` contains the runtime license and third-party
+notices. The source build below keeps the private speech backend optional.
 
 ### Local Development
 
@@ -284,9 +288,9 @@ a generator change that drops one fails the suite instead of user code. Those
 added members are not in the generated `.pyi` stubs yet, so type checkers do
 not see them.
 
-Wheels bundle both binaries, so they are tagged per interpreter ABI
-(`cp312-cp312-macosx_11_0_arm64`) rather than `py3-none-any` — one wheel per
-Python version and platform.
+The release build compiles the Linux bridge with Zig's glibc 2.28 sysroot.
+It checks the bridge, Bolt and ONNX Runtime against the wheel's platform
+tag and runs a small ONNX classifier and Phonon in each installed wheel.
 
 ## Directory Structure
 

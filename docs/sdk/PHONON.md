@@ -21,7 +21,7 @@ for your package. On npm, approval can lag the GitHub release.
 | [React Native](../../bindings/react-native/README.md#phonon-and-kitten-tts-2) | Same Android AAR and iOS XCFramework. iOS requires npm package 0.24.0+ | The pod copies `XybridNotices.bundle/Notices/` on iOS |
 | [Flutter](../../bindings/flutter/README.md) | Android 10+ arm64, iOS 16+ arm64 device and simulator, macOS 14+ arm64, Linux x86-64-v3 | The pub.dev package's `NOTICES` enters Flutter's app license registry |
 | [Unity](../../bindings/unity/README.md) | Same as Flutter except iOS is device only | The player build adds `StreamingAssets/Xybrid/Notices/zzz/` |
-| [Python wheels](../../bindings/python/README.md) | CPython 3.10–3.14 on macOS 14+ arm64 and Linux x86-64-v3 | Preserve `xybrid/notices/zzz/` when freezing or redistributing an app |
+| [Python wheels](../../bindings/python/README.md) | CPython 3.10–3.14 on macOS 14+ arm64 and Linux x86-64-v3 with glibc 2.28+ | Preserve `xybrid/notices/` including the ONNX Runtime terms on Linux |
 | [CLI](../../crates/xybrid-cli/README.md) | macOS arm64 and Linux x86-64-v3 | Keep the release's matching `.NOTICE` sidecar |
 
 The fourteen notices include the runtime terms. Preserve them in distributed

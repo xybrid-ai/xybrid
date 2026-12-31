@@ -153,23 +153,54 @@ class LicenseTests(unittest.TestCase):
                 release.stage_notices(self.archive(entries), self.root / "out")
             self.assertFalse((self.root / "out").exists())
 
-    def test_wheel_must_contain_exact_linked_library_bridge_and_notices(self):
-        wheel = self.root / "xybrid-1.0-cp312-cp312-linux_x86_64.whl"
+    def test_linux_wheel_requires_both_runtimes_the_bridge_and_notices(self):
+        tag = "cp312-cp312-manylinux_2_28_x86_64"
+        wheel = self.root / f"xybrid-1.0-{tag}.whl"
         binaries = ("libxybrid_bolt.so", "_native.so")
-        for name in binaries:
-            (self.root / name).write_bytes(name.encode())
-        for root in ("xybrid/", "xybrid-1.0.data/purelib/xybrid/"):
+        bolt = self.root / "_bolt"
+        bolt.mkdir()
+        (self.root / "notices").mkdir()
+        files = {f"_bolt/{name}": name.encode() for name in (*binaries, "libonnxruntime.so")}
+        files["notices/onnxruntime-NOTICE.txt"] = b"license\n\nthird-party"
+        for name, data in files.items():
+            (self.root / name).write_bytes(data)
+
+        def pack(contents, root="xybrid/"):
             with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("xybrid-1.0.dist-info/WHEEL", f"Root-Is-Purelib: false\nTag: {tag}\n")
                 archive.writestr(root + "__init__.py", b"")
-                for name in binaries:
-                    archive.writestr(root + "_bolt/" + name, name.encode())
+                for name, data in contents.items():
+                    archive.writestr(root + name, data)
                 for name, data in self.data.items():
                     archive.writestr(root + "notices/zzz/" + name, data)
-            wheels.verify_wheel(wheel, self.root, binaries)
-            (self.root / binaries[0]).write_bytes(b"other build")
-            with self.assertRaisesRegex(ValueError, "changed"):
-                wheels.verify_wheel(wheel, self.root, binaries)
-            (self.root / binaries[0]).write_bytes(binaries[0].encode())
+
+        with patch.object(wheels, "check_linux_library") as check:
+            pack(files)
+            wheels.verify_wheel(wheel, bolt, binaries)
+            self.assertEqual([call.args[0].name for call in check.call_args_list],
+                             [*binaries, "libonnxruntime.so"])
+            for name in files:
+                for replacement in ({}, {name: b"other build"}):
+                    pack({k: v for k, v in files.items() if k != name} | replacement)
+                    with self.assertRaisesRegex(ValueError, Path(name).name):
+                        wheels.verify_wheel(wheel, bolt, binaries)
+            pack(files, "xybrid-1.0.data/purelib/xybrid/")
+            with self.assertRaisesRegex(ValueError, "platlib"):
+                wheels.verify_wheel(wheel, bolt, binaries)
+            with self.assertRaisesRegex(ValueError, "manylinux_2_28"):
+                wheels.verify_wheel(self.root / "xybrid-1.0-cp312-cp312-linux_x86_64.whl", bolt, binaries)
+
+    def test_linux_wheel_rejects_newer_glibc_and_wrong_architecture(self):
+        header = "Class: ELF64\nMachine: Advanced Micro Devices X86-64\n"
+        versions = "Name: GLIBC_2.9  Flags: none\nName: GLIBC_2.28  Flags: none\n"
+        path = self.root / "_native.so"
+        with patch.object(wheels.subprocess, "check_output", return_value=header + versions) as readelf:
+            wheels.check_linux_library(path)
+            for output in (header, header.replace("X86-64", "AArch64") + versions,
+                           header + versions + "Name: GLIBC_2.34  Flags: none\n"):
+                readelf.return_value = output
+                with self.assertRaisesRegex(ValueError, "_native.so"):
+                    wheels.check_linux_library(path)
 
     def test_apple_wheel_matches_both_macos_arm64_binaries(self):
         bolt = self.root / "libxybrid_bolt.dylib"
@@ -185,6 +216,8 @@ class LicenseTests(unittest.TestCase):
         bolt.write_bytes(macho())
         bridge.write_bytes(macho())
         with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("xybrid-1.0.dist-info/WHEEL",
+                             "Root-Is-Purelib: false\nTag: cp312-cp312-macosx_14_0_arm64\n")
             archive.writestr("xybrid/__init__.py", b"")
             for name in binaries:
                 archive.writestr("xybrid/_bolt/" + name, macho())

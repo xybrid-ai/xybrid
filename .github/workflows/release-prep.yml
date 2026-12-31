@@ -1746,7 +1746,23 @@ jobs:
         with:
           name: android-libs
           path: ${{ runner.temp }}/android
-      - name: Build each bridge and synthesize with the installed wheel
+      - name: Stage the Linux glibc toolchain and licensed ONNX Runtime
+        if: matrix.platform == 'linux'
+        run: |
+          set -euo pipefail
+          # Use the pinned x86_64 Zig distribution for its glibc 2.28 sysroot.
+          python3.14 -m pip install --only-binary=:all: --no-deps --require-hashes \
+            --target "$RUNNER_TEMP/zig" -r /dev/stdin <<'EOF'
+          ziglang==0.16.0 --hash=sha256:9fcda73f62b851dd72a54b710ad40a209896db14cfb13649e62191243556342b
+          EOF
+          echo "$RUNNER_TEMP/zig/ziglang" >> "$GITHUB_PATH"
+          python3.14 tools/scripts/stage_unity_desktop_ort.py linux "$RUNNER_TEMP/Linux" --with-notices
+      - uses: ./.github/actions/fetch-model
+        with:
+          model: cifar10-resnet
+          sha256: 047079cbfde1735031bb9766c51e68d1c5ea089f6407a48835c549d9641143b7
+          file: model.onnx
+      - name: Run ONNX inference and speech synthesis with each installed wheel
         run: |
           set -euo pipefail
           unzip -q "$RUNNER_TEMP/bundles/xybrid-unity-native-${{ matrix.platform }}-$TAG.zip" "$LIBRARY" -d "$RUNNER_TEMP"
@@ -1757,6 +1773,8 @@ jobs:
             envdir="$RUNNER_TEMP/consumer-$minor"
             "python3.$minor" -m venv "$envdir"
             "$envdir/bin/python" -m pip install --no-deps wheels/*-cp3"$minor"-*.whl
+            env -u ORT_DYLIB_PATH "$envdir/bin/python" -I bindings/python/tests/installed_onnx.py \
+              integration-tests/fixtures/models/cifar10-resnet
             "$envdir/bin/python" -I tools/scripts/check_speech.py
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1855,7 +1873,7 @@ jobs:
             echo "- Keep the matching .NOTICE with each binary. It contains the native dependency licenses and, on macOS and Linux, the speech runtime terms."
             echo
             echo "**Python**"
-            echo "- Install the wheel matching CPython 3.10–3.14 on macOS arm64 or Linux x86_64 with \`python -m pip install ./xybrid-*.whl\` after downloading that one file."
+            echo "- Install the wheel matching CPython 3.10–3.14 on macOS arm64 or Linux x86_64 (glibc 2.28+) with \`python -m pip install ./xybrid-*.whl\` after downloading that one file."
             echo
             echo "**Web (GGUF preview)**"
             echo "- \`xybrid-web-${TAG#v}.tgz\` — ESM, TypeScript declarations, worker, CPU/WASM SIMD and experimental WebGPU runtimes"
@@ -1891,7 +1909,7 @@ jobs:
             test -s "artifacts/$asset" || { echo "::error::missing $asset"; exit 1; }
           done
           for minor in 10 11 12 13 14; do
-            for platform in linux_x86_64 macosx_14_0_arm64; do
+            for platform in manylinux_2_28_x86_64 macosx_14_0_arm64; do
               wheels=(artifacts/xybrid-*-cp3"$minor"-cp3"$minor"-"$platform".whl)
               [[ ${#wheels[@]} == 1 && -s "${wheels[0]}" ]] || { echo "::error::missing or ambiguous Python 3.$minor wheel for $platform"; exit 1; }
             done

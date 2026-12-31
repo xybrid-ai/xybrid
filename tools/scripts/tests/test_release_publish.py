@@ -490,9 +490,13 @@ class SpeechReleaseTests(unittest.TestCase):
     def test_installed_desktop_checks_consume_the_linked_release_binaries(self):
         wheel = self.prep["python-wheels"]
         self.assertIn("unity-natives", needs(wheel))
+        self.assertIn('stage_unity_desktop_ort.py linux "$RUNNER_TEMP/Linux" --with-notices', wheel)
+        self.assertIn("model: cifar10-resnet", wheel)
         self.assertIn("for minor in 10 11 12 13 14", wheel)
-        self.assertLess(wheel.index("pip install --no-deps wheels/"),
-                        wheel.index('python" -I tools/scripts/check_speech.py'))
+        self.assertIn("manylinux_2_28_x86_64", self.prep["create-draft-release"])
+        onnx = wheel.index('env -u ORT_DYLIB_PATH "$envdir/bin/python" -I bindings/python/tests/installed_onnx.py')
+        self.assertLess(wheel.index("pip install --no-deps wheels/"), onnx)
+        self.assertLess(onnx, wheel.index('python" -I tools/scripts/check_speech.py'))
         self.assertIn("zzz_release.py check-notices", self.unity["package-unity"])
         self.assertIn("dotnet run --project tools/unity-bolt-compile-check", self.unity["package-unity"])
         self.assertIn("-- --speech", self.unity["package-unity"])
