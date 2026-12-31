@@ -509,7 +509,7 @@ precompiled libraries do not include Candle.
 
 - **macOS**: 14.0+, Xcode 15+, Apple Silicon
 - **iOS**: 16.0+, Xcode 15+
-- **Android**: Android 10 (API 29)+, NDK r25+
+- **Android**: Android 10 (API 29)+, NDK r25+, 64-bit only (`arm64-v8a` and `x86_64`)
 - **Linux/Windows**: x86_64
 
 The precompiled libraries are built for these versions, and the plugin
