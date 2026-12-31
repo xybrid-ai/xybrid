@@ -1,6 +1,8 @@
 """Check release checksums, package publication order and retries."""
 
+import os
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -21,6 +23,7 @@ UNGATED = set()
 PUBLISHERS = {
     "publish-crates", "publish-flutter", "publish-kotlin", "publish-npm",
     "publish-web-npm", "publish-observability-npm", "publish-swift-branch",
+    "stage-rn-recovery",
 }
 # Status functions in a job's `if:` replace the implicit success() check,
 # so any of them (even `success() || ...`) can run a job after a need failed.
@@ -68,7 +71,7 @@ class PublishDependencyOrderTests(unittest.TestCase):
             i for i, step in enumerate(publish_steps)
             if "Wait for the Kotlin SDK on Maven Central" in step
         )
-        stage = next(i for i, step in enumerate(publish_steps) if "npm stage publish" in step)
+        stage = next(i for i, step in enumerate(publish_steps) if "scripts/stage-npm.sh" in step)
         self.assertLess(wait, stage)
         self.assertIn("maven.py verify --channel stable", publish_steps[wait])
         self.assertIn("--central", publish_steps[wait])
@@ -384,7 +387,8 @@ class ChecksumGateTests(unittest.TestCase):
     def test_flutter_publisher_waits_for_anonymous_verification_on_the_tag(self):
         gate = self.jobs[FLUTTER_GATE]
         self.assertEqual(needs(gate), {"publish-release"})
-        self.assertNotRegex(gate, r"(?m)^    if:")
+        self.assertEqual(re.findall(r"(?m)^    if: (.+)$", gate), ["${{ !inputs.react_native_only }}"])
+        self.assertIn("!inputs.react_native_only", self.jobs["publish-flutter"])
         self.assertIn("ref: ${{ github.workflow_sha }}", gate)
         self.assertIn("persist-credentials: false", gate)
         self.assertNotIn("ref: ${{ needs.publish-release.outputs.tag }}", gate)
@@ -420,7 +424,7 @@ class SpeechReleaseTests(unittest.TestCase):
         })
 
     def test_speech_uploads_expire_after_three_days(self):
-        for name in ("build-android", "build-xcframework", "python-wheels",
+        for name in ("build-android", "build-xcframework", "verify-ios-speech", "python-wheels",
                      "precompile-flutter-darwin", "precompile-flutter-linux",
                      "build-cli-macos", "build-cli-linux"):
             uploads = [s for s in steps(self.prep[name]) if "actions/upload-artifact@" in s]
@@ -446,19 +450,33 @@ class SpeechReleaseTests(unittest.TestCase):
 
     def test_draft_requires_the_installed_packages_and_only_final_assets(self):
         draft = self.prep["create-draft-release"]
-        for job in ("unity-natives", "python-wheels", "verify-flutter-natives",
+        for job in ("verify-ios-speech", "unity-natives", "python-wheels", "verify-flutter-natives",
                     "build-cli-macos", "build-cli-linux"):
             self.assertIn(job, needs(draft))
             self.assertNotRegex(self.prep[job], IGNORE_FAILURE)
         pattern = re.search(r'pattern: "\{([^}]+)\}"', draft).group(1)
         self.assertEqual(set(pattern.split(",")), {
             "android-libs", "xcframework", "cli-*", "flutter-natives-*", "web-npm",
-            "observability-npm", "unity-native-bundles", "python-wheels-*",
+            "observability-npm", "react-native-npm", "unity-native-bundles", "python-wheels-*",
         })
         create = next(step for step in steps(draft) if "gh release create" in step)
-        for marker in ("xybrid-unity-natives-", "missing or ambiguous Python"):
+        for marker in ('"xybrid-react-native-${TAG#v}.tgz"{,.sha256}', "xybrid-unity-natives-",
+                       "missing or ambiguous Python"):
             self.assertLess(create.index(marker), create.index("gh release delete"))
         self.assertNotIn("dispatch-unity-natives", self.publish)
+
+    def test_published_android_smoke_checks_the_minified_apk_before_running_it(self):
+        published = workflow_jobs(WORKFLOW.with_name("verify-react-native-published.yml"))
+        android = published["consumer-smoke-android"]
+        self.assertIn("ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64,arm64-v8a", android)
+        self.assertIn("-Pandroid.enableMinifyInReleaseBuilds=true", android)
+        assemble = android.index(":app:assembleRelease")
+        emulator = android.index("rn_consumer_smoke/run_android.py")
+        for check in ('check-notices "$apk" assets/xybrid/zzz/', 'verify_android_api_level.py --api 29 "$arm"',
+                      'check-binary --android-arm64 "$arm"',
+                      'check-binary --without-speech "$output/lib/x86_64/libxybrid_bolt.so"'):
+            self.assertLess(assemble, android.index(check))
+            self.assertLess(android.index(check), emulator)
 
     def test_windows_packages_keep_msvc_speech_opt_in(self):
         for job, path in (
@@ -490,6 +508,130 @@ class SpeechReleaseTests(unittest.TestCase):
         flutter = self.publish["publish-flutter"]
         self.assertLess(flutter.index("zzz_release.py flutter-notices"), flutter.index("dart pub publish"))
         self.assertIn("bindings/flutter/NOTICES", flutter)
+
+    def test_staging_compares_the_whole_ios_tested_archive_with_the_tag(self):
+        candidate = self.prep["verify-ios-speech"]
+        ordered = ["pin-ios-checksum.sh", "test-speech.sh", "test-candidate-ios.sh", "name: react-native-npm"]
+        positions = [candidate.index(needle) for needle in ordered]
+        self.assertEqual(positions, sorted(positions))
+        script = (ROOT / "bindings/react-native/scripts/test-candidate-ios.sh").read_text()
+        ordered = ["npm pack --pack-destination", 'shasum -a 256 "$(basename "$archive")" >',
+                   'node scripts/check-pack.mjs "$archive"',
+                   'npm install --no-save --no-audit --no-fund "$archive"', "pod install",
+                   "test-consumer-ios.sh", "shasum -a 256 -c", 'mv "$archive"']
+        positions = [script.index(needle) for needle in ordered]
+        self.assertEqual(positions, sorted(positions))
+        publish = self.publish["publish-npm"]
+        self.assertIn("verify-kotlin-maven", needs(publish))
+        self.assertIn("ref: ${{ needs.publish-release.outputs.tag }}", publish)
+        archive = '"$RUNNER_TEMP/xybrid-react-native-$VERSION.tgz"'
+        self.assertIn('gh release download "$TAG" --pattern "$archive" --pattern "$archive.sha256"', publish)
+        check = publish.index("node scripts/check-pack.mjs " + archive)
+        self.assertLess(publish.index('test "$(sha256sum "$archive")" = "$(cat "$archive.sha256")"'), check)
+        compare = publish.index("python3 ../../tools/scripts/verify_rn_tarball.py " + archive)
+        self.assertLess(check, compare)
+        self.assertLess(compare, publish.index("run: scripts/stage-npm.sh"))
+        self.assertNotIn("npm pack ", publish)
+
+    def test_recovery_cannot_publish_drafts_or_other_packages(self):
+        meta = next(s for s in steps(self.publish["publish-release"]) if "id: meta" in s)
+        check = textwrap.dedent(meta.split("        run: |\n", 1)[1])
+        check = check[check.index('if [[ "$RN_ONLY"'):check.index('echo "tag=')]
+        env = dict(RN_ONLY="true", TAG="v0.25.1", GITHUB_REF="refs/heads/master",
+                   ALREADY_PUBLISHED="true", FLUTTER_ONLY="false", NPM_ENABLED="true")
+        for override in ({}, {"TAG": "v0.24.0"}, {"GITHUB_REF": "refs/heads/work"},
+                         {"ALREADY_PUBLISHED": "false"}, {"NPM_ENABLED": "false"},
+                         {"FLUTTER_ONLY": "true"}):
+            with self.subTest(override=override):
+                result = subprocess.run(
+                    ["bash", "-ec", 'gh() { echo v0.25.1; }\n' + check],
+                    env={**env, **override}, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, int(bool(override)), result.stderr)
+        for name in PUBLISHERS - {"stage-rn-recovery"} | {"maven-bundle", "maven-sign", "maven-preserve"}:
+            self.assertIn("!inputs.react_native_only", self.publish[name].split("    steps:")[0], name)
+        consumer = self.publish["verify-rn-recovery"]
+        self.assertIn("if: inputs.react_native_only", consumer)
+        # Reject a moved tag before running any code from the checkout.
+        checkout, pin = steps(consumer)[:2]
+        self.assertIn("ref: ${{ needs.publish-release.outputs.tag }}", checkout)
+        self.assertIn("MERGE_SHA: ${{ needs.publish-release.outputs.merge_sha }}", pin)
+        self.assertIn('run: test "$(git rev-parse HEAD)" = "$MERGE_SHA"', pin)
+        self.assertIsNone(step_if(pin))
+        self.assertNotRegex(pin, IGNORE_FAILURE)
+        self.assertIn("git cat-file -e HEAD:bindings/react-native/scripts/test-candidate-ios.sh", consumer)
+        self.assertIn("XYBRID_RN_ARCHIVE_DIR=", consumer)
+        self.assertNotIn("secrets.NPM", consumer)
+        self.assertLess(consumer.index('test-candidate-ios.sh "$sim"'), consumer.index("actions/upload-artifact"))
+        stage = self.publish["stage-rn-recovery"]
+        self.assertIn("verify-rn-recovery", needs(stage))
+        ordered = [
+            "maven.py validate --bundle", '--commit "$MERGE_SHA"',
+            "maven.py verify --channel stable", '--central --wait-minutes 10 --bundle "$bundle"',
+            'sha256sum "$archive"', 'git checkout --detach "$MERGE_SHA"',
+            'git restore --source="$GITHUB_WORKFLOW_SHA" -- tools/scripts/verify_rn_tarball.py',
+            "cd bindings/react-native && npm ci",
+            'node bindings/react-native/scripts/check-pack.mjs "$RUNNER_TEMP/$archive"',
+            'python3 tools/scripts/verify_rn_tarball.py "$RUNNER_TEMP/$archive"',
+            "run: scripts/stage-npm.sh",
+        ]
+        positions = [stage.index(needle) for needle in ordered]
+        self.assertEqual(positions, sorted(positions))
+        for job in (stage, self.publish["publish-npm"]):
+            self.assertIn("id-token: write", job)
+            auth = [s for s in steps(job) if "NODE_AUTH_TOKEN" in s]
+            self.assertEqual(len(auth), 1)
+            self.assertIn("secrets.NPM_REACT_NATIVE_TOKEN || secrets.NPM_TOKEN", auth[0])
+            self.assertIn("run: scripts/stage-npm.sh", auth[0])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required to test npm staging")
+    def test_npm_retries_stage_the_checked_archive_or_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "scripts/stage-npm.sh"
+            script.parent.mkdir()
+            shutil.copy(ROOT / "bindings/react-native/scripts/stage-npm.sh", script)
+            npm = root / "npm"
+            npm.write_text("""#!/bin/bash
+set -eu
+if [[ "$1" == view ]]; then
+  test -z "$NODE_AUTH_TOKEN"
+  echo "$VERSIONS"
+  exit "$VIEW_STATUS"
+fi
+echo "$@" > "$RUNNER_TEMP/attempt"
+exit "$STAGE_STATUS"
+""")
+            npm.chmod(0o755)
+            for version, published, lookup, stage in [
+                ("1.2.3", False, 0, 0), ("1.2.3-rc1", False, 0, 0),
+                ("1.2.3", True, 0, 0), ("1.2.3", False, 1, 0), ("1.2.3", False, 0, 1),
+            ]:
+                with self.subTest(version=version, published=published, lookup=lookup, stage=stage):
+                    (root / "package.json").write_text('{"version": "%s"}' % version)
+                    archive = root / f"xybrid-react-native-{version}.tgz"
+                    archive.write_bytes(b"tested package")
+                    attempt = root / "attempt"
+                    summary = root / "summary"
+                    attempt.unlink(missing_ok=True)
+                    summary.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        [script], capture_output=True, text=True,
+                        env=dict(PATH=f"{root}:{os.environ['PATH']}", HOME=str(Path.home()),
+                                 RUNNER_TEMP=tmp, VERSION=version,
+                                 NODE_AUTH_TOKEN="unused", GITHUB_STEP_SUMMARY=str(summary),
+                                 VERSIONS='["1.2.3"]' if published else '["1.2.30"]',
+                                 VIEW_STATUS=str(lookup), STAGE_STATUS=str(stage)),
+                    )
+                    self.assertEqual(result.returncode, lookup or stage, result.stderr)
+                    self.assertEqual(attempt.exists(), not published and not lookup)
+                    if attempt.exists():
+                        tag = "next" if "-" in version else "latest"
+                        self.assertEqual(attempt.read_text().strip(),
+                                         f"stage publish {archive} --ignore-scripts --provenance --access public --tag {tag}")
+                    if stage:
+                        self.assertIn("E401", result.stdout)
+                    self.assertEqual(summary.exists(), not result.returncode)
 
 
 class ObservabilityReleaseTests(unittest.TestCase):

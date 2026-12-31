@@ -536,38 +536,32 @@ input to `macos-15`, the image release-prep builds the XCFramework on (Xcode
 release branch is cut. The release itself takes the engine credentials from
 the `zzz-release` environment, not `zzz-engine`.
 
-To run the tests locally, stage `aarch64-apple-ios` and `aarch64-apple-ios-sim`
-under one private root (`<root>/<target>/`, see `crates/zzz-sys/README.md`), then
-from the repo root:
+On an Apple Silicon Mac with Xcode and an iOS simulator runtime, run the
+following from the repository root. The script uses a temporary copy of
+the package and leaves `Package.swift` unchanged.
 
 ```bash
-bazel build --config=ios --//:tts_zzz=true \
-  --repo_env=XYBRID_ZZZ_PREBUILT_DIR=/private/engine-slices \
-  --repo_env=XYBRID_ZZZ_PYTHON="$(command -v python3.11)" \
-  //bindings/apple:XybridFFI_zzz
-rm -rf bindings/apple/XCFrameworks/XybridFFI.xcframework
-unzip -o bazel-bin/bindings/apple/XybridFFI_zzz.xcframework.zip -d bindings/apple/XCFrameworks
-./bindings/apple/scripts/set-natives-mode.sh --set-local
-SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh "Xybrid speech")"
-TEST_RUNNER_XYBRID_SPEECH=1 xcodebuild test -scheme Xybrid \
-  -destination "platform=iOS Simulator,id=$SIM_ID" \
-  -only-testing:XybridTests/SpeechRuntimeTests \
-  -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO
+# SwiftPM downloads the release pinned by this checkout.
+bindings/apple/scripts/test-speech.sh
+
+# Test an unpublished release with the same simulator checks.
+bindings/apple/scripts/test-speech.sh /path/to/XybridFFI.xcframework.zip
 ```
 
-`xcodebuild` passes a variable to the tests only with the `TEST_RUNNER_` prefix.
-Add `TEST_RUNNER_XYBRID_KITTEN_DIR=<dir>` to run Kitten from a bundle directory
-(`model_metadata.json` with `"type": "ZzzEmbed"` and its four files). Add
-`TEST_RUNNER_XYBRID_SPEECH_RESULTS=<dir>` to keep a WAV of each run. Phonon
-needs network to download the model. Switch back with `--set-remote` before
-committing.
+Set `XYBRID_SPEECH_RESULTS` to an existing directory to keep the WAVs and
+counters. Set `XYBRID_KITTEN_DIR` to the absolute path of a [converted
+Kitten TTS 2 bundle](../unity/Samples~/KittenTts/README.md#assets-and-metadata)
+to require Kitten synthesis too. Phonon needs network access on first use.
+Each invocation requires fresh audio and a completion marker for every
+requested test. Release preparation runs these checks against the candidate
+archive before creating a draft.
 
-A package's test target cannot run on a physical iPhone, because XCTest needs a
-host app there. To test on a device, dispatch `test-zzz-apple.yml` on `master`
-and download the `xybrid-apple-zzz-xcframework` artifact, which is kept for one
-day. Unzip `speech.zip` into `bindings/apple/XCFrameworks`, switch to local
-natives, and build an app that depends on this package (such as
-`examples/ios`) for the device.
+A physical iPhone needs a signed host app. The [Expo device
+check](../react-native/consumer-smoke/README.md#physical-iphone) tests the
+same framework through the installed pod and saves a JSON report. To test
+the Swift API directly, install the release with SwiftPM in a signed iOS
+app and run the [speech example](#speech-phonon--kitten-tts-2). Include the
+[notice copy phase](#third-party-notices) when distributing the app.
 
 ### Environment Variables
 

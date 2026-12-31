@@ -6,7 +6,8 @@
  * quality. Success is recorded only after model/conversation handles release.
  */
 
-import { Directory, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 import {
   ConversationContext,
@@ -28,6 +29,7 @@ import {
   type StepId,
   type StepResult,
 } from './report';
+import { checkSpeech } from './speech';
 
 // Host runners stage weights + model_metadata.json under this documents path.
 export const MODEL_DIR_NAME = 'models/functiongemma-270m-it';
@@ -43,7 +45,7 @@ function modelDirectoryPath(): string {
 
 export async function runQualification(): Promise<SmokeReport> {
   const startedAt = new Date().toISOString();
-  const runId = newRunId();
+  let runId = newRunId();
   const results: StepResult[] = [];
   let nativeSdk = '';
   let model: Model | null = null;
@@ -54,6 +56,17 @@ export async function runQualification(): Promise<SmokeReport> {
   };
 
   try {
+    // A device install can retain a previous report and Kitten weights.
+    // Read the runner's fresh ID and only use this run's requested models.
+    let testKitten = false;
+    if (Platform.OS === 'ios') {
+      const config = new File(Paths.document, 'models/speech.json');
+      if (config.exists) {
+        const requested = JSON.parse(config.textSync());
+        runId = requested.runId;
+        testKitten = requested.kitten === true;
+      }
+    }
     nativeSdk = await Xybrid.version();
     record(
       'version_match',
@@ -62,6 +75,16 @@ export async function runQualification(): Promise<SmokeReport> {
     );
     if (nativeSdk !== NPM_PACKAGE_VERSION) {
       throw new Error(`native SDK ${nativeSdk} != npm package ${NPM_PACKAGE_VERSION}`);
+    }
+
+    const [major, minor] = nativeSdk.split('.').map(Number);
+    if (Platform.OS === 'ios' && (major > 0 || minor >= 24)) {
+      record('phonon', true, await checkSpeech(ModelLoader.fromRegistry('phonon-31m-en')));
+      if (testKitten) {
+        const kitten = new Directory(Paths.document, 'models/kitten-tts-2');
+        const path = decodeURIComponent(kitten.uri.replace(/^file:\/\//, ''));
+        record('kitten', true, await checkSpeech(ModelLoader.fromDirectory(path)));
+      }
     }
 
     const modelPath = modelDirectoryPath();

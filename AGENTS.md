@@ -244,9 +244,10 @@ build host's slice; keep it. The engine's fourteen notices ride in the AAR at
 In the XCFramework zip they sit at `XybridFFI.xcframework/Notices/zzz/<path>`,
 beside llama.cpp's `Notices/llama/NOTICE`. The React Native pod copies that
 folder into the app as `XybridNotices.bundle/Notices/` (its podspec's resource
-bundle). build-react-native.yml's iOS job fails unless the example app holds
-the folder byte for byte, but it builds the speech-free framework, whose folder
-holds llama.cpp's NOTICE alone: no job checks the `zzz/` tree in an app yet.
+bundle). The example checks the speech-free bundle in build-react-native.yml.
+Release preparation compares the entire folder in an installed Expo app,
+tests speech there and through SwiftPM, then preserves the tested npm tarball
+and SHA-256 for staging after Kotlin verification.
 Swift Package Manager copies nothing but the slices, so a Swift package app
 adds the Run Script phase in `bindings/apple/README.md` (Third-party notices),
 which copies the folder's contents to `XybridNotices/`;

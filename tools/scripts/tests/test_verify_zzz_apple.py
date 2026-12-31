@@ -11,8 +11,9 @@ static archive, including how it treats bitcode: without --no-llvm-bc it reads
 the bitcode a Mach-O member embeds (and fails on bitcode newer than its own
 LLVM, as Xcode 16.4's does on Rust's compiler_builtins), with it it reads the
 Mach-O symbol table and skips a bitcode-only member without a word. The notice
-contract is patched with three small fake notices. No Xcode, no subprocess
-beyond the fake nm. Python 3.11+ (zzz_pull.py), standard library only.
+contract is patched with three small fake notices. The Swift package script
+runs against a stub xcodebuild. No Xcode required. Python 3.11+ (zzz_pull.py),
+standard library only.
 """
 
 import contextlib
@@ -25,6 +26,7 @@ import plistlib
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -675,7 +677,7 @@ class WorkflowHygieneTests(unittest.TestCase):
                 self.assertEqual("./.github/actions/bazel-repo-cache", used, block)
             for needle in AFTER_DELETION:
                 self.assertNotIn(needle, block)
-        for needle in ("xcodebuild", "set-natives-mode", "boot-ci-simulator", "upload-artifact"):
+        for needle in ("test-speech.sh", "upload-artifact"):
             uses = [i for i, block in enumerate(blocks) if needle in block]
             self.assertTrue(uses, needle)
             self.assertTrue(all(i > delete for i in uses), needle)
@@ -727,29 +729,52 @@ class WorkflowHygieneTests(unittest.TestCase):
 
     def test_the_simulator_runs_the_speech_xcframework_and_every_phonon_test(self):
         blocks, delete = self.blocks, self.delete
-        order = [first_step(blocks, needle) for needle in (
-            DELETE, 'unzip -q -o "$RUNNER_TEMP/xcframeworks/speech.zip" -d "$DEST"', "xcodebuild test",
-            "for test in phonon-", "upload-artifact@")]
-        self.assertEqual(sorted(set(order)), order)
-        self.assertEqual(delete, order[0])
-        stage = blocks[order[1]]
-        self.assertIn('DEST="bindings/apple/XCFrameworks"', stage)
-        self.assertIn("./bindings/apple/scripts/set-natives-mode.sh --set-local", stage)
-        run = blocks[order[2]]
-        for needle in ('SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"', "TEST_RUNNER_XYBRID_SPEECH=1 \\",
-                       "TEST_RUNNER_XYBRID_CI=1 \\", '"TEST_RUNNER_XYBRID_SPEECH_RESULTS=$results" \\',
-                       "-scheme Xybrid", '-destination "platform=iOS Simulator,id=$SIM_ID"',
-                       '-derivedDataPath "$RUNNER_TEMP/DerivedData"',
-                       "-only-testing:XybridTests/SpeechRuntimeTests", "-skipPackagePluginValidation",
-                       "CODE_SIGNING_ALLOWED=NO", "timeout-minutes:"):
+        script = "bindings/apple/scripts/test-speech.sh"
+        invocation = first_step(blocks, script)
+        self.assertLess(delete, invocation)
+        self.assertLess(invocation, first_step(blocks, "upload-artifact@"))
+        self.assertIn(f'{script} "$RUNNER_TEMP/xcframeworks/speech.zip"', blocks[invocation])
+        self.assertIn("timeout-minutes:", blocks[invocation])
+        run = (ROOT / script).read_text()
+        for needle in ('unzip -q "$1" -d "$dest/XCFrameworks"', 'set-natives-mode.sh" --set-local',
+                       "boot-ci-simulator.sh", "TEST_RUNNER_XYBRID_SPEECH=1", "TEST_RUNNER_XYBRID_CI=1",
+                       'TEST_RUNNER_XYBRID_SPEECH_RESULTS="$results"', "TEST_RUNNER_XYBRID_KITTEN_DIR",
+                       "xcodebuild test -scheme Xybrid", '-destination "platform=iOS Simulator,id=$sim"',
+                       '-derivedDataPath "$work/DerivedData"', "-only-testing:XybridTests/SpeechRuntimeTests",
+                       "-skipPackagePluginValidation", "CODE_SIGNING_ALLOWED=NO",
+                       f"required=({' '.join(PHONON_MARKERS)})", "required+=(kitten-batch)",
+                       'for name in "${required[@]}"', '! -s "$results/$name.txt"', '! -s "$results/$name.wav"',
+                       "exit 1", "::notice"):
             self.assertIn(needle, run)
-        check = blocks[order[3]]
-        self.assertIn(f"for test in {' '.join(PHONON_MARKERS)}; do", check)
-        self.assertIn('if [ -s "$results/$test.txt" ]; then', check)
-        self.assertIn("::error", check)
-        self.assertIn('exit "$missing"', check)
-        self.assertIn('if [ -s "$results/kitten-batch.txt" ]; then', check)
-        self.assertIn("::notice", check)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "needs a POSIX shell")
+    def test_speech_results_stay_relative_to_the_caller(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "speech results"
+            results.mkdir()
+            xcodebuild = root / "xcodebuild"
+            xcodebuild.write_text(
+                "#!/bin/sh\nset -eu\n"
+                'out="$TEST_RUNNER_XYBRID_SPEECH_RESULTS"\n'
+                f'for name in {" ".join(PHONON_MARKERS)}; do\n'
+                '  echo samples > "$out/$name.txt"\n'
+                '  echo audio > "$out/$name.wav"\n'
+                "done\n"
+            )
+            xcodebuild.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", XYBRID_KITTEN_DIR="")
+            for setting in (results.name, str(results)):
+                with self.subTest(setting=setting):
+                    before = set(results.iterdir())
+                    run = subprocess.run(
+                        ["bash", ROOT / "bindings/apple/scripts/test-speech.sh", "", "simulator"],
+                        cwd=root, env=dict(env, XYBRID_SPEECH_RESULTS=setting),
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    fresh, = set(results.iterdir()) - before
+                    self.assertTrue((fresh / "phonon-batch.wav").is_file())
 
     def test_markers_and_gates_match_speech_runtime_tests(self):
         swift = SPEECH_TESTS.read_text()

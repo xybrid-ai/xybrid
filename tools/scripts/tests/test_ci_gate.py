@@ -617,7 +617,7 @@ class LaneTests(unittest.TestCase):
             "crates/zzz-sys/zzz_pull.py": {"android", "apple", "unity_editor"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
-            # Only verify-react-native-published.yml runs the published-package app.
+            # Release workflows run the installed-package app.
             "bindings/react-native/consumer-smoke/qualify.ts": set(),
         }
         for path, expected in cases.items():

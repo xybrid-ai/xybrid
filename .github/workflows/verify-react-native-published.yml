@@ -1,4 +1,4 @@
-# Purpose: Qualify a published @xybrid/react-native release on current Expo by running FunctionGemma in Release apps on an Android emulator and an iOS Simulator; weekly against npm latest.
+# Purpose: Qualify a published @xybrid/react-native release on Expo with FunctionGemma, Android arm64 speech packaging and iOS speech synthesis. Runs weekly against npm latest.
 name: "Release: React Native published-package smoke"
 
 # What this checks is the public install path, not a pull request: the npm
@@ -64,7 +64,8 @@ jobs:
           echo "Qualifying @xybrid/react-native@${VERSION} (requested: ${REQUESTED})." >> "$GITHUB_STEP_SUMMARY"
 
   # npm package + Maven Central AAR + a Release APK with an embedded Hermes
-  # bundle, on an API 35 x86_64 emulator against pinned FunctionGemma 270M.
+  # bundle. Check the packaged arm64 speech engine, then run FunctionGemma
+  # on the API 35 x86_64 emulator using the same APK.
   # No Bazel, no mavenLocal, no Metro.
   consumer-smoke-android:
     name: Android (published package, Expo 58)
@@ -133,12 +134,30 @@ jobs:
         working-directory: bindings/react-native/consumer-smoke
         run: CI=1 npx expo prebuild --platform android --no-install
 
-      # x86_64 only: the KVM emulator ABI. Release embeds the Hermes bundle.
       - name: Assemble Release APK
         working-directory: bindings/react-native/consumer-smoke/android
         env:
-          ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64,arm64-v8a
+        run: ./gradlew :app:assembleRelease -Pandroid.enableMinifyInReleaseBuilds=true --no-daemon --stacktrace
+
+      - name: Verify the packaged speech engine and notices after Gradle stripping
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          IFS=. read -r major minor _ <<< "$VERSION"
+          if ((major == 0 && minor < 16)); then
+            echo "This release predates Android speech."
+            exit 0
+          fi
+          apk=bindings/react-native/consumer-smoke/android/app/build/outputs/apk/release/app-release.apk
+          python3 tools/scripts/zzz_release.py check-notices "$apk" assets/xybrid/zzz/
+          output="$RUNNER_TEMP/consumer-libs"
+          unzip -q "$apk" lib/{arm64-v8a,x86_64}/libxybrid_bolt.so -d "$output"
+          arm="$output/lib/arm64-v8a/libxybrid_bolt.so"
+          python3 tools/scripts/verify_android_api_level.py --api 29 "$arm"
+          python3 tools/scripts/zzz_release.py check-binary --android-arm64 "$arm"
+          python3 tools/scripts/zzz_release.py check-binary --without-speech "$output/lib/x86_64/libxybrid_bolt.so"
 
       - name: Pre-install Android Emulator (retry corrupt downloads)
         run: |
@@ -245,37 +264,8 @@ jobs:
           SIM_ID="$(bindings/apple/scripts/boot-ci-simulator.sh 'Xybrid RN consumer smoke')"
           echo "udid=$SIM_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Build Release for the simulator
-        working-directory: bindings/react-native/consumer-smoke/ios
-        run: |
-          set -euo pipefail
-          JSI=../node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh
-          if [ -x "$JSI" ]; then
-            PODS_ROOT="$PWD/Pods" RN_ROOT="$PWD/../node_modules/react-native" \
-              PLATFORM_NAME=iphonesimulator "$JSI"
-          fi
-          DERIVED="$RUNNER_TEMP/consumer-smoke-derived"
-          xcodebuild build \
-            -workspace consumersmoke.xcworkspace \
-            -scheme consumersmoke \
-            -configuration Release \
-            -sdk iphonesimulator \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath "$DERIVED" \
-            CODE_SIGNING_ALLOWED=NO
-          APP="$DERIVED/Build/Products/Release-iphonesimulator/consumersmoke.app"
-          test -d "$APP"
-          echo "APP=$APP" >> "$GITHUB_ENV"
-
-      - name: Run consumer smoke on the simulator
-        run: |
-          set -euo pipefail
-          python3 tools/scripts/rn_consumer_smoke/run_ios.py \
-            --app "$APP" \
-            --udid "${{ steps.sim.outputs.udid }}" \
-            --model-dir integration-tests/fixtures/models/functiongemma-270m-it \
-            --out-dir consumer-smoke-ios \
-            --timeout 600
+      - name: Build and run the installed package on iOS
+        run: bindings/react-native/scripts/test-consumer-ios.sh "${{ steps.sim.outputs.udid }}"
 
       - name: Upload consumer-smoke iOS artifacts
         if: failure()

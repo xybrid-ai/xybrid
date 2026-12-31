@@ -190,6 +190,10 @@ jobs:
           fi
           [ "$FAILED" -eq 0 ] || exit 1
 
+      - name: Check React Native publication configuration
+        if: steps.meta.outputs.dry_run != 'true' && vars.NPM_PUBLISH_ENABLED != 'true'
+        run: echo "::warning::React Native npm staging is disabled. Check NPM_PUBLISH_ENABLED and the trusted publisher in bindings/react-native/RELEASING.md."
+
   # =========================================================================
   # Build the web package at the release version, including both Rust runtimes.
   # Chromium tests serve the extracted npm tarball and check the actual Rust
@@ -494,6 +498,54 @@ jobs:
         with:
           name: sdks-apple
           path: ${{ runner.temp }}/sdks-apple/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Run consumer code without access to the private engine or its credentials.
+  # The package pins are patched in this checkout just as in patch-spm-checksum.
+  verify-ios-speech:
+    name: Verify installed Swift and React Native speech
+    needs: [check-release-branch, build-xcframework]
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      XYBRID_CI: '1'
+      TAG: ${{ needs.check-release-branch.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xcframework
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Fetch the consumer app's pinned FunctionGemma fixture
+        uses: ./.github/actions/fetch-model
+        with:
+          model: functiongemma-270m-it
+          sha256: 83940d4dd9676710856f43523bed096164a595a96f6b34771610a03937de5270
+          file: functiongemma-270m-it-q8_0.gguf
+      - name: Test SwiftPM batch, streaming and cancellation
+        run: |
+          set -euo pipefail
+          zip="$PWD/dist/XybridFFI-$TAG.xcframework.zip"
+          bindings/apple/scripts/sync-spm-checksum.sh "$zip"
+          bindings/react-native/scripts/pin-ios-checksum.sh "$zip"
+          sim="$(bindings/apple/scripts/boot-ci-simulator.sh 'Xybrid installed SDKs')"
+          bindings/apple/scripts/test-speech.sh "$zip" "$sim"
+          echo "SIM_ID=$sim" >> "$GITHUB_ENV"
+          echo "XYBRID_XCFRAMEWORK_PATH=$zip" >> "$GITHUB_ENV"
+      - name: Pack, install and build the npm candidate with CocoaPods
+        run: bindings/react-native/scripts/test-candidate-ios.sh "$SIM_ID" "$RUNNER_TEMP/react-native-npm"
+
+      - name: Preserve the tested npm tarball for staging
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: react-native-npm
+          path: ${{ runner.temp }}/react-native-npm/*.tgz*
           if-no-files-found: error
           retention-days: 3
 
@@ -1744,6 +1796,7 @@ jobs:
     needs:
       - check-release-branch
       - patch-spm-checksum
+      - verify-ios-speech
       - unity-natives
       - python-wheels
       - build-cli-macos
@@ -1769,7 +1822,7 @@ jobs:
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "{android-libs,xcframework,cli-*,flutter-natives-*,web-npm,observability-npm,unity-native-bundles,python-wheels-*}"
+          pattern: "{android-libs,xcframework,cli-*,flutter-natives-*,web-npm,observability-npm,react-native-npm,unity-native-bundles,python-wheels-*}"
           path: artifacts
           merge-multiple: true
 
@@ -1811,6 +1864,10 @@ jobs:
             echo "- SPM: \`.package(url: \"https://github.com/${{ github.repository }}\", from: \"${TAG#v}\")\`"
             echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech, plus the third-party notices under \`XybridFFI.xcframework/Notices/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Ship them with your app: the React Native pod copies them in as \`XybridNotices.bundle/Notices/\`; for Swift Package Manager, see Third-party notices in bindings/apple/README.md"
             echo
+            echo "**React Native**"
+            echo "- The iOS simulator checks used \`xybrid-react-native-${TAG#v}.tgz\`. Download it with its \`.sha256\` file and run \`shasum -a 256 -c xybrid-react-native-${TAG#v}.tgz.sha256\`."
+            echo "- Once the matching Kotlin SDK is on Maven Central, install the verified file with \`npm install ./xybrid-react-native-${TAG#v}.tgz\`. After npm approval, use \`npm install @xybrid/react-native@${TAG#v}\`."
+            echo
             echo "**CLI**"
             echo "- Cross-platform binaries for macOS (arm64), Linux (x86_64), and Windows (x86_64)"
             echo "- Keep the matching .NOTICE with each binary. It contains the native dependency licenses and, on macOS and Linux, the speech runtime terms."
@@ -1834,7 +1891,7 @@ jobs:
           BRANCH: ${{ needs.check-release-branch.outputs.branch }}
         run: |
           set -euo pipefail
-          # All engine-linked artifacts expire
+          # All engine-linked artifacts and the tested npm archive expire
           # after three days. A download by pattern can silently skip them,
           # so check the full set before replacing any existing draft.
           for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do
@@ -1845,7 +1902,8 @@ jobs:
           done
 
           shopt -s nullglob
-          for asset in xybrid-unity-native-{android,ios,macos,linux,windows}-"$TAG".zip \
+          for asset in "xybrid-react-native-${TAG#v}.tgz"{,.sha256} \
+              xybrid-unity-native-{android,ios,macos,linux,windows}-"$TAG".zip \
               "xybrid-unity-natives-$TAG.manifest.json" \
               xybrid-"$TAG"-{linux-x86_64,macos-arm64}{,.NOTICE}; do
             test -s "artifacts/$asset" || { echo "::error::missing $asset"; exit 1; }
