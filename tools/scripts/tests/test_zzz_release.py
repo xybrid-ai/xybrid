@@ -85,6 +85,7 @@ class SpeechBuildTests(unittest.TestCase):
             dll.write_bytes(release.android.MARKER)
             with (contextlib.redirect_stdout(io.StringIO()),
                   patch.object(release.subprocess, "run") as build,
+                  patch.object(release.windows, "check_bolt_crt") as check_crt,
                   patch.object(release.subprocess, "check_output", return_value=str(dll)) as query):
                 release.build("windows", out)
                 release.verify("windows", out)
@@ -94,6 +95,12 @@ class SpeechBuildTests(unittest.TestCase):
             self.assertEqual(query.call_args.args[0], [
                 "tools/scripts/bazel-output.sh", "--ext", "dll", release.BOLT + "cdylib", *flags])
             staged = out / "bolt/x86_64-pc-windows-msvc/xybrid_bolt.dll"
+            check_crt.assert_called_once_with(staged)
+            with patch.object(release.windows, "read_pe", return_value=({}, [])):
+                with self.assertRaisesRegex(ValueError, "missing Windows CRT imports: .*memcpy"):
+                    release.check_binary(staged, True)
+            staged.write_bytes(b"no speech")
+            release.check_binary(staged, False)
             staged.with_suffix(".dll.lib").touch()
             with self.assertRaisesRegex(ValueError, "unexpected file set"):
                 release.verify("windows", out)

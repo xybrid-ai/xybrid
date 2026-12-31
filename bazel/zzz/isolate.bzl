@@ -57,6 +57,11 @@ external, imports a subset of the archive's, every C-level definition kept, no
 common symbol) and the toolchain's libtool archives the object. Its static
 library ships inside the XCFramework, so the app that links it is where the
 engine's runtime would otherwise interpose on libSystem.
+
+COFF has no equivalent symbol localization. On Windows, isolate_engine_coff.sh
+renames every external definition outside the API across the entire archive.
+References between members follow the rename, while the host still resolves
+its ordinary memory and math calls against the Microsoft runtime.
 """
 
 load("@build_bazel_apple_support//lib:apple_support.bzl", "apple_support")
@@ -75,9 +80,15 @@ LINUX_ELF_TOOLS = [
     "@llvm//tools:llvm-ar",
 ]
 
+COFF_TOOLS = [
+    "@llvm//tools:llvm-objcopy",
+    "@llvm//tools:llvm-nm",
+    "@llvm//tools:llvm-readobj",
+]
+
 # The engine's C API, exactly the extern "C" functions of `static_functions`
 # in crates/zzz-sys/src/api.rs (tools/scripts/tests/test_zzz_isolation.py
-# keeps the two equal). Nothing else in the engine may stay global.
+# keeps the two equal). Only this API keeps its original global names.
 ZZZ_EMBED_API = [
     "zzz_embed_abi_version",
     "zzz_embed_supports_model",
@@ -169,7 +180,10 @@ def _zzz_isolated_engine_impl(ctx):
     ctx.actions.write(api, "".join([name + "\n" for name in ctx.attr.api]))
     # Named apart from the private input (libzzz_embed.a), so an action graph
     # shows which of the two each link consumes.
-    output = ctx.actions.declare_file(ctx.label.name + "/libzzz_embed_isolated.a")
+    if ctx.attr.object_format == "coff":
+        output = ctx.actions.declare_file(ctx.label.name + "/zzz_embed_isolated.lib")
+    else:
+        output = ctx.actions.declare_file(ctx.label.name + "/libzzz_embed_isolated.a")
 
     feature_configuration = cc_common.configure_features(
         ctx = ctx,
@@ -190,6 +204,8 @@ def _zzz_isolated_engine_impl(ctx):
     )
     if ctx.attr.public_diagnostics:
         run["env"] = {"ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS": "1"}
+    if ctx.attr.arch and ctx.attr.object_format != "macho":
+        fail("zzz_isolated_engine: arch applies to Mach-O engines only")
     if ctx.attr.object_format == "macho":
         if not ctx.attr.arch:
             fail("zzz_isolated_engine: a Mach-O engine needs its -arch (arch = \"arm64\")")
@@ -221,9 +237,12 @@ def _zzz_isolated_engine_impl(ctx):
             executable = ctx.executable._isolate_macho,
             **run
         )
+    elif ctx.attr.object_format == "coff":
+        run["tools"] = ctx.files.coff_tools
+        arguments.add_all(ctx.files.coff_tools)
+        arguments.add_all([engine.archive, api, output])
+        ctx.actions.run(executable = ctx.executable._isolate_coff, **run)
     else:
-        if ctx.attr.arch:
-            fail("zzz_isolated_engine: arch applies to Mach-O engines only")
         if ctx.files.elf_tools:
             run["tools"] = ctx.files.elf_tools
         arguments.add_all(ctx.files.elf_tools or [
@@ -259,10 +278,10 @@ def _zzz_isolated_engine_impl(ctx):
 
 zzz_isolated_engine = rule(
     implementation = _zzz_isolated_engine_impl,
-    doc = "A static engine archive with every symbol but its C API made local (see the module docstring).",
+    doc = "A static engine archive with only its C API available under the original names.",
     attrs = {
         "api": attr.string_list(
-            doc = "The engine's C API: the only symbols that stay global. Pass ZZZ_EMBED_API.",
+            doc = "The only symbols to keep under their original global names. Pass ZZZ_EMBED_API.",
             mandatory = True,
             allow_empty = False,
         ),
@@ -277,9 +296,9 @@ zzz_isolated_engine = rule(
             cfg = "exec",
         ),
         "object_format": attr.string(
-            doc = "`elf` (ld.lld -r + llvm-objcopy) or `macho` (Apple ld -r -exported_symbols_list).",
+            doc = "ELF or Mach-O localization, or COFF archive symbol renaming.",
             default = "elf",
-            values = ["elf", "macho"],
+            values = ["elf", "macho", "coff"],
         ),
         "arch": attr.string(
             doc = "The Mach-O slice's -arch name (arm64); Mach-O only.",
@@ -292,6 +311,17 @@ zzz_isolated_engine = rule(
         ),
         "_isolate": attr.label(
             default = Label("//bazel/zzz:isolate_engine.sh"),
+            allow_single_file = True,
+            executable = True,
+            cfg = "exec",
+        ),
+        "coff_tools": attr.label_list(
+            doc = "Pinned LLVM tools in isolate_engine_coff.sh argument order.",
+            allow_files = True,
+            cfg = "exec",
+        ),
+        "_isolate_coff": attr.label(
+            default = Label("//bazel/zzz:isolate_engine_coff.sh"),
             allow_single_file = True,
             executable = True,
             cfg = "exec",

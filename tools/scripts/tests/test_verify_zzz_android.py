@@ -1133,6 +1133,8 @@ class WorkflowHygieneTests(unittest.TestCase):
         for path in ("'vendor/llama-cpp'", "'crates/llama-cpp-sys/**'", "'.github/llamacpp-version.json'",
                      "'.bazelrc'", "'Cargo.lock'", "'bindings/kotlin/settings.gradle.kts'",
                      "'tools/scripts/zzz_release.py'", "'tools/scripts/check_speech.py'",
+                     "'tools/scripts/audit_windows_dll.py'", "'tools/scripts/pefile-requirements.txt'",
+                     "'bazel/toolchains/windows_msvc/**'",
                      "'crates/xybrid-cli/**'", "'bindings/flutter/rust/**'",
                      "'bindings/kotlin/gradle/**'", "'crates/xybrid-core/src/runtime_adapter/zzz/**'",
                      "'tools/scripts/verify_android_jni.py'", "'tools/scripts/verify_unity_android_natives.py'"):
@@ -1148,14 +1150,24 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertTrue(any("::notice" in block and "ZZZ_CI_ENABLED != 'true'" in block for block in blocks))
         verify = first(blocks, "--verify-only")
         for index in (stage, verify):
-            self.assertIn("for target in aarch64-linux-android x86_64-unknown-linux-gnu; do", blocks[index])
+            self.assertIn("for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do",
+                          blocks[index])
         self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', blocks[verify])
         self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', blocks[verify])
         build = first(blocks, "bazelisk build")
         self.assertIn("--//:tts_zzz=true", blocks[build])
         sdk = first(blocks, "zzz_release.py build elf")
         self.assertLess(build, sdk)
-        delete = self.assert_inputs_deleted_before_packaging(blocks, sdk)
+        windows = first(blocks, 'zzz_release.py build windows "$RUNNER_TEMP/sdks-windows"')
+        self.assertLess(sdk, windows)
+        delete = self.assert_inputs_deleted_before_packaging(blocks, windows)
+        audit = first(blocks, 'zzz_release.py verify windows "$RUNNER_TEMP/sdks-windows"')
+        self.assertLess(delete, audit)
+        self.assertLess(blocks[audit].index("--require-hashes -r tools/scripts/pefile-requirements.txt"),
+                        blocks[audit].index("zzz_release.py verify windows"))
+        for block in blocks:
+            if "upload-artifact" in block:
+                self.assertNotIn("sdks-windows", block)
         self.assertLess(delete, first(blocks, "check_speech.py --cli"))
         for needle in ("aar \"$RUNNER_TEMP/aars/default.aar\"", "--no-speech", "compare-imports",
                        "cmp -s", "::warning"):

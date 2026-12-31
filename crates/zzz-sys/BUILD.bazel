@@ -12,10 +12,9 @@ rust_library(
     crate_features = select({"//:tts_zzz_enabled": ["bindings"], "//conditions:default": []}),
     edition = "2021",
     deps = all_crate_deps(normal = True) + select({
-        # The opt-in Windows MSVC target consumes a COFF archive directly.
-        "//bazel/zzz:windows_enabled": ["@zzz_windows//:zzz"],
-        # Only zzz_embed_* stays global on ELF and Mach-O. Keep the bundled
-        # libc/libm local to the engine (bazel/zzz/isolate.bzl).
+        # Keep the bundled runtime private to the engine on every platform.
+        # COFF renames its definitions, ELF and Mach-O localize them.
+        "//bazel/zzz:windows_enabled": ["//bazel/zzz:windows_engine"],
         "//bazel/zzz:linux_enabled": ["//bazel/zzz:linux_engine"],
         "//bazel/zzz:macos_enabled": ["//bazel/zzz:macos_engine"],
         "//bazel/zzz:android_enabled": ["//bazel/zzz:android_engine"],
