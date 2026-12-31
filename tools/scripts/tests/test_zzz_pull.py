@@ -82,6 +82,7 @@ class ZzzPullTests(unittest.TestCase):
             "aarch64-apple-ios-sim": "aarch64-ios.16.0...18.6-simulator",
             "aarch64-linux-android": "aarch64-linux.5.10...6.19-android.29",
             "aarch64-unknown-linux-gnu": "aarch64-linux.5.10...6.19-gnu.2.28",
+            "x86_64-pc-windows-msvc": "x86_64-windows.win10...win11_dt-msvc",
             "x86_64-unknown-linux-gnu": "x86_64-linux.5.10...6.19-gnu.2.28",
         }[target]
         receipt = {
@@ -129,7 +130,7 @@ class ZzzPullTests(unittest.TestCase):
         payload = {
             "RECEIPT.json": json.dumps(receipt).encode(),
             "share/zzz_embed.json": json.dumps(metadata).encode(),
-            "lib/libzzz_embed.a": b"!<arch>\nsynthetic-library",
+            entry["library"]: b"!<arch>\nsynthetic-library",
             **{header: b"/* synthetic engine header */\n" for header in entry["headers"]},
             **getattr(self, "notice_payload", {}),
         }
@@ -463,13 +464,14 @@ runpy.run_path(script, run_name='__main__')
             with self.assertRaisesRegex(zzz.StageError, "unexpected engine manifest keys"):
                 zzz.select_pin(self.target, self.manifest)
 
-    def test_committed_manifest_has_exactly_six_schema5_speech_only_targets(self):
+    def test_committed_manifest_has_exactly_seven_schema5_speech_only_targets(self):
         manifest = json.loads(zzz.DEFAULT_MANIFEST.read_text())
         self.assertEqual(
-            {"aarch64-apple-darwin", "aarch64-linux-android", "x86_64-unknown-linux-gnu", *NEW_PLATFORMS},
+            {"aarch64-apple-darwin", "aarch64-linux-android", "x86_64-unknown-linux-gnu",
+             "x86_64-pc-windows-msvc", *NEW_PLATFORMS},
             {e["target"] for e in manifest["archives"]},
         )
-        self.assertEqual(6, len(manifest["archives"]))
+        self.assertEqual(7, len(manifest["archives"]))
         for target in [entry["target"] for entry in manifest["archives"]]:
             pin = zzz.select_pin(target)
             self.assertEqual("phonon-kitten-tts2", pin.entry["profile"])
@@ -478,6 +480,35 @@ runpy.run_path(script, run_name='__main__')
             self.assertEqual(zzz.HEADERS, pin.entry["headers"])
             self.assertEqual(5, pin.entry["receipt_schema"])
             self.assertEqual(zzz.SCHEMA5_NOTICE_FILES, pin.notices)
+
+    def test_windows_requires_the_msvc_archive_and_v3_contract(self):
+        target = "x86_64-pc-windows-msvc"
+        self.use_schema5()
+        data = json.loads(zzz.DEFAULT_MANIFEST.read_bytes())
+        entry = next(row for row in data["archives"] if row["target"] == target)
+        entry["notice_files"] = dict(zzz.SCHEMA5_NOTICE_FILES)
+        self.manifest_data = dict(data, archives=[entry])
+        archive, pin = self.make_archive(target=target)
+        staged = zzz.stage_archive(archive, pin, self.root / "staged")
+        library = staged / "lib/zzz_embed.lib"
+        self.assertTrue(library.is_file())
+        library.write_bytes(b"tampered")
+        with self.assertRaises(zzz.StageError):
+            zzz.verify_staged(staged, pin)
+        for version in (9, 10, 11):
+            with self.assertRaisesRegex(zzz.StageError, "predates Windows"):
+                zzz.select_pin_from(target, dict(data, release_tag=f"v0.1.0-rc.{version}"))
+        for key, value in (("library", "lib/libzzz_embed.a"), ("cpu", "baseline"),
+                           ("deployment_minimum", "win11"), ("system_libraries", ["msvcrt"])):
+            with self.subTest(key=key), self.assertRaisesRegex(zzz.StageError, "pin mismatch"):
+                zzz.select_pin_from(target, dict(data, archives=[dict(entry, **{key: value})]))
+        for field, value in (("target", "x86_64-windows-gnu"),
+                             ("resolved_target", "x86_64-windows.win11...win11_dt-msvc")):
+            archive, pin = self.make_archive(target=target, receipt_update={field: value})
+            with self.assertRaisesRegex(zzz.StageError, "receipt mismatch"):
+                zzz.inspect_archive(archive, pin)
+        with self.assertRaisesRegex(zzz.StageError, "unsupported zzz target"):
+            zzz.select_pin("x86_64-pc-windows-gnu")
 
     def test_missing_target_fixture_fails_before_fetch_or_staging(self):
         self.manifest.write_text(json.dumps(self.manifest_data))

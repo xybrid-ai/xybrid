@@ -1,7 +1,6 @@
 //! Real audio over the pull transport consumed by Bolt bindings.
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use xybrid_ffi_facade::{
     CancellationToken, Envelope, GenerationConfig, ModelLoader, RunOptions, StreamEvent,
@@ -13,8 +12,9 @@ fn load() -> Option<(tempfile::TempDir, Arc<XybridModel>)> {
         eprintln!("skipping Phonon facade test: tts-zzz is not enabled");
         return None;
     }
-    let model =
-        PathBuf::from(std::env::var_os("HOME")?).join(".zzz/models/Phonon-7e71a02d-200.gguf");
+    let model = std::env::home_dir()
+        .expect("home directory for Phonon fixtures")
+        .join(".zzz/models/Phonon-7e71a02d-200.gguf");
     if !model.is_file() {
         assert_ne!(
             std::env::var("ZZZ_REQUIRE_FIXTURES").as_deref(),
@@ -25,7 +25,12 @@ fn load() -> Option<(tempfile::TempDir, Arc<XybridModel>)> {
         return None;
     }
     let directory = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(model, directory.path().join("model.gguf")).unwrap();
+    let alias = directory.path().join("model.gguf");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(model, alias).unwrap();
+    // Windows symlinks require special privileges. Temp and home may be on different volumes.
+    #[cfg(windows)]
+    std::fs::copy(model, alias).unwrap();
     let metadata = serde_json::json!({
         "model_id":"phonon-facade-test", "version":"1.0", "files":["model.gguf"],
         "execution_template":{"type":"ZzzPhonon","model_file":"model.gguf","temperature":0.8}

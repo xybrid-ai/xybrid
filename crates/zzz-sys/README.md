@@ -11,8 +11,9 @@ and linker metadata.
 | Linux x86_64 | x86-64-v3 CPU, glibc 2.28+ |
 | iOS ARM64 device / simulator | iOS 16+ |
 | Linux ARM64 | baseline ARM64 CPU, glibc 2.28+ |
+| Windows x86_64 (MSVC) | x86-64-v3 CPU, Windows 10+ |
 
-On Linux x86_64, Rust checks the complete x86-64-v3 CPU feature set and
+On Linux and Windows x86_64, Rust checks the complete x86-64-v3 CPU feature set and
 OS-enabled AVX state before every engine FFI call, including capability
 probes and native defaults. Unsupported CPUs return ABI version `0`, report
 no supported models, and reject session work with a `LoadFailed` error naming
@@ -34,6 +35,42 @@ separately. The same verifier is included in the published crate as
 `zzz_pull.py`, beside `natives-manifest.json`; run it with
 `python3 <crate-directory>/zzz_pull.py --target <target>`. It works without this
 workspace and does not include the engine binary or private credentials.
+
+### Windows x86_64
+
+Use `x86_64-pc-windows-msvc` with the dynamic Microsoft C runtime. The archive
+includes `lib/zzz_embed.lib`. Cargo reads the verified system libraries
+(`ntdll`, `kernel32`, `msvcrt`) from its receipt. Give the thread opening the
+model at least 1 MiB of free stack. Keep the executable at its normal CPU
+baseline so the runtime can reject older processors safely.
+
+For a native test, use Python 3.13 or newer and Windows PowerShell. The
+verifier checks Windows access controls on the staging directories and files.
+Only the current user, SYSTEM and local Administrators may have access. Use
+a local NTFS directory with no junctions. With an authorized local archive
+and `Phonon-31m-en.gguf` in your profile's `.zzz/models` directory, run the
+following in PowerShell from the repository root.
+
+```powershell
+$env:XYBRID_ZZZ_PYTHON = (Get-Command python.exe).Source
+$env:XYBRID_ZZZ_PREBUILT_DIR = python -I tools/scripts/zzz_pull.py --target x86_64-pc-windows-msvc --archive $archive
+if ($LASTEXITCODE) { throw "Engine staging failed" }
+$env:ZZZ_REQUIRE_FIXTURES = "1"
+cargo test -p xybrid-sdk --features tts-zzz --test zzz_phonon zzz_phonon_31m_offline_dialogue -- --exact
+```
+
+For a private cross-build, stage the same archive on macOS or Linux and pass
+the resulting directory to Bazel. Use local execution with shared caches
+disabled. Keep the engine's fourteen notices with the application.
+
+```sh
+bazel build --config=windows-msvc -c opt --//:tts_zzz=true \
+  --repo_env=XYBRID_ZZZ_PREBUILT_DIR="$XYBRID_ZZZ_PREBUILT_DIR" \
+  --remote_executor= --remote_cache= --disk_cache= //crates/xybrid-bolt:xybrid_bolt_cdylib
+```
+
+This opt-in build leaves the standard Unity distribution unchanged.
+The GNU Windows target has no engine archive.
 
 ### Python and prebuilt directory selection
 
@@ -77,7 +114,7 @@ An enabled unsupported target still fails the build, even when an override is se
 
 ## Rust bindings
 
-`xybrid-zzz-sys` carries the ABI-1 FFI for `libzzz_embed.a` plus a thin safe
+`xybrid-zzz-sys` carries the ABI-1 FFI for `libzzz_embed.a` or `zzz_embed.lib` plus a thin safe
 surface (`PhononSession`, `KittenSession`, typed `ZzzError`s). Both share the
 same streaming, cancellation and ownership machinery. Default builds are a no-op shell;
 enabling `bindings` links the pinned slice for the build target through the
@@ -90,7 +127,7 @@ The `phonon-kitten-tts2` profile supplies exactly those two models in one
 archive and exposes only the `zzz_embed` API. Single-model archives export
 overlapping symbols and cannot be linked together. Staging verifies all 18
 payload files, the exact model/API declarations and the archive's SHA-256
-before either Cargo or Bazel links it. This SDK pins engine `v0.1.0-rc.11`
+before either Cargo or Bazel links it. This SDK pins engine `v0.1.0-rc.12`
 with receipt schema 5. The full `combined` engine is not accepted.
 
 Receipt schema 4 remains accepted only for the frozen `rc.8` release. The
@@ -98,7 +135,7 @@ current schema-5 pins require the immutable 14-file notice
 inventory, including runtime terms and upstream license texts. Each archive's
 manifest entry must pin the exact schema-5 `notice_files` map; the receipt map
 and every notice's bytes must match it before staging. Changing notice bytes
-requires a new receipt schema. All six current archives were independently
+requires a new receipt schema. All seven current archives were independently
 compared with their published counterparts and inspected, staged and reverified
 through the packaged helper. Pin adoption alone does not enable speech in
 standard SDK binaries or qualify installed SDK applications. Only the Android
@@ -162,7 +199,7 @@ Python and the CLI still ship without it.
   without speech through `//bazel/zzz:android_without_slice`, so one flag-on
   AAR build covers every ABI. Every crate that forwards `tts-zzz` uses the same
   select with that group first; `tools/scripts/tests/test_zzz_feature_wiring.py`
-  checks this per platform. Any other target without a slice (Windows, macOS
+  checks this per platform. Any other target without a slice (Windows GNU, macOS
   x86_64, Linux musl, x86 Android) still fails as incompatible when the flag is
   set.
 - The flag is target-scoped (`scope = "target"`), so build tools in the exec

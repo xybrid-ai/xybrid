@@ -213,7 +213,7 @@ asr-whispercpp = [
 asr-transcribecpp = ["dep:xybrid-transcribe-sys", "xybrid-transcribe-sys/bindings"]
 
 # zzz CPU engine, pinned Kitten TTS 2 profile. Links the privately staged
-# pinned `libzzz_embed.a` through `xybrid-zzz-sys`; there is no source-build
+# pinned archive through `xybrid-zzz-sys`; there is no source-build
 # fallback, and an enabled build fails when the staged slice is missing or
 # fails verification (crates/zzz-sys/README.md). Independent of
 # `llm-llamacpp` — the zzz slice carries its own GGUF runtime.
