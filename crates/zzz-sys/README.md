@@ -184,8 +184,8 @@ Through 0.25.1, the Android AAR and iOS XCFramework are the only standard
 packages with ZZZ. Release preparation now also builds speech into Flutter,
 Unity, Python wheels and the CLI. See the [platform matrix and installed-package
 tests](../../docs/sdk/PHONON.md). The default Cargo and Bazel builds still
-work without the private engine. Linux arm64 and [Windows MSVC](#windows-x86_64)
-support custom speech builds only.
+work without the private engine. On [Windows MSVC](#windows-x86_64), Unity
+ships speech. Linux arm64 supports custom speech builds only.
 
 `tools/scripts/zzz_release.py` builds the additional libraries and executables
 in the same two trusted jobs, after the AAR or XCFramework. The jobs delete
@@ -265,10 +265,17 @@ All four Android SDKs require Android 10 (API 29) in the new release builds.
   on a fake engine in build-apple.yml.
 - `//bazel/zzz:macos_engine` uses the same Mach-O isolation with Apple's
   tools on a Mac. `//bazel/zzz:linux_engine` and `:linux_arm64_engine` use
-  the ELF rule with the hermetic LLVM executables. Both desktop toolchains
-  have synthetic self-tests under `//bazel/zzz/selftest`. Cargo's `build.rs`
-  still links `static=zzz_embed` directly, so its bundled runtime can
-  interpose on the host's libc.
+  the ELF rule with the hermetic LLVM executables.
+- `//bazel/zzz:windows_engine` uses `llvm-objcopy` to rename every external
+  COFF definition outside the eight-function API, including weak aliases.
+  References between archive members follow the same rename. This keeps
+  engine code that requires x86-64-v3 out of DLL startup on older CPUs.
+  CI and release preparation check the final Unity DLL's Microsoft CRT
+  imports, including `memcpy`, `strlen` and `exp`.
+
+The desktop toolchains have synthetic self-tests under `//bazel/zzz/selftest`.
+Cargo's `build.rs` still links `static=zzz_embed` directly, so its bundled
+runtime can interpose on the host's libc.
 
 ## iOS XCFramework
 

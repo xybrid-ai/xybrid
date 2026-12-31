@@ -207,6 +207,7 @@ jobs:
           # The packaged release runs on Windows after the ZIP is built.
           file "$PLUGINS/onnxruntime.dll" | grep -q 'PE32+.*x86-64' || { echo "ORT is not a PE32+ x86-64 DLL"; exit 1; }
           file "$PLUGINS/xybrid_bolt.dll" | grep -q 'PE32+.*x86-64' || { echo "bolt is not a PE32+ x86-64 DLL"; exit 1; }
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
           if [[ -n "$RELEASE_TAG" ]]; then
             python3 tools/scripts/zzz_release.py check-binary "$PLUGINS/xybrid_bolt.dll"
           else
@@ -217,7 +218,6 @@ jobs:
           # vcruntime140_1.dll (the x64 C++ exception handler, pulled in since
           # llama.cpp v0.6.0) ships in the same VC++ redistributable as the two
           # required DLLs. Allowed, not required.
-          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
           python3 tools/scripts/audit_windows_dll.py --dll "$PLUGINS/xybrid_bolt.dll" \
             --require-import vcruntime140.dll \
             --require-import msvcp140.dll \

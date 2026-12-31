@@ -15,6 +15,7 @@ import subprocess
 import sys
 import zipfile
 
+import audit_windows_dll as windows
 import verify_zzz_android as android
 import verify_zzz_apple as apple
 
@@ -108,6 +109,8 @@ def check_binary(path: Path, speech: bool, *, android_arm64: bool = False) -> No
                 raise ValueError(f"{path.name}: unsafe Android TLS or missing bionic imports")
             if android.ELF.parse_machine(headers) not in android.ELF.ABI_MACHINES[android.SPEECH_ABI]:
                 raise ValueError(f"{path.name}: expected Android arm64")
+    elif path.suffix == ".dll" and speech:
+        windows.check_bolt_crt(path)
     elif path.suffix == ".dylib":
         # As for static archives, nm diagnostics may name private symbols.
         result = subprocess.run(["nm", "-gj", "--no-llvm-bc", path],

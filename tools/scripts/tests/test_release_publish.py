@@ -582,13 +582,15 @@ class SpeechReleaseTests(unittest.TestCase):
         trusted = self.prep["build-android"]
         self.assertEqual(trusted.count("x86_64-pc-windows-msvc; do"), 2)
         order = [trusted.index(text) for text in (
-            "zzz_release.py build windows", "Delete the staged", "zzz_release.py verify windows",
+            "zzz_release.py build windows", "Delete the staged", "--require-hashes -r tools/scripts/pefile-requirements.txt",
+            "zzz_release.py verify windows",
             "name: unity-windows-bolt", "/sdks-windows/bolt/x86_64-pc-windows-msvc/xybrid_bolt.dll")]
         self.assertEqual(order, sorted(order))
         build = self.unity["build-unity-windows"]
         self.assertIn("if: inputs.release_tag == ''", next(s for s in steps(build) if "bazelisk build" in s))
         self.assertIn("if: inputs.release_tag != ''", next(s for s in steps(build) if "name: unity-windows-bolt" in s))
-        self.assertIn('check-binary "$PLUGINS/xybrid_bolt.dll"', build)
+        self.assertLess(build.index("--require-hashes -r tools/scripts/pefile-requirements.txt"),
+                        build.index('check-binary "$PLUGINS/xybrid_bolt.dll"'))
         self.assertIn('check-binary --without-speech "$PLUGINS/xybrid_bolt.dll"', build)
         self.assertNotIn('"$KEY" != windows', self.unity["package-unity"])
         smoke = self.unity["windows-speech"]

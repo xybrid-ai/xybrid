@@ -269,7 +269,7 @@ publish before the draft exists, and again in release-publish's `maven-bundle`
 job before the signed bundle is preserved and uploaded to Maven Central
 (`docs/development/maven-distribution.md`).
 
-**The engine is isolated at build time: only `zzz_embed_*` stays global.** Its
+**Bazel isolates the engine so only `zzz_embed_*` keeps its global names.** Its
 archive bundles its own runtime and defines memcpy, strlen, expf,
 `__stack_chk_fail` and other libc, libm and compiler-rt names globally, and the
 AAR takes the whole archive into `libxybrid_bolt.so`, where those copies used
@@ -301,8 +301,12 @@ expf, ... and the libc canary still referenced). build-apple.yml runs the
 (`//bazel/zzz/selftest:apple_selftest`) on every PR. The release XCFramework
 links the real engine, and release-prep's Build XCFramework job gates it with
 `--speech`. The macOS arm64 rule uses the same isolation with Xcode on a Mac.
-Linux x86_64 and arm64 use the ELF rule with the pinned LLVM tools. Cargo
-still links the unmodified archive. See `crates/zzz-sys/README.md`.
+Linux x86_64 and arm64 use the ELF rule with the pinned LLVM tools.
+On Windows MSVC, `//bazel/zzz:windows_engine` renames the other external COFF
+definitions and their references throughout the archive. CI and release-prep
+check the Unity DLL's Microsoft CRT imports so the engine's x86-64-v3 runtime
+cannot take over host calls during startup. Cargo still links the unmodified
+archive. See `crates/zzz-sys/README.md`.
 
 **Additional release binaries** use `tools/scripts/zzz_release.py` inside
 the same two trusted jobs. Build Android covers standalone Android arm64
