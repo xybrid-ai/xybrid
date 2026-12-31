@@ -10,7 +10,7 @@ KittenTTS 0.8 uses a different backend.
 ## Prebuilt packages
 
 Through v0.25.1, only the Android AAR and iOS XCFramework contain ZZZ.
-For Flutter and Unity, check that the
+For Flutter, Unity, Python wheels and the CLI, check that the
 [release notes](https://github.com/xybrid-ai/xybrid/releases) list Phonon
 for your package. On npm, approval can lag the GitHub release.
 
@@ -21,7 +21,8 @@ for your package. On npm, approval can lag the GitHub release.
 | [React Native](../../bindings/react-native/README.md) | Same Android AAR and iOS XCFramework. iOS requires npm package 0.24.0+ | The pod copies `XybridNotices.bundle/Notices/` on iOS |
 | [Flutter](../../bindings/flutter/README.md) | Android 10+ arm64, iOS 16+ arm64 device and simulator, macOS 14+ arm64, Linux x86-64-v3 | The pub.dev package's `NOTICES` enters Flutter's app license registry |
 | [Unity](../../bindings/unity/README.md) | Same as Flutter except iOS is device only | The player build adds `StreamingAssets/Xybrid/Notices/zzz/` |
-
+| [Python wheels](../../bindings/python/README.md) | CPython 3.10–3.14 on macOS 14+ arm64 and Linux x86-64-v3 with glibc 2.28+ | Preserve `xybrid/notices/` including the ONNX Runtime terms on Linux |
+| [CLI](../../crates/xybrid-cli/README.md) | macOS arm64 and Linux x86-64-v3 | Keep the release's matching `.NOTICE` sidecar |
 
 The fourteen notices include the runtime terms. Preserve them in distributed
 applications, including statically linked apps. The model and voice licences
@@ -43,10 +44,23 @@ for the full list of engine targets and minimums.
 
 ## Check an installed package
 
-Before creating a draft, release preparation checks audible Phonon PCM
-and stream completion in an installed Flutter Linux app and the
-extracted Unity Linux bundle through C#. See the [Flutter](../../bindings/flutter/README.md)
-and [Unity](../../bindings/unity/README.md) guides for local checks.
+Use a clean consumer project with the matching release package. For manual
+qualification, set `XYBRID_CI=1`. To exercise Kitten too, set
+`XYBRID_KITTEN_DIR` to the absolute path of the converted directory. Leave
+it unset for a Phonon-only run. A successful Phonon run gives no evidence
+of Kitten execution.
+
+```bash
+# Run at the repository root with the wheel installed in the active environment.
+export XYBRID_CI=1
+python -I tools/scripts/check_speech.py
+python -I tools/scripts/check_speech.py --cli "$(command -v xybrid)"
+```
+
+Before creating a draft, release preparation also checks audible PCM and
+stream completion in an installed Flutter Linux app, the extracted Unity
+Linux bundle through C#, and each desktop wheel. It verifies the WAV
+from each stripped desktop CLI. These checks run on desktop operating systems.
 
 ## Checkpoints
 
@@ -93,7 +107,7 @@ tokenizer and voices.
   `ios-arm64`. Every entry requires `zzz-phonon-31m`; clients missing that
   backend receive a structured HTTP 404. The Android SDK advertises it from
   its arm64-v8a library only, and from 0.24.0 the iOS XCFramework (Swift and
-  React Native) from both slices. The new Flutter and Unity
+  React Native) from both slices. The new Flutter, Unity, Python and CLI
   release binaries advertise it on the supported platforms above.
 
   ```rust,ignore

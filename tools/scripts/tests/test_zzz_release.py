@@ -7,14 +7,18 @@ import io
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import wave
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import build_speech_wheel as wheels
+import check_speech as speech
 import zzz_release as release
 
 
@@ -26,6 +30,7 @@ class SpeechBuildTests(unittest.TestCase):
             outputs = [release.destination(triple, target)
                        for triple, _, targets in builds for target in targets]
             self.assertEqual(len(set(outputs)), len(outputs))
+            self.assertEqual(outputs.count(Path("cli/xybrid")), 1)
             for triple, config, targets in builds:
                 self.assertIn(triple, pins)
                 self.assertEqual("--config=remote" in config, group == "elf")
@@ -43,11 +48,12 @@ class SpeechBuildTests(unittest.TestCase):
                   patch.object(release.subprocess, "check_output", return_value=str(fake)) as query):
                 release.build("elf", output)
             self.assertEqual(len(build.call_args_list), 4)
-            self.assertEqual(len(query.call_args_list), 4)
+            self.assertEqual(len(query.call_args_list), 5)
             for call in build.call_args_list + query.call_args_list:
                 args = call.args[0]
                 self.assertIn("--//:tts_zzz=true", args)
                 self.assertIn(f"--repo_env=XYBRID_ZZZ_PREBUILT_DIR={tmp}/zzz-inputs", args)
+            self.assertEqual((output / "cli/xybrid").read_bytes(), b"linked")
             self.assertTrue((output / "bolt/aarch64-linux-android/libxybrid_bolt.so").is_file())
             self.assertTrue((output / "flutter/x86_64-unknown-linux-gnu/libxybrid_flutter_ffi.so").is_file())
 
@@ -61,17 +67,17 @@ class SpeechBuildTests(unittest.TestCase):
                     path.parent.mkdir(exist_ok=True, parents=True)
                     path.write_bytes(b"library")
             release.verify("apple", root)
-            self.assertEqual(5, check.call_count)
+            self.assertEqual(6, check.call_count)
             extra = root / "flutter" / "receipt.json"
             extra.touch()
             with self.assertRaisesRegex(ValueError, "unexpected file set"):
                 release.verify("apple", root)
             extra.unlink()
-            library = root / "bolt/aarch64-apple-darwin/libxybrid_bolt.dylib"
-            library.unlink()
+            cli = root / "cli/xybrid"
+            cli.unlink()
             with self.assertRaisesRegex(ValueError, "unexpected file set"):
                 release.verify("apple", root)
-            library.symlink_to(path)
+            cli.symlink_to(path)
             with self.assertRaisesRegex(ValueError, "unexpected file set"):
                 release.verify("apple", root)
 
@@ -130,13 +136,14 @@ class LicenseTests(unittest.TestCase):
         release.stage_notices(archive, dest)
         self.assertEqual({str(f.relative_to(dest)): f.read_bytes()
                           for f in dest.rglob("*") if f.is_file()}, self.data)
-        sidecar = self.root / "NOTICES"
-        release.combined_notices(archive, sidecar)
-        content = sidecar.read_bytes()
-        self.assertIn((release.ROOT / "bindings/flutter/NOTICE").read_bytes(), content)
-        for name, value in self.data.items():
-            self.assertIn(b"zzz/" + name.encode() + b" -----\n\n" + value, content)
-        self.assertNotIn(b"never copied", content)
+        for flutter, original in ((True, "bindings/flutter/NOTICE"), (False, "crates/llama-cpp-sys/NOTICE")):
+            sidecar = self.root / "NOTICES"
+            release.combined_notices(archive, sidecar, flutter=flutter)
+            content = sidecar.read_bytes()
+            self.assertIn((release.ROOT / original).read_bytes(), content)
+            for name, value in self.data.items():
+                self.assertIn(b"zzz/" + name.encode() + b" -----\n\n" + value, content)
+            self.assertNotIn(b"never copied", content)
 
     def test_missing_extra_wrong_digest_and_unpinned_paths_cannot_be_packaged(self):
         for entries in ({"TERMS.md": b"runtime terms"}, {**self.data, "receipt.json": b"extra"},
@@ -145,6 +152,131 @@ class LicenseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release.stage_notices(self.archive(entries), self.root / "out")
             self.assertFalse((self.root / "out").exists())
+
+    def test_linux_wheel_requires_both_runtimes_the_bridge_and_notices(self):
+        tag = "cp312-cp312-manylinux_2_28_x86_64"
+        wheel = self.root / f"xybrid-1.0-{tag}.whl"
+        binaries = ("libxybrid_bolt.so", "_native.so")
+        bolt = self.root / "_bolt"
+        bolt.mkdir()
+        (self.root / "notices").mkdir()
+        files = {f"_bolt/{name}": name.encode() for name in (*binaries, "libonnxruntime.so")}
+        files["notices/onnxruntime-NOTICE.txt"] = b"license\n\nthird-party"
+        for name, data in files.items():
+            (self.root / name).write_bytes(data)
+
+        def pack(contents, root="xybrid/"):
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("xybrid-1.0.dist-info/WHEEL", f"Root-Is-Purelib: false\nTag: {tag}\n")
+                archive.writestr(root + "__init__.py", b"")
+                for name, data in contents.items():
+                    archive.writestr(root + name, data)
+                for name, data in self.data.items():
+                    archive.writestr(root + "notices/zzz/" + name, data)
+
+        with patch.object(wheels, "check_linux_library") as check:
+            pack(files)
+            wheels.verify_wheel(wheel, bolt, binaries)
+            self.assertEqual([call.args[0].name for call in check.call_args_list],
+                             [*binaries, "libonnxruntime.so"])
+            for name in files:
+                for replacement in ({}, {name: b"other build"}):
+                    pack({k: v for k, v in files.items() if k != name} | replacement)
+                    with self.assertRaisesRegex(ValueError, Path(name).name):
+                        wheels.verify_wheel(wheel, bolt, binaries)
+            pack(files, "xybrid-1.0.data/purelib/xybrid/")
+            with self.assertRaisesRegex(ValueError, "platlib"):
+                wheels.verify_wheel(wheel, bolt, binaries)
+            with self.assertRaisesRegex(ValueError, "manylinux_2_28"):
+                wheels.verify_wheel(self.root / "xybrid-1.0-cp312-cp312-linux_x86_64.whl", bolt, binaries)
+
+    def test_linux_wheel_rejects_newer_glibc_and_wrong_architecture(self):
+        header = "Class: ELF64\nMachine: Advanced Micro Devices X86-64\n"
+        versions = "Name: GLIBC_2.9  Flags: none\nName: GLIBC_2.28  Flags: none\n"
+        path = self.root / "_native.so"
+        with patch.object(wheels.subprocess, "check_output", return_value=header + versions) as readelf:
+            wheels.check_linux_library(path)
+            for output in (header, header.replace("X86-64", "AArch64") + versions,
+                           header + versions + "Name: GLIBC_2.34  Flags: none\n"):
+                readelf.return_value = output
+                with self.assertRaisesRegex(ValueError, "_native.so"):
+                    wheels.check_linux_library(path)
+
+    def test_apple_wheel_matches_both_macos_arm64_binaries(self):
+        bolt = self.root / "libxybrid_bolt.dylib"
+        bridge = self.root / "_native.cpython-312-darwin.so"
+        binaries = (bolt.name, bridge.name)
+        wheel = self.root / "xybrid-1.0-cp312-cp312-macosx_14_0_arm64.whl"
+
+        def macho(arch=0x100000C, platform=1, minimum=14):
+            # A thin 64-bit header and one LC_BUILD_VERSION load command.
+            return (struct.pack("<8I", 0xFEEDFACF, arch, 0, 6, 1, 24, 0, 0)
+                    + struct.pack("<6I", 0x32, 24, platform, minimum << 16, 0, 0))
+
+        bolt.write_bytes(macho())
+        bridge.write_bytes(macho())
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("xybrid-1.0.dist-info/WHEEL",
+                             "Root-Is-Purelib: false\nTag: cp312-cp312-macosx_14_0_arm64\n")
+            archive.writestr("xybrid/__init__.py", b"")
+            for name in binaries:
+                archive.writestr("xybrid/_bolt/" + name, macho())
+            for name, data in self.data.items():
+                archive.writestr("xybrid/notices/zzz/" + name, data)
+        wheels.verify_wheel(wheel, self.root, binaries)
+        with self.assertRaisesRegex(ValueError, "arm64"):
+            wheels.verify_wheel(wheel.with_name(wheel.name.replace("arm64", "universal2")), self.root, binaries)
+        for library in (bolt, bridge):
+            for invalid in (macho(arch=0x1000007), macho(platform=2), macho(minimum=15)):
+                library.write_bytes(invalid)
+                with self.assertRaisesRegex(ValueError, library.name):
+                    wheels.verify_wheel(wheel, self.root, binaries)
+                library.write_bytes(macho())
+
+    def test_universal_python_builds_an_arm64_only_wheel(self):
+        # A universal2 CPython can keep its original platform even when
+        # ARCHFLAGS selects arm64. Exercise the environment passed to pip.
+        library = self.root / "libxybrid_bolt.dylib"
+        library.write_bytes(b"bolt")
+
+        def build(command, *, env, **kwargs):
+            if "wheel" not in command:
+                self.assertIn("-arch", command)
+                self.assertIn("arm64", command)
+                return
+            self.assertEqual("macosx-14.0-arm64", env["_PYTHON_HOST_PLATFORM"])
+            self.assertEqual("14.0", env["MACOSX_DEPLOYMENT_TARGET"])
+            dist = Path(command[command.index("--wheel-dir") + 1])
+            dist.mkdir()
+            (dist / "xybrid-1.0-cp311-cp311-macosx_14_0_arm64.whl").touch()
+
+        with (patch.object(wheels.sys, "platform", "darwin"),
+              patch.dict(os.environ, _PYTHON_HOST_PLATFORM="macosx-10.9-universal2"),
+              patch.object(wheels, "check_binary"), patch.object(wheels, "verify_wheel"),
+              patch.object(wheels.subprocess, "check_output", return_value="include\n.cpython-311-darwin.so\n"),
+              patch.object(wheels.subprocess, "run", side_effect=build)):
+            wheels.package(library, self.archive(self.data), self.root / "dist", "python3.11")
+
+
+class AudioTests(unittest.TestCase):
+    def test_requires_complete_audible_pcm(self):
+        for pcm in (b"", b"\xff" * 4798, b"\xff" * 4801, bytes(4800), b"\x01\x00" * 2400):
+            with self.assertRaises(ValueError):
+                speech.check_pcm(pcm)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "speech.wav"
+            for rate in (16000, 24000):
+                with wave.open(str(path), "wb") as out:
+                    out.setparams((1, 2, rate, 0, "NONE", ""))
+                    out.writeframes(struct.pack("<h", -32768) * 2400)
+                if rate == 24000:
+                    speech.check_wav(path)
+                else:
+                    with self.assertRaisesRegex(ValueError, "24 kHz"):
+                        speech.check_wav(path)
+            path.write_bytes(path.read_bytes()[:-2])
+            with self.assertRaisesRegex(ValueError, "truncated"):
+                speech.check_wav(path)
 
 
 if __name__ == "__main__":

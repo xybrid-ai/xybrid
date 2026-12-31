@@ -1,6 +1,6 @@
 """Build the additional speech SDKs inside release-prep's two trusted jobs.
 
-Only final native libraries cross the job boundary. Packaging
+Only final native libraries and executables cross the job boundary. Packaging
 jobs take the notices from the already gated Android distribution zip. They
 never need an engine archive, a receipt, or access to the private repository.
 """
@@ -22,8 +22,10 @@ ROOT = Path(__file__).resolve().parents[2]
 NOTICES = android.PULL.SCHEMA5_NOTICE_FILES
 FLUTTER = "//bindings/flutter/rust:xybrid_flutter_ffi_"
 BOLT = "//crates/xybrid-bolt:xybrid_bolt_"
+CLI = "//crates/xybrid-cli:xybrid"
 
-# One invocation per configuration. No AAR-specific ggml modules here.
+# One invocation per configuration. The desktop Bolt library is shared by
+# the Unity plug-in and the Python wheels. No AAR-specific ggml modules here.
 BUILDS = {
     "apple": (
         ("aarch64-apple-ios", ("--config=ios", "--config=flutter-precompile"),
@@ -31,7 +33,7 @@ BUILDS = {
         ("aarch64-apple-ios-sim", ("--config=ios-sim", "--config=flutter-precompile"),
          (FLUTTER + "staticlib",)),
         ("aarch64-apple-darwin", ("--config=macos-metal", "-c", "opt"),
-         (BOLT + "cdylib",)),
+         (BOLT + "cdylib", CLI)),
         ("aarch64-apple-darwin", ("--config=macos-metal", "-c", "opt", "--config=flutter-precompile"),
          (FLUTTER + "staticlib",)),
     ),
@@ -41,7 +43,7 @@ BUILDS = {
         ("aarch64-linux-android", ("--config=remote", "--config=android-arm64", "--config=flutter-precompile"),
          (FLUTTER + "cdylib",)),
         ("x86_64-unknown-linux-gnu", ("--config=remote", "-c", "opt"),
-         (BOLT + "cdylib",)),
+         (BOLT + "cdylib", CLI)),
         ("x86_64-unknown-linux-gnu", ("--config=remote", "-c", "opt", "--config=flutter-precompile"),
          (FLUTTER + "cdylib",)),
     ),
@@ -49,6 +51,8 @@ BUILDS = {
 
 
 def destination(triple: str, label: str) -> Path:
+    if label == CLI:
+        return Path("cli/xybrid")
     if label.startswith(FLUTTER):
         name = "libxybrid_flutter_ffi.a" if "-apple-" in triple else "libxybrid_flutter_ffi.so"
         return Path("flutter", triple, name)
@@ -138,15 +142,18 @@ def stage_notices(archive: Path, dest: Path) -> None:
         output.write_bytes(data)
 
 
-def combined_notices(archive: Path, dest: Path) -> None:
+def combined_notices(archive: Path, dest: Path, *, flutter: bool) -> None:
     """Ship the original SDK licenses together with every engine notice.
 
     Flutter prefers NOTICES over LICENSE and includes it in the app's
     LicenseRegistry. Keep it as one entry so repeated license texts survive
-    Flutter's deduplication.
+    Flutter's deduplication. The CLI uses its existing .NOTICE sidecar.
     """
-    package = ROOT / "bindings/flutter"
-    original = (package / "LICENSE").read_bytes() + b"\n\n" + (package / "NOTICE").read_bytes()
+    if flutter:
+        package = ROOT / "bindings/flutter"
+        original = (package / "LICENSE").read_bytes() + b"\n\n" + (package / "NOTICE").read_bytes()
+    else:
+        original = (ROOT / "crates/llama-cpp-sys/NOTICE").read_bytes()
     contents = bytearray(original)
     for name, data in sorted(notices(archive, android.NOTICE_ROOT).items()):
         contents.extend(f"\n\n----- zzz/{name} -----\n\n".encode())
@@ -161,7 +168,7 @@ def main() -> None:
         cmd = commands.add_parser(operation)
         cmd.add_argument("group", choices=BUILDS)
         cmd.add_argument("out", type=Path)
-    for operation in ("notices", "flutter-notices", "check-notices"):
+    for operation in ("notices", "cli-notice", "flutter-notices", "check-notices"):
         cmd = commands.add_parser(operation)
         cmd.add_argument("archive", type=Path)
         if operation != "check-notices":
@@ -181,8 +188,8 @@ def main() -> None:
         verify(args.group, args.out)
     elif args.operation == "check-binary":
         check_binary(args.path, not args.without_speech, android_arm64=args.android_arm64)
-    elif args.operation == "flutter-notices":
-        combined_notices(args.archive, args.dest)
+    elif args.operation in ("cli-notice", "flutter-notices"):
+        combined_notices(args.archive, args.dest, flutter=args.operation == "flutter-notices")
     elif args.operation == "notices":
         stage_notices(args.archive, args.dest)
     else:

@@ -408,9 +408,21 @@ class SpeechReleaseTests(unittest.TestCase):
         self.unity = workflow_jobs(WORKFLOW.with_name("build-unity.yml"))
         self.publish = workflow_jobs()
 
+    def test_dry_run_summary_requires_the_cli_checks_despite_skipped_engine_builds(self):
+        summary = self.prep["dryrun-summary"]
+        checks = {"build-cli-linux", "build-cli-macos", "smoke-cli-windows"}
+        self.assertEqual(needs(summary), checks | {"check-release-branch"})
+        self.assertIn("build-cli-windows", needs(self.prep["smoke-cli-windows"]))
+        condition = summary.split("    if: >-")[1].split("    needs:")[0]
+        self.assertEqual({term.strip() for term in condition.split("&&")}, {
+            "!cancelled()", "needs.check-release-branch.outputs.dry_run == 'true'",
+            *(f"needs.{name}.result == 'success'" for name in checks),
+        })
+
     def test_speech_uploads_expire_after_three_days(self):
-        for name in ("build-android", "build-xcframework", "precompile-flutter-darwin",
-                     "precompile-flutter-linux"):
+        for name in ("build-android", "build-xcframework", "python-wheels",
+                     "precompile-flutter-darwin", "precompile-flutter-linux",
+                     "build-cli-macos", "build-cli-linux"):
             uploads = [s for s in steps(self.prep[name]) if "actions/upload-artifact@" in s]
             self.assertTrue(uploads, name)
             for upload in uploads:
@@ -434,30 +446,46 @@ class SpeechReleaseTests(unittest.TestCase):
 
     def test_draft_requires_the_installed_packages_and_only_final_assets(self):
         draft = self.prep["create-draft-release"]
-        for job in ("unity-natives", "verify-flutter-natives"):
+        for job in ("unity-natives", "python-wheels", "verify-flutter-natives",
+                    "build-cli-macos", "build-cli-linux"):
             self.assertIn(job, needs(draft))
             self.assertNotRegex(self.prep[job], IGNORE_FAILURE)
         pattern = re.search(r'pattern: "\{([^}]+)\}"', draft).group(1)
         self.assertEqual(set(pattern.split(",")), {
             "android-libs", "xcframework", "cli-*", "flutter-natives-*", "web-npm",
-            "observability-npm", "unity-native-bundles",
+            "observability-npm", "unity-native-bundles", "python-wheels-*",
         })
         create = next(step for step in steps(draft) if "gh release create" in step)
-        self.assertLess(create.index("xybrid-unity-natives-"), create.index("gh release delete"))
+        for marker in ("xybrid-unity-natives-", "missing or ambiguous Python"):
+            self.assertLess(create.index(marker), create.index("gh release delete"))
         self.assertNotIn("dispatch-unity-natives", self.publish)
 
     def test_windows_packages_keep_msvc_speech_opt_in(self):
         for job, path in (
             (self.prep["precompile-flutter-windows"], "$DLL"),
+            (self.prep["build-cli-windows"], "$EXE"),
             (self.unity["build-unity-windows"], "$PLUGINS/xybrid_bolt.dll"),
         ):
             self.assertIn(f'zzz_release.py check-binary --without-speech "{path}"', job)
             self.assertNotIn("--//:tts_zzz=true", job)
 
     def test_installed_desktop_checks_consume_the_linked_release_binaries(self):
+        wheel = self.prep["python-wheels"]
+        self.assertIn("unity-natives", needs(wheel))
+        self.assertIn('stage_unity_desktop_ort.py linux "$RUNNER_TEMP/Linux" --with-notices', wheel)
+        self.assertIn("model: cifar10-resnet", wheel)
+        self.assertIn("for minor in 10 11 12 13 14", wheel)
+        self.assertIn("manylinux_2_28_x86_64", self.prep["create-draft-release"])
+        onnx = wheel.index('env -u ORT_DYLIB_PATH "$envdir/bin/python" -I bindings/python/tests/installed_onnx.py')
+        self.assertLess(wheel.index("pip install --no-deps wheels/"), onnx)
+        self.assertLess(onnx, wheel.index('python" -I tools/scripts/check_speech.py'))
         self.assertIn("zzz_release.py check-notices", self.unity["package-unity"])
         self.assertIn("dotnet run --project tools/unity-bolt-compile-check", self.unity["package-unity"])
         self.assertIn("-- --speech", self.unity["package-unity"])
+        for job in ("build-cli-linux", "build-cli-macos"):
+            cli = self.prep[job]
+            self.assertLess(cli.index("zzz_release.py cli-notice"), cli.index("check_speech.py --cli"))
+            self.assertLess(cli.index("check_speech.py --cli"), cli.index("actions/upload-artifact"))
         self.assertIn("XYBRID_SPEECH_ANDROID_ZIP", self.prep["verify-flutter-natives"])
         flutter = self.publish["publish-flutter"]
         self.assertLess(flutter.index("zzz_release.py flutter-notices"), flutter.index("dart pub publish"))

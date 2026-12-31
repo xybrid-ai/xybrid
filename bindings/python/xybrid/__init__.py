@@ -7,6 +7,8 @@ requires explicit configuration. See https://docs.xybrid.dev.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import threading
 from typing import Final
 from urllib.parse import urlsplit, urlunsplit
@@ -24,6 +26,12 @@ _sugar.install()
 # and each of its variants is still re-exported under its own name.
 from ._errors import *  # noqa: E402,F403 -- ordering is deliberate, see above
 from ._errors import ConfigError, XybridError  # noqa: E402
+
+# The Linux wheel bundles ONNX Runtime. Bolt loads it lazily and its
+# dynamic loader does not search the wheel directory by default.
+_ORT_LIBRARY = Path(__file__).resolve().parent / "_bolt" / "libonnxruntime.so"
+if _ORT_LIBRARY.is_file():
+    os.environ.setdefault("ORT_DYLIB_PATH", str(_ORT_LIBRARY))
 
 # Attribute registry requests and telemetry to this SDK from the first call.
 # `init()` is optional (local inference needs none of it), so registering

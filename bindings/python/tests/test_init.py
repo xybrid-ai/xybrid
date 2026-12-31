@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import os
 from pathlib import Path
 import re
 import sys
@@ -99,6 +100,9 @@ class InitTests(unittest.TestCase):
         self.modules = patch.dict(sys.modules, {self.native.__name__: self.native})
         self.modules.start()
         self.addCleanup(self.modules.stop)
+        self._import_package()
+
+    def _import_package(self):
         spec = importlib.util.spec_from_file_location(
             TEST_PACKAGE,
             SDK_ROOT / "xybrid" / "__init__.py",
@@ -107,6 +111,20 @@ class InitTests(unittest.TestCase):
         self.sdk = importlib.util.module_from_spec(spec)
         sys.modules[TEST_PACKAGE] = self.sdk
         spec.loader.exec_module(self.sdk)
+
+    def test_bundled_onnx_runtime_is_a_default_only(self):
+        runtime = SDK_ROOT / "xybrid" / "_bolt" / "libonnxruntime.so"
+        with patch.dict(os.environ), patch.object(Path, "is_file") as present:
+            os.environ.pop("ORT_DYLIB_PATH", None)
+            present.return_value = False
+            self._import_package()
+            self.assertNotIn("ORT_DYLIB_PATH", os.environ)
+            present.return_value = True
+            self._import_package()
+            self.assertEqual(os.environ["ORT_DYLIB_PATH"], str(runtime))
+            os.environ["ORT_DYLIB_PATH"] = "custom-runtime.so"
+            self._import_package()
+            self.assertEqual(os.environ["ORT_DYLIB_PATH"], "custom-runtime.so")
 
     def _runtime(self, api_key=None, gateway_url=None):
         def encode(value):

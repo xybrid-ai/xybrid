@@ -478,9 +478,11 @@ Dispatching it on `master` uploads the speech XCFramework for on-device testing
 (kept one day).
 
 **Other speech packages.** The same two trusted jobs build Flutter and Unity
-libraries. Packaging jobs run the [installed speech checks](../../docs/sdk/PHONON.md#check-an-installed-package)
-before a draft. They get the notices from the verified Android zip. No
-other job needs the private archives.
+libraries, the desktop Bolt libraries shared with the Python wheels and
+the two desktop CLIs. Packaging jobs run the [installed speech
+checks](../../docs/sdk/PHONON.md#check-an-installed-package) before a draft.
+They get the notices from the verified Android zip. No other job needs
+the private archives.
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on
