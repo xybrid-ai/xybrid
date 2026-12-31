@@ -602,8 +602,7 @@ def release_plan(root: Path, repository: str, selected_version: str | None,
 
 
 def bump_internal_pins(root: Path, target: str) -> None:
-    # version-sync updates workspace/package versions but leaves internal
-    # path-dependency constraints behind. Update only deps on workspace members.
+    """Update only path dependencies on workspace members before codegen."""
     workspace = (root / "Cargo.toml").read_text()
     members_section = re.search(r"members\s*=\s*\[(.*?)\]", workspace, re.S)
     if not members_section:
@@ -625,7 +624,9 @@ def bump_internal_pins(root: Path, target: str) -> None:
             if (package[1] if package else name) in names and re.search(r'\bpath\s*=', entry):
                 entry = re.sub(r'\bversion\s*=\s*"[^"]+"', f'version = "{target}"', entry)
             return f"{name}{entry}"
-        manifest.write_text(re.sub(r'^([\w-]+)(\s*=\s*\{[^\n]*\})', replace, text, flags=re.M))
+        updated = re.sub(r'^([\w-]+)(\s*=\s*\{[^\n]*\})', replace, text, flags=re.M)
+        if updated != text:
+            manifest.write_text(updated)
 
 
 def promote_changelogs(root: Path, target: str) -> None:
@@ -666,7 +667,6 @@ def prepare_release(root: Path, plan: dict) -> None:
     if plan["branch"] != f"release/v{target}":
         raise UpdateError("Release branch must match the chosen SDK version")
     run(["git", "switch", "-c", plan["branch"]], root)
-    bump_internal_pins(root, target)
     run([str(root / "tools/scripts/version-sync.sh"), target], root)
     record_release(root, target)
     run([str(root / "bindings/apple/scripts/set-natives-mode.sh"), "--set-remote"], root)
@@ -720,6 +720,7 @@ def main() -> int:
     command.add_argument("--check", action="store_true")
     command = commands.add_parser("record-release")
     command.add_argument("version")
+    commands.add_parser("sync-internal-pins")
     commands.add_parser("check-pin")
     args = parser.parse_args()
     root = args.root.resolve()
@@ -734,6 +735,8 @@ def main() -> int:
             emit(pin(root), None)
         elif args.command == "record-release":
             record_release(root, args.version)
+        elif args.command == "sync-internal-pins":
+            bump_internal_pins(root, sdk_version(root))
         else:
             payload = json.loads(args.input.read_text())
             if args.command == "apply":

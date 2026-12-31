@@ -465,6 +465,72 @@ class SpeechReleaseTests(unittest.TestCase):
             self.assertLess(create.index(marker), create.index("gh release delete"))
         self.assertNotIn("dispatch-unity-natives", self.publish)
 
+    def test_release_notes_identify_speech_in_each_new_package(self):
+        draft = self.prep["create-draft-release"]
+        for name in ("Flutter", "Unity", "CLI", "Python"):
+            section = draft.split(f'echo "**{name}**"', 1)[1].split('echo "**', 1)[0]
+            self.assertIn("Phonon", section, name)
+            self.assertIn("Kitten TTS 2", section, name)
+            if name == "Python":
+                self.assertIn("macOS 14+", section)
+                self.assertIn("glibc 2.28+", section)
+
+    def test_windows_installer_keeps_the_release_notice_beside_the_cli(self):
+        self.assertIn('windows-x86_64.exe}{,.NOTICE}', self.prep["create-draft-release"])
+        installer = code((ROOT / "install.ps1").read_text())
+        self.assertIn('$NoticeDest = Join-Path $InstallDir "$BinaryName.NOTICE"', installer)
+        download = installer.index('Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice')
+        self.assertLess(download, installer.index('[IO.File]::Move($Notice, $NoticeDest)'))
+        self.assertLess(download, installer.index('[IO.File]::Move($Exe, $Dest)'))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell required to run the Windows installer")
+    def test_windows_installer_handles_failed_replacements_and_cleanup(self):
+        # Omit one staged file to fail its move on any host, even without Windows file locks.
+        installer = (ROOT / "install.ps1").read_text()
+        download = installer[installer.index("# --- Download ---"):installer.index("# --- Add to PATH ---")]
+        script = textwrap.dedent("""\
+            $ErrorActionPreference = 'Stop'
+            $BinaryName = 'xybrid'
+            $Platform = 'windows-x86_64'
+            $Version = 'v1.0.0'
+            function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
+                if ([IO.Path]::GetFileName($OutFile) -ne $env:FAIL_STEP) {
+                    [IO.File]::WriteAllText($OutFile, 'new')
+                }
+            }
+            if ($env:FAIL_STEP -eq 'cleanup') {
+                function Remove-Item {
+                    [CmdletBinding()]
+                    param($LiteralPath, [switch]$Recurse, [switch]$Force)
+                    Write-Error 'previous.exe is still running'
+                }
+            }
+        """) + download + "\nWrite-Host 'Installation continued'"
+        pair = {"xybrid.exe": "old exe", "xybrid.NOTICE": "old notice"}
+        for original, fail in (
+            (pair, "cleanup"), (pair, "xybrid.exe"), (pair, "xybrid.NOTICE"),
+            ({"xybrid.exe": "old exe"}, "xybrid.exe"), ({}, "xybrid.exe"), (pair, ""),
+        ):
+            with self.subTest(original=original, fail=fail), tempfile.TemporaryDirectory() as tmp:
+                profile = Path(tmp) / "test profile"
+                dest = profile / ".xybrid/bin"
+                dest.mkdir(parents=True)
+                for name, content in original.items():
+                    (dest / name).write_text(content)
+                result = subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
+                    env={**os.environ, "USERPROFILE": str(profile), "FAIL_STEP": fail},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode != 0, fail in pair, result.stderr)
+                expected = original if fail in pair else {name: "new" for name in pair}
+                self.assertEqual({p.name: p.read_text() for p in dest.iterdir() if p.is_file()}, expected)
+                staging = [p for p in dest.iterdir() if p.is_dir()]
+                if fail == "cleanup":
+                    self.assertEqual((staging[0] / "previous.exe").read_text(), "old exe")
+                else:
+                    self.assertEqual(staging, [])
+
     def test_published_android_smoke_checks_the_minified_apk_before_running_it(self):
         published = workflow_jobs(WORKFLOW.with_name("verify-react-native-published.yml"))
         android = published["consumer-smoke-android"]

@@ -6,8 +6,8 @@ name: "Release: Prepare"
 # Trigger: push to a `release/v*` branch. The maintainer's local ritual is:
 #
 #     git switch -c release/v0.1.0-rc4 origin/master
-#     just bump-version 0.1.0-rc4          # bumps versions, scaffolds changelog
-#     /update-version-docs 0.1.0-rc4       # LLM-assisted changelog fill
+#     just bump-version 0.1.0-rc4
+#     # Add the two release headings. The prose must already be on master.
 #     git add -A && git commit -m "bump: 0.1.0-rc4"
 #     git push -u origin release/v0.1.0-rc4
 #
@@ -1847,7 +1847,7 @@ jobs:
             echo
             echo "### Artifacts"
             echo
-            echo "Flutter and Unity now require Android 10 (API 29). Android arm64, iOS arm64, Apple Silicon macOS and Linux x86-64-v3 include the ZZZ engine for Phonon and Kitten TTS 2. Download model weights separately. Windows packages omit ZZZ."
+            echo "Flutter and Unity now require Android 10 (API 29). Download speech model weights separately. Windows packages omit ZZZ."
             echo
             echo "**Android**"
             echo "- Maven Central: \`ai.xybrid:xybrid-kotlin:${TAG#v}\` (signed, minSdk 29, Android 10); arm64-v8a includes Phonon/Kitten TTS 2 speech"
@@ -1855,10 +1855,10 @@ jobs:
             echo "- \`xybrid-android-${TAG}.zip\` — Native .so files for arm64-v8a (with Phonon/Kitten TTS 2 speech), armeabi-v7a and x86_64 (without speech), plus the third-party notices under \`assets/xybrid/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Copy only the ABI directories into \`jniLibs\`, ship all of \`assets/xybrid/\` with your app's assets, and set minSdk 29 (Android 10)"
             echo
             echo "**Flutter**"
-            echo "- Ten gzip libraries and a signed manifest (\`xybrid-flutter-${TAG}.manifest.json\` with its detached signature). The Flutter build downloads and verifies its target libraries automatically."
+            echo "- Flutter uses the signed \`xybrid-flutter-${TAG}.manifest.json\` to download and verify the libraries it needs from ten gzip assets. Phonon and Kitten TTS 2 are included on Android arm64, iOS arm64 devices and simulators, Apple Silicon Macs and Linux x86-64-v3."
             echo
             echo "**Unity**"
-            echo "- Install via OpenUPM (\`openupm add ai.xybrid.sdk\`); native libraries are published as \`xybrid-unity-native-<platform>-${TAG}.zip\` bundles + manifest (verified before publication) and fetched at import by the SDK"
+            echo "- Install with \`openupm add ai.xybrid.sdk\`. The SDK fetches verified \`xybrid-unity-native-<platform>-${TAG}.zip\` bundles at import. Phonon and Kitten TTS 2 are included on Android arm64, iOS arm64 devices, Apple Silicon Macs and Linux x86-64-v3."
             echo
             echo "**Swift (iOS 16+)**"
             echo "- SPM: \`.package(url: \"https://github.com/${{ github.repository }}\", from: \"${TAG#v}\")\`"
@@ -1869,11 +1869,11 @@ jobs:
             echo "- Once the matching Kotlin SDK is on Maven Central, install the verified file with \`npm install ./xybrid-react-native-${TAG#v}.tgz\`. After npm approval, use \`npm install @xybrid/react-native@${TAG#v}\`."
             echo
             echo "**CLI**"
-            echo "- Cross-platform binaries for macOS (arm64), Linux (x86_64), and Windows (x86_64)"
+            echo "- Download the CLI for macOS arm64, Linux x86_64 or Windows x86_64. The macOS arm64 and Linux x86-64-v3 builds include Phonon and Kitten TTS 2."
             echo "- Keep the matching .NOTICE with each binary. It contains the native dependency licenses and, on macOS and Linux, the speech runtime terms."
             echo
             echo "**Python**"
-            echo "- Install the wheel matching CPython 3.10–3.14 on macOS arm64 or Linux x86_64 (glibc 2.28+) with \`python -m pip install ./xybrid-*.whl\` after downloading that one file."
+            echo "- Download one CPython 3.10–3.14 wheel from this release for macOS 14+ on Apple Silicon or Linux x86_64 (glibc 2.28+). Run \`python -m pip install ./xybrid-*.whl\` in that directory. Both include Phonon and Kitten TTS 2. Linux speech requires x86-64-v3."
             echo
             echo "**Web (GGUF preview)**"
             echo "- \`xybrid-web-${TAG#v}.tgz\` — ESM, TypeScript declarations, worker, CPU/WASM SIMD and experimental WebGPU runtimes"
@@ -1905,7 +1905,7 @@ jobs:
           for asset in "xybrid-react-native-${TAG#v}.tgz"{,.sha256} \
               xybrid-unity-native-{android,ios,macos,linux,windows}-"$TAG".zip \
               "xybrid-unity-natives-$TAG.manifest.json" \
-              xybrid-"$TAG"-{linux-x86_64,macos-arm64}{,.NOTICE}; do
+              xybrid-"$TAG"-{linux-x86_64,macos-arm64,windows-x86_64.exe}{,.NOTICE}; do
             test -s "artifacts/$asset" || { echo "::error::missing $asset"; exit 1; }
           done
           for minor in 10 11 12 13 14; do

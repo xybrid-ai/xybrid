@@ -394,6 +394,9 @@ case "${1:-}" in
         echo "Setting all packages to version: $VERSION"
         set_install_pins "$VERSION"
         set_cargo_version "$VERSION"
+        # BoltFFI runs Cargo metadata. On a minor bump the old path constraints
+        # already exclude the new workspace version, even with a fresh lockfile.
+        python3 "$REPO_ROOT/tools/scripts/llamacpp_update.py" sync-internal-pins
         set_flutter_version "$VERSION"
         set_flutter_example_lock_version "$VERSION"
         set_flutter_rust_version "$VERSION"
@@ -428,9 +431,8 @@ case "${1:-}" in
         echo ""
         echo "━━━ Release Protocol ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo ""
-        echo "  1. Update docs & changelogs (required for Flutter publish):"
-        echo ""
-        echo "     /update-version-docs $VERSION"
+        echo "  1. Add only the release headings below Unreleased in both changelogs."
+        echo "     Release prose must already be on master."
         echo ""
         echo "  2. Review changes, then commit:"
         echo ""
