@@ -306,9 +306,9 @@ expf, ... and the libc canary still referenced). build-apple.yml runs the
 `--no-speech` gate and a Mach-O selftest on a fake engine
 (`//bazel/zzz/selftest:apple_selftest`) on every PR. The release XCFramework
 links the real engine, and release-prep's Build XCFramework job gates it with
-`--speech`. The macOS, Linux and
-Linux ARM64 slices and every Cargo build still link the archive as is (a
-follow-up; see `crates/zzz-sys/README.md`).
+`--speech`. The macOS arm64 rule uses the same isolation with Xcode on a Mac.
+Linux x86_64 and arm64 use the ELF rule with the pinned LLVM tools. Cargo
+still links the unmodified archive. See `crates/zzz-sys/README.md`.
 
 
 ### The llama.cpp build definition (`native-build.json`)

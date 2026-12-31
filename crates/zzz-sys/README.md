@@ -69,7 +69,7 @@ bazel build --config=windows-msvc -c opt --//:tts_zzz=true \
   --remote_executor= --remote_cache= --disk_cache= //crates/xybrid-bolt:xybrid_bolt_cdylib
 ```
 
-This opt-in build leaves the standard Unity distribution unchanged.
+Windows speech is opt-in. No standard Windows package links the engine.
 The GNU Windows target has no engine archive.
 
 ### Python and prebuilt directory selection
@@ -252,10 +252,12 @@ Python and the CLI still ship without it.
   memcpy, strlen, expf, ..., the libc canary still referenced, the notices
   byte-exact), and `//bazel/zzz/selftest:apple_selftest` proves the mechanism
   on a fake engine in build-apple.yml.
-- The other slices still link their archive as is: the Bazel macOS, Linux and
-  Linux ARM64 arms of `BUILD.bazel`, and every Cargo build (`build.rs` links
-  `static=zzz_embed`). Their bundled runtime can interpose on the host's libc
-  in the same way; isolating them is a follow-up.
+- `//bazel/zzz:macos_engine` uses the same Mach-O isolation with Apple's
+  tools on a Mac. `//bazel/zzz:linux_engine` and `:linux_arm64_engine` use
+  the ELF rule with the hermetic LLVM executables. Both desktop toolchains
+  have synthetic self-tests under `//bazel/zzz/selftest`. Cargo's `build.rs`
+  still links `static=zzz_embed` directly, so its bundled runtime can
+  interpose on the host's libc.
 
 ## iOS XCFramework
 

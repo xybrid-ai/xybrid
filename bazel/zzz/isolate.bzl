@@ -47,7 +47,7 @@ Apple toolchain's own ld does both steps at once. `ld -r -force_load` with
 `-exported_symbols_list` (the API, with Mach-O's leading underscore) prelinks
 every member and marks every other definition private extern, which a
 relocatable link turns non-external. `-platform_version` names the slice's
-platform (iOS or the iOS simulator), minimum OS and SDK, as apple_support's own
+platform (macOS, iOS or the iOS simulator), minimum OS and SDK, as apple_support's own
 toolchain derives them: without it ld takes the platform from the environment,
 where --config=ios-sim's IPHONEOS_DEPLOYMENT_TARGET names the device, and
 refuses the simulator's objects. The output keeps
@@ -64,6 +64,16 @@ load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_TYPE", "find_cc_toolchain", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+
+# The hermetic Linux toolchain leaves the four legacy cc_toolchain paths
+# empty. Resolve its pinned LLVM binaries for the execution platform, in the
+# argument order isolate_engine.sh takes. Android uses the NDK's tools.
+LINUX_ELF_TOOLS = [
+    "@llvm//tools:ld.lld",
+    "@llvm//tools:llvm-objcopy",
+    "@llvm//tools:llvm-nm",
+    "@llvm//tools:llvm-ar",
+]
 
 # The engine's C API, exactly the extern "C" functions of `static_functions`
 # in crates/zzz-sys/src/api.rs (tools/scripts/tests/test_zzz_isolation.py
@@ -117,14 +127,19 @@ def zzz_engine_library(linker_inputs):
         additional_inputs = additional_inputs,
     )
 
-def _ios_platform_version(ctx, xcode_config):
-    """ld's `-platform_version` for the target iOS slice: platform, minimum OS, SDK.
+def _apple_platform_version(ctx, xcode_config):
+    """ld's `-platform_version` for the target Apple slice: platform, minimum OS, SDK.
 
-    Empty strings outside an iOS target: rules_rust analyzes this rule in the
+    Empty strings outside an Apple target: rules_rust analyzes this rule in the
     exec configuration too (see below), where it is never built. The script
     refuses them, so a build never runs ld without the platform.
     """
-    if apple_support.target_os_from_rule_ctx(ctx, fail_on_missing_constraint = False) != "ios":
+    os_name = apple_support.target_os_from_rule_ctx(ctx, fail_on_missing_constraint = False)
+    if os_name == "macos":
+        # Match the pinned engine's minimum. The complete SDK also links
+        # objects built with a higher deployment target.
+        return ["macos", "13.0", str(xcode_config.sdk_version_for_platform(apple_common.platform.macos))]
+    if os_name != "ios":
         return ["", "", ""]
     environment = apple_support.target_environment_from_rule_ctx(ctx, fail_on_missing_constraint = False)
     simulator = environment == "simulator"
@@ -190,8 +205,14 @@ def _zzz_isolated_engine_impl(ctx):
             action_name = ACTION_NAMES.cpp_link_static_library,
         )
         xcode_config = ctx.attr._xcode_config[apple_common.XcodeVersionConfig]
-        arguments.add_all([cc_toolchain.ld_executable, cc_toolchain.nm_executable, libtool, ctx.attr.arch])
-        arguments.add_all(_ios_platform_version(ctx, xcode_config))
+        platform_version = _apple_platform_version(ctx, xcode_config)
+        if platform_version[0] == "macos":
+            # hermetic-llvm uses ld64.lld and llvm-ar for macOS. This action
+            # needs the Apple tools on the Mac that drives --config=macos-metal.
+            arguments.add_all(["/usr/bin/ld", "/usr/bin/nm", "/usr/bin/libtool", ctx.attr.arch])
+        else:
+            arguments.add_all([cc_toolchain.ld_executable, cc_toolchain.nm_executable, libtool, ctx.attr.arch])
+        arguments.add_all(platform_version)
         arguments.add_all([engine.archive, api, output])
         apple_support.run(
             actions = ctx.actions,
@@ -203,7 +224,9 @@ def _zzz_isolated_engine_impl(ctx):
     else:
         if ctx.attr.arch:
             fail("zzz_isolated_engine: arch applies to Mach-O engines only")
-        arguments.add_all([
+        if ctx.files.elf_tools:
+            run["tools"] = ctx.files.elf_tools
+        arguments.add_all(ctx.files.elf_tools or [
             cc_toolchain.ld_executable,
             cc_toolchain.objcopy_executable,
             cc_toolchain.nm_executable,
@@ -247,6 +270,11 @@ zzz_isolated_engine = rule(
             doc = "A CcInfo target carrying the engine's single static archive (and its link flags).",
             mandatory = True,
             providers = [CcInfo],
+        ),
+        "elf_tools": attr.label_list(
+            doc = "ELF tool overrides in script order (Linux only).",
+            allow_files = True,
+            cfg = "exec",
         ),
         "object_format": attr.string(
             doc = "`elf` (ld.lld -r + llvm-objcopy) or `macho` (Apple ld -r -exported_symbols_list).",
