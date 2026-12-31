@@ -1,4 +1,4 @@
-# Purpose: Build the speech XCFramework on master with the pinned engine, gate it, then synthesize Phonon speech through the Swift package on an arm64 iOS Simulator.
+# Purpose: Gate Apple speech builds on master, then run Phonon with the macOS CLI and the Swift package on the arm64 iOS Simulator.
 name: "CI: zzz Apple XCFramework"
 
 # The Phonon/Kitten TTS 2 engine can be linked into the iOS XCFramework
@@ -16,7 +16,9 @@ name: "CI: zzz Apple XCFramework"
 #      nothing else of the engine external, the tts-zzz runtime, the fourteen
 #      notices byte-exact; and in both, the libc canary (no member defines
 #      memcpy, expf, ... externally, so no engine copy can serve the app).
-#   2. The speech XCFramework replaces the package's binary target (local
+#   2. Build the same iOS and macOS libraries and macOS CLI as release-prep,
+#      verify the payloads and run Phonon with the stripped CLI after cleanup.
+#   3. The speech XCFramework replaces the package's binary target (local
 #      natives, as build-apple.yml) and SpeechRuntimeTests runs on an arm64
 #      iOS Simulator: Phonon from the registry in batch, streamed and
 #      cancelled, through the public Swift API. The test script fails
@@ -71,6 +73,7 @@ on:
       # and bazel/ort_ios_sim.bzl fetches the simulator's ONNX Runtime slice.
       - 'vendor/llama-cpp'
       - 'vendor/ort-ios/**'
+      - 'vendor/ort-macos/**'
       - 'crates/llama-cpp-sys/**'
       - '.github/llamacpp-version.json'
       - 'bazel/ggml/**'
@@ -84,6 +87,8 @@ on:
       - 'crates/xybrid-core/BUILD.bazel'
       - 'crates/xybrid-core/src/runtime_adapter/zzz/**'
       - 'crates/xybrid-sdk/BUILD.bazel'
+      - 'crates/xybrid-cli/**'
+      - 'bindings/flutter/rust/**'
       # What SpeechRuntimeTests asserts, as test-zzz-engine.yml lists it: the
       # zzz-phonon-31m registry backend (no phonon-31m-en without it), the
       # tts_status/sample_rate/channels/samples metadata, the SDK's streamed
@@ -100,6 +105,8 @@ on:
       # steps run (bazel-repo-cache runs while the inputs exist).
       - 'tools/scripts/verify_zzz_apple.py'
       - 'tools/scripts/zzz_pull.py'
+      - 'tools/scripts/zzz_release.py'
+      - 'tools/scripts/check_speech.py'
       - 'tools/scripts/bazel-output.sh'
       - '.github/actions/bazel-repo-cache/**'
       - '.github/workflows/test-zzz-apple.yml'
@@ -151,10 +158,10 @@ jobs:
       # checkout, before any toolchain, cache restore or Bazel step, with the
       # runner image's gh and python3; -I keeps tools/scripts/ off sys.path.
       # Each slice moves into a private 0700 root as <root>/<target>, the
-      # layout bazel/zzz/repositories.bzl resolves for @zzz_ios and
-      # @zzz_ios_sim. BSD mv has no -T, so an existing destination (into which
+      # layout bazel/zzz/repositories.bzl resolves for iOS and macOS.
+      # BSD mv has no -T, so an existing destination (into which
       # mv would move the slice) fails the step instead.
-      - name: Stage the pinned speech engine (iOS device and simulator)
+      - name: Stage the pinned speech engine (iOS and macOS)
         if: env.ZZZ_CI_ENABLED == 'true'
         id: stage
         env:
@@ -165,7 +172,7 @@ jobs:
           umask 077
           inputs="$RUNNER_TEMP/zzz-inputs"
           mkdir -m 0700 "$inputs"
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+          for target in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
             slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
               --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
             if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then
@@ -188,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+          for target in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
             XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target" \
               python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only > /dev/null
           done
@@ -247,11 +254,28 @@ jobs:
           python3 tools/scripts/verify_zzz_apple.py xcframework "$RUNNER_TEMP/xcframeworks/speech.zip" \
             --nm nm --speech
 
+      - name: Build and verify the iOS and macOS speech SDKs (Bazel, local)
+        if: steps.stage.outputs.staged == 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/zzz_release.py build apple "$RUNNER_TEMP/sdks-apple"
+          python3 tools/scripts/zzz_release.py verify apple "$RUNNER_TEMP/sdks-apple"
+
       # Nothing below needs the private inputs, and xcodebuild compiles and runs
       # the package's code. always(): a failed step must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
         run: rm -rf "$RUNNER_TEMP"/zzz-*
+
+      - name: Synthesize Phonon speech with the macOS release CLI
+        if: steps.stage.outputs.staged == 'true'
+        run: |
+          set -euo pipefail
+          BIN="$RUNNER_TEMP/sdks-apple/cli/xybrid"
+          chmod +x "$BIN"
+          strip "$BIN"
+          python3 tools/scripts/zzz_release.py check-binary "$BIN"
+          python3 tools/scripts/check_speech.py --cli "$BIN"
 
       - name: Synthesize speech through the Swift package (iOS Simulator)
         if: steps.stage.outputs.staged == 'true'

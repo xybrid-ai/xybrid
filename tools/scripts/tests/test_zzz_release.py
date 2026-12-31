@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,25 @@ import zzz_release as release
 
 
 class SpeechBuildTests(unittest.TestCase):
+    def test_master_rehearses_release_build_and_runs_only_after_cleanup(self):
+        workflows = release.ROOT / ".github/workflows"
+        prep = (workflows / "release-prep.yml").read_text()
+        for lane, group in (("android", "elf"), ("apple", "apple")):
+            with self.subTest(lane=lane):
+                proof = (workflows / f"test-zzz-{lane}.yml").read_text()
+                out = f"$RUNNER_TEMP/sdks-{group}"
+                commands = [f'python3 tools/scripts/zzz_release.py {op} {group} "{out}"'
+                            for op in ("build", "verify")]
+                for command in commands:
+                    self.assertIn(command, prep)
+                order = [proof.index(step) for step in (
+                    *commands, 'rm -rf "$RUNNER_TEMP"/zzz-*', f'BIN="{out}/cli/xybrid"',
+                    'chmod +x "$BIN"', 'strip "$BIN"', 'zzz_release.py check-binary "$BIN"',
+                    'check_speech.py --cli "$BIN"', "actions/upload-artifact@")]
+                self.assertEqual(sorted(order), order)
+                self.assertNotIn(f"sdks-{group}", proof[order[-1]:])
+                self.assertNotIn("ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS", proof)
+
     def test_targets_are_pinned_and_never_overwrite_one_another(self):
         manifest = json.loads((release.ROOT / "crates/zzz-sys/natives-manifest.json").read_bytes())
         pins = {archive["target"] for archive in manifest["archives"]}
@@ -44,7 +64,8 @@ class SpeechBuildTests(unittest.TestCase):
             output = Path(tmp) / "sdk"
             fake = Path(tmp) / "fake"
             fake.write_bytes(b"linked")
-            with (patch.object(release.subprocess, "run") as build,
+            with (contextlib.redirect_stdout(io.StringIO()),
+                  patch.object(release.subprocess, "run") as build,
                   patch.object(release.subprocess, "check_output", return_value=str(fake)) as query):
                 release.build("elf", output)
             self.assertEqual(len(build.call_args_list), 4)
@@ -96,6 +117,18 @@ class SpeechBuildTests(unittest.TestCase):
             with patch.object(release.android.Readelf, "__call__", return_value=""):
                 with self.assertRaisesRegex(ValueError, "TLS"):
                     release.check_binary(path, True, android_arm64=True)
+
+    def test_macos_symbol_check_withholds_private_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "libxybrid_bolt.dylib"
+            path.write_bytes(release.android.MARKER)
+            for status, symbol, message in ((1, b"private", "nm failed"), (0, b"_zzz_embed_open", "escapes")):
+                result = subprocess.CompletedProcess(["nm"], status, symbol, b"private")
+                with patch.object(release.subprocess, "run", return_value=result) as nm:
+                    with self.assertRaisesRegex(ValueError, message) as error:
+                        release.check_binary(path, True)
+                    self.assertEqual(nm.call_args.kwargs["stderr"], subprocess.DEVNULL)
+                    self.assertNotIn("private", str(error.exception))
 
     def test_android_speech_check_requires_an_arm64_shared_library(self):
         with tempfile.TemporaryDirectory() as tmp:

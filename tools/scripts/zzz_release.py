@@ -1,4 +1,4 @@
-"""Build the additional speech SDKs inside release-prep's two trusted jobs.
+"""Build the additional speech SDKs in the trusted release and master jobs.
 
 Only final native libraries and executables cross the job boundary. Packaging
 jobs take the notices from the already gated Android distribution zip. They
@@ -64,6 +64,7 @@ def build(group: str, out: Path) -> None:
     inputs = Path(os.environ["RUNNER_TEMP"]) / "zzz-inputs"
     out.mkdir(mode=0o700)
     for triple, config, targets in BUILDS[group]:
+        print(f"Building {triple}: {' '.join(targets)}", flush=True)
         flags = [*config, "--//:tts_zzz=true", f"--repo_env=XYBRID_ZZZ_PREBUILT_DIR={inputs}",
                  f"--repo_env=XYBRID_ZZZ_PYTHON={sys.executable}"]
         subprocess.run(["bazelisk", "build", *flags, *targets], cwd=ROOT, check=True)
@@ -98,7 +99,12 @@ def check_binary(path: Path, speech: bool, *, android_arm64: bool = False) -> No
             if android.ELF.parse_machine(headers) not in android.ELF.ABI_MACHINES[android.SPEECH_ABI]:
                 raise ValueError(f"{path.name}: expected Android arm64")
     elif path.suffix == ".dylib":
-        if b"_zzz_embed_" in subprocess.check_output(["nm", "-gj", "--no-llvm-bc", path]):
+        # As for static archives, nm diagnostics may name private symbols.
+        result = subprocess.run(["nm", "-gj", "--no-llvm-bc", path],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if result.returncode:
+            raise ValueError(f"{path.name}: nm failed checking exported engine symbols")
+        if b"_zzz_embed_" in result.stdout:
             raise ValueError(f"{path.name}: engine API escapes the shared library")
 
 
