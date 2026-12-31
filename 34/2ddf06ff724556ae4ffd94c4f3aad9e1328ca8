@@ -1,0 +1,19 @@
+crates/zzz-sys/src/lib.rs
+  s_460a7385dcf29f::t_da77c0319bf043 233-235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "342ddf06ff724556ae4ffd94c4f3aad9e1328ca8",
+  "prompts": {},
+  "sessions": {
+    "s_460a7385dcf29f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a29e4a-0db9-7683-b308-1cd3e0e14e4b",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
