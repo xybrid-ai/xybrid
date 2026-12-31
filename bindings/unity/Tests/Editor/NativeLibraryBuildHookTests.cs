@@ -55,6 +55,8 @@ namespace Xybrid.Tests.Editor
             using (var bundle = ZipFile.Open(zip, ZipArchiveMode.Create))
             {
                 bundle.CreateEntry("Linux/plugin");
+                bundle.CreateEntry("Linux/Notices/onnxruntime/LICENSE");
+                bundle.CreateEntry("Linux/Notices/onnxruntime/ThirdPartyNotices.txt");
                 if (speech) bundle.CreateEntry("Linux/Notices/zzz/RUNTIME_TERMS.md");
             }
             var installed = NativeLibraryResolver.ExtractInto(zip, _directory);
@@ -70,15 +72,39 @@ namespace Xybrid.Tests.Editor
         [TestCase("linux", "Linux")]
         [TestCase("android", "Android")]
         [TestCase("ios", "iOS")]
+        [TestCase("windows", "Windows")]
+        public void OnnxRuntimeNoticesReachPlayersIndependentlyOfSpeech(string platform, string folder)
+        {
+            var root = Path.Combine(_directory, folder, "Notices", "onnxruntime");
+            Directory.CreateDirectory(root);
+            var player = new Dictionary<string, string>();
+            void Add(string source, string path) => player.Add(path, File.ReadAllText(source));
+            File.WriteAllText(Path.Combine(root, "LICENSE"), "MIT");
+            File.WriteAllText(Path.Combine(root, "LICENSE.meta"), "ignore");
+            Assert.Throws<BuildFailedException>(() =>
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add));
+            Assert.IsEmpty(player);
+
+            File.WriteAllText(Path.Combine(root, "ThirdPartyNotices.txt"), "third-party");
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add);
+            Assert.AreEqual(2, player.Count);
+            Assert.AreEqual("MIT", player["Xybrid/Notices/onnxruntime/LICENSE"]);
+            Assert.AreEqual("third-party", player["Xybrid/Notices/onnxruntime/ThirdPartyNotices.txt"]);
+        }
+
+        [TestCase("macos", "macOS")]
+        [TestCase("linux", "Linux")]
+        [TestCase("android", "Android")]
+        [TestCase("ios", "iOS")]
         public void OnlyTheTargetsSpeechNoticesReachStreamingAssets(string platform, string folder)
         {
             var player = new Dictionary<string, string>();
             void Add(string source, string path) => player.Add(path, File.ReadAllText(source));
-            NativeLibraryBuildHook.AddSpeechNotices(_directory, "windows", false, Add);
-            NativeLibraryBuildHook.AddSpeechNotices(_directory, platform, false, Add);
+            NativeLibraryBuildHook.AddNativeNotices(_directory, "windows", false, Add);
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add);
             Assert.IsEmpty(player);
             Assert.Throws<BuildFailedException>(() =>
-                NativeLibraryBuildHook.AddSpeechNotices(_directory, platform, true, Add));
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add));
 
             var notices = Path.Combine(_directory, folder, "Notices", "zzz");
             Directory.CreateDirectory(Path.Combine(notices, "LICENSES"));
@@ -94,17 +120,25 @@ namespace Xybrid.Tests.Editor
             Write("THIRD_PARTY_NOTICES.md");
             for (var i = 0; i < 12; i++) Write($"LICENSES/{i}.txt");
 
-            NativeLibraryBuildHook.AddSpeechNotices(_directory, platform, true, Add);
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add);
             CollectionAssert.AreEquivalent(expected, player);
             player.Clear();
-            NativeLibraryBuildHook.AddSpeechNotices(_directory, platform, false, Add);
+            var ort = Path.Combine(_directory, folder, "Notices", "onnxruntime");
+            Directory.CreateDirectory(ort);
+            foreach (var name in new[] { "LICENSE", "ThirdPartyNotices.txt" })
+            {
+                File.WriteAllText(Path.Combine(ort, name), name);
+                expected.Add("Xybrid/Notices/onnxruntime/" + name, name);
+            }
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add);
             CollectionAssert.AreEquivalent(expected, player);
+            player.Clear();
             File.WriteAllText(Path.Combine(notices, "RUNTIME_TERMS.md"), "");
             Assert.Throws<BuildFailedException>(() =>
-                NativeLibraryBuildHook.AddSpeechNotices(_directory, platform, true, Add));
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add));
             File.Delete(Path.Combine(notices, "RUNTIME_TERMS.md"));
             Assert.Throws<BuildFailedException>(() =>
-                NativeLibraryBuildHook.AddSpeechNotices(_directory, platform, true, Add));
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add));
         }
 
         [Test]

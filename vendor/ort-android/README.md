@@ -4,8 +4,9 @@ This directory contains the ONNX Runtime Android shared libraries used for on-de
 
 ## Current Version
 
-- **Version**: 1.23.x (matches iOS vendor — see `vendor/ort-ios/README.md`)
-- **Source**: Copied from Flutter jniLibs (`bindings/flutter/android/src/main/jniLibs/`)
+- **Version**: 1.23.2
+- **Source**: Both libraries match the JNI binaries in Microsoft's
+  [Android AAR](https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/).
 
 ## Contents
 
@@ -34,9 +35,10 @@ These libraries are referenced by:
 
 ## Updating the Libraries
 
-1. Download the new ORT Android release from [GitHub onnxruntime releases](https://github.com/microsoft/onnxruntime/releases)
+1. Download the new `com.microsoft.onnxruntime:onnxruntime-android` AAR from Maven Central
 2. Extract `libonnxruntime.so` for each ABI (`arm64-v8a`, `x86_64`)
 3. Replace the files in this directory
 4. Update the symlinks in `bindings/flutter/` if paths change
 5. Update this README with the new version number
-6. Test with `bazel build -c opt //bindings/kotlin:xybrid_kotlin_aar`
+6. On a version change, replace the [shared license and third-party notices](../../bindings/kotlin/src/main/assets/xybrid/onnxruntime/) and update the [upstream hashes](../../tools/scripts/tests/test_verify_zzz_android.py).
+7. Test with `bazel build -c opt //bindings/kotlin:xybrid_kotlin_aar`

@@ -692,6 +692,7 @@ jobs:
           set -euo pipefail
           VERSION=${{ steps.version.outputs.version }}
           PLUGINS=bindings/unity/Runtime/Plugins
+          ORT_NOTICES=bindings/kotlin/src/main/assets/xybrid/onnxruntime
           mkdir -p dist
           # platform-key:PluginDir:primary-lib-relative-path ("" = any-ABI Android)
           MAPPINGS=(
@@ -716,6 +717,9 @@ jobs:
             if [ "$PRESENT" != true ]; then
               echo "::error::missing native for $KEY"; exit 1
             fi
+            # All five bundles include ORT, statically on Apple platforms.
+            mkdir -p "$SRC/Notices/onnxruntime"
+            cp "$ORT_NOTICES"/{LICENSE,ThirdPartyNotices.txt} "$SRC/Notices/onnxruntime/"
             if [[ -n "$RELEASE_TAG" && "$KEY" != windows ]]; then
               python3 tools/scripts/zzz_release.py notices \
                 "$RUNNER_TEMP/android/xybrid-android-${RELEASE_TAG}.zip" "$SRC/Notices/zzz"
@@ -726,6 +730,9 @@ jobs:
             ZIP_ARGS=("$DIR")
             [ -f "$PLUGINS/$DIR.meta" ] && ZIP_ARGS+=("$DIR.meta")
             ( cd "$PLUGINS" && zip -r -q "$GITHUB_WORKSPACE/dist/$ASSET" "${ZIP_ARGS[@]}" )
+            for file in LICENSE ThirdPartyNotices.txt; do
+              unzip -p "dist/$ASSET" "$DIR/Notices/onnxruntime/$file" | cmp "$ORT_NOTICES/$file" -
+            done
             if [[ -n "$RELEASE_TAG" && "$KEY" != windows ]]; then
               python3 tools/scripts/zzz_release.py check-notices "dist/$ASSET" "$DIR/Notices/zzz/"
             fi

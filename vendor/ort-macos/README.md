@@ -10,3 +10,5 @@ Vendored because a build-time download is incompatible with remote execution
 (the fetched file is not a tracked action output, so it does not propagate to
 the next action). Fed to ort-sys via ORT_LIB_LOCATION — the same mechanism as
 `vendor/ort-ios` (see MODULE.bazel ort-sys annotation + //:ort_macos_arm64).
+
+On a version change, replace the [shared license and third-party notices](../../bindings/kotlin/src/main/assets/xybrid/onnxruntime/) and update the [upstream hashes](../../tools/scripts/tests/test_verify_zzz_android.py).

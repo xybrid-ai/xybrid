@@ -897,7 +897,7 @@ jobs:
 
       # The release zip: the AAR's jni/<abi>/ directories at the root (the
       # bindings/kotlin/libs/ layout maven-bundle stages from) plus the
-      # notices (assets/xybrid/llama/NOTICE and assets/xybrid/zzz/), gated
+      # llama.cpp, ONNX Runtime and speech notices under assets/xybrid/, gated
       # again as the exact bytes that ship.
       - name: Prepare artifact with version
         shell: bash
@@ -1852,7 +1852,7 @@ jobs:
             echo "**Android**"
             echo "- Maven Central: \`ai.xybrid:xybrid-kotlin:${TAG#v}\` (signed, minSdk 29, Android 10); arm64-v8a includes Phonon/Kitten TTS 2 speech"
             echo "- Preserved signed publication: \`xybrid-maven-v${TAG#v}.zip\` (manifest, checksums, signatures)"
-            echo "- \`xybrid-android-${TAG}.zip\` — Native .so files for arm64-v8a (with Phonon/Kitten TTS 2 speech), armeabi-v7a and x86_64 (without speech), plus the third-party notices under \`assets/xybrid/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Copy only the ABI directories into \`jniLibs\`, ship all of \`assets/xybrid/\` with your app's assets, and set minSdk 29 (Android 10)"
+            echo "- \`xybrid-android-${TAG}.zip\` — Native .so files for arm64-v8a (with Phonon/Kitten TTS 2 speech), armeabi-v7a and x86_64 (without speech), plus notices for llama.cpp, ONNX Runtime and the speech engine under \`assets/xybrid/\` (\`llama/NOTICE\`, \`onnxruntime/\` and \`zzz/\`). Copy only the ABI directories into \`jniLibs\`, ship all of \`assets/xybrid/\` with your app's assets, and set minSdk 29 (Android 10)"
             echo
             echo "**Flutter**"
             echo "- Ten gzip libraries and a signed manifest (\`xybrid-flutter-${TAG}.manifest.json\` with its detached signature). The Flutter build downloads and verifies its target libraries automatically."

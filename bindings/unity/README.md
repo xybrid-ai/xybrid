@@ -173,6 +173,8 @@ For Kitten TTS 2, replace the loader with
 Both models return mono 24 kHz PCM16 and support `RunTtsStreaming`. The player
 build copies the engine terms into `StreamingAssets/Xybrid/Notices/zzz/`.
 The Windows, Android x86_64 and armeabi-v7a packages omit ZZZ.
+On all five platforms, the player build also copies ONNX Runtime's MIT
+license and third-party notices into `StreamingAssets/Xybrid/Notices/onnxruntime/`.
 
 ### Phoneme Timings for Lip Sync
 

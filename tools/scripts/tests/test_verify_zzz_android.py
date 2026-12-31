@@ -222,7 +222,7 @@ def notice_entries():
 
 def aar_entries(speech=True):
     entries = {"AndroidManifest.xml": MANIFEST, "classes.jar": b"jar", "R.txt": b""}
-    entries[GATE.LLAMA_NOTICE] = GATE.LLAMA_NOTICE_SOURCE.read_bytes()
+    entries.update({name: source.read_bytes() for name, source in GATE.NATIVE_NOTICES.items()})
     entries[GATE.PROGUARD] = GATE.PROGUARD_SOURCE.read_bytes()
     entries.update(natives(speech))
     if speech:
@@ -232,7 +232,7 @@ def aar_entries(speech=True):
 
 def dist_entries():
     entries = natives(True, prefix="")
-    entries[GATE.LLAMA_NOTICE] = GATE.LLAMA_NOTICE_SOURCE.read_bytes()
+    entries.update({name: source.read_bytes() for name, source in GATE.NATIVE_NOTICES.items()})
     entries.update(notice_entries())
     return entries
 
@@ -299,6 +299,30 @@ class GateCase(unittest.TestCase):
 
 
 class AarTests(GateCase):
+    def test_onnxruntime_notices_match_upstream(self):
+        # Unmodified files from https://github.com/microsoft/onnxruntime/tree/v1.23.2
+        # Shared by Android and all Unity bundles, including static Apple builds.
+        pins = {
+            "LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+            "ThirdPartyNotices.txt": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc",
+        }
+        for filename, digest in pins.items():
+            name = "assets/xybrid/onnxruntime/" + filename
+            source = ROOT / "bindings/kotlin/src/main" / name
+            self.assertEqual(source, GATE.NATIVE_NOTICES[name])
+            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)
+
+    def test_onnxruntime_notices_required_with_and_without_speech(self):
+        for speech in (True, False):
+            for filename in ("LICENSE", "ThirdPartyNotices.txt"):
+                name = GATE.ORT_ROOT + filename
+                with self.subTest(speech=speech, filename=filename):
+                    entries = aar_entries(speech)
+                    del entries[name]
+                    self.assertFails(self.aar(entries, speech), name + ": missing native notice")
+                    entries[name] = b"edited"
+                    self.assertFails(self.aar(entries, speech), name + ": bytes differ")
+
     def test_speech_aar_passes_with_gnu_and_llvm_readelf(self):
         for readelf in ("readelf", "/opt/ndk/bin/llvm-readelf"):
             with self.subTest(readelf=readelf):
@@ -688,12 +712,27 @@ class StageGradleTests(GateCase):
         self.assertPasses(self.stage())
         expected = {f"libs/{abi}/{name}" for abi in GATE.ABIS for name in EXPECTED[abi]}
         expected |= {"src/main/" + GATE.NOTICE_ROOT + name for name in NOTICES}
-        expected.add("src/main/" + GATE.LLAMA_NOTICE)
+        expected.update("src/main/" + name for name in GATE.NATIVE_NOTICES)
         self.assertEqual(self.tree() - before, expected)
+        for name, source in GATE.NATIVE_NOTICES.items():
+            self.assertEqual((self.kotlin / "src/main" / name).read_bytes(), source.read_bytes())
         self.assertEqual((self.kotlin / "src/main/assets/xybrid/zzz/LICENSES/Zig-MIT.txt").read_bytes(),
                          NOTICES["LICENSES/Zig-MIT.txt"])
         self.assertEqual((self.kotlin / "libs/x86_64/libxybrid_bolt.so").read_bytes(),
                          dist_entries()["x86_64/libxybrid_bolt.so"])
+
+    def test_preexisting_ort_notices_must_match_before_staging(self):
+        directory = self.kotlin / "src/main" / GATE.ORT_ROOT
+        directory.mkdir(parents=True)
+        license_path = directory / "LICENSE"
+        license_path.write_bytes(b"wrong")
+        self.assertFails(self.stage(), "existing native notice differs")
+        self.assertFalse((self.kotlin / "libs/arm64-v8a").exists())
+        license_path.write_bytes(dist_entries()[GATE.ORT_ROOT + "LICENSE"])
+        (directory / "extra").write_bytes(b"extra")
+        self.assertFails(self.stage(), "src/main/assets: holds other assets")
+        (directory / "extra").unlink()
+        self.assertPasses(self.stage())
 
     def test_refuses_stale_natives(self):
         (self.kotlin / "libs/arm64-v8a").mkdir()
@@ -1178,7 +1217,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         spec.loader.exec_module(ci_gate)
         read = [Path(GATE.__file__), Path(GATE.PULL.__file__), Path(GATE.API_LEVEL.__file__),
                 Path(GATE.JNI.__file__), Path(GATE.ELF.__file__), GATE.GGML_BZL, GATE.GLUE,
-                GATE.LLAMA_NOTICE_SOURCE, GATE.PROGUARD_SOURCE]
+                *GATE.NATIVE_NOTICES.values(), GATE.PROGUARD_SOURCE]
         for path in read:
             relative = path.resolve().relative_to(ROOT).as_posix()
             with self.subTest(path=relative):
