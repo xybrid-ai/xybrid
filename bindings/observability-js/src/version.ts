@@ -1,2 +1,2 @@
 // Synchronized with package.json and the Rust workspace by tools/scripts/version-sync.sh.
-export const VERSION = "0.25.1";
+export const VERSION = "0.26.0";
