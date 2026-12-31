@@ -465,6 +465,24 @@ class SpeechReleaseTests(unittest.TestCase):
             self.assertLess(create.index(marker), create.index("gh release delete"))
         self.assertNotIn("dispatch-unity-natives", self.publish)
 
+    def test_release_notes_identify_speech_in_each_new_package(self):
+        draft = self.prep["create-draft-release"]
+        for name in ("Flutter", "Unity", "CLI", "Python"):
+            section = draft.split(f'echo "**{name}**"', 1)[1].split('echo "**', 1)[0]
+            self.assertIn("Phonon", section, name)
+            self.assertIn("Kitten TTS 2", section, name)
+            if name == "Python":
+                self.assertIn("macOS 14+", section)
+                self.assertIn("glibc 2.28+", section)
+
+    def test_windows_installer_keeps_the_release_notice_beside_the_cli(self):
+        self.assertIn('windows-x86_64.exe}{,.NOTICE}', self.prep["create-draft-release"])
+        installer = code((ROOT / "install.ps1").read_text())
+        self.assertIn('$NoticeDest = Join-Path $InstallDir "$BinaryName.NOTICE"', installer)
+        download = installer.index('Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice')
+        self.assertLess(download, installer.index('Move-Item -LiteralPath $Notice -Destination $NoticeDest'))
+        self.assertLess(download, installer.index('Move-Item -LiteralPath $Exe -Destination $Dest'))
+
     def test_published_android_smoke_checks_the_minified_apk_before_running_it(self):
         published = workflow_jobs(WORKFLOW.with_name("verify-react-native-published.yml"))
         android = published["consumer-smoke-android"]

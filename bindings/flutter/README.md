@@ -64,8 +64,15 @@ Key prefixes and scopes, what gets exported, and provisional workspaces:
 Choose a precompiled plugin that lists Phonon in its changelog.
 It includes ZZZ on Android arm64, iOS
 arm64 devices and simulators, Apple Silicon Macs and Linux x86-64-v3.
-The Windows and other Android packages omit the engine. Flutter includes the
-package's `NOTICES` in the app's license registry.
+The Windows and other Android packages omit the engine.
+
+The pub.dev package includes a generated `NOTICES` file that Flutter adds
+to the app's license registry. **Git installs** lack this file even when
+CargoKit downloads a precompiled library with ZZZ. Include the `NOTICES` from
+the [matching pub.dev package](https://pub.dev/packages/xybrid_flutter/versions)
+with your app. You can also find all fourteen engine notices, including the
+runtime terms, under `assets/xybrid/zzz/` in `xybrid-android-v<version>.zip`
+on the [same GitHub release](https://github.com/xybrid-ai/xybrid/releases).
 
 ```dart
 final model = await Xybrid.model('phonon-31m-en').load();

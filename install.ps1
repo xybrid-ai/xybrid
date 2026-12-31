@@ -39,14 +39,26 @@ if (-not (Test-Path $InstallDir)) {
 }
 
 $Dest = Join-Path $InstallDir "$BinaryName.exe"
+$NoticeDest = Join-Path $InstallDir "$BinaryName.NOTICE"
 
 Write-Host "==> Downloading xybrid $Version for $Platform..." -ForegroundColor Blue
 
+# Download both files before replacing an existing installation. The release
+# asset ends in .exe.NOTICE, but the installed sidecar is xybrid.NOTICE.
+$Staging = Join-Path $InstallDir ([IO.Path]::GetRandomFileName())
+New-Item -ItemType Directory -Path $Staging | Out-Null
 try {
-    Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
+    $Exe = Join-Path $Staging "$BinaryName.exe"
+    $Notice = Join-Path $Staging "$BinaryName.NOTICE"
+    Invoke-WebRequest -Uri $Url -OutFile $Exe -UseBasicParsing
+    Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice -UseBasicParsing
+    Move-Item -LiteralPath $Notice -Destination $NoticeDest -Force
+    Move-Item -LiteralPath $Exe -Destination $Dest -Force
 } catch {
-    Write-Error "Download failed. Binary may not exist for this release.`nURL: $Url`nTry: cargo install --git https://github.com/$Repo xybrid-cli"
+    Write-Error "Could not install the CLI and its license notice. $($_.Exception.Message)`nTry: cargo install --git https://github.com/$Repo xybrid-cli"
     exit 1
+} finally {
+    Remove-Item -LiteralPath $Staging -Recurse -Force
 }
 
 # --- Add to PATH ---

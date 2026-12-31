@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Flutter and Unity now require Android 10 (API 29).** Set Flutter's `minSdk`
   and Unity's **Minimum API Level** to 29 or higher. The arm64-v8a speech
   engine needs native thread-local storage. Other Android ABIs omit ZZZ.
+- Custom `tts-zzz` builds now pin engine `v0.1.0-rc.12`. Stage the
+  [slice for your target](crates/zzz-sys/README.md) again before rebuilding.
 
 ### Added
 
@@ -19,10 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   engine on Android arm64, iOS arm64, Apple Silicon Macs and Linux x86-64-v3.
   Flutter also supports the arm64 iOS simulator. Release preparation builds
   the Unity resolver bundles before creating the draft.
-- The CLI and CPython 3.10–3.14 wheels include speech on macOS arm64 and
-  Linux x86-64-v3. Windows speech requires a custom MSVC build. See the
-  [speech guide](docs/sdk/PHONON.md) for notices, supported CPUs and the
-  separate Kitten model bundle.
+- **First prebuilt Python wheels.** Download the matching CPython 3.10–3.14
+  wheel from the [GitHub release](https://github.com/xybrid-ai/xybrid/releases).
+  These wheels are unavailable on PyPI. They require macOS 14+ on Apple
+  Silicon or Linux x86_64 with glibc 2.28+.
+- The CLI and Python wheels include Phonon and Kitten TTS 2 on Apple Silicon
+  and Linux x86_64. The SDK offers no ZZZ speech on x86 CPUs below x86-64-v3.
+  Windows speech requires a custom MSVC build. Kitten TTS 2 synthesis remains
+  unverified in the Flutter, Unity, CLI and Python packages. See the
+  [speech guide](docs/sdk/PHONON.md) for notices and the separate model bundle.
 - Release preparation checks the Swift package and installed React Native
   tarball on the iOS simulator and preserves that tarball for npm staging.
 

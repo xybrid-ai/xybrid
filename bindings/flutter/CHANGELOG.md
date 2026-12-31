@@ -7,7 +7,14 @@
 * The precompiled plugin includes Phonon and Kitten TTS 2 on Android arm64,
   iOS arm64 devices and simulators, macOS on Apple Silicon and Linux x86-64-v3.
   Load `phonon-31m-en` from the registry or supply a converted Kitten directory.
-  Flutter includes the engine's terms and notices in the app's license registry.
+  The pub.dev package includes the engine's terms and notices in the app's
+  license registry.
+* On Linux and macOS desktop, `XybridModelLoader.fromHuggingFace` now finds
+  GGUF models in subfolders, downloads every part of a split model and
+  reports any missing parts.
+* On the same two platforms, the loader skips separate DFlash and MTP draft
+  files and rebuilds a cache containing the wrong or incomplete model.
+  The precompiled Android, iOS and Windows libraries omit Hugging Face loading.
 
 ## 0.25.1
 
