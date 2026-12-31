@@ -428,9 +428,9 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
-      # The XCFramework is Bazel-built: //bindings/apple:XybridFFI (device and
-      # simulator slices, llama.cpp's notice), wrapped by :XybridFFI_zzz, which
-      # adds both slices' engine notices. --//:tts_zzz=true links the engine
+      # //bindings/apple:XybridFFI packages both slices and the llama.cpp
+      # and ONNX Runtime notices. :XybridFFI_zzz adds both slices' engine
+      # notices. --//:tts_zzz=true links the engine
       # into both slices through //bazel/zzz:ios_engine and :ios_sim_engine,
       # prelinked with Xcode's ld so only its zzz_embed_* API stays external
       # (bazel/zzz/isolate_engine_macho.sh); that action fails otherwise. The
@@ -459,7 +459,7 @@ jobs:
       # third-party actions. always(): a failed step must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
       # The bytes SPM and the React Native pod install, gated before they are
       # attested and pinned (tools/scripts/verify_zzz_apple.py), with Xcode's
@@ -890,7 +890,7 @@ jobs:
       # third-party actions. always(): a failed step must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
       # The release gate (GNU readelf, preinstalled on ubuntu-latest): speech
       # linked into arm64-v8a only, the 14 notices byte-exact, minSdk 29, API

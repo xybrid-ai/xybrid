@@ -84,6 +84,7 @@ on:
       - 'crates/xybrid-cli/**'
       - 'bindings/flutter/rust/**'
       - 'bindings/kotlin/BUILD.bazel'
+      - 'bindings/kotlin/src/main/assets/xybrid/onnxruntime/**'
       - 'bindings/kotlin/bazel/**'
       # The Gradle repackaging this lane replays (jniLibs + src/main/assets),
       # the AGP, plugin and wrapper pins, and the consumer smoke.
@@ -276,7 +277,7 @@ jobs:
       # must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
       - name: Check the Windows Unity speech DLL and its Microsoft CRT imports
         if: steps.stage.outputs.staged == 'true'

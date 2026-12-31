@@ -38,20 +38,37 @@ inspect() {
 
   # Symbol renaming cannot rewrite linker options in .drectve. Accept only
   # the dynamic CRT and system libraries. Check that section associations
-  # and weak fallback indices survive the rewrite.
+  # and weak fallback indices survive the rewrite. An optional import can
+  # also look like a weak definition, but its fallback is absolute zero.
+  # Only rename aliases backed by real sections. COFF indices count auxiliary
+  # records, restart per member and may refer forward in the symbol table.
   run "$work/objects" "$readobj" --coff-directives --symbols "$file"
-  awk '
-    /^Format:/ { if ($2 != "COFF-x86-64") exit 1; members++; print }
+  awk -v label="$label" '
+    function reject(reason) {
+      print "zzz COFF isolation: " label " " reason > "/dev/stderr"
+      failed = 1
+      exit 1
+    }
+    /^Format:/ { if ($2 != "COFF-x86-64") reject("is not x64 COFF"); members++; slot = 0; print }
     /^Directive\(s\):/ {
       for (i = 2; i <= NF; i++)
-        if (tolower($i) !~ /^[-\/]defaultlib:(msvcrt|oldnames|ntdll|kernel32)(\.lib)?$/) exit 1
+        if (tolower($i) !~ /^[-\/]defaultlib:(msvcrt|oldnames|ntdll|kernel32)(\.lib)?$/)
+          reject("has an unsupported linker directive")
       print
     }
-    $1 == "Search:" { if ($2 != "Alias") exit 1; print }
+    $1 == "Section:" && $NF ~ /^\([1-9][0-9]*\)$/ { defined[members, "(" slot ")"] = 1 }
+    $1 == "AuxSymbolCount:" { slot += 1 + $2 }
+    $1 == "Linked:" { fallback[members, $NF] = 1 }
+    $1 == "Search:" { if ($2 != "Alias") reject("has a non-alias weak external"); print }
     $1 == "Linked:" || $1 == "AssocSection:" { print $1, $NF }
     $1 == "Selection:" { print }
-    END { if (!members) exit 1 }
-  ' "$work/objects" >"$work/$label.layout" || fail "unsupported $label object, linker directive or weak external"
+    END {
+      if (failed) exit 1
+      if (!members) reject("has no COFF members")
+      for (target in fallback)
+        if (!(target in defined)) reject("weak external fallback has no defining section")
+    }
+  ' "$work/objects" >"$work/$label.layout"
 }
 
 inspect "$archive" input

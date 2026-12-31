@@ -267,6 +267,9 @@ LANE_PATHS: Dict[str, List[str]] = {
     ],
     "apple": [
         "bindings/apple/**",
+        # Both XCFrameworks include the same ONNX Runtime texts as the AAR.
+        "bindings/kotlin/BUILD.bazel",
+        "bindings/kotlin/src/main/assets/xybrid/onnxruntime/**",
         "crates/xybrid-bolt/**",
         "crates/xybrid-ffi-facade/**",
         "crates/xybrid-core/**",

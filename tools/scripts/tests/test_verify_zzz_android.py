@@ -301,7 +301,7 @@ class GateCase(unittest.TestCase):
 class AarTests(GateCase):
     def test_onnxruntime_notices_match_upstream(self):
         # Unmodified files from https://github.com/microsoft/onnxruntime/tree/v1.23.2
-        # Shared by Android and all Unity bundles, including static Apple builds.
+        # Shared by the AAR, XCFramework and other packages that include ONNX Runtime.
         pins = {
             "LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
             "ThirdPartyNotices.txt": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc",
@@ -986,7 +986,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         return blocks, with_secrets[0]
 
     def assert_inputs_deleted_before_packaging(self, blocks, last_private_use):
-        delete = first(blocks, 'rm -rf "$RUNNER_TEMP"/zzz-*')
+        delete = first(blocks, "run: bash bazel/zzz/clean_engine_inputs.sh")
         self.assertIn("if: always()", blocks[delete])
         self.assertGreater(delete, last_private_use)
         # While the inputs exist, only checkout and the repository's own cache
@@ -1132,6 +1132,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertIn("'!**.md'", on)
         for path in ("'vendor/llama-cpp'", "'crates/llama-cpp-sys/**'", "'.github/llamacpp-version.json'",
                      "'.bazelrc'", "'Cargo.lock'", "'bindings/kotlin/settings.gradle.kts'",
+                     "'bindings/kotlin/src/main/assets/xybrid/onnxruntime/**'",
                      "'tools/scripts/zzz_release.py'", "'tools/scripts/check_speech.py'",
                      "'tools/scripts/audit_windows_dll.py'", "'tools/scripts/pefile-requirements.txt'",
                      "'bazel/toolchains/windows_msvc/**'",

@@ -48,6 +48,8 @@ NOTICES = {
 }
 NOTICE_PINS = {name: hashlib.sha256(data).hexdigest() for name, data in NOTICES.items()}
 FRAMEWORK = "XybridFFI.xcframework"
+ORT = ROOT / "bindings/kotlin/src/main/assets/xybrid/onnxruntime"
+ORT_NOTICES = {name: (ORT / name).read_bytes() for name in ("LICENSE", "ThirdPartyNotices.txt")}
 SECRET = "_zzz_private_engine_symbol"
 MACHO_ARM64 = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
 MACHO_X86_64 = b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"
@@ -188,8 +190,10 @@ def info_plist():
     ]})
 
 
-def write_zip(path, libraries, notices=None):
+def write_zip(path, libraries, notices=None, ort_notices=ORT_NOTICES):
     files = {f"{FRAMEWORK}/Info.plist": info_plist(), f"{FRAMEWORK}/Notices/llama/NOTICE": b"llama\n"}
+    for name, data in ort_notices.items():
+        files[f"{FRAMEWORK}/Notices/onnxruntime/{name}"] = data
     for slice_name in GATE.SLICES:
         base = f"{FRAMEWORK}/{slice_name}/XybridFFI.framework/"
         files[base + "XybridFFI"] = libraries[slice_name]
@@ -221,10 +225,10 @@ class GateTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.zip = self.tmp / "XybridFFI.xcframework.zip"
 
-    def gate(self, libraries, speech, notices=None):
+    def gate(self, libraries, speech, notices=None, ort_notices=ORT_NOTICES):
         if not isinstance(libraries, dict):
             libraries = {slice_name: libraries for slice_name in GATE.SLICES}
-        write_zip(self.zip, libraries, notices)
+        write_zip(self.zip, libraries, notices, ort_notices)
         stdout, stderr = io.StringIO(), io.StringIO()
         # Descriptors 1 and 2 too: nm writing to an inherited stream would reach
         # the job log without passing through the gate's messages.
@@ -268,6 +272,19 @@ class GateTests(unittest.TestCase):
         self.assertEqual(0, code, stderr)
         self.assertEqual(2, stdout.count("speech-free; libc canary OK"), stdout)
 
+    def test_both_builds_require_the_two_onnxruntime_texts_byte_for_byte(self):
+        for speech in (True, False):
+            library = speech_library() if speech else plain_library()
+            notices = NOTICES if speech else None
+            for name in ORT_NOTICES:
+                with self.subTest(speech=speech, name=name):
+                    changed = dict(ORT_NOTICES)
+                    del changed[name]
+                    self.assertFails(self.gate(library, speech, notices, changed), "inventory is missing")
+                    changed[name] = b"edited"
+                    self.assertFails(self.gate(library, speech, notices, changed),
+                                     "ONNX Runtime notice differs from the pinned text")
+
     def test_speech_requires_every_notice_byte_exact(self):
         self.assertFails(self.gate(speech_library(), speech=True),
                          "XCFramework payload or complete notice inventory is missing")
@@ -275,7 +292,7 @@ class GateTests(unittest.TestCase):
         self.assertFails(self.gate(speech_library(), speech=True, notices=changed),
                          "packaged notice bytes differ from the immutable schema-5 contract")
 
-    def test_speech_free_carries_no_notices(self):
+    def test_speech_free_carries_no_zzz_notices(self):
         self.assertFails(self.gate(plain_library(), speech=False, notices=NOTICES),
                          "the speech-free XCFramework carries zzz notices")
 
@@ -509,7 +526,7 @@ def repository_pin(action):
 
 CHECKOUT = repository_pin("actions/checkout")
 UPLOAD = repository_pin("actions/upload-artifact")
-DELETE = 'rm -rf "$RUNNER_TEMP"/zzz-*'
+DELETE = "run: bash bazel/zzz/clean_engine_inputs.sh"
 # What compiles or runs the package's code, Apple's simulator tooling or a
 # third-party action: none of it may run while the staged inputs exist.
 AFTER_DELETION = ("xcodebuild", "set-natives-mode", "boot-ci-simulator", "simctl", "swift build",
@@ -579,6 +596,7 @@ class WorkflowHygieneTests(unittest.TestCase):
             self.assertIn(line + "\n", dispatch)
         for path in ("crates/zzz-sys/**", "bazel/zzz/**", "BUILD.bazel", "MODULE.bazel", ".bazelrc",
                      "Cargo.lock", "Package.swift", "bindings/apple/**", "crates/xybrid-bolt/**",
+                     "bindings/kotlin/BUILD.bazel", "bindings/kotlin/src/main/assets/xybrid/onnxruntime/**",
                      "crates/xybrid-core/src/runtime_adapter/zzz/**", "crates/xybrid-core/BUILD.bazel",
                      "crates/xybrid-sdk/BUILD.bazel", "vendor/llama-cpp", "crates/llama-cpp-sys/**",
                      "tools/scripts/verify_zzz_apple.py", ".github/workflows/test-zzz-apple.yml",

@@ -24,6 +24,39 @@ import zzz_release as release
 
 
 class SpeechBuildTests(unittest.TestCase):
+    def test_cleanup_removes_local_cache_and_staging_even_if_bazel_fails(self):
+        script = release.ROOT / "bazel/zzz/clean_engine_inputs.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bazel = root / "bazelisk"
+            bazel.write_text('#!/bin/sh\necho "$*" > called\nexit "$RESULT"\n')
+            bazel.chmod(0o755)
+            env = dict(os.environ, RUNNER_TEMP=tmp, PATH=tmp + os.pathsep + os.environ["PATH"])
+            kept = [root / "sdks-windows", root / "sdks-apple", root / ".context/local.bazelrc"]
+            for path in kept:
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+            # A master job without engine credentials never starts Bazel.
+            subprocess.run(["bash", script], cwd=root, env=env, check=True)
+            self.assertFalse((root / "called").exists())
+            for code in (0, 1):
+                with self.subTest(bazel_status=code):
+                    for name in ("zzz-inputs", "zzz-staging", "zzz-cache", ".context/bazel-disk-cache"):
+                        (root / name).mkdir()
+                        (root / name / "archive").touch()
+                    result = subprocess.run(["bash", script], cwd=root, env=dict(env, RESULT=str(code)))
+                    self.assertEqual(code, result.returncode)
+                    self.assertEqual("clean --expunge", (root / "called").read_text().strip())
+                    self.assertEqual([], list(root.glob("zzz-*")))
+                    self.assertFalse((root / ".context/bazel-disk-cache").exists())
+                    self.assertTrue(all(path.exists() for path in kept))
+
+    def test_maven_preview_cleans_the_engine_before_repackaging(self):
+        preview = (release.ROOT / ".github/workflows/release-maven-preview.yml").read_text()
+        delete = preview.index("if: always()\n        run: bash bazel/zzz/clean_engine_inputs.sh")
+        self.assertLess(preview.index("bazelisk build"), delete)
+        self.assertLess(delete, preview.index("verify_zzz_android.py stage-gradle"))
+
     def test_master_rehearses_release_build_and_runs_only_after_cleanup(self):
         workflows = release.ROOT / ".github/workflows"
         prep = (workflows / "release-prep.yml").read_text()
@@ -36,7 +69,7 @@ class SpeechBuildTests(unittest.TestCase):
                 for command in commands:
                     self.assertIn(command, prep)
                 order = [proof.index(step) for step in (
-                    *commands, 'rm -rf "$RUNNER_TEMP"/zzz-*', f'BIN="{out}/cli/xybrid"',
+                    *commands, 'bash bazel/zzz/clean_engine_inputs.sh', f'BIN="{out}/cli/xybrid"',
                     'chmod +x "$BIN"', 'strip "$BIN"', 'zzz_release.py check-binary "$BIN"',
                     'check_speech.py --cli "$BIN"', "actions/upload-artifact@")]
                 self.assertEqual(sorted(order), order)

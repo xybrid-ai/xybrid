@@ -162,21 +162,24 @@ The engine's runtime terms and upstream licenses (fourteen files) ship in the
 release zip, `XybridFFI-v<version>.xcframework.zip`, under
 `XybridFFI.xcframework/Notices/zzz/`, for example
 `Notices/zzz/RUNTIME_TERMS.md`, `Notices/zzz/THIRD_PARTY_NOTICES.md` and
-`Notices/zzz/LICENSES/Zig-MIT.txt`. llama.cpp's notice is beside them, at
-`XybridFFI.xcframework/Notices/llama/NOTICE`. An app that ships the framework
-must ship these notices too, for example beside its other open-source notices;
-[Third-party notices](#third-party-notices) shows how. The Apache-2.0 license
-covers xybrid's own sources; the engine linked into both slices comes under
-those runtime terms and licenses instead.
+`Notices/zzz/LICENSES/Zig-MIT.txt`. An app that ships the framework must
+ship these notices too. [Third-party notices](#third-party-notices) shows how.
+The Apache-2.0 license covers xybrid's own sources. The engine linked into
+both slices has its own runtime terms and licenses.
 
 ### Third-party notices
 
-The XCFramework carries the notices of the native code it links in a
-`Notices/` folder beside its slices: llama.cpp's at `Notices/llama/NOTICE`
-and, from 0.24.0, the speech engine's fourteen under `Notices/zzz/`. Swift
-Package Manager links the slices but copies nothing else from a binary target,
-so the notices reach your app only if you copy them. (The React Native pod
-does it for you, in `XybridNotices.bundle/Notices/`.)
+The XCFramework's `Notices/` folder contains llama.cpp's `llama/NOTICE`,
+the ONNX Runtime license and third-party notices under `onnxruntime/`, and
+the speech engine's fourteen notices under `zzz/` in speech builds.
+Swift Package Manager links the slices but leaves the notices in the
+download folder. Copy the whole folder into your app. The React Native pod
+does this automatically in `XybridNotices.bundle/Notices/`.
+
+The v0.26.0 XCFramework lacks the ONNX Runtime texts. For that release,
+also include the [license](https://github.com/microsoft/onnxruntime/blob/v1.23.2/LICENSE)
+and [third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.23.2/ThirdPartyNotices.txt)
+in your app's open-source notices.
 
 Add a Run Script build phase to the app target (Build Phases, +, New Run Script
 Phase), untick "Based on dependency analysis" so it runs on every build, and
@@ -200,10 +203,10 @@ mkdir -p "$destination"
 cp -R "$framework/Notices/." "$destination/"
 ```
 
-The app then holds `XybridNotices/llama/NOTICE` and `XybridNotices/zzz/...`
-(`Bundle.main.url(forResource: "XybridNotices", withExtension: nil)`), and the
-build fails if they are missing. The script reads the package's download
-folder, so turn off User Script Sandboxing for the app target
+The app then holds the entire tree under `XybridNotices/`
+(`Bundle.main.url(forResource: "XybridNotices", withExtension: nil)`).
+The build fails if it cannot find `llama/NOTICE`. The script reads the package's
+download folder, so turn off User Script Sandboxing for the app target
 (`ENABLE_USER_SCRIPT_SANDBOXING = NO`, on by default for targets created in
 Xcode 15 or later). When packages are not resolved under
 `<derived data>/SourcePackages` (`xcodebuild -clonedSourcePackagesDirPath
@@ -218,8 +221,7 @@ Instead of a script, you can unzip the release asset
 add it with "Create folders", select it, and set Build Rules to "Apply Once to
 Folder" in the File inspector; otherwise Xcode copies its files loose into the
 app. In earlier Xcode, choose "Create folder references". The app then holds
-`Notices/llama/NOTICE` and `Notices/zzz/...`. Take the folder again on every
-Xybrid update.
+the entire `Notices/` tree. Take the folder again on every Xybrid update.
 
 ### Reasoning (thinking models)
 
@@ -461,6 +463,7 @@ bindings/apple/XCFrameworks/
 └── XybridFFI.xcframework/
     ├── Info.plist
     ├── Notices/llama/NOTICE            # llama.cpp's notice
+    ├── Notices/onnxruntime/            # LICENSE and ThirdPartyNotices.txt
     ├── ios-arm64/
     │   └── XybridFFI.framework/        # static framework (binary, Headers/, Modules/)
     └── ios-arm64-simulator/
@@ -488,9 +491,9 @@ target.
 The final ZIP preserves every framework payload byte and adds the exact
 fourteen immutable notices under `XybridFFI.xcframework/Notices/zzz/`:
 `RUNTIME_TERMS.md`, `THIRD_PARTY_NOTICES.md` and twelve files in `LICENSES/`.
-llama.cpp's notice, which `:XybridFFI` already carries, stays at
-`XybridFFI.xcframework/Notices/llama/NOTICE`. Both input inventories must
-independently match the packaged verifier's fixed path/hash contract. Missing,
+The wrapper retains the llama.cpp and ONNX Runtime texts from `:XybridFFI`
+and checks both ONNX Runtime files against their pinned originals.
+Each speech inventory must match the verifier's fixed paths and hashes. Missing,
 additional, duplicated or changed notices fail; an already packaged notice set
 must be complete and identical. The wrapper accepts the actual two-slice arm64
 iOS device/simulator layout, checks its plist, and rejects links, aliases,

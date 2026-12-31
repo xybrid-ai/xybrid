@@ -465,13 +465,13 @@ simulator. The job binds `zzz-release` to stage the device and simulator
 slices, and fails without it. It deletes the staged inputs after the build,
 then gates the zip with `tools/scripts/verify_zzz_apple.py --speech` before it
 is attested and uploaded (kept three days). The zip carries the engine's
-fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
-`Notices/llama/NOTICE`; an app that ships the framework must include them.
+fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, alongside
+`Notices/llama/NOTICE` and `Notices/onnxruntime/`. Apps must include the whole tree.
 The React Native pod copies the folder into the app as
 `XybridNotices.bundle/Notices/`. `build-react-native.yml`'s iOS job fails
-unless the example app holds the framework's `Notices/` tree byte for byte; it
-builds the speech-free framework with llama.cpp's NOTICE. Release preparation
-compares the full tree including `zzz/` in the installed Expo app and tests
+unless the example app holds the speech-free framework's `Notices/` tree byte
+for byte, including the original llama.cpp and ONNX Runtime texts. Release
+preparation compares the full tree including `zzz/` in the installed Expo app and tests
 Phonon through SwiftPM and the npm candidate. A Swift package app copies the
 folder's contents to `XybridNotices/` with the Run Script phase in
 `bindings/apple/README.md`.
@@ -495,8 +495,10 @@ the two desktop CLIs. Packaging jobs run the [installed speech
 checks](../../docs/sdk/PHONON.md#check-an-installed-package) before a draft.
 They get the notices from the verified Android zip. On `master`, the Android
 and Apple speech jobs run the same `zzz_release.py build` and `verify` commands.
-After deleting the staged inputs, they strip the Linux x86_64 and macOS arm64
-CLIs and require non-silent Phonon audio. These jobs keep the additional
+These jobs, release preparation and the Maven preview copy out the finished
+artifacts, then remove the staged inputs, Bazel output base and local build
+cache before running other tools. The master jobs strip the Linux x86_64 and
+macOS arm64 CLIs and require non-silent Phonon audio. They keep the additional
 libraries and executables on the runner.
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
