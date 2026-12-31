@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* **Android now requires Android 10 (API 29).** Set `minSdk = 29` or higher
+  in your app's `android/app/build.gradle.kts`.
+* The precompiled plugin includes Phonon and Kitten TTS 2 on Android arm64,
+  iOS arm64 devices and simulators, macOS on Apple Silicon and Linux x86-64-v3.
+  Load `phonon-31m-en` from the registry or supply a converted Kitten directory.
+  Flutter includes the engine's terms and notices in the app's license registry.
+
 ## 0.25.1
 
 * Fixed in the native runtime: Qwen4 tool arguments that spell `<think>`,

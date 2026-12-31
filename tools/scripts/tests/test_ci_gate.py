@@ -612,9 +612,9 @@ class LaneTests(unittest.TestCase):
             # React Native's iOS job compares the app's notices with it.
             "crates/llama-cpp-sys/NOTICE": {"android", "apple", "react_native"},
             ".github/workflows/build-android.yml": {"android"},
-            # The speech-free AAR gate and the engine contract it reads.
+            # The mobile gates and Unity's player notice fixture share the contract.
             "tools/scripts/verify_zzz_android.py": {"android"},
-            "crates/zzz-sys/zzz_pull.py": {"android", "apple"},
+            "crates/zzz-sys/zzz_pull.py": {"android", "apple", "unity_editor"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
             # Only verify-react-native-published.yml runs the published-package app.

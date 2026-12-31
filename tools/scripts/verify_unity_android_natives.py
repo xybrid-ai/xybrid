@@ -5,7 +5,7 @@ Unity's GameActivity packages its own libc++_shared.so for libgame.so, built
 by whatever NDK the editor uses, and Gradle rejects a second copy at the same
 APK path. So libxybrid_bolt.so must link libc++ statically, keep that runtime
 private, and the package must ship no libc++_shared.so. It must also be linked
-for Android 9 (API 28): only the Kotlin AAR's arm64 slice requires Android 10.
+for API 29 on arm64 (Android 10 native TLS) and API 28 on the other ABIs.
 Each ABI directory (arm64-v8a, armeabi-v7a, x86_64) is checked from
 `readelf -W` text; GNU readelf and llvm-readelf both read every ELF
 architecture and both formats parse here. Every failure is reported, not just
@@ -50,10 +50,9 @@ SYSTEM_LIBS = frozenset(
     {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so"}
 )
 
-# The API level libxybrid_bolt.so must be linked for: @androidndk's (MODULE.bazel),
-# which --config=android-* builds use. Unity's Android floor stays Android 9;
-# a library linked for Android 10 can fail to load below it (native ELF TLS).
-ANDROID_API = 28
+# Android 10 is the player minimum. Only arm64 needs the API-29 NDK
+# toolchain for the speech engine's native ELF TLS.
+ANDROID_API = {"arm64-v8a": 29, "armeabi-v7a": 28, "x86_64": 28}
 
 # Android 15+ 16 KB-page devices refuse to map a LOAD segment aligned below
 # this; the cdylib links with -z max-page-size=16384 on every Android ABI.
@@ -256,14 +255,13 @@ def check_abi(abi: str, elves: Mapping[str, str | None]) -> tuple[list[str], str
                 f"{where}: no .note.android.ident note in readelf output; cannot "
                 "tell which Android API level it was linked for"
             )
-        elif set(levels) != {ANDROID_API}:
+        elif set(levels) != {ANDROID_API[abi]}:
             found = ", ".join(str(level) for level in sorted(set(levels)))
             failures.append(
-                f"{where}: linked for Android API {found}, expected {ANDROID_API}; "
-                "the Unity plugin must keep loading on Android 9"
+                f"{where}: linked for Android API {found}, expected {ANDROID_API[abi]}"
             )
         else:
-            bolt_api = ANDROID_API
+            bolt_api = ANDROID_API[abi]
 
         symbols = parse_symbols(text)
         if not symbols:

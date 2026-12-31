@@ -42,6 +42,14 @@ xvfb-run --auto-servernum --server-args="-screen 0 1024x768x24" \
 The gate requires both a zero process exit code and `[XybridSmoke] OK` in the
 player log. The log is uploaded on success or failure.
 
+The Linux CI library has no speech engine. The workflow stages fourteen
+test files under `Assets/Xybrid/Plugins/Linux/Notices/zzz` and checks the
+player's `StreamingAssets/Xybrid/Notices/zzz` against them byte for byte.
+For a local smoke build with a speech-free native, run the workflow's
+**Stage the notice fixture** step from the repository root with
+`RUNNER_TEMP` set to a temporary directory. For a release library, use
+the real notices from its resolver bundle.
+
 ## Windows — one-time manual validation
 
 The Windows smoke is **run by hand on a Windows box that's already

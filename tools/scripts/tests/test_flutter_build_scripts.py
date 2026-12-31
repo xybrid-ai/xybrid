@@ -189,7 +189,7 @@ python3 -c 'import json,os; from pathlib import Path; Path(os.environ["CARGOKIT_
             self.assertEqual(data["CARGOKIT_NDK_VERSION"], "27.0.12077973")
             self.assertEqual(data["CARGOKIT_COMPILE_SDK_VERSION"], "34")
             self.assertEqual(data["CARGOKIT_MIN_SDK_VERSION"], "23")
-            self.assertEqual(data["CARGOKIT_RUST_MIN_SDK_VERSION"], "28")
+            self.assertEqual(data["CARGOKIT_RUST_MIN_SDK_VERSION"], "29")
             self.assertEqual(data["CARGOKIT_CONFIGURATION"], mode)
             self.assertEqual(data["CARGOKIT_MANIFEST_DIR"], str(self.root / "plugin/android/../rust"))
             self.assertNotIn("android-arm", data["CARGOKIT_TARGET_PLATFORMS"].split(","))

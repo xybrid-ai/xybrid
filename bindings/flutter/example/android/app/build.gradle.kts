@@ -24,8 +24,8 @@ android {
         applicationId = "com.example.example"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        // xybrid_flutter requires Android 9 (API 28).
-        minSdk = 28
+        // xybrid_flutter requires Android 10 (API 29).
+        minSdk = 29
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

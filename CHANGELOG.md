@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Flutter and Unity now require Android 10 (API 29).** Set Flutter's `minSdk`
+  and Unity's **Minimum API Level** to 29 or higher. The arm64-v8a speech
+  engine needs native thread-local storage. Other Android ABIs omit ZZZ.
+
+### Added
+
+- **Phonon and Kitten TTS 2 in native releases.** Flutter and Unity get the
+  engine on Android arm64, iOS arm64, Apple Silicon Macs and Linux x86-64-v3.
+  Flutter also supports the arm64 iOS simulator. Release preparation builds
+  the Unity resolver bundles before creating the draft.
+  See the [speech guide](docs/sdk/PHONON.md) for notices, supported CPUs
+  and the separate Kitten model bundle.
+
 ### Fixed
 
 - **Split GGUF models load straight from Hugging Face.** The SDK downloaded only

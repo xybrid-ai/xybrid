@@ -33,7 +33,7 @@ This example includes 7 interactive demo screens:
 - Xcode command line tools: `xcode-select --install`
 
 **Android:**
-- Android SDK API 28+ (Android 9.0)
+- Android SDK API 29+ (Android 10)
 - Android NDK (for native library builds)
 
 ## Quick Start

@@ -130,7 +130,7 @@ def elf(machine, needed=(), aligns=(0x4000,), symbols=(), style="gnu", api=None)
 
 
 def clean_bolt(abi="arm64-v8a", style="gnu", **overrides):
-    fields = dict(needed=SYSTEM_NEEDED, symbols=CLEAN_SYMBOLS, style=style, api=verifier.ANDROID_API)
+    fields = dict(needed=SYSTEM_NEEDED, symbols=CLEAN_SYMBOLS, style=style, api=29 if abi == "arm64-v8a" else 28)
     fields.update(overrides)
     return elf(MACHINES[abi], **fields)
 
@@ -244,7 +244,7 @@ class CheckAbiTests(unittest.TestCase):
                 self.assertEqual(failures, [])
                 self.assertTrue(summary.startswith("arm64-v8a: OK"), summary)
                 self.assertIn("LOAD align 0x4000", summary)
-                self.assertIn("Android API 28", summary)
+                self.assertIn("Android API 29", summary)
 
     def test_v0_13_layout_reports_every_failure(self):
         bolt = clean_bolt("x86_64", needed=SYSTEM_NEEDED + (CXX_SHARED,),
@@ -325,16 +325,16 @@ class CheckAbiTests(unittest.TestCase):
         failures, _ = verifier.check_abi("arm64-v8a", {BOLT: clean_bolt(aligns=())})
         self.assertEqual(failures, [f"arm64-v8a/{BOLT}: no LOAD program headers in readelf output"])
 
-    def test_android_10_link_is_rejected(self):
-        # What a fallback to the Kotlin AAR's arm64 toolchain would produce.
-        for style in ("gnu", "llvm"):
-            with self.subTest(style=style):
-                failures, summary = verifier.check_abi("arm64-v8a", {BOLT: clean_bolt(style=style, api=29)})
-                self.assertEqual(summary, "")
-                self.assertEqual(failures, [
-                    f"arm64-v8a/{BOLT}: linked for Android API 29, expected 28; "
-                    "the Unity plugin must keep loading on Android 9",
-                ])
+    def test_api_floor_is_per_abi(self):
+        for abi, wrong, expected in (("arm64-v8a", 28, 29), ("x86_64", 29, 28),
+                                     ("armeabi-v7a", 29, 28)):
+            for style in ("gnu", "llvm"):
+                with self.subTest(abi=abi, style=style):
+                    failures, summary = verifier.check_abi(abi, {BOLT: clean_bolt(abi, style, api=wrong)})
+                    self.assertEqual(summary, "")
+                    self.assertEqual(failures, [
+                        f"{abi}/{BOLT}: linked for Android API {wrong}, expected {expected}",
+                    ])
 
     def test_missing_api_note_fails_closed(self):
         failures, _ = verifier.check_abi("x86_64", {BOLT: clean_bolt("x86_64", api=None)})
@@ -346,7 +346,7 @@ class CheckAbiTests(unittest.TestCase):
         self.assertEqual(failures, [f"x86_64/{BOLT}: missing"])
 
     def test_wrong_machine_is_rejected(self):
-        failures, _ = verifier.check_abi("armeabi-v7a", {BOLT: clean_bolt("arm64-v8a")})
+        failures, _ = verifier.check_abi("armeabi-v7a", {BOLT: clean_bolt("arm64-v8a", api=28)})
         self.assertEqual(failures, [f"armeabi-v7a/{BOLT}: ELF machine is AArch64, expected ARM"])
 
     def test_unreadable_library_suppresses_ok_summary(self):
