@@ -1,5 +1,7 @@
 load("@bazel_skylib//lib:selects.bzl", "selects")
-load(":isolate.bzl", "LINUX_ELF_TOOLS", "ZZZ_EMBED_API", "zzz_isolated_engine")
+load(":isolate.bzl", "COFF_TOOLS", "LINUX_ELF_TOOLS", "ZZZ_EMBED_API", "zzz_isolated_engine")
+
+exports_files(["isolate_engine_coff.sh"], visibility = ["//bazel/zzz/selftest:__pkg__"])
 
 config_setting(
     name = "macos_enabled",
@@ -136,6 +138,16 @@ zzz_isolated_engine(
 
 # These back both standalone tools and libraries loaded into host processes.
 # Keep the private runtime local even when the host links a Flutter staticlib.
+zzz_isolated_engine(
+    name = "windows_engine",
+    api = ZZZ_EMBED_API,
+    coff_tools = COFF_TOOLS,
+    engine = "@zzz_windows//:zzz",
+    object_format = "coff",
+    tags = ["manual"],
+    visibility = ["//crates/zzz-sys:__pkg__"],
+)
+
 zzz_isolated_engine(
     name = "macos_engine",
     api = ZZZ_EMBED_API,

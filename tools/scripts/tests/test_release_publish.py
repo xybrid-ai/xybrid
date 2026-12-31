@@ -582,13 +582,15 @@ class SpeechReleaseTests(unittest.TestCase):
         trusted = self.prep["build-android"]
         self.assertEqual(trusted.count("x86_64-pc-windows-msvc; do"), 2)
         order = [trusted.index(text) for text in (
-            "zzz_release.py build windows", "Delete the staged", "zzz_release.py verify windows",
+            "zzz_release.py build windows", "Delete the staged", "--require-hashes -r tools/scripts/pefile-requirements.txt",
+            "zzz_release.py verify windows",
             "name: unity-windows-bolt", "/sdks-windows/bolt/x86_64-pc-windows-msvc/xybrid_bolt.dll")]
         self.assertEqual(order, sorted(order))
         build = self.unity["build-unity-windows"]
         self.assertIn("if: inputs.release_tag == ''", next(s for s in steps(build) if "bazelisk build" in s))
         self.assertIn("if: inputs.release_tag != ''", next(s for s in steps(build) if "name: unity-windows-bolt" in s))
-        self.assertIn('check-binary "$PLUGINS/xybrid_bolt.dll"', build)
+        self.assertLess(build.index("--require-hashes -r tools/scripts/pefile-requirements.txt"),
+                        build.index('check-binary "$PLUGINS/xybrid_bolt.dll"'))
         self.assertIn('check-binary --without-speech "$PLUGINS/xybrid_bolt.dll"', build)
         self.assertNotIn('"$KEY" != windows', self.unity["package-unity"])
         smoke = self.unity["windows-speech"]
@@ -617,6 +619,11 @@ class SpeechReleaseTests(unittest.TestCase):
             cli = self.prep[job]
             self.assertLess(cli.index("zzz_release.py cli-notice"), cli.index("check_speech.py --cli"))
             self.assertLess(cli.index("check_speech.py --cli"), cli.index("actions/upload-artifact"))
+        mac = self.prep["build-cli-macos"]
+        ort = mac.index('zzz_release.py append-ort-notice "$BIN.NOTICE"')
+        self.assertLess(mac.index("zzz_release.py cli-notice"), ort)
+        self.assertLess(ort, mac.index("actions/upload-artifact"))
+        self.assertNotIn("append-ort-notice", self.prep["build-cli-linux"])
         self.assertIn("XYBRID_SPEECH_ANDROID_ZIP", self.prep["verify-flutter-natives"])
         flutter = self.publish["publish-flutter"]
         self.assertLess(flutter.index("zzz_release.py flutter-notices"), flutter.index("dart pub publish"))

@@ -1,11 +1,12 @@
-# Purpose: Gate Android and Linux speech builds on master, check Gradle packaging, test the AAR on an emulator and run Phonon with the Linux CLI.
+# Purpose: Gate Android, Linux and Windows speech builds on master, check Gradle packaging, test the AAR on an emulator and run Phonon with the Linux CLI.
 name: "CI: zzz Android AAR"
 
 # The release ships Phonon/Kitten TTS 2 speech in the Kotlin AAR's arm64-v8a
 # slice: release-prep.yml (build-android) builds the AAR with
 # --//:tts_zzz=true and gates it, and release-publish.yml (maven-bundle)
 # repackages it through Gradle for Maven Central. This lane also builds the
-# standalone Android and Linux libraries and tests the Linux CLI on master.
+# standalone Android and Linux libraries, checks the Windows Unity DLL's CRT
+# imports and tests the Linux CLI on master.
 #
 #   1. Bazel builds the default AAR and the speech AAR (RBE), and
 #      tools/scripts/verify_zzz_android.py gates both: no speech anywhere in
@@ -55,6 +56,7 @@ on:
       - 'crates/zzz-sys/**'
       - 'bazel/zzz/**'
       - 'bazel/toolchains/android/**'
+      - 'bazel/toolchains/windows_msvc/**'
       - 'bazel/ggml/**'
       # The llama.cpp targets' options, archives and backend select
       # (from crates/llama-cpp-sys/native-build.json).
@@ -93,6 +95,8 @@ on:
       # The gate, the helpers it loads, and the dlopen gate.
       - 'tools/scripts/zzz_pull.py'
       - 'tools/scripts/zzz_release.py'
+      - 'tools/scripts/audit_windows_dll.py'
+      - 'tools/scripts/pefile-requirements.txt'
       - 'tools/scripts/check_speech.py'
       - 'tools/scripts/bazel-output.sh'
       - '.github/actions/bazel-repo-cache/**'
@@ -144,7 +148,7 @@ jobs:
       # runner image's gh and python3; -I keeps tools/scripts/ off sys.path.
       # Each slice moves into a private 0700 root as <root>/<target>, the layout
       # release-prep.yml stages and bazel/zzz/repositories.bzl resolves.
-      - name: Stage the pinned speech engine (Android arm64 and Linux x86_64)
+      - name: Stage the pinned speech engine (Android, Linux and Windows)
         if: env.ZZZ_CI_ENABLED == 'true'
         id: stage
         env:
@@ -155,7 +159,7 @@ jobs:
           umask 077
           inputs="$RUNNER_TEMP/zzz-inputs"
           mkdir -m 0700 "$inputs"
-          for target in aarch64-linux-android x86_64-unknown-linux-gnu; do
+          for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
             slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
               --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
             mv -T -- "$slice" "$inputs/$target"
@@ -173,7 +177,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(stat -c %a "$RUNNER_TEMP/zzz-inputs")" = 700
-          for target in aarch64-linux-android x86_64-unknown-linux-gnu; do
+          for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
             XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target" \
               python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only > /dev/null
           done
@@ -263,12 +267,22 @@ jobs:
           python3 tools/scripts/zzz_release.py build elf "$RUNNER_TEMP/sdks-elf"
           python3 tools/scripts/zzz_release.py verify elf "$RUNNER_TEMP/sdks-elf"
 
+      - name: Cross-build the Windows Unity speech DLL locally
+        if: steps.stage.outputs.staged == 'true'
+        run: python3 tools/scripts/zzz_release.py build windows "$RUNNER_TEMP/sdks-windows"
+
       # Nothing below needs the private inputs, and the SDK/NDK setup, Gradle
       # and the upload actions run third-party code. always(): a failed step
       # must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
         run: rm -rf "$RUNNER_TEMP"/zzz-*
+
+      - name: Check the Windows Unity speech DLL and its Microsoft CRT imports
+        if: steps.stage.outputs.staged == 'true'
+        run: |
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
+          python3 tools/scripts/zzz_release.py verify windows "$RUNNER_TEMP/sdks-windows"
 
       - name: Synthesize Phonon speech with the Linux release CLI
         if: steps.stage.outputs.staged == 'true'

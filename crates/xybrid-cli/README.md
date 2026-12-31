@@ -49,8 +49,9 @@ xybrid run --huggingface "unsloth/SmolLM2-360M-Instruct-GGUF:Q4_K_M" --input-tex
 
 Choose a CLI release that lists Phonon. It includes ZZZ on macOS arm64
 and Linux x86-64-v3. The installer keeps `xybrid.NOTICE` beside the binary.
-Keep this file when redistributing it. The Windows download and default Cargo
-builds omit the ZZZ engine.
+On macOS this file also contains the license and third-party notices for
+the statically linked ONNX Runtime. Keep the file when redistributing the CLI.
+The Windows download and default Cargo builds omit the ZZZ engine.
 
 ```bash
 xybrid run --model phonon-31m-en --input-text "Hello from Xybrid." --output phonon.wav

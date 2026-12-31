@@ -1,12 +1,12 @@
 """Offline checks of the speech engine's isolation (bazel/zzz/isolate.bzl).
 
 No Bazel, NDK, Xcode or engine bytes. The API list must match the Rust
-declarations, the Android and iOS slices must reach zzz-sys only through the
+declarations, all slices must reach zzz-sys only through the
 isolation, the rule's Starlark (a Python-compatible subset) must pick exactly
 one static archive, and isolate_engine.sh / isolate_engine_macho.sh run
 against fake tools to prove their checks fail closed without printing private
 symbol names. The real tools run in the self-tests (bazel/zzz/selftest):
-bazel.yml builds the ELF one, build-apple.yml the Mach-O one. Python 3.9+,
+bazel.yml builds the ELF and COFF tests, build-apple.yml the Mach-O one. Python 3.9+,
 standard library only.
 """
 
@@ -33,6 +33,7 @@ ISOLATED = {
     "macos": ("macos_engine", "zzz_macos"),
     "ios": ("ios_engine", "zzz_ios"),
     "ios_sim": ("ios_sim_engine", "zzz_ios_sim"),
+    "windows": ("windows_engine", "zzz_windows"),
 }
 SECRET = "secret_engine_symbol"
 SECRET_HELPER = SECRET + "_helper"
@@ -96,9 +97,10 @@ def build_calls(relative, **names):
                  "exports_files": lambda *a, **kw: None, "alias": capture, "XYBRID_VERSION": "test",
                  "all_crate_deps": lambda **kw: [], "ZZZ_EMBED_API": API,
                  "LINUX_ELF_TOOLS": isolate_bzl()["LINUX_ELF_TOOLS"],
+                 "COFF_TOOLS": isolate_bzl()["COFF_TOOLS"],
                  "selects": types.SimpleNamespace(config_setting_group=capture)}
     for rule in ("config_setting", "rust_library", "cc_library", "cc_binary", "zzz_isolated_engine",
-                 "isolation_selftest", "macho_isolation_selftest"):
+                 "isolation_selftest", "macho_isolation_selftest", "genrule"):
         namespace[rule] = capture
     namespace.update(names)
     path = ROOT / relative
@@ -164,15 +166,21 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("elf_tools", real["android_engine"])
         for arg in ("object_format", "arch", "api"):
             self.assertEqual(real["macos_engine"][arg], smoke["macos_selftest"][arg])
+        windows = real["windows_engine"]
+        self.assertEqual(("coff", "@zzz_windows//:zzz", API),
+                         (windows["object_format"], windows["engine"], windows["api"]))
+        self.assertEqual(["manual"], windows["tags"])
+        self.assertEqual(["//crates/zzz-sys:__pkg__"], windows["visibility"])
+        self.assertEqual(windows["coff_tools"], smoke["windows_selftest"]["tools"][2:5])
+        self.assertIn(" ".join(API), smoke["windows_selftest"]["cmd"])
 
-    def test_zzz_sys_isolates_elf_and_macho_and_links_msvc_directly(self):
+    def test_zzz_sys_isolates_every_archive(self):
         deps = build_calls("crates/zzz-sys/BUILD.bazel")["xybrid_zzz_sys"]["deps"]
         arms = next(part for part in deps if isinstance(part, Select)).arms
         self.assertEqual([ANDROID_ENGINE], arms["//bazel/zzz:android_enabled"])
-        self.assertEqual(["@zzz_windows//:zzz"], arms["//bazel/zzz:windows_enabled"])
         for setting, (name, _) in ISOLATED.items():
             self.assertEqual([f"//bazel/zzz:{name}"], arms[f"//bazel/zzz:{setting}_enabled"])
-        # Only the isolation rules may link the raw ELF and Mach-O archives.
+        # Only the isolation rules may link the raw archives.
         tracked = subprocess.run(["git", "ls-files", "-z", "--", "*BUILD.bazel", "*BUILD", "*.bzl"], cwd=ROOT,
                                  capture_output=True, check=True).stdout.decode().split("\0")
         for _, repository in ISOLATED.values():
@@ -265,8 +273,9 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("        if:", step)
 
     def test_scripts_are_executable_in_git(self):
-        # Bazel runs both as action executables, so a checkout must keep the bit.
+        # Bazel runs these as action executables, so a checkout must keep the bit.
         for relative in ("bazel/zzz/isolate_engine.sh", "bazel/zzz/isolate_engine_macho.sh",
+                         "bazel/zzz/isolate_engine_coff.sh", "bazel/zzz/selftest/check_coff.sh",
                          "bazel/zzz/selftest/check.sh", "bazel/zzz/selftest/check_macho.sh"):
             mode = subprocess.run(["git", "ls-files", "-s", "--", relative], cwd=ROOT, capture_output=True,
                                   check=True).stdout.decode().split(" ", 1)[0]
@@ -278,6 +287,7 @@ class WiringTests(unittest.TestCase):
         steps = text.split("\n      - name: ")
         step = next(block for block in steps if "//bazel/zzz/selftest" in block)
         self.assertIn("tools/scripts/tests/test_zzz_isolation.py", step)
+        self.assertIn("//bazel/zzz/selftest:windows_selftest", step)
         # The AAR's arm64 platform (API 29, native TLS), built on the runner:
         # fork PRs have no RBE secret, and the step has no condition on one.
         self.assertIn("\n          bazelisk build --platforms=//bazel/ggml:android_arm64_cpu_variants "
@@ -761,10 +771,11 @@ class RuleFormatTests(unittest.TestCase):
             attr=types.SimpleNamespace(engine={"CcInfo": engine}, api=list(API), object_format=object_format,
                                        arch=arch, public_diagnostics=public_diagnostics,
                                        _xcode_config={"XcodeVersionConfig": xcode}),
-            files=types.SimpleNamespace(elf_tools=[]),
+            files=types.SimpleNamespace(elf_tools=[], coff_tools=namespace["COFF_TOOLS"]),
             label=types.SimpleNamespace(name="engine"), actions=actions, features=[], disabled_features=[],
             fragments=types.SimpleNamespace(apple="apple-fragment"),
-            executable=types.SimpleNamespace(_isolate="isolate_engine.sh", _isolate_macho="isolate_engine_macho.sh"))
+            executable=types.SimpleNamespace(_isolate="isolate_engine.sh", _isolate_macho="isolate_engine_macho.sh",
+                                             _isolate_coff="isolate_engine_coff.sh"))
         namespace["find_cc_toolchain"] = lambda ctx: toolchain
         namespace["depset"] = lambda items=None, transitive=None: list(items or [])
         namespace["CC_TOOLCHAIN_TYPE"] = "cc"
@@ -795,6 +806,16 @@ class RuleFormatTests(unittest.TestCase):
         # A plain action: the Android NDK needs no Xcode.
         self.assertIsNone(run["apple"])
 
+    def test_coff_runs_the_pinned_tools_on_the_whole_archive(self):
+        run = self.run_rule("coff", "")
+        tools = ["@llvm//tools:" + name for name in ("llvm-objcopy", "llvm-nm", "llvm-readobj")]
+        self.assertEqual("isolate_engine_coff.sh", run["executable"])
+        self.assertEqual(tools, run["tools"])
+        self.assertEqual(tools + ["libzzz_embed.a", "engine/api.txt", "engine/zzz_embed_isolated.lib"],
+                         run["arguments"][0].values)
+        self.assertNotIn("env", run)
+        self.assertIsNone(run["apple"])
+
     def test_macho_runs_apple_ld_with_its_arch_under_xcode(self):
         run = self.run_rule("macho", "arm64")
         self.assertEqual("isolate_engine_macho.sh", run["executable"])
@@ -821,7 +842,7 @@ class RuleFormatTests(unittest.TestCase):
         self.assertEqual(["", "", ""], run["arguments"][0].values[4:7])
 
     def test_public_diagnostics_reach_the_script_as_an_env_var(self):
-        for object_format, arch in (("elf", ""), ("macho", "arm64")):
+        for object_format, arch in (("elf", ""), ("macho", "arm64"), ("coff", "")):
             run = self.run_rule(object_format, arch, public_diagnostics=True)
             self.assertEqual({"ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS": "1"}, run["env"], object_format)
         self.assertNotIn("env", self.run_rule("elf", ""))
@@ -829,8 +850,9 @@ class RuleFormatTests(unittest.TestCase):
     def test_the_arch_belongs_to_macho_only(self):
         with self.assertRaisesRegex(RuleFailure, "needs its -arch"):
             self.run_rule("macho", "")
-        with self.assertRaisesRegex(RuleFailure, "Mach-O engines only"):
-            self.run_rule("elf", "arm64")
+        for fmt in ("elf", "coff"):
+            with self.assertRaisesRegex(RuleFailure, "Mach-O engines only"):
+                self.run_rule(fmt, "arm64")
 
 if __name__ == "__main__":
     unittest.main()

@@ -744,6 +744,12 @@ jobs:
           python3 tools/scripts/zzz_release.py cli-notice "$RUNNER_TEMP"/android/xybrid-android-*.zip "$BIN.NOTICE"
           python3 tools/scripts/check_speech.py --cli "$BIN"
 
+      # Both the rehearsal and release executables link ONNX Runtime statically.
+      - name: Append the ONNX Runtime license and third-party notices
+        env:
+          BIN: dist-cli/xybrid-${{ needs.check-release-branch.outputs.tag }}-macos-arm64
+        run: python3 tools/scripts/zzz_release.py append-ort-notice "$BIN.NOTICE"
+
       - name: Attest macOS CLI provenance
         # No provenance for rehearsal artifacts (the binary won't ship).
         if: needs.check-release-branch.outputs.dry_run != 'true'
@@ -915,8 +921,10 @@ jobs:
       - name: Verify Android and Linux speech SDK payloads
         run: python3 tools/scripts/zzz_release.py verify elf "$RUNNER_TEMP/sdks-elf"
 
-      - name: Verify the Windows Unity speech DLL
-        run: python3 tools/scripts/zzz_release.py verify windows "$RUNNER_TEMP/sdks-windows"
+      - name: Verify the Windows Unity speech DLL and its Microsoft CRT imports
+        run: |
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
+          python3 tools/scripts/zzz_release.py verify windows "$RUNNER_TEMP/sdks-windows"
 
       - name: Attest Android artifact provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

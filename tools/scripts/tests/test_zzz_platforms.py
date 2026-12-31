@@ -178,6 +178,7 @@ class ZzzPlatformTests(unittest.TestCase):
             "config_setting": lambda **kw: settings.update({kw["name"]: kw}),
             "selects": types.SimpleNamespace(config_setting_group=lambda **kw: groups.append(kw)),
             # The Android engine's isolation (test_zzz_isolation.py covers it).
+            "exports_files": lambda *a, **kw: None, "COFF_TOOLS": [],
             "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [], "LINUX_ELF_TOOLS": [],
         }
         path = ROOT / "bazel/zzz/BUILD.bazel"

@@ -95,11 +95,11 @@ RULES_RS_PLATFORMS = {
 # @platforms aliases that config_settings may name.
 ALIASES = {_OS + "macos": _OS + "osx"}
 NO_SPEECH = "no speech"
-# ELF and Mach-O slices reach zzz-sys through their isolation rules.
+# All slices reach zzz-sys through their isolation rules.
 ANDROID_ENGINE = "//bazel/zzz:android_engine"
 IOS_ENGINE = "//bazel/zzz:ios_engine"
 IOS_SIM_ENGINE = "//bazel/zzz:ios_sim_engine"
-ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE,
+ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE, "//bazel/zzz:windows_engine",
                     "//bazel/zzz:linux_engine", "//bazel/zzz:linux_arm64_engine", "//bazel/zzz:macos_engine")
 # Expected flag-on outcome per platform: the engine slice that zzz-sys links,
 # NO_SPEECH (built without tts-zzz), or INCOMPATIBLE (tts-zzz plus a zzz-sys
@@ -119,7 +119,7 @@ EXPECTED = {
     "aarch64-apple-ios": IOS_ENGINE,
     "aarch64-apple-ios-sim": IOS_SIM_ENGINE,
     "x86_64-apple-ios": INCOMPATIBLE,
-    "x86_64-pc-windows-msvc": "@zzz_windows//:zzz",
+    "x86_64-pc-windows-msvc": "//bazel/zzz:windows_engine",
     "x86_64-pc-windows-gnu": INCOMPATIBLE,
 }
 
@@ -204,6 +204,7 @@ def speech_settings():
         "load": lambda *a, **kw: None,
         "config_setting": lambda **kw: settings.update({kw["name"]: kw}),
         "selects": types.SimpleNamespace(config_setting_group=lambda **kw: groups.append(kw)),
+        "exports_files": lambda *a, **kw: None, "COFF_TOOLS": [],
         "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [], "LINUX_ELF_TOOLS": [],
     }
     path = ROOT / "bazel/zzz/BUILD.bazel"

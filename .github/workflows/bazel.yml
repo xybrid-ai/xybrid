@@ -199,10 +199,10 @@ jobs:
       #      packages must each require their own isolated engine. Without
       #      staged inputs, analysis fails with repositories.bzl's message.
       #  (c) Windows GNU remains incompatible. Only the separate MSVC
-      #      platform has a pinned slice for opt-in builds.
-      #  (d) isolated fake engines for Android and Linux must expose only
-      #      the zzz_embed_* API. Android also checks bionic imports in the
-      #      linked library. The Apple toolchain tests run in build-apple.
+      #      platform has a pinned slice for Unity.
+      #  (d) isolate fake Android, Linux and Windows engines. Check host
+      #      imports in the Android and Windows links. The Apple toolchain
+      #      tests run in build-apple.
       # cquery, not query (see the ggml step below), and somepath to the exact
       # zzz-sys label: filter("zzz", ...) would also match the //:tts_zzz flag
       # and the //bazel/zzz settings.
@@ -285,8 +285,8 @@ jobs:
           echo "Speech dependencies verified for Android, Linux, macOS and Windows GNU"
           # (d)
           bazelisk build --platforms=//bazel/ggml:android_arm64_cpu_variants //bazel/zzz/selftest
-          bazelisk build -c opt //bazel/zzz/selftest:linux_selftest
-          echo "Engine isolation self-test: only the zzz_embed_* API stays global ✅"
+          bazelisk build -c opt //bazel/zzz/selftest:linux_selftest //bazel/zzz/selftest:windows_selftest
+          cat bazel-bin/bazel/zzz/selftest/windows_selftest.txt
 
       # Every first-party Rust target must stamp the workspace version: without
       # `version = XYBRID_VERSION`, rules_rust sets CARGO_PKG_VERSION to its

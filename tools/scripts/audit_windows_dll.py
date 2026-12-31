@@ -4,8 +4,8 @@
 The windows-gnu bolt cdylib statically links the C++ runtime trio
 (libc++/libc++abi/libunwind), so a correct build imports ONLY Windows system
 DLLs — no MinGW/MSVC redistributables and no link-time onnxruntime.dll (ORT is
-loaded dynamically at runtime). This gate fails the build if any non-system DLL
-appears in the import table, or if an expected boltffi export is missing.
+loaded dynamically at runtime). The Unity MSVC build requires the dynamic
+Microsoft runtime. Its speech DLL must also retain the host's CRT imports.
 """
 
 from __future__ import annotations
@@ -110,6 +110,10 @@ def is_system_import(dll: str, *, extra_allowed: frozenset[str]) -> bool:
     return any(name.startswith(prefix) for prefix in SYSTEM_PREFIXES)
 
 
+def has_engine_exports(exports: list[str]) -> bool:
+    return any(name.startswith(("zzz_embed_", "__xybrid_zzz_private_")) for name in exports)
+
+
 def audit(
     imports: list[str],
     exports: list[str],
@@ -154,7 +158,7 @@ def audit(
         lines.append("FAIL: required exports missing: " + ", ".join(missing))
     if missing_imports:
         lines.append("FAIL: required imports missing: " + ", ".join(missing_imports))
-    engine_exports = any(name.startswith("zzz_embed_") for name in export_set)
+    engine_exports = has_engine_exports(exports)
     if engine_exports:
         lines.append("FAIL: private speech engine API exported")
     failed = bool(forbidden or unexpected or missing or missing_imports or engine_exports)
@@ -167,8 +171,8 @@ def audit(
     return AuditResult(ok=not failed, lines=tuple(lines))
 
 
-def read_pe(path: str) -> tuple[list[str], list[str]]:
-    """Extract (imported DLL names, exported symbol names) from a PE file."""
+def read_pe(path: str) -> tuple[dict[str, set[str]], list[str]]:
+    """Read named imports by provider, retaining DLLs imported only by ordinal."""
     import pefile  # imported lazily so the pure logic stays unit-testable
 
     pe = pefile.PE(path, fast_load=True)
@@ -178,10 +182,12 @@ def read_pe(path: str) -> tuple[list[str], list[str]]:
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"],
         ]
     )
-    imports = [
-        entry.dll.decode("ascii", "replace")
-        for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])
-    ]
+    imports: dict[str, set[str]] = {}
+    for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+        provider = entry.dll.decode("ascii", "replace").lower()
+        imports.setdefault(provider, set()).update(
+            symbol.name.decode("ascii", "replace") for symbol in entry.imports if symbol.name
+        )
     exports = [
         exp.name.decode("ascii", "replace")
         for exp in getattr(
@@ -190,6 +196,32 @@ def read_pe(path: str) -> tuple[list[str], list[str]]:
         if exp.name
     ]
     return imports, exports
+
+
+# These runtime calls in the v0.25.1 Unity DLL must still resolve through
+# the Microsoft CRT. Checking only the DLL names misses static interposition
+# by the engine, including a v3 memcpy called before Rust's CPU check.
+BOLT_CRT_IMPORTS = {
+    "vcruntime140.dll": {"memcmp", "memcpy", "memmove", "memset"},
+    "api-ms-win-crt-string-l1-1-0.dll": {"strlen"},
+    "api-ms-win-crt-math-l1-1-0.dll": {
+        "ceil", "ceilf", "cos", "exp", "floor", "floorf", "fmaf", "fmod",
+        "log", "log10", "round", "roundf", "sin", "sqrt", "trunc", "truncf",
+    },
+}
+
+
+def check_bolt_crt(path: Path) -> None:
+    """Reject a speech DLL that supplies its own implementations of host CRT calls."""
+    imports, exports = read_pe(str(path))
+    if has_engine_exports(exports):
+        raise ValueError(f"{path.name}: engine API escapes the shared library")
+    missing = sorted(
+        name for dll, names in BOLT_CRT_IMPORTS.items()
+        for name in names - imports.get(dll, set())
+    )
+    if missing:
+        raise ValueError(f"{path.name}: missing Windows CRT imports: {', '.join(missing)}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -257,7 +289,7 @@ def main() -> int:
     required_exports = list(dict.fromkeys(required_exports))
 
     result = audit(
-        imports,
+        list(imports),
         exports,
         required_exports=required_exports,
         required_imports=tuple(args.require_import),

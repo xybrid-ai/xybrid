@@ -67,8 +67,11 @@ arm64 devices and simulators, Apple Silicon Macs and Linux x86-64-v3.
 The Windows and other Android packages omit the engine.
 
 The pub.dev package includes a generated `NOTICES` file that Flutter adds
-to the app's license registry. **Git installs** lack this file even when
-CargoKit downloads a precompiled library with ZZZ. Include the `NOTICES` from
+to the app's license registry. It includes the license and third-party notices
+for ONNX Runtime linked into the iOS and macOS libraries.
+
+**Git installs** lack this file even when CargoKit downloads a precompiled
+library with ZZZ. Include the `NOTICES` from
 the [matching pub.dev package](https://pub.dev/packages/xybrid_flutter/versions)
 with your app. You can also find all fourteen engine notices, including the
 runtime terms, under `assets/xybrid/zzz/` in `xybrid-android-v<version>.zip`
