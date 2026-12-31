@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Draft files are no longer mistaken for the model.** Loading from Hugging
   Face skips separate DFlash and MTP files. A copy cached with the wrong or an
   incomplete model is rebuilt on the next load.
+- **React Native reports why a stream failed.** When a stream was refused or
+  failed, for example for a language the model does not speak, the app got
+  `xybrid_cancelled` with "The run was cancelled". It now gets the real error
+  code and message, and `xybrid_cancelled` only when the app cancelled.
+- **A finished speech stream no longer cancels the token it was given.** Kotlin,
+  Swift, Unity and Python apps that pull a speech stream themselves found their
+  cancellation token cancelled once the stream had completed or failed, so the
+  next run with that token stopped at once. Closing a stream that is still
+  speaking still cancels it.
 
 ## [0.25.1] - 2026-12-28
 
