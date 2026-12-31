@@ -1576,6 +1576,10 @@ const STREAM_CHANNEL_CAPACITY: usize = 32;
 pub struct StreamingSession {
     receiver: Mutex<Receiver<StreamEvent>>,
     audio_cancel: Option<sdk::CancellationToken>,
+    /// Set once [`Self::next`] hands over the terminal event. The run is over
+    /// then, so dropping the session no longer cancels `audio_cancel`, which
+    /// may be the caller's own token.
+    ended: AtomicBool,
 }
 
 impl StreamingSession {
@@ -1593,6 +1597,7 @@ impl StreamingSession {
         Ok(Arc::new(Self {
             receiver: Mutex::new(receiver),
             audio_cancel: None,
+            ended: AtomicBool::new(false),
         }))
     }
 
@@ -1612,6 +1617,9 @@ impl StreamingSession {
                     .is_some_and(sdk::CancellationToken::is_cancelled)
             {
                 continue;
+            }
+            if matches!(event, StreamEvent::Complete(_) | StreamEvent::Error(_)) {
+                self.ended.store(true, Ordering::Release);
             }
             return Some(event);
         }
@@ -1667,6 +1675,9 @@ type TokenCallback =
 
 impl Drop for StreamingSession {
     fn drop(&mut self) {
+        if *self.ended.get_mut() {
+            return;
+        }
         if let Some(cancel) = &self.audio_cancel {
             cancel.cancel();
         }
@@ -2750,6 +2761,7 @@ impl XybridModel {
             return Ok(Arc::new(StreamingSession {
                 receiver: Mutex::new(receiver),
                 audio_cancel: Some(token),
+                ended: AtomicBool::new(false),
             }));
         }
 
@@ -4209,6 +4221,7 @@ mod tests {
         let session = StreamingSession {
             receiver: Mutex::new(receiver),
             audio_cancel: Some(cancel.clone()),
+            ended: AtomicBool::new(false),
         };
         cancel.cancel();
         assert!(matches!(session.next(), Some(StreamEvent::Error(_))));
@@ -4219,6 +4232,48 @@ mod tests {
             &cancel,
             true
         ));
+    }
+
+    /// An audio session holding `events`, and the token it was started with.
+    fn audio_session(events: Vec<StreamEvent>) -> (StreamingSession, sdk::CancellationToken) {
+        let (sender, receiver) = mpsc::sync_channel(events.len());
+        for event in events {
+            sender.send(event).unwrap();
+        }
+        let cancel = sdk::CancellationToken::new();
+        let session = StreamingSession {
+            receiver: Mutex::new(receiver),
+            audio_cancel: Some(cancel.clone()),
+            ended: AtomicBool::new(false),
+        };
+        (session, cancel)
+    }
+
+    #[test]
+    fn dropping_an_ended_audio_stream_leaves_the_callers_token_alone() {
+        // Bindings read the token to tell a cancelled run from a failed one,
+        // and the caller may pass the same token to its next run.
+        let failed = StreamEvent::Error(Error::NotLoaded);
+        let completed = StreamEvent::Complete(text_result_with_metadata(HashMap::new()));
+        for terminal in [failed, completed] {
+            let (session, cancel) = audio_session(vec![test_audio_event(), terminal]);
+            assert!(matches!(session.next(), Some(StreamEvent::Audio(_))));
+            assert!(matches!(
+                session.next(),
+                Some(StreamEvent::Error(_) | StreamEvent::Complete(_))
+            ));
+            drop(session);
+            assert!(!cancel.is_cancelled());
+        }
+    }
+
+    #[test]
+    fn dropping_an_audio_stream_before_its_terminal_event_cancels_the_run() {
+        let (session, cancel) = audio_session(vec![test_audio_event(), test_audio_event()]);
+        assert!(matches!(session.next(), Some(StreamEvent::Audio(_))));
+        assert!(!cancel.is_cancelled());
+        drop(session);
+        assert!(cancel.is_cancelled());
     }
 
     #[test]

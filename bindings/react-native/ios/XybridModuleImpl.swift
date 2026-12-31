@@ -812,9 +812,11 @@ public final class XybridModuleImpl: NSObject {
           return ["kind": "audio", "audio": XybridCodec.encodeTtsAudio(packet)] as JSObject
         }
       } catch {
+        // Classify first: dispose cancels the token itself.
+        let failure = Self.cancellationAware(error, entry.cancel)
         // Dispose also aborts a stream rejected for an unsupported event.
         handles.dispose(stream)
-        throw Self.cancellationAware(error, entry.cancel)
+        throw failure
       }
     }
   }

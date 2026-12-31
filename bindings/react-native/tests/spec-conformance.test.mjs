@@ -68,3 +68,22 @@ test('XybridModule.kt overrides every spec method', () => {
     assert.ok(overridden.has(name), `XybridModule.kt does not override ${name}()`);
   }
 });
+
+test('a failed stream pull is classified before dispose cancels its token', () => {
+  // Disposing a stream cancels its token, and `cancellationAware` reports any
+  // error as `xybrid_cancelled` once the token is cancelled. In the other
+  // order every stream failure would reach JS as a cancellation.
+  const pulls = {
+    'ios/XybridModuleImpl.swift': /public func streamNext\([\s\S]*?\n  \}\n/,
+    'android/src/main/java/ai/xybrid/reactnative/XybridModule.kt': /override fun streamNext\([\s\S]*?\n  \}\n/,
+  };
+  for (const [path, method] of Object.entries(pulls)) {
+    const body = read(path).match(method)?.[0];
+    assert.ok(body, `${path} has no streamNext`);
+    const handler = body.slice(body.lastIndexOf('catch'));
+    const classified = handler.indexOf('cancellationAware(');
+    const disposed = handler.indexOf('handles.dispose(stream)');
+    assert.ok(classified >= 0 && disposed >= 0, `${path}: streamNext's catch changed shape`);
+    assert.ok(classified < disposed, `${path} disposes the stream before it classifies the error`);
+  }
+});
