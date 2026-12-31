@@ -59,6 +59,7 @@ native_notices_xcframework(
     name = "XybridFFI",
     archive = ":XybridFFI_raw",
     notice = "//crates/llama-cpp-sys:decision_notices",
+    ort_notices = "//bindings/kotlin:ort_notices",
     tags = ["manual"],
     visibility = ["//visibility:public"],
 )
@@ -66,6 +67,7 @@ native_notices_xcframework(
 py_binary(
     name = "pack_zzz_notices",
     srcs = ["pack_zzz_notices.py", "//crates/zzz-sys:zzz_pull.py"],
+    data = ["//bindings/kotlin:ort_notices"],
     main = "pack_zzz_notices.py",
     python_version = "PY3",
 )

@@ -9,6 +9,9 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
+ORT = ROOT / "bindings/kotlin/src/main/assets/xybrid/onnxruntime"
+ORT_FILES = [ORT / "LICENSE", ORT / "ThirdPartyNotices.txt"]
+LLAMA = ROOT / "crates/llama-cpp-sys/NOTICE"
 SPEC = importlib.util.spec_from_file_location(
     "native_apple_notices", ROOT / "bindings/apple/pack_native_notices.py"
 )
@@ -17,7 +20,7 @@ SPEC.loader.exec_module(PACK)
 
 
 class NativeAppleNoticeTests(unittest.TestCase):
-    def test_archive_preserves_native_bytes_and_contains_complete_notice(self):
+    def test_archive_preserves_native_bytes_and_contains_complete_notices(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.zip"
             output = Path(directory) / "output.zip"
@@ -32,14 +35,27 @@ class NativeAppleNoticeTests(unittest.TestCase):
                     info.external_attr = (stat.S_IFREG | 0o644) << 16
                     archive.writestr(info, data)
             original = source.read_bytes()
-            notice = ROOT / "crates/llama-cpp-sys/NOTICE"
-            PACK.package(source, notice, output)
+            PACK.package(source, LLAMA, ORT_FILES, output)
             with zipfile.ZipFile(output) as archive:
                 self.assertEqual(
-                    entries | {PACK.NOTICE_PATH: notice.read_bytes()},
+                    entries | {"XybridFFI.xcframework/Notices/llama/NOTICE": LLAMA.read_bytes()} |
+                    {f"XybridFFI.xcframework/Notices/onnxruntime/{p.name}": p.read_bytes() for p in ORT_FILES},
                     {name: archive.read(name) for name in archive.namelist()},
                 )
             self.assertEqual(original, source.read_bytes())
+
+    def test_missing_or_duplicate_ort_text_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.zip"
+            output = Path(directory) / "output.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("XybridFFI.xcframework/Info.plist", b"fixture plist")
+                archive.writestr("XybridFFI.xcframework/Notices/onnxruntime/LICENSE", b"stale")
+            with self.assertRaisesRegex(ValueError, "expected the ONNX Runtime"):
+                PACK.package(source, LLAMA, ORT_FILES[:1], output)
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                PACK.package(source, LLAMA, ORT_FILES, output)
+            self.assertFalse(output.exists())
 
     def test_gradle_and_bazel_android_asset_matches_the_canonical_notice(self):
         self.assertEqual(

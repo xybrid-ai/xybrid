@@ -85,12 +85,15 @@ class ReactNativeNoticesTests(unittest.TestCase):
         self.assertIn("set -euo pipefail", check)
         self.assertIn("app=build/DerivedData/Build/Products/Debug-iphonesimulator/example.app", check)
         self.assertIn(f'notices="$GITHUB_WORKSPACE/bindings/react-native/{NOTICES}"', check)
-        # Exactly one bundle, the whole tree byte for byte, and llama.cpp's
-        # NOTICE equal to its source.
+        # Exactly one bundle, the whole tree byte for byte, and the native
+        # notices equal to their sources.
         self.assertIn("-name XybridNotices.bundle", check)
         self.assertIn('[ "$count" = 1 ]', check)
         self.assertIn('diff -r "$notices" "$bundle/Notices"', check)
         self.assertIn(f'cmp "$GITHUB_WORKSPACE/{LLAMA_NOTICE}" "$bundle/Notices/llama/NOTICE"', check)
+        self.assertIn("for file in LICENSE ThirdPartyNotices.txt; do", check)
+        self.assertIn('cmp "$GITHUB_WORKSPACE/bindings/kotlin/src/main/assets/xybrid/onnxruntime/$file" '
+                      '"$bundle/Notices/onnxruntime/$file"', check)
         self.assertNotIn("continue-on-error", check)
         self.assertNotIn("|| true", check)
 
@@ -143,6 +146,12 @@ class ReactNativeNoticesTests(unittest.TestCase):
             result = run()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("--require-speech", result.stdout)
+            (notices / "onnxruntime").mkdir()
+            for name in ("LICENSE", "ThirdPartyNotices.txt"):
+                (notices / "onnxruntime" / name).write_text(name)
+            self.assertNotEqual(run().returncode, 0)
+            shutil.copytree(notices / "onnxruntime", bundle / "onnxruntime")
+            self.assertEqual(run().returncode, 0)
 
     def test_the_react_native_lane_runs_on_every_input_of_the_check(self):
         for path in (
@@ -165,6 +174,7 @@ class ReactNativeNoticesTests(unittest.TestCase):
         framework = re.search(r'native_notices_xcframework\(\s*name = "XybridFFI",(.*?)\n\)', apple, re.S)
         self.assertIsNotNone(framework)
         self.assertIn('notice = "//crates/llama-cpp-sys:decision_notices",', framework.group(1))
+        self.assertIn('ort_notices = "//bindings/kotlin:ort_notices",', framework.group(1))
         llama = (ROOT / "crates/llama-cpp-sys/BUILD.bazel").read_text(encoding="utf-8")
         group = re.search(r'filegroup\(\s*name = "decision_notices",(.*?)\n\)', llama, re.S)
         self.assertIsNotNone(group)

@@ -611,6 +611,7 @@ class LaneTests(unittest.TestCase):
             "tools/scripts/bazel-remote-fallback.sh": {"apple", "react_native"},
             # React Native's iOS job compares the app's notices with it.
             "crates/llama-cpp-sys/NOTICE": {"android", "apple", "react_native"},
+            "bindings/kotlin/src/main/assets/xybrid/onnxruntime/LICENSE": {"android", "apple", "react_native"},
             ".github/workflows/build-android.yml": {"android"},
             # The mobile gates and Unity's player notice fixture share the contract.
             "tools/scripts/verify_zzz_android.py": {"android"},

@@ -216,12 +216,19 @@ pkg_files(
     renames = {"src/main/assets/xybrid/llama/NOTICE": "assets/xybrid/llama/NOTICE"},
 )
 
-pkg_files(
-    name = "aar_ort_notices",
+# Both the AAR and the iOS XCFramework ship the pinned ONNX Runtime texts.
+filegroup(
+    name = "ort_notices",
     srcs = [
         "src/main/assets/xybrid/onnxruntime/LICENSE",
         "src/main/assets/xybrid/onnxruntime/ThirdPartyNotices.txt",
     ],
+    visibility = ["//bindings/apple:__pkg__"],
+)
+
+pkg_files(
+    name = "aar_ort_notices",
+    srcs = [":ort_notices"],
     prefix = "assets/xybrid/onnxruntime",
 )
 

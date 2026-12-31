@@ -428,9 +428,9 @@ jobs:
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
-      # The XCFramework is Bazel-built: //bindings/apple:XybridFFI (device and
-      # simulator slices, llama.cpp's notice), wrapped by :XybridFFI_zzz, which
-      # adds both slices' engine notices. --//:tts_zzz=true links the engine
+      # //bindings/apple:XybridFFI packages both slices and the llama.cpp
+      # and ONNX Runtime notices. :XybridFFI_zzz adds both slices' engine
+      # notices. --//:tts_zzz=true links the engine
       # into both slices through //bazel/zzz:ios_engine and :ios_sim_engine,
       # prelinked with Xcode's ld so only its zzz_embed_* API stays external
       # (bazel/zzz/isolate_engine_macho.sh); that action fails otherwise. The
@@ -459,7 +459,7 @@ jobs:
       # third-party actions. always(): a failed step must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
       # The bytes SPM and the React Native pod install, gated before they are
       # attested and pinned (tools/scripts/verify_zzz_apple.py), with Xcode's
@@ -890,7 +890,7 @@ jobs:
       # third-party actions. always(): a failed step must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
       # The release gate (GNU readelf, preinstalled on ubuntu-latest): speech
       # linked into arm64-v8a only, the 14 notices byte-exact, minSdk 29, API
@@ -1883,7 +1883,7 @@ jobs:
             echo
             echo "**Swift (iOS 16+)**"
             echo "- SPM: \`.package(url: \"https://github.com/${{ github.repository }}\", from: \"${TAG#v}\")\`"
-            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech, plus the third-party notices under \`XybridFFI.xcframework/Notices/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Ship them with your app: the React Native pod copies them in as \`XybridNotices.bundle/Notices/\`; for Swift Package Manager, see Third-party notices in bindings/apple/README.md"
+            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech. Ship the entire \`XybridFFI.xcframework/Notices/\` folder with your app, including \`llama/NOTICE\` for llama.cpp, \`onnxruntime/\` for ONNX Runtime and \`zzz/\` for the speech engine. The React Native pod copies it into \`XybridNotices.bundle/Notices/\`. For Swift Package Manager, see Third-party notices in bindings/apple/README.md"
             echo
             echo "**React Native**"
             echo "- The iOS simulator checks used \`xybrid-react-native-${TAG#v}.tgz\`. Download it with its \`.sha256\` file and run \`shasum -a 256 -c xybrid-react-native-${TAG#v}.tgz.sha256\`."

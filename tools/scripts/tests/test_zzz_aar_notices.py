@@ -130,7 +130,10 @@ class AarNoticeTests(unittest.TestCase):
         notices = targets["aar_ort_notices"]
         prefix = "assets/xybrid/onnxruntime"
         self.assertEqual(notices["prefix"], prefix)
-        self.assertCountEqual(notices["srcs"], [
+        self.assertEqual([":ort_notices"], notices["srcs"])
+        shared = targets["ort_notices"]
+        self.assertEqual(["//bindings/apple:__pkg__"], shared["visibility"])
+        self.assertCountEqual(shared["srcs"], [
             f"src/main/{prefix}/LICENSE", f"src/main/{prefix}/ThirdPartyNotices.txt",
         ])
 

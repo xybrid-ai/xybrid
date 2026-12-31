@@ -101,6 +101,8 @@ on:
       # tests (SpeechRuntimeTests) and the manifest that links them.
       - 'Package.swift'
       - 'bindings/apple/**'
+      - 'bindings/kotlin/BUILD.bazel'
+      - 'bindings/kotlin/src/main/assets/xybrid/onnxruntime/**'
       # The gate, the staging tool's entry point, and the helpers the build
       # steps run (bazel-repo-cache runs while the inputs exist).
       - 'tools/scripts/verify_zzz_apple.py'
@@ -265,7 +267,7 @@ jobs:
       # the package's code. always(): a failed step must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
       - name: Synthesize Phonon speech with the macOS release CLI
         if: steps.stage.outputs.staged == 'true'

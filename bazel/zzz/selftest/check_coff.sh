@@ -72,6 +72,22 @@ done
 if grep -q 'Symbol: memcpy ' "$work/raw.imports"; then echo 'fixture did not reproduce interposition' >&2; exit 1; fi
 grep -q 'Symbol: memcpy ' "$work/isolated.imports"
 
+# Clang represents an optional import as a weak alias to absolute zero.
+# Renaming it like the weak memcpy definition would hide a host implementation.
+compile optional <<'EOF'
+__attribute__((weak)) extern int missing(void);
+int call_optional(void) { return missing ? missing() : 0; }
+EOF
+"$nm" -g -P "$work/optional.obj" >"$work/optional"
+grep -q '^missing W ' "$work/optional"
+grep -q '^\.weak\.missing\..* A 0 ' "$work/optional"
+"$ar" rcs "$work/optional.lib" "$work/api.obj" "$work/runtime.obj" "$work/optional.obj"
+if "$isolate" "$objcopy" "$nm" "$readobj" "$work/optional.lib" "$work/api" "$work/bad.lib" 2>"$work/error"; then
+  echo "weak import with an absolute fallback accepted" >&2
+  exit 1
+fi
+grep -q 'weak external fallback has no defining section' "$work/error"
+
 # A directive can bind symbols by name outside the COFF symbol table.
 compile unsafe <<'EOF'
 #pragma comment(linker, "/alternatename:memcpy=other")

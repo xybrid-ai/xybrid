@@ -151,10 +151,10 @@ Actions-wrapper limit. Receivers must still verify the actual service ZIP bytes.
 No raw engine archive, static library, `.rlib`, private receipt or stage directory
 is selected for upload.
 
-The real opt-in packager preserves the nine existing device/ARM-simulator files
-and includes all 14 canonical notices at
-`XybridFFI.xcframework/Notices/zzz/<canonical-path>`, for exactly 23 regular
-members. Both engine inventories and final notice bytes must match the reviewed
+The opt-in packager preserves the nine framework files, llama.cpp's notice
+and both ONNX Runtime texts. It adds all 14 canonical speech notices under
+`XybridFFI.xcframework/Notices/zzz/`, for exactly 26 regular members.
+Both engine inventories and final notice bytes must match the reviewed
 contract. This establishes package structure/notice inclusion, not installed SDK
 behavior, deployment-floor execution, native symbol correctness or speech.
 

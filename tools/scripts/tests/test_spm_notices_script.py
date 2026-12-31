@@ -22,6 +22,8 @@ README = ROOT / "bindings/apple/README.md"
 MARKER = "<!-- spm-notices-script: tools/scripts/tests/test_spm_notices_script.py runs this block -->"
 NOTICES = {
     "llama/NOTICE": b"llama.cpp\n",
+    "onnxruntime/LICENSE": b"MIT\n",
+    "onnxruntime/ThirdPartyNotices.txt": b"ONNX Runtime dependencies\n",
     "zzz/RUNTIME_TERMS.md": b"terms\n",
     "zzz/LICENSES/Zig-MIT.txt": b"zig\n",
 }
