@@ -136,12 +136,14 @@ def wait_for_report(
     timeout_s: float,
     poll_s: float = 2.0,
     started_after: Optional[float] = None,
+    expected_run_id: Optional[str] = None,
 ) -> Path:
     """Poll ``pull()`` until a fresh, finished report lands at ``dest``.
 
     ``pull`` should copy the on-device report to ``dest`` (or raise/return
     without creating it when absent). ``started_after`` (epoch seconds) rejects
-    reports whose ``startedAt`` is older than the launch, catching stale files.
+    reports whose ``startedAt`` is older than the launch. A staged run ID
+    also works when the phone's clock differs from the host's.
     """
     deadline = time.monotonic() + timeout_s
     last_error: Optional[BaseException] = None
@@ -162,6 +164,8 @@ def wait_for_report(
             continue
         try:
             report = load_report(dest)
+            if expected_run_id is not None and report.get("runId") != expected_run_id:
+                raise ReportError("stale report from a different run")
             if "finishedAt" not in report:
                 time.sleep(poll_s)
                 continue

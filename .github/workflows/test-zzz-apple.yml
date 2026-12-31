@@ -19,7 +19,7 @@ name: "CI: zzz Apple XCFramework"
 #   2. The speech XCFramework replaces the package's binary target (local
 #      natives, as build-apple.yml) and SpeechRuntimeTests runs on an arm64
 #      iOS Simulator: Phonon from the registry in batch, streamed and
-#      cancelled, through the public Swift API. The step after it fails
+#      cancelled, through the public Swift API. The test script fails
 #      unless every Phonon test ran to its end (each writes a marker file), so
 #      a skip cannot pass for proof. Kitten TTS 2 needs a local bundle of
 #      private model-store weights and skips here with a notice.
@@ -253,70 +253,10 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP"/zzz-*
 
-      # build-apple.yml's "Stage XCFramework" with the speech zip: its root is
-      # XybridFFI.xcframework/, the path Package.swift's local-natives mode
-      # reads. The flip to local natives is CI-only, never committed.
-      - name: Stage the speech XCFramework for the Swift package
-        if: steps.stage.outputs.staged == 'true'
-        run: |
-          set -euo pipefail
-          DEST="bindings/apple/XCFrameworks"
-          rm -rf "$DEST/XybridFFI.xcframework"
-          mkdir -p "$DEST"
-          unzip -q -o "$RUNNER_TEMP/xcframeworks/speech.zip" -d "$DEST"
-          test -f "$DEST/XybridFFI.xcframework/ios-arm64-simulator/XybridFFI.framework/XybridFFI"
-          ./bindings/apple/scripts/set-natives-mode.sh --set-local
-
-      # Only SpeechRuntimeTests, with build-apple.yml's test flags. xcodebuild
-      # hands the test runner only TEST_RUNNER_-prefixed variables (prefix
-      # stripped): XYBRID_SPEECH=1 runs the tests, XYBRID_CI=1 marks the
-      # registry requests as CI (AGENTS.md), and XYBRID_SPEECH_RESULTS is the
-      # host directory the tests write their markers and WAVs into (the
-      # simulator reads and writes host paths). No Kitten bundle here.
       - name: Synthesize speech through the Swift package (iOS Simulator)
         if: steps.stage.outputs.staged == 'true'
         timeout-minutes: 40
-        run: |
-          set -euo pipefail
-          results="$RUNNER_TEMP/speech-results"
-          rm -rf "$results"
-          mkdir -p "$results"
-          SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"
-          env \
-            TEST_RUNNER_XYBRID_SPEECH=1 \
-            TEST_RUNNER_XYBRID_CI=1 \
-            "TEST_RUNNER_XYBRID_SPEECH_RESULTS=$results" \
-          xcodebuild test \
-            -scheme Xybrid \
-            -destination "platform=iOS Simulator,id=$SIM_ID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -only-testing:XybridTests/SpeechRuntimeTests \
-            -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO
-
-      # A skipped XCTest passes, so xcodebuild's exit code alone cannot tell a
-      # run from a skip. Each test writes <name>.txt last, once its checks
-      # passed (continueAfterFailure is off); every Phonon marker must exist.
-      - name: Require every Phonon test to have run
-        if: steps.stage.outputs.staged == 'true'
-        run: |
-          set -euo pipefail
-          results="$RUNNER_TEMP/speech-results"
-          missing=0
-          for test in phonon-batch phonon-stream phonon-cancel; do
-            if [ -s "$results/$test.txt" ]; then
-              echo "$test: $(cat "$results/$test.txt")"
-            else
-              echo "::error title=$test did not run::SpeechRuntimeTests wrote no $test marker: the test was skipped (XYBRID_SPEECH not forwarded?) or stopped before its end."
-              missing=1
-            fi
-          done
-          if [ -s "$results/kitten-batch.txt" ]; then
-            echo "kitten-batch: $(cat "$results/kitten-batch.txt")"
-          else
-            echo "::notice title=Kitten TTS 2 not run::No Kitten bundle on this runner (TEST_RUNNER_XYBRID_KITTEN_DIR unset): its weights are private model-store assets."
-          fi
-          exit "$missing"
+        run: bindings/apple/scripts/test-speech.sh "$RUNNER_TEMP/xcframeworks/speech.zip"
 
       # Manual runs only: every master push would otherwise publish an
       # engine-linked build of an unreleased pin as a downloadable artifact.

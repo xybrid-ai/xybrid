@@ -25,7 +25,8 @@ export const REQUIRED_STEP_IDS = [
   'release',
 ] as const;
 
-export type StepId = (typeof REQUIRED_STEP_IDS)[number];
+// The Android emulator is x86_64 and older iOS packages have no speech engine.
+export type StepId = (typeof REQUIRED_STEP_IDS)[number] | 'phonon' | 'kitten';
 
 export type StepResult = {
   id: StepId;

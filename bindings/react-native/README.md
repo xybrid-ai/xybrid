@@ -326,6 +326,14 @@ speech.audioBytesBase64; // WAV/PCM, base64
 
 #### Phonon and Kitten TTS 2
 
+Check the installed version with
+`node -p "require('@xybrid/react-native/package.json').version"`.
+The npm release can lag the native SDKs. Version 0.20.0 predates iOS
+speech. Use a package at 0.24.0 or later for both platforms. While npm
+approval is pending, install the matching `xybrid-react-native-<version>.tgz`
+from [the release assets](https://github.com/xybrid-ai/xybrid/releases)
+when available. See the [installed-package and iPhone checks](consumer-smoke/README.md).
+
 The zzz speech engine is linked into the Kotlin SDK's arm64-v8a library on
 Android and, from 0.24.0, into both slices of the XCFramework that
 `pod install` downloads on iOS. So Android arm64-v8a devices, iOS devices and

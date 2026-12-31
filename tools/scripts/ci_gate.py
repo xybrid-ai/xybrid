@@ -329,8 +329,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         # The iOS job compares the example app's XybridNotices.bundle with it.
         "crates/llama-cpp-sys/NOTICE",
         ".github/workflows/build-react-native.yml",
-        # The published-package app; verify-react-native-published.yml runs
-        # it, and no job here builds it.
+        # The installed-package app runs during release preparation and
+        # published-package verification. No job here builds it.
         "!bindings/react-native/consumer-smoke/**",
         "!**.md",
     ],

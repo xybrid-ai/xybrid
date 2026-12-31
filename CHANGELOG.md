@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Linux x86-64-v3. Windows speech requires a custom MSVC build. See the
   [speech guide](docs/sdk/PHONON.md) for notices, supported CPUs and the
   separate Kitten model bundle.
+- Release preparation checks the Swift package and installed React Native
+  tarball on the iOS simulator and preserves that tarball for npm staging.
 
 ### Fixed
 
