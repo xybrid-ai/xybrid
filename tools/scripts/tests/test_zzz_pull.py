@@ -481,6 +481,20 @@ runpy.run_path(script, run_name='__main__')
             self.assertEqual(5, pin.entry["receipt_schema"])
             self.assertEqual(zzz.SCHEMA5_NOTICE_FILES, pin.notices)
 
+    @unittest.skipUnless(os.name == "nt" and sys.version_info >= (3, 13), "requires Windows ACLs")
+    def test_windows_owner_rights_and_explicit_public_grant(self):
+        folder = self.root / "private 测试"
+        folder.mkdir(mode=0o700)
+        probe = folder / "test.txt"
+        probe.touch()
+        zzz.require_private([folder, probe], "not private")
+        subprocess.run(
+            ["icacls.exe", str(probe), "/grant", "*S-1-1-0:(R)"],
+            check=True, capture_output=True,
+        )
+        with self.assertRaisesRegex(zzz.StageError, "not private"):
+            zzz.require_private([folder, probe], "not private")
+
     def test_windows_requires_the_msvc_archive_and_v3_contract(self):
         target = "x86_64-pc-windows-msvc"
         self.use_schema5()

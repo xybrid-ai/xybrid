@@ -343,10 +343,13 @@ foreach ($path in $paths) {
     }
     $sid = [Security.Principal.SecurityIdentifier]
     if ($acl.GetOwner($sid).Value -notin $trusted) { exit 1 }
+    # Python 3.13 mkdir(0700) grants OWNER RIGHTS (S-1-3-4). It refers
+    # to the file's actual owner, which we checked separately above.
     $rules = $acl.GetAccessRules($true, $true, $sid)
     if (!$rules.Count) { exit 1 }
     foreach ($rule in $rules) {
         if ($rule.AccessControlType -eq 'Allow' -and
+            $rule.IdentityReference.Value -ne 'S-1-3-4' -and
             $rule.IdentityReference.Value -notin $trusted) { exit 1 }
     }
 }
