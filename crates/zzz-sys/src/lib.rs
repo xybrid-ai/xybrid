@@ -230,6 +230,9 @@ const _: () = {
 #[cfg(any(feature = "bindings", test))]
 mod api;
 #[cfg(any(feature = "bindings", test))]
+// Only the x86-64 CPU probe has to support the pinned Bazel compiler's
+// unsafe CPUID intrinsic alongside newer compilers where it is safe.
+#[cfg_attr(target_arch = "x86_64", allow(unused_unsafe))]
 mod cpu;
 #[cfg(any(feature = "bindings", test))]
 mod session;

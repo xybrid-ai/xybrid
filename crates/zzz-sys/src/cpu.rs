@@ -69,7 +69,6 @@ fn detect() -> CpuFacts {
 
     // SAFETY: CPUID is guaranteed on x86-64. The pinned Bazel toolchain
     // still marks this intrinsic unsafe, while newer Rust versions do not.
-    #[allow(unused_unsafe)]
     let cpuid = |leaf| unsafe { __cpuid_count(leaf, 0) };
 
     let max_basic = cpuid(0).eax;
