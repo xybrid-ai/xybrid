@@ -334,7 +334,13 @@ $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $trusted = @($user, 'S-1-5-18', 'S-1-5-32-544') # user, SYSTEM, Administrators
 $paths = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
 foreach ($path in $paths) {
-    $acl = Get-Acl -LiteralPath $path
+    # Use the built-in .NET Framework APIs even when launched from pwsh,
+    # whose PSModulePath can shadow Windows PowerShell's security module.
+    $acl = if ([IO.Directory]::Exists($path)) {
+        [IO.Directory]::GetAccessControl($path)
+    } else {
+        [IO.File]::GetAccessControl($path)
+    }
     $sid = [Security.Principal.SecurityIdentifier]
     if ($acl.GetOwner($sid).Value -notin $trusted) { exit 1 }
     $rules = $acl.GetAccessRules($true, $true, $sid)

@@ -65,17 +65,18 @@ fn read_avx_state(leaf1_ecx: u32, read_xcr0: impl FnOnce() -> u64) -> u64 {
 
 #[cfg(target_arch = "x86_64")]
 fn detect() -> CpuFacts {
-    use std::arch::x86_64::{__cpuid, __cpuid_count, _xgetbv};
+    use std::arch::x86_64::{__cpuid_count, _xgetbv};
 
-    let max_basic = __cpuid(0).eax;
-    let leaf1_ecx = if max_basic >= 1 { __cpuid(1).ecx } else { 0 };
-    let leaf7_ebx = if max_basic >= 7 {
-        __cpuid_count(7, 0).ebx
-    } else {
-        0
-    };
-    let extended1_ecx = if __cpuid(0x8000_0000).eax >= 0x8000_0001 {
-        __cpuid(0x8000_0001).ecx
+    // SAFETY: CPUID is guaranteed on x86-64. The pinned Bazel toolchain
+    // still marks this intrinsic unsafe, while newer Rust versions do not.
+    #[allow(unused_unsafe)]
+    let cpuid = |leaf| unsafe { __cpuid_count(leaf, 0) };
+
+    let max_basic = cpuid(0).eax;
+    let leaf1_ecx = if max_basic >= 1 { cpuid(1).ecx } else { 0 };
+    let leaf7_ebx = if max_basic >= 7 { cpuid(7).ebx } else { 0 };
+    let extended1_ecx = if cpuid(0x8000_0000).eax >= 0x8000_0001 {
+        cpuid(0x8000_0001).ecx
     } else {
         0
     };
