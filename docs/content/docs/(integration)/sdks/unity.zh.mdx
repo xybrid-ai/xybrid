@@ -235,7 +235,7 @@ string transcription = model.RunAudio(wavBytes, sampleRate: 16000);
 
 ### Phonon 和 Kitten TTS 2
 
-请选择发行说明中明确支持 Phonon 的 Unity 版本。这些版本的原生插件在 Android arm64-v8a、iOS arm64 真机、Apple Silicon Mac 和 Linux x86-64-v3 上内置 ZZZ。SDK 下载原生插件时会一并下载引擎。首次从注册表加载时会单独下载 Phonon 模型。
+请选择发行说明中明确支持 Phonon 的 Unity 版本。这些版本的原生插件在 Android arm64-v8a、iOS arm64 真机、Apple Silicon Mac、Linux x86-64-v3 和 Windows 10 及以上版本（x86-64-v3）上内置 ZZZ。Windows 需要安装 x64 Visual C++ 运行库。SDK 下载原生插件时会一并下载引擎。首次从注册表加载时会单独下载 Phonon 模型。
 
 ```csharp
 using var loader = Xybrid.ModelLoader.FromRegistry("phonon-31m-en");
@@ -243,7 +243,7 @@ using var model = loader.Load();
 byte[] pcm = model.RunTts("Hello from Xybrid.");
 ```
 
-使用 Kitten TTS 2 时，请改用 `Xybrid.ModelLoader.FromDirectory(kittenDir)` 并提供[已转换的本地模型目录](https://github.com/xybrid-ai/xybrid/tree/master/bindings/unity/Samples~/KittenTts)。两个模型都返回 24 kHz 单声道 PCM16，支持 `RunTtsStreaming`。构建 Player 时，引擎许可文件会自动复制到 `StreamingAssets/Xybrid/Notices/zzz/`。Windows、Android x86_64 和 armeabi-v7a 的预编译插件不包含 ZZZ 引擎。
+使用 Kitten TTS 2 时，请改用 `Xybrid.ModelLoader.FromDirectory(kittenDir)` 并提供[已转换的本地模型目录](https://github.com/xybrid-ai/xybrid/tree/master/bindings/unity/Samples~/KittenTts)。两个模型都返回 24 kHz 单声道 PCM16，支持 `RunTtsStreaming`。构建 Player 时，引擎许可文件会自动复制到 `StreamingAssets/Xybrid/Notices/zzz/`。Android x86_64 和 armeabi-v7a 的预编译插件不包含 ZZZ 引擎。请确认发行说明明确支持 Windows 语音。离线使用或注册表尚未提供 Windows 版本时，可用 `Xybrid.ModelLoader.FromDirectory` 加载 [Phonon GGUF 和元数据](https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/PHONON.md#getting-phonon-31m-en)。
 
 ## 实时转写
 

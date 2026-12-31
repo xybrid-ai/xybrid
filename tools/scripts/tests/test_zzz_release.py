@@ -50,7 +50,7 @@ class SpeechBuildTests(unittest.TestCase):
             outputs = [release.destination(triple, target)
                        for triple, _, targets in builds for target in targets]
             self.assertEqual(len(set(outputs)), len(outputs))
-            self.assertEqual(outputs.count(Path("cli/xybrid")), 1)
+            self.assertEqual(outputs.count(Path("cli/xybrid")), 0 if group == "windows" else 1)
             for triple, config, targets in builds:
                 self.assertIn(triple, pins)
                 self.assertEqual("--config=remote" in config, group == "elf")
@@ -77,6 +77,26 @@ class SpeechBuildTests(unittest.TestCase):
             self.assertEqual((output / "cli/xybrid").read_bytes(), b"linked")
             self.assertTrue((output / "bolt/aarch64-linux-android/libxybrid_bolt.so").is_file())
             self.assertTrue((output / "flutter/x86_64-unknown-linux-gnu/libxybrid_flutter_ffi.so").is_file())
+
+    def test_windows_stages_only_the_msvc_dll(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, RUNNER_TEMP=tmp):
+            out = Path(tmp) / "sdks-windows"
+            dll = Path(tmp) / "xybrid_bolt.dll"
+            dll.write_bytes(release.android.MARKER)
+            with (contextlib.redirect_stdout(io.StringIO()),
+                  patch.object(release.subprocess, "run") as build,
+                  patch.object(release.subprocess, "check_output", return_value=str(dll)) as query):
+                release.build("windows", out)
+                release.verify("windows", out)
+            flags = build.call_args.args[0][2:-1]
+            self.assertIn("--config=windows-msvc", flags)
+            self.assertIn("--//:tts_zzz=true", flags)
+            self.assertEqual(query.call_args.args[0], [
+                "tools/scripts/bazel-output.sh", "--ext", "dll", release.BOLT + "cdylib", *flags])
+            staged = out / "bolt/x86_64-pc-windows-msvc/xybrid_bolt.dll"
+            staged.with_suffix(".dll.lib").touch()
+            with self.assertRaisesRegex(ValueError, "unexpected file set"):
+                release.verify("windows", out)
 
     def test_only_checked_final_files_can_leave_the_build_job(self):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(release, "check_binary") as check,
@@ -165,7 +185,7 @@ class LicenseTests(unittest.TestCase):
 
     def test_notices_keep_every_byte_and_original_licenses(self):
         archive = self.archive(self.data)
-        dest = self.root / "notices"
+        dest = self.root / "engine-notices"
         release.stage_notices(archive, dest)
         self.assertEqual({str(f.relative_to(dest)): f.read_bytes()
                           for f in dest.rglob("*") if f.is_file()}, self.data)

@@ -306,9 +306,9 @@ still links the unmodified archive. See `crates/zzz-sys/README.md`.
 
 **Additional release binaries** use `tools/scripts/zzz_release.py` inside
 the same two trusted jobs. Build Android covers standalone Android arm64
-and Linux x86_64. Build XCFramework covers arm64 iOS devices, the arm64
+and Linux x86_64 plus the Windows x64 Unity DLL. Build XCFramework covers arm64 iOS devices, the arm64
 simulator (Flutter) and macOS arm64. Only verified final libraries and CLI
-executables go to other jobs. Windows packages omit ZZZ. Packaging jobs
+executables go to other jobs. Windows CLI and Flutter omit ZZZ. Packaging jobs
 verify the fourteen notices from the Android zip and include them in the
 Flutter plugin's generated `NOTICES`, the Unity bundles, the Python wheels
 and the CLI's `.NOTICE`. Never commit generated notices or model weights.

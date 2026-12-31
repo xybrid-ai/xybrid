@@ -164,7 +164,8 @@ Debug.Log($"Inference completed in {result.LatencyMs}ms");
 
 Choose a release that lists Phonon in its Unity release notes.
 The native bundles include ZZZ on Android arm64-v8a, iOS
-arm64 devices, Apple Silicon Macs and Linux x86-64-v3. The SDK downloads
+arm64 devices, Apple Silicon Macs, Linux x86-64-v3 and Windows 10+
+x86-64-v3. Windows requires the x64 Visual C++ runtime. The SDK downloads
 the engine with the native plugin. Your first registry load downloads the
 Phonon model separately.
 
@@ -179,7 +180,10 @@ For Kitten TTS 2, replace the loader with
 [converted local bundle](https://github.com/xybrid-ai/xybrid/tree/master/bindings/unity/Samples~/KittenTts).
 Both models return mono 24 kHz PCM16 and support `RunTtsStreaming`. The player
 build copies the engine terms into `StreamingAssets/Xybrid/Notices/zzz/`.
-The Windows, Android x86_64 and armeabi-v7a packages omit ZZZ.
+The Android x86_64 and armeabi-v7a packages omit ZZZ. On Windows,
+use a release that lists Windows speech. For offline use or if the registry
+does not yet offer the Windows variant, use `Xybrid.ModelLoader.FromDirectory`
+with the [Phonon GGUF and metadata](https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/PHONON.md#getting-phonon-31m-en).
 
 ### Phoneme Timings for Lip Sync
 

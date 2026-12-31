@@ -131,9 +131,8 @@ jobs:
   build-unity-windows:
     name: Build Unity native (Windows)
     needs: [check-version]
-    # No Windows runner: the DLL is cross-compiled MSVC-ABI on Linux RBE
-    # workers by //bazel/toolchains/windows_msvc, the same toolchain the
-    # shipped Flutter windows native uses. Mirrors build-unity-linux below.
+    # Releases use the verified MSVC DLL from the trusted build. Manual
+    # rehearsals cross-compile without private inputs.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,12 +140,14 @@ jobs:
           submodules: true
 
       - name: Free disk space
+        if: inputs.release_tag == ''
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force || true
 
       - name: Configure BuildBuddy remote config
+        if: inputs.release_tag == ''
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: tools/scripts/write-buildbuddy-rc.sh remote
@@ -155,11 +156,13 @@ jobs:
       # permanently and its only mirror throttles Actions runners. Analyzed on
       # every target platform, not just Apple ones — see the action.
       - name: Cache the pinned macOS SDK
+        if: inputs.release_tag == ''
         uses: ./.github/actions/bazel-repo-cache
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
       - name: Build + stage Windows native (Bazel)
+        if: inputs.release_tag == ''
         run: |
           set -euo pipefail
           remote_args=()
@@ -171,6 +174,19 @@ jobs:
           echo "Bazel output: $LIB"
           python3 tools/scripts/stage_unity_native.py --lib "$LIB" --target x86_64-pc-windows-msvc
 
+      - name: Download the checked Windows speech DLL
+        if: inputs.release_tag != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unity-windows-bolt
+          path: ${{ runner.temp }}/bolt
+
+      - name: Stage the release Bolt library
+        if: inputs.release_tag != ''
+        run: |
+          python3 tools/scripts/stage_unity_native.py \
+            --lib "$RUNNER_TEMP/bolt/xybrid_bolt.dll" --target x86_64-pc-windows-msvc
+
       - name: Stage ONNX Runtime (Windows)
         run: python3 tools/scripts/stage_unity_desktop_ort.py windows bindings/unity/Runtime/Plugins/Windows
 
@@ -178,6 +194,8 @@ jobs:
       # DLL has no debug sections, only a reference to a .pdb we never ship),
       # unlike the cargo/MSVC build this replaces.
       - name: Verify deployed libraries
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           echo "Windows plugin directory:"
@@ -186,12 +204,14 @@ jobs:
           test -f "$PLUGINS/xybrid_bolt.dll"
           test -f "$PLUGINS/onnxruntime.dll"
           test -f "$PLUGINS/onnxruntime.dll.meta"
-          # The linux job ctypes-loads its ORT here; a Windows DLL cannot be
-          # loaded on this host, so check the format instead. The bolt DLL is
-          # load-tested for real by bazel-windows-msvc-smoke in bazel.yml.
+          # The packaged release runs on Windows after the ZIP is built.
           file "$PLUGINS/onnxruntime.dll" | grep -q 'PE32+.*x86-64' || { echo "ORT is not a PE32+ x86-64 DLL"; exit 1; }
           file "$PLUGINS/xybrid_bolt.dll" | grep -q 'PE32+.*x86-64' || { echo "bolt is not a PE32+ x86-64 DLL"; exit 1; }
-          python3 tools/scripts/zzz_release.py check-binary --without-speech "$PLUGINS/xybrid_bolt.dll"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            python3 tools/scripts/zzz_release.py check-binary "$PLUGINS/xybrid_bolt.dll"
+          else
+            python3 tools/scripts/zzz_release.py check-binary --without-speech "$PLUGINS/xybrid_bolt.dll"
+          fi
           # Unity reaches the native purely through P/Invoke, so the export
           # table IS the contract — assert every EntryPoint the C# declares.
           # vcruntime140_1.dll (the x64 C++ exception handler, pulled in since
@@ -720,7 +740,7 @@ jobs:
             # All five bundles include ORT, statically on Apple platforms.
             mkdir -p "$SRC/Notices/onnxruntime"
             cp "$ORT_NOTICES"/{LICENSE,ThirdPartyNotices.txt} "$SRC/Notices/onnxruntime/"
-            if [[ -n "$RELEASE_TAG" && "$KEY" != windows ]]; then
+            if [[ -n "$RELEASE_TAG" ]]; then
               python3 tools/scripts/zzz_release.py notices \
                 "$RUNNER_TEMP/android/xybrid-android-${RELEASE_TAG}.zip" "$SRC/Notices/zzz"
             fi
@@ -733,7 +753,7 @@ jobs:
             for file in LICENSE ThirdPartyNotices.txt; do
               unzip -p "dist/$ASSET" "$DIR/Notices/onnxruntime/$file" | cmp "$ORT_NOTICES/$file" -
             done
-            if [[ -n "$RELEASE_TAG" && "$KEY" != windows ]]; then
+            if [[ -n "$RELEASE_TAG" ]]; then
               python3 tools/scripts/zzz_release.py check-notices "dist/$ASSET" "$DIR/Notices/zzz/"
             fi
             SHA=$(shasum -a 256 "dist/$ASSET" | awk '{print $1}')
@@ -775,3 +795,25 @@ jobs:
           path: dist/xybrid-unity-native*
           retention-days: 3
           if-no-files-found: error
+
+  windows-speech:
+    name: Run packaged Unity speech on Windows x64
+    needs: package-unity
+    if: inputs.release_tag != ''
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unity-native-bundles
+          path: dist
+      - name: Exercise the exact resolver bundle through Unity C#
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $zip = "dist/xybrid-unity-native-windows-$env:RELEASE_TAG.zip"
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/consumer"
+          ./tools/scripts/test-unity-windows-speech.ps1 -PluginDir "$env:RUNNER_TEMP/consumer/Windows"

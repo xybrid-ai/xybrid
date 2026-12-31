@@ -20,7 +20,7 @@ for your package. On npm, approval can lag the GitHub release.
 | [Swift](../../bindings/apple/README.md#speech-phonon--kitten-tts-2) | iOS 16+ arm64 device and simulator since 0.24.0 | Add the [SwiftPM copy phase](../../bindings/apple/README.md#third-party-notices) |
 | [React Native](../../bindings/react-native/README.md#phonon-and-kitten-tts-2) | Same Android AAR and iOS XCFramework. iOS requires npm package 0.24.0+ | The pod copies `XybridNotices.bundle/Notices/` on iOS |
 | [Flutter](../../bindings/flutter/README.md) | Android 10+ arm64, iOS 16+ arm64 device and simulator, macOS 14+ arm64, Linux x86-64-v3 | The pub.dev package's `NOTICES` enters Flutter's app license registry |
-| [Unity](../../bindings/unity/README.md) | Same as Flutter except iOS is device only | The player build adds `StreamingAssets/Xybrid/Notices/zzz/` |
+| [Unity](../../bindings/unity/README.md) | Android 10+ arm64, iOS 16+ arm64 device, macOS 14+ arm64, Linux x86-64-v3 and Windows 10+ x86-64-v3 | The player build adds `StreamingAssets/Xybrid/Notices/zzz/` |
 | [Python wheels](../../bindings/python/README.md) | CPython 3.10–3.14 on macOS 14+ arm64 and Linux x86-64-v3 with glibc 2.28+ | Preserve `xybrid/notices/` including the ONNX Runtime terms on Linux |
 | [CLI](../../crates/xybrid-cli/README.md) | macOS arm64 and Linux x86-64-v3 | Keep the release's matching `.NOTICE` sidecar |
 
@@ -35,7 +35,7 @@ requires glibc 2.28 or newer. A linked SDK can require a newer OS.
 
 Default source builds leave `tts-zzz` off. The pinned rc.12 engine also
 supports Linux ARM64 (glibc 2.28+) and Windows x86_64 (Windows 10+, MSVC)
-for custom builds. **No prebuilt Windows package includes ZZZ.** Follow the
+for custom builds. On Windows only Unity ships the engine. Follow the
 [Windows build and offline test](../../crates/zzz-sys/README.md#windows-x86_64)
 and load a converted local bundle with `ModelLoader::from_directory`.
 Both Linux and Windows x86_64 require an x86-64-v3 CPU. On older CPUs the
@@ -70,9 +70,10 @@ signed iPhone build and the installed npm tarball.
 
 Before creating a draft, release preparation also checks audible PCM and
 stream completion in an installed Flutter Linux app, the extracted Unity
-Linux bundle through C#, and each desktop wheel. It verifies the WAV
-from each stripped desktop CLI. These Linux and simulator checks do not
-establish physical-device coverage.
+Linux and Windows x64 bundles through C#, and each desktop wheel. It verifies
+the WAV from each stripped desktop CLI. The Windows job uses the pinned
+public Phonon GGUF and the DLLs from the release ZIP. It runs under .NET
+on Windows Server 2025, outside the Unity Editor.
 
 ### Verified Phonon installs
 
@@ -173,6 +174,8 @@ tokenizer and voices.
   its arm64-v8a library only, and from 0.24.0 the iOS XCFramework (Swift and
   React Native) from both slices. The new Flutter, Unity, Python and CLI
   release binaries advertise it on the supported platforms above.
+  Windows Unity uses `windows-x86_64`. Until the registry serves that key,
+  use the local bundle below with `Xybrid.ModelLoader.FromDirectory`.
 
   ```rust,ignore
   let model = ModelLoader::from_registry("phonon-31m-en").load()?;

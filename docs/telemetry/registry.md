@@ -322,7 +322,7 @@ ships the speech engine, and so, from 0.24.0, do both slices of
 the iOS XCFramework that Swift Package Manager and React Native on iOS install.
 Release preparation also enables it for Flutter, Unity, Python
 wheels and the CLI on [supported targets](../sdk/PHONON.md#prebuilt-packages).
-Windows MSVC and Linux ARM64 support custom speech builds only. On Linux
+Unity ships the Windows MSVC engine. Linux ARM64 requires a custom build. On Linux
 and Windows x86_64, CPUs without x86-64-v3 omit the ZZZ backends even
 with the engine linked.
 

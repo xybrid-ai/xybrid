@@ -154,7 +154,10 @@ def audit(
         lines.append("FAIL: required exports missing: " + ", ".join(missing))
     if missing_imports:
         lines.append("FAIL: required imports missing: " + ", ".join(missing_imports))
-    failed = bool(forbidden or unexpected or missing or missing_imports)
+    engine_exports = any(name.startswith("zzz_embed_") for name in export_set)
+    if engine_exports:
+        lines.append("FAIL: private speech engine API exported")
+    failed = bool(forbidden or unexpected or missing or missing_imports or engine_exports)
     if not failed:
         lines.append(
             f"OK: import table is Windows-system-only; {len(required_exports)} "

@@ -86,7 +86,7 @@ namespace Xybrid.Editor
             var zzz = Path.Combine(root, "zzz");
             // A locally staged library may have a version-only marker.
             // Always copy its notices if present.
-            if (platform != "windows" && (speech || Directory.Exists(zzz)))
+            if (speech || Directory.Exists(zzz))
             {
                 files.Add(Path.Combine(zzz, "RUNTIME_TERMS.md"));
                 files.Add(Path.Combine(zzz, "THIRD_PARTY_NOTICES.md"));
