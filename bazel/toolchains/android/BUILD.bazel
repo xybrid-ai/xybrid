@@ -1,11 +1,9 @@
 """The Android API-level floor as a platform constraint, and the API-29 NDK toolchain.
 
 Every Bazel Android native builds with `@androidndk` at API 28 (Android 9),
-except the Kotlin AAR's arm64 slice: its platform,
-`//bazel/ggml:android_arm64_cpu_variants`, carries `:api29`, and the toolchain
-below compiles and links it with `@androidndk_api29`, the same pinned NDK at
-API 29 (Android 10). The AAR's armeabi-v7a / x86_64 slices, the Flutter
-precompiled libraries and the Unity plugin keep the default `:api28`.
+except the arm64 libraries shipped by Kotlin, React Native, Flutter and Unity.
+These use the same NDK at API 29 (Android 10). Only the Kotlin AAR uses
+`//bazel/ggml:android_arm64_cpu_variants` and dynamic llama.cpp.
 
 Registered in MODULE.bazel BEFORE `@androidndk//:all`. Those toolchains
 constrain only os + cpu, so they also match an `:api29` platform; registration
@@ -31,6 +29,14 @@ constraint_value(
 constraint_value(
     name = "api29",
     constraint_setting = ":android_api",
+    visibility = ["//visibility:public"],
+)
+
+# This platform must not inherit the AAR's ggml CPU-variant constraint.
+platform(
+    name = "arm64_api29",
+    constraint_values = [":api29"],
+    parents = ["@rules_rs//rs/platforms:aarch64-linux-android"],
     visibility = ["//visibility:public"],
 )
 

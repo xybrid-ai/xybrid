@@ -195,9 +195,9 @@ jobs:
       #  (a) armeabi-v7a and x86_64 have no path to zzz-sys under the flag. The
       #      same query on the Windows GNU cdylib must find one, so (a) cannot pass
       #      vacuously.
-      #  (b) the AAR and the Linux and macOS Bolt libraries must select
-      #      their isolated engine. Without staged inputs, analysis fails
-      #      with repositories.bzl's message.
+      #  (b) the AAR, standalone Android arm64 libraries, and desktop
+      #      packages must each require their own isolated engine. Without
+      #      staged inputs, analysis fails with repositories.bzl's message.
       #  (c) Windows GNU remains incompatible. Only the separate MSVC
       #      platform has a pinned slice for opt-in builds.
       #  (d) isolated fake engines for Android and Linux must expose only
@@ -261,9 +261,17 @@ jobs:
               "$@" "$target"
           }
           bolt=//crates/xybrid-bolt:xybrid_bolt_cdylib
-          require_engine linux "$bolt" -c opt
+          flutter=//bindings/flutter/rust:xybrid_flutter_ffi
+          for target in "$bolt" "${flutter}_cdylib"; do
+            require_engine android "$target" --config=android-arm64
+          done
+          for target in "$bolt" "${flutter}_cdylib"; do
+            require_engine linux "$target" -c opt
+          done
           # On Linux, macos-metal can fail toolchain resolution before Bazel reports the missing slice.
-          require_engine macos "$bolt" --config=macos -c opt
+          for target in "$bolt" "${flutter}_staticlib"; do
+            require_engine macos "$target" --config=macos -c opt
+          done
           # (a)'s positive control, then (c)
           path=$(zzz_sys_path //crates/xybrid-bolt:xybrid_bolt_cdylib --config=windows)
           grep -q '^//crates/zzz-sys:xybrid_zzz_sys ' <<<"$path" || {
@@ -489,9 +497,8 @@ jobs:
           bazelisk build --config=remote --config=android-x86_64 \
             //bindings/flutter/rust:xybrid_flutter_ffi_cdylib
 
-      # The Unity Android natives are otherwise built only by build-unity.yml,
-      # which runs after a release is tagged. Keep their static C++ runtime a
-      # standing gate: stage each ABI as the release does and run the verifier
+      # Unity release preparation uses these same targets with speech on arm64.
+      # Check their static C++ runtime by staging each ABI and running the verifier
       # (no libc++_shared.so, no C++ runtime imports or exports, bionic still
       # dynamic, 16 KB alignment). Same cache-shared Rust graph as above.
       - name: Build + verify Unity android natives on RBE (3 ABIs)

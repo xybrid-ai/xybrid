@@ -1,0 +1,193 @@
+"""Build the additional speech SDKs inside release-prep's two trusted jobs.
+
+Only final native libraries cross the job boundary. Packaging
+jobs take the notices from the already gated Android distribution zip. They
+never need an engine archive, a receipt, or access to the private repository.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import zipfile
+
+import verify_zzz_android as android
+import verify_zzz_apple as apple
+
+ROOT = Path(__file__).resolve().parents[2]
+NOTICES = android.PULL.SCHEMA5_NOTICE_FILES
+FLUTTER = "//bindings/flutter/rust:xybrid_flutter_ffi_"
+BOLT = "//crates/xybrid-bolt:xybrid_bolt_"
+
+# One invocation per configuration. No AAR-specific ggml modules here.
+BUILDS = {
+    "apple": (
+        ("aarch64-apple-ios", ("--config=ios", "--config=flutter-precompile"),
+         (FLUTTER + "staticlib", BOLT + "staticlib")),
+        ("aarch64-apple-ios-sim", ("--config=ios-sim", "--config=flutter-precompile"),
+         (FLUTTER + "staticlib",)),
+        ("aarch64-apple-darwin", ("--config=macos-metal", "-c", "opt"),
+         (BOLT + "cdylib",)),
+        ("aarch64-apple-darwin", ("--config=macos-metal", "-c", "opt", "--config=flutter-precompile"),
+         (FLUTTER + "staticlib",)),
+    ),
+    "elf": (
+        ("aarch64-linux-android", ("--config=remote", "--config=android-arm64"),
+         (BOLT + "cdylib",)),
+        ("aarch64-linux-android", ("--config=remote", "--config=android-arm64", "--config=flutter-precompile"),
+         (FLUTTER + "cdylib",)),
+        ("x86_64-unknown-linux-gnu", ("--config=remote", "-c", "opt"),
+         (BOLT + "cdylib",)),
+        ("x86_64-unknown-linux-gnu", ("--config=remote", "-c", "opt", "--config=flutter-precompile"),
+         (FLUTTER + "cdylib",)),
+    ),
+}
+
+
+def destination(triple: str, label: str) -> Path:
+    if label.startswith(FLUTTER):
+        name = "libxybrid_flutter_ffi.a" if "-apple-" in triple else "libxybrid_flutter_ffi.so"
+        return Path("flutter", triple, name)
+    suffix = "dylib" if triple.endswith("darwin") else "a" if triple.endswith("-ios") else "so"
+    return Path("bolt", triple, f"libxybrid_bolt.{suffix}")
+
+
+def build(group: str, out: Path) -> None:
+    inputs = Path(os.environ["RUNNER_TEMP"]) / "zzz-inputs"
+    out.mkdir(mode=0o700)
+    for triple, config, targets in BUILDS[group]:
+        flags = [*config, "--//:tts_zzz=true", f"--repo_env=XYBRID_ZZZ_PREBUILT_DIR={inputs}",
+                 f"--repo_env=XYBRID_ZZZ_PYTHON={sys.executable}"]
+        subprocess.run(["bazelisk", "build", *flags, *targets], cwd=ROOT, check=True)
+        for target in targets:
+            # Resolve before the next configuration moves bazel-bin.
+            source = subprocess.check_output(
+                ["tools/scripts/bazel-output.sh", target, *flags], cwd=ROOT, text=True).strip()
+            dest = out / destination(triple, target)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / source, dest)
+
+
+def check_binary(path: Path, speech: bool, *, android_arm64: bool = False) -> None:
+    """Check the runtime in the linked result, including stripped binaries."""
+    if android_arm64 and path.suffix != ".so":
+        raise ValueError("expected an Android arm64 shared library")
+    if not path.stat().st_size or android.contains(path, android.MARKER) != speech:
+        raise ValueError(f"{path.name}: incorrect tts-zzz runtime for this platform")
+    if path.suffix == ".a":
+        apple.check_library("nm", path.parent.name, path, speech)
+    elif path.suffix == ".so":
+        readelf = android.Readelf("readelf")
+        dynsym = readelf(path, "--dyn-syms")
+        if "zzz_embed_" in dynsym:
+            raise ValueError(f"{path.name}: engine API escapes the shared library")
+        if android_arm64:
+            headers = readelf(path, "-h", "-l", "-d")
+            relocations = readelf(path, "-r")
+            if (not android.has_tls(headers) or android.has_static_tls_flag(headers)
+                    or android.static_tls_relocations(relocations) or android.missing_canary(dynsym)):
+                raise ValueError(f"{path.name}: unsafe Android TLS or missing bionic imports")
+            if android.ELF.parse_machine(headers) not in android.ELF.ABI_MACHINES[android.SPEECH_ABI]:
+                raise ValueError(f"{path.name}: expected Android arm64")
+    elif path.suffix == ".dylib":
+        if b"_zzz_embed_" in subprocess.check_output(["nm", "-gj", "--no-llvm-bc", path]):
+            raise ValueError(f"{path.name}: engine API escapes the shared library")
+
+
+def verify(group: str, out: Path) -> None:
+    """Fail on extra files, including staged private inputs or Bazel symlinks."""
+    expected = {destination(triple, label)
+                for triple, _, labels in BUILDS[group] for label in labels}
+    paths = list(out.rglob("*"))
+    if (out.is_symlink() or any(p.is_symlink() for p in paths)
+            or any(not p.is_file() for p in paths if not p.is_dir())
+            or {p.relative_to(out) for p in paths if not p.is_dir()} != expected):
+        raise ValueError(f"unexpected file set in {group} SDK output")
+    for rel in sorted(expected):
+        check_binary(out / rel, True, android_arm64="aarch64-linux-android" in rel.parts)
+        print(f"{rel}: speech runtime linked")
+
+
+def notices(archive: Path, prefix: str) -> dict[str, bytes]:
+    """Read only the fourteen pinned paths. Never extract arbitrary ZIP entries."""
+    result = {}
+    with zipfile.ZipFile(archive) as package:
+        entries = [entry for entry in package.infolist()
+                   if entry.filename.startswith(prefix) and not entry.is_dir()]
+        if len(entries) != len(NOTICES):
+            raise ValueError("unexpected speech notice count")
+        for entry in entries:
+            name = entry.filename[len(prefix):]
+            if name not in NOTICES or name in result or entry.file_size > android.MAX_NOTICE:
+                raise ValueError("unexpected, duplicate or oversized speech notice")
+            data = package.read(entry)
+            if hashlib.sha256(data).hexdigest() != NOTICES[name]:
+                raise ValueError(f"incorrect speech notice: {name}")
+            result[name] = data
+    return result
+
+
+def stage_notices(archive: Path, dest: Path) -> None:
+    for name, data in notices(archive, android.NOTICE_ROOT).items():
+        output = dest / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(data)
+
+
+def combined_notices(archive: Path, dest: Path) -> None:
+    """Ship the original SDK licenses together with every engine notice.
+
+    Flutter prefers NOTICES over LICENSE and includes it in the app's
+    LicenseRegistry. Keep it as one entry so repeated license texts survive
+    Flutter's deduplication.
+    """
+    package = ROOT / "bindings/flutter"
+    original = (package / "LICENSE").read_bytes() + b"\n\n" + (package / "NOTICE").read_bytes()
+    contents = bytearray(original)
+    for name, data in sorted(notices(archive, android.NOTICE_ROOT).items()):
+        contents.extend(f"\n\n----- zzz/{name} -----\n\n".encode())
+        contents.extend(data)
+    dest.write_bytes(contents)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="operation", required=True)
+    for operation in ("build", "verify"):
+        cmd = commands.add_parser(operation)
+        cmd.add_argument("group", choices=BUILDS)
+        cmd.add_argument("out", type=Path)
+    for operation in ("notices", "flutter-notices", "check-notices"):
+        cmd = commands.add_parser(operation)
+        cmd.add_argument("archive", type=Path)
+        if operation != "check-notices":
+            cmd.add_argument("dest", type=Path)
+        else:
+            cmd.add_argument("prefix")
+    cmd = commands.add_parser("check-binary")
+    cmd.add_argument("path", type=Path)
+    mode = cmd.add_mutually_exclusive_group()
+    mode.add_argument("--without-speech", action="store_true")
+    mode.add_argument("--android-arm64", action="store_true",
+                      help="Also require native TLS and bionic imports in the Android speech library")
+    args = parser.parse_args()
+    if args.operation == "build":
+        build(args.group, args.out)
+    elif args.operation == "verify":
+        verify(args.group, args.out)
+    elif args.operation == "check-binary":
+        check_binary(args.path, not args.without_speech, android_arm64=args.android_arm64)
+    elif args.operation == "flutter-notices":
+        combined_notices(args.archive, args.dest)
+    elif args.operation == "notices":
+        stage_notices(args.archive, args.dest)
+    else:
+        notices(args.archive, args.prefix)
+
+
+if __name__ == "__main__":
+    main()

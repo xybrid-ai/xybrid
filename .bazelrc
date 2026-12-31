@@ -29,7 +29,8 @@ common --@rules_python//python/config_settings:bootstrap_impl=script
 # Android per-ABI target configs (shipping semantics: opt + the toolchain's
 # per-triple flags — +fp16 lives on the rust toolchain in MODULE.bazel now, so
 # it also applies under build-graph transitions, not just these configs).
-build:android-arm64 --platforms=@rules_rs//rs/platforms:aarch64-linux-android
+# Standalone Flutter and Unity libraries use API 29, with static llama.cpp.
+build:android-arm64 --platforms=//bazel/toolchains/android:arm64_api29
 build:android-arm64 --compilation_mode=opt
 build:android-armv7 --platforms=@rules_rs//rs/platforms:armv7-linux-androideabi
 build:android-armv7 --compilation_mode=opt

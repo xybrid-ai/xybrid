@@ -206,7 +206,7 @@ Cut, validate, publish and announce a release.
 | [`release-prep.yml`](release-prep.yml) | Release: Prepare | push to `release/v*`, workflow_dispatch | attestations, contents, id-token, pull-requests | Release step 1: build every artifact on a release/v* branch, create the draft release, open the release PR. |
 | [`release-publish.yml`](release-publish.yml) | Release: Publish | pull_request (closed) to `master`, workflow_dispatch | contents, id-token | Release step 2: when the release PR merges, publish the release and the language packages. |
 | [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on current Expo by running FunctionGemma in Release apps on an Android emulator and an iOS Simulator; weekly against npm latest. |
-| [`build-unity.yml`](build-unity.yml) | Release: Unity bundles | push of tags `v*`, workflow_dispatch | contents | On a v* tag, build the Unity native libraries for every platform and upload the bundles to the release. |
+| [`build-unity.yml`](build-unity.yml) | Release: Unity bundles | called by `release-prep.yml`, workflow_dispatch | none | Package all Unity native bundles for the release draft, or rehearse without private engine inputs on a manual run. |
 
 ### Security
 
@@ -374,11 +374,12 @@ It reads the runs and the head again after the draft, and fails if either
 changed. A pass describes that moment: queue the release PR right after it,
 and re-run nothing on the branch in between. A dry-run dispatch never touches the draft, but it
 shares the branch's concurrency group and can cancel the run that would. When
-the head's own run failed or was cancelled, the script names it and how to
-recover: `gh run rerun <run-id> --failed` while the run's artifacts last (the
-Android zip and the XCFramework expire after three days), and otherwise a new
-commit on the branch (an empty one is enough), because a full re-run starts again from the
-run's original commit and its checksum push is then rejected.
+the head's own run failed or was cancelled, the script names it and explains
+how to recover. Use `gh run rerun <run-id> --failed` while the artifacts last.
+All artifacts linked with the speech engine expire
+after three days. After that, push a new commit on the branch (an empty one
+is enough). A full re-run starts from the run's original commit and its
+checksum push is then rejected.
 
 Master moves only through the queue, so the coordinator holds it for a
 release: (1) stop queueing and let the queue drain, (2) merge master into
@@ -417,12 +418,12 @@ are in [docs/development/llamacpp-updates.md](../../docs/development/llamacpp-up
 draft release, opens the release PR) and `release-dryrun.yml` (version sync,
 changelog, pub.dev and Kotlin dry-runs; it builds no artifacts and does not
 exercise prep or publish). Merging the release PR starts `release-publish.yml`,
-which publishes the release and the language packages. Two steps re-dispatch by
-file name. pub.dev accepts only a dispatch from the tag, so publish re-runs
-itself with `flutter_only`. `build-unity.yml` triggers on `push: tags: v*`,
-which a tag created with `GITHUB_TOKEN` does not fire, so publish dispatches it.
-Both need `RELEASE_PAT`; without it the job summary prints the
-`gh workflow run` command. `release-notify.yml` announces on the
+which publishes the release and the language packages. pub.dev accepts only a
+dispatch from the tag, so publish re-runs itself with `flutter_only`. This
+needs `RELEASE_PAT`. Without it the job summary prints the command.
+Release preparation calls `build-unity.yml` to assemble the five plug-in
+bundles and manifest before the draft. Its manual run rehearses packaging
+without speech and uploads no release assets. `release-notify.yml` announces on the
 `release: published` event. The full flow is in [AGENTS.md](../../AGENTS.md),
 Releases.
 
@@ -475,6 +476,11 @@ A push runs it on `macos-26`; its `runner` dispatch input also offers
 build and the gate under the release toolchain before a release branch is cut.
 Dispatching it on `master` uploads the speech XCFramework for on-device testing
 (kept one day).
+
+**Other speech packages.** The same two trusted jobs build Flutter and Unity
+libraries. Packaging jobs run the [installed speech checks](../../docs/sdk/PHONON.md#check-an-installed-package)
+before a draft. They get the notices from the verified Android zip. No
+other job needs the private archives.
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on

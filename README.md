@@ -124,7 +124,7 @@ dependencies:
   xybrid_flutter: ^0.25.1
 ```
 
-The plugin needs iOS 16.0, macOS 14.0 and Android 9 (API 28) or later; the [Flutter guide](https://docs.xybrid.dev/en/docs/sdks/flutter#requirements) shows how to raise your app's minimums.
+Target iOS 16.0, macOS 14.0 and Android 10 (API 29) or later. The [Flutter guide](https://docs.xybrid.dev/en/docs/sdks/flutter#requirements) shows how to raise your app's minimums.
 
 **Run a model:**
 
@@ -231,7 +231,7 @@ Or add `https://package.openupm.com` as a scoped registry for scope `ai.xybrid`.
 https://github.com/xybrid-ai/xybrid.git?path=/bindings/unity
 ```
 
-Native libraries download automatically on import. See the
+Native libraries download automatically on import. Set the Android player minimum to API 29 or later. See the
 [Unity SDK guide](https://docs.xybrid.dev/en/docs/sdks/unity) for details.
 
 **Run a model:**

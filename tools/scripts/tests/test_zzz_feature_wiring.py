@@ -107,6 +107,7 @@ ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE,
 EXPECTED = {
     "aarch64-linux-android": ANDROID_ENGINE,
     "//bazel/ggml:android_arm64_cpu_variants": ANDROID_ENGINE,
+    "//bazel/toolchains/android:arm64_api29": ANDROID_ENGINE,
     "armv7-linux-androideabi": NO_SPEECH,
     "x86_64-linux-android": NO_SPEECH,
     "i686-linux-android": INCOMPATIBLE,
@@ -277,16 +278,18 @@ def resolve(model, value, constraints, flags):
 
 
 def platform_constraints():
-    """Constraint sets per platform, including the AAR's arm64 child platform."""
+    """Constraint sets per platform, including both Android 10 arm64 platforms."""
     platforms = {triple: frozenset(values) for triple, values in RULES_RS_PLATFORMS.items()}
-    ggml = {}
-    exec_build("bazel/ggml/BUILD.bazel", platform=lambda **kw: ggml.update({kw["name"]: kw}),
-               constraint_setting=lambda **kw: None, constraint_value=lambda **kw: None,
-               config_setting=lambda **kw: None)
-    child = ggml["android_arm64_cpu_variants"]
-    parent = child["parents"][0].rsplit(":", 1)[1]
-    platforms["//bazel/ggml:android_arm64_cpu_variants"] = platforms[parent] | {
-        canonical(value, "//bazel/ggml") for value in child["constraint_values"]}
+    for package, name in (("bazel/ggml", "android_arm64_cpu_variants"),
+                          ("bazel/toolchains/android", "arm64_api29")):
+        children = {}
+        exec_build(package + "/BUILD.bazel", platform=lambda **kw: children.update({kw["name"]: kw}),
+                   constraint_setting=lambda **kw: None, constraint_value=lambda **kw: None,
+                   config_setting=lambda **kw: None, package=lambda **kw: None, toolchain=lambda **kw: None)
+        child = children[name]
+        parent = child["parents"][0].rsplit(":", 1)[1]
+        platforms[f"//{package}:{name}"] = platforms[parent] | {
+            canonical(value, "//" + package) for value in child["constraint_values"]}
     return platforms
 
 

@@ -488,6 +488,7 @@ class ContractTests(unittest.TestCase):
 WORKFLOWS = ROOT / ".github/workflows"
 SPEECH_TESTS = ROOT / "bindings/apple/Tests/XybridTests/SpeechRuntimeTests.swift"
 IOS_TARGETS = ("aarch64-apple-ios", "aarch64-apple-ios-sim")
+APPLE_RELEASE_TARGETS = (*IOS_TARGETS, "aarch64-apple-darwin")
 PHONON_MARKERS = ("phonon-batch", "phonon-stream", "phonon-cancel")
 
 
@@ -854,7 +855,7 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         self.assertLess(guard, stage.index("::error title=Speech engine unavailable::"))
         self.assertLess(guard, stage.index("zzz_pull.py"))
         for needle in ("set -euo pipefail", "umask 077", 'inputs="$RUNNER_TEMP/zzz-inputs"',
-                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(IOS_TARGETS)}; do",
+                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(APPLE_RELEASE_TARGETS)}; do",
                        'python3 -I tools/scripts/zzz_pull.py --target "$target"',
                        '--cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging"',
                        'if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then',
@@ -869,14 +870,14 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         self.assertEqual(2, self.job.count("secrets.ZZZ_GITHUB_TOKEN"))
         self.assertNotIn("set -x", self.job)
 
-    def test_the_two_ios_slices_verified_without_credentials(self):
+    def test_the_three_apple_slices_verified_without_credentials(self):
         named = set(re.findall(r"\b(?:aarch64|x86_64|armv7|i686)-[a-z0-9_-]+", without_comments(self.job)))
-        self.assertEqual(set(IOS_TARGETS), named)
+        self.assertEqual(set(APPLE_RELEASE_TARGETS), named)
         verify = first_step(self.blocks, "--verify-only")
         self.assertEqual(2, verify, "verification follows the staging step")
         block = self.blocks[verify]
         self.assertIn('test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700', block)
-        self.assertIn(f"for target in {' '.join(IOS_TARGETS)}; do", block)
+        self.assertIn(f"for target in {' '.join(APPLE_RELEASE_TARGETS)}; do", block)
         self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', block)
         self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', block)
 
@@ -932,9 +933,16 @@ class ReleasePrepXcframeworkTests(unittest.TestCase):
         self.assertNotIn("--no-speech", self.text)
         self.assertIn("subject-path: dist/XybridFFI-${{ needs.check-release-branch.outputs.tag }}.xcframework.zip",
                       blocks[order[2]])
-        # One upload: the gated zip. The Bazel disk cache holds the isolated
-        # engine archive and must never leave the runner.
-        self.assertEqual([order[3]], [i for i, block in enumerate(blocks) if "upload-artifact@" in block])
+        # Only the gated zip and the checked SDK payloads may leave the runner.
+        # The Bazel disk cache holds a private isolated archive.
+        verify = first_step(blocks, "zzz_release.py verify apple")
+        self.assertLess(order[1], verify)
+        self.assertLess(verify, order[2])
+        self.assertEqual([order[3], order[3] + 1],
+                         [i for i, block in enumerate(blocks) if "upload-artifact@" in block])
+        for needle in (f"uses: {UPLOAD}", "name: sdks-apple", "path: ${{ runner.temp }}/sdks-apple/",
+                       "if-no-files-found: error", "retention-days: 3"):
+            self.assertIn(needle, blocks[order[3] + 1])
         upload = blocks[order[3]]
         self.assertIn(f"uses: {UPLOAD}", upload)
         for needle in ("name: xcframework", "path: dist/XybridFFI-*.xcframework.zip",

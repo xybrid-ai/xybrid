@@ -1,36 +1,52 @@
 # Phonon speech
 
-Phonon runs locally through the optional `tts-zzz` backend on macOS ARM64,
-Linux ARM64, Linux and Windows (MSVC) x86-64-v3, Android ARM64 and iOS ARM64 (devices and the arm64
-simulator). Of the standard prebuilt SDK artifacts, two enable it:
+Phonon and Kitten TTS 2 run locally on the CPU. **The engine and model
+weights ship separately.** Load `phonon-31m-en` from the registry, or load
+a converted bundle from a local directory. Kitten TTS 2 requires the
+[converted model, decoder and two voice files](../../bindings/unity/Samples~/KittenTts/README.md#assets-and-metadata)
+beside a [ZzzEmbed manifest](../../bindings/unity/Samples~/KittenTts/model_metadata.json).
+KittenTTS 0.8 uses a different backend.
 
-- **Android:** the arm64-v8a library of `ai.xybrid:xybrid-kotlin` (which
-  React Native also uses on Android) links the engine, and its armeabi-v7a
-  and x86_64 libraries do not (see the
-  [Kotlin README](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2)).
-- **iOS, from 0.24.0:** the release XCFramework that the Swift package and
-  the React Native pod install, `XybridFFI-v<version>.xcframework.zip`, links
-  the engine into both slices: `ios-arm64` (devices) and
-  `ios-arm64-simulator` (the arm64 simulator on Apple Silicon Macs); see the
-  [Swift README](../../bindings/apple/README.md#speech-phonon--kitten-tts-2).
-  0.23.0 and earlier ship no iOS speech. The zip carries the engine's
-  fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside
-  llama.cpp's `XybridFFI.xcframework/Notices/llama/NOTICE`. An app that
-  ships the framework must include them. The React Native pod copies the
-  folder into your app as `XybridNotices.bundle/Notices/`; with Swift Package
-  Manager, add the Run Script phase in the
-  [Swift README](../../bindings/apple/README.md#third-party-notices).
+## Prebuilt packages
 
-The Flutter SDK (on every platform) and the Unity SDK ship without the
-engine. Elsewhere, build a custom native SDK with the verified engine archive
-described in [zzz-sys](../../crates/zzz-sys/README.md).
-Registry availability does not establish native SDK support.
-The engine has platform minimums of macOS 13, glibc 2.28, Android API 29 and
-iOS 16 for the corresponding slices;
-the final linked SDK can require a newer OS. Windows requires Windows 10 or later.
-Both x86_64 targets require x86-64-v3. For Windows, follow the
-[private build and offline test](../../crates/zzz-sys/README.md#windows-x86_64)
-and use a local bundle with `ModelLoader::from_directory`. This backend is CPU-only.
+Through v0.25.1, only the Android AAR and iOS XCFramework contain ZZZ.
+For Flutter and Unity, check that the
+[release notes](https://github.com/xybrid-ai/xybrid/releases) list Phonon
+for your package. On npm, approval can lag the GitHub release.
+
+| Package | Speech targets | Where the engine notices go |
+|---|---|---|
+| [Kotlin](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2) | Android 10+ arm64-v8a | The AAR merges `assets/xybrid/zzz/` into the APK |
+| [Swift](../../bindings/apple/README.md#speech-phonon--kitten-tts-2) | iOS 16+ arm64 device and simulator since 0.24.0 | Add the [SwiftPM copy phase](../../bindings/apple/README.md#third-party-notices) |
+| [React Native](../../bindings/react-native/README.md) | Same Android AAR and iOS XCFramework. iOS requires npm package 0.24.0+ | The pod copies `XybridNotices.bundle/Notices/` on iOS |
+| [Flutter](../../bindings/flutter/README.md) | Android 10+ arm64, iOS 16+ arm64 device and simulator, macOS 14+ arm64, Linux x86-64-v3 | The pub.dev package's `NOTICES` enters Flutter's app license registry |
+| [Unity](../../bindings/unity/README.md) | Same as Flutter except iOS is device only | The player build adds `StreamingAssets/Xybrid/Notices/zzz/` |
+
+
+The fourteen notices include the runtime terms. Preserve them in distributed
+applications, including statically linked apps. The model and voice licences
+apply separately. Speech uses neither Metal nor a cloud service.
+
+Android packages include speech only for arm64-v8a. The Linux x86_64 engine
+requires glibc 2.28 or newer. A linked SDK can require a newer OS.
+
+## Custom builds
+
+Default source builds leave `tts-zzz` off. The pinned rc.12 engine also
+supports Linux ARM64 (glibc 2.28+) and Windows x86_64 (Windows 10+, MSVC)
+for custom builds. **No prebuilt Windows package includes ZZZ.** Follow the
+[Windows build and offline test](../../crates/zzz-sys/README.md#windows-x86_64)
+and load a converted local bundle with `ModelLoader::from_directory`.
+Both Linux and Windows x86_64 require an x86-64-v3 CPU. On older CPUs the
+SDK omits the ZZZ capabilities. See [zzz-sys](../../crates/zzz-sys/README.md)
+for the full list of engine targets and minimums.
+
+## Check an installed package
+
+Before creating a draft, release preparation checks audible Phonon PCM
+and stream completion in an installed Flutter Linux app and the
+extracted Unity Linux bundle through C#. See the [Flutter](../../bindings/flutter/README.md)
+and [Unity](../../bindings/unity/README.md) guides for local checks.
 
 ## Checkpoints
 
@@ -77,8 +93,8 @@ tokenizer and voices.
   `ios-arm64`. Every entry requires `zzz-phonon-31m`; clients missing that
   backend receive a structured HTTP 404. The Android SDK advertises it from
   its arm64-v8a library only, and from 0.24.0 the iOS XCFramework (Swift and
-  React Native) from both slices. The standard Flutter and Unity binaries do
-  not advertise it, so the registry does not serve them `phonon-31m-en`.
+  React Native) from both slices. The new Flutter and Unity
+  release binaries advertise it on the supported platforms above.
 
   ```rust,ignore
   let model = ModelLoader::from_registry("phonon-31m-en").load()?;

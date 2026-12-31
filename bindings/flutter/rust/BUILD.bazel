@@ -29,7 +29,7 @@ load("@xybrid_version//:version.bzl", "XYBRID_VERSION")
 cc_import(
     name = "android_cxx_shared",
     shared_library = select({
-        "@rules_rs//rs/platforms/config:aarch64-linux-android": "@androidndk//:libcxx_shared_aarch64-linux-android",
+        "@rules_rs//rs/platforms/config:aarch64-linux-android": "@androidndk_api29//:libcxx_shared_aarch64-linux-android",
         "@rules_rs//rs/platforms/config:armv7-linux-androideabi": "@androidndk//:libcxx_shared_arm-linux-androideabi",
         "@rules_rs//rs/platforms/config:x86_64-linux-android": "@androidndk//:libcxx_shared_x86_64-linux-android",
         "//conditions:default": None,

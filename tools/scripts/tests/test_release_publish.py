@@ -16,9 +16,7 @@ WORKFLOW = ROOT / ".github/workflows/release-publish.yml"
 GATE = "verify-spm-checksum"
 FLUTTER_GATE = "verify-flutter-natives"
 # Jobs after publish-release that may run without GATE, and why.
-UNGATED = {
-    "dispatch-unity-natives": "builds Unity natives from the tag; never reads the XybridFFI zip",
-}
+UNGATED = set()
 # Parser guard: these publish packages, so the split below must find them.
 PUBLISHERS = {
     "publish-crates", "publish-flutter", "publish-kotlin", "publish-npm",
@@ -36,9 +34,9 @@ def code(text):
     return "".join(line for line in text.splitlines(True) if not line.lstrip().startswith("#"))
 
 
-def workflow_jobs():
+def workflow_jobs(path=WORKFLOW):
     """Split the `jobs:` mapping into {job id: body} (CI's python has no YAML)."""
-    body = WORKFLOW.read_text().split("\njobs:\n", 1)[1]
+    body = path.read_text().split("\njobs:\n", 1)[1]
     parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
     return {job: code(text) for job, text in zip(parts[1::2], parts[2::2])}
 
@@ -402,6 +400,68 @@ class ChecksumGateTests(unittest.TestCase):
         self.assertNotIn("secrets.", gate)
         self.assertIn(FLUTTER_GATE, needs(self.jobs["publish-flutter"]))
         self.assertIn(FLUTTER_GATE, needs(self.jobs["dispatch-flutter-publish"]))
+
+
+class SpeechReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.prep = workflow_jobs(WORKFLOW.with_name("release-prep.yml"))
+        self.unity = workflow_jobs(WORKFLOW.with_name("build-unity.yml"))
+        self.publish = workflow_jobs()
+
+    def test_speech_uploads_expire_after_three_days(self):
+        for name in ("build-android", "build-xcframework", "precompile-flutter-darwin",
+                     "precompile-flutter-linux"):
+            uploads = [s for s in steps(self.prep[name]) if "actions/upload-artifact@" in s]
+            self.assertTrue(uploads, name)
+            for upload in uploads:
+                self.assertRegex(upload, r"(?m)^          retention-days: 3$", name)
+
+    def test_only_the_two_trusted_builds_stage_slices(self):
+        trusted = {"build-xcframework": "apple", "build-android": "elf"}
+        for name, job in self.prep.items():
+            if name not in trusted:
+                self.assertNotRegex(job, "zzz-release|ZZZ_GITHUB_TOKEN|ZZZ_RELEASE_REPOSITORY|zzz-inputs")
+                continue
+            group = trusted[name]
+            self.assertIn("environment: zzz-release", job)
+            self.assertLess(job.index(f"zzz_release.py build {group}"), job.index("Delete the staged"))
+            self.assertLess(job.index("Delete the staged"), job.index(f"zzz_release.py verify {group}"))
+            self.assertLess(job.index(f"zzz_release.py verify {group}"), job.index("actions/upload-artifact"))
+            self.assertIn(f"name: sdks-{group}", job)
+            self.assertNotRegex(job, IGNORE_FAILURE)
+        for job in self.unity.values():
+            self.assertNotRegex(job, "zzz-release|ZZZ_GITHUB_TOKEN|ZZZ_RELEASE_REPOSITORY|zzz-inputs")
+
+    def test_draft_requires_the_installed_packages_and_only_final_assets(self):
+        draft = self.prep["create-draft-release"]
+        for job in ("unity-natives", "verify-flutter-natives"):
+            self.assertIn(job, needs(draft))
+            self.assertNotRegex(self.prep[job], IGNORE_FAILURE)
+        pattern = re.search(r'pattern: "\{([^}]+)\}"', draft).group(1)
+        self.assertEqual(set(pattern.split(",")), {
+            "android-libs", "xcframework", "cli-*", "flutter-natives-*", "web-npm",
+            "observability-npm", "unity-native-bundles",
+        })
+        create = next(step for step in steps(draft) if "gh release create" in step)
+        self.assertLess(create.index("xybrid-unity-natives-"), create.index("gh release delete"))
+        self.assertNotIn("dispatch-unity-natives", self.publish)
+
+    def test_windows_packages_keep_msvc_speech_opt_in(self):
+        for job, path in (
+            (self.prep["precompile-flutter-windows"], "$DLL"),
+            (self.unity["build-unity-windows"], "$PLUGINS/xybrid_bolt.dll"),
+        ):
+            self.assertIn(f'zzz_release.py check-binary --without-speech "{path}"', job)
+            self.assertNotIn("--//:tts_zzz=true", job)
+
+    def test_installed_desktop_checks_consume_the_linked_release_binaries(self):
+        self.assertIn("zzz_release.py check-notices", self.unity["package-unity"])
+        self.assertIn("dotnet run --project tools/unity-bolt-compile-check", self.unity["package-unity"])
+        self.assertIn("-- --speech", self.unity["package-unity"])
+        self.assertIn("XYBRID_SPEECH_ANDROID_ZIP", self.prep["verify-flutter-natives"])
+        flutter = self.publish["publish-flutter"]
+        self.assertLess(flutter.index("zzz_release.py flutter-notices"), flutter.index("dart pub publish"))
+        self.assertIn("bindings/flutter/NOTICES", flutter)
 
 
 class ObservabilityReleaseTests(unittest.TestCase):

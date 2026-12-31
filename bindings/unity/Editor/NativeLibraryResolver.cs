@@ -87,7 +87,7 @@ namespace Xybrid.Editor
                     "Could not determine the Xybrid package version.", "OK");
                 return;
             }
-            EnsurePlatform(HostPlatform(), version, interactive: true, force: true);
+            EnsurePlatform(HostPlatform(), version, out _, interactive: true, force: true);
         }
 
         [MenuItem("Xybrid/Native Libraries/Download for Active Build Target")]
@@ -101,7 +101,7 @@ namespace Xybrid.Editor
                     "No Xybrid native bundle maps to the active build target.", "OK");
                 return;
             }
-            EnsurePlatform(platform, version, interactive: true, force: true);
+            EnsurePlatform(platform, version, out _, interactive: true, force: true);
         }
 
         /// <summary>
@@ -112,16 +112,17 @@ namespace Xybrid.Editor
         /// <returns><c>true</c> if the natives are present on return.</returns>
         /// <remarks>Throws on a hard failure only when <paramref name="throwOnError"/>.</remarks>
         internal static bool EnsurePlatform(
-            string platform, string version, bool interactive, bool force = false,
+            string platform, string version, out bool speech, bool interactive, bool force = false,
             bool throwOnError = false)
         {
+            speech = false;
             var markerPath = MarkerPath(platform);
             try
             {
                 // Inside the try so a corrupt/locked marker degrades per throwOnError
                 // rather than crashing editor load or the build.
                 if (!force && File.Exists(markerPath) &&
-                    File.ReadAllText(markerPath).Trim() == version)
+                    MatchesVersion(File.ReadAllText(markerPath), version, out speech))
                 {
                     return true;
                 }
@@ -146,11 +147,11 @@ namespace Xybrid.Editor
 
                 // Extraction never deletes, so drop what an older bundle left behind.
                 if (platform == "android") PruneRetiredAndroidNatives(InstallRoot);
-                ExtractInto(tmpZip, InstallRoot);
+                speech = ExtractInto(tmpZip, InstallRoot);
                 File.Delete(tmpZip);
 
                 Directory.CreateDirectory(InstallRoot);
-                File.WriteAllText(markerPath, version);
+                File.WriteAllText(markerPath, VersionMarker(version, speech));
                 AssetDatabase.Refresh();
                 Debug.Log($"[Xybrid] Installed native libraries for '{platform}' (v{version}).");
                 return true;
@@ -226,7 +227,7 @@ namespace Xybrid.Editor
             // (throwOnError: false), rather than failing editor load. Progress is
             // shown in the GUI editor for feedback during the download, but
             // suppressed in batch/CI where a modal bar is unwanted.
-            EnsurePlatform(HostPlatform(), version,
+            EnsurePlatform(HostPlatform(), version, out _,
                 interactive: !Application.isBatchMode, throwOnError: false);
         }
 
@@ -326,10 +327,23 @@ namespace Xybrid.Editor
 
         // ---- Extraction ----------------------------------------------------------
 
-        private static void ExtractInto(string zipPath, string destRoot)
+        // Persist what the verified archive contained. A version alone cannot
+        // distinguish a speech bundle from a maintenance or local build.
+        internal static string VersionMarker(string version, bool speech) =>
+            speech ? version + "\nzzz" : version;
+
+        internal static bool MatchesVersion(string marker, string version, out bool speech)
+        {
+            marker = marker.Trim();
+            speech = marker == VersionMarker(version, true);
+            return speech || marker == version;
+        }
+
+        internal static bool ExtractInto(string zipPath, string destRoot)
         {
             Directory.CreateDirectory(destRoot);
             using var archive = ZipFile.OpenRead(zipPath);
+            var speech = false;
             foreach (var entry in archive.Entries)
             {
                 if (string.IsNullOrEmpty(entry.Name)) continue; // directory entry
@@ -343,7 +357,9 @@ namespace Xybrid.Editor
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath));
                 FreeExistingFile(destPath);
                 entry.ExtractToFile(destPath, overwrite: true);
+                if (entry.FullName.Contains("/Notices/zzz/")) speech = true;
             }
+            return speech;
         }
 
         /// <summary>

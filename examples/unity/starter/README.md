@@ -201,7 +201,7 @@ public class XybridDemo : MonoBehaviour
 2. Select **Android** platform
 3. Click **Switch Platform**
 4. Configure in **Player Settings > Other Settings**:
-   - Minimum API Level: 28 (Android 9.0)
+   - Minimum API Level: 29 (Android 10)
    - Target API Level: 33+ (Android 13+)
    - Scripting Backend: IL2CPP
    - Target Architectures: ARM64 (check box)
