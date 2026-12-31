@@ -489,8 +489,7 @@ class ContractTests(unittest.TestCase):
 
 WORKFLOWS = ROOT / ".github/workflows"
 SPEECH_TESTS = ROOT / "bindings/apple/Tests/XybridTests/SpeechRuntimeTests.swift"
-IOS_TARGETS = ("aarch64-apple-ios", "aarch64-apple-ios-sim")
-APPLE_RELEASE_TARGETS = (*IOS_TARGETS, "aarch64-apple-darwin")
+APPLE_RELEASE_TARGETS = ("aarch64-apple-ios", "aarch64-apple-ios-sim", "aarch64-apple-darwin")
 PHONON_MARKERS = ("phonon-batch", "phonon-stream", "phonon-cancel")
 
 
@@ -583,6 +582,8 @@ class WorkflowHygieneTests(unittest.TestCase):
                      "crates/xybrid-core/src/runtime_adapter/zzz/**", "crates/xybrid-core/BUILD.bazel",
                      "crates/xybrid-sdk/BUILD.bazel", "vendor/llama-cpp", "crates/llama-cpp-sys/**",
                      "tools/scripts/verify_zzz_apple.py", ".github/workflows/test-zzz-apple.yml",
+                     "tools/scripts/zzz_release.py", "tools/scripts/check_speech.py",
+                     "crates/xybrid-cli/**", "bindings/flutter/rust/**", "vendor/ort-macos/**",
                      # What the build steps run: the llama selects, the simulator ORT rule and helpers.
                      "bazel/ggml/**", "bazel/ort_ios_sim.bzl", "tools/scripts/bazel-output.sh",
                      ".github/actions/bazel-repo-cache/**",
@@ -625,7 +626,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertEqual(1, stage.count("${{ secrets.ZZZ_RELEASE_REPOSITORY }}"))
         self.assertEqual(2, stage.count("secrets."))
         for needle in ("set -euo pipefail", "umask 077", 'inputs="$RUNNER_TEMP/zzz-inputs"',
-                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(IOS_TARGETS)}; do",
+                       'mkdir -m 0700 "$inputs"', f"for target in {' '.join(APPLE_RELEASE_TARGETS)}; do",
                        'python3 -I tools/scripts/zzz_pull.py --target "$target"',
                        '--cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging"',
                        'if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then',
@@ -647,15 +648,15 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertEqual(3, without_comments(self.text).count("secrets."))
         self.assertNotIn("set -x", self.text)
 
-    def test_exactly_the_two_ios_slices_verified_without_credentials(self):
+    def test_all_apple_release_slices_verified_without_credentials(self):
         named = set(re.findall(r"\b(?:aarch64|x86_64|armv7|i686)-[a-z0-9_-]+", without_comments(self.text)))
-        self.assertEqual(set(IOS_TARGETS), named)
+        self.assertEqual(set(APPLE_RELEASE_TARGETS), named)
         verify = first_step(self.blocks, "--verify-only")
         self.assertEqual(3, verify, "verification follows the staging step and the notice")
         block = self.blocks[verify]
         self.assertIn("if: steps.stage.outputs.staged == 'true'", block)
         self.assertIn('test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700', block)
-        self.assertIn(f"for target in {' '.join(IOS_TARGETS)}; do", block)
+        self.assertIn(f"for target in {' '.join(APPLE_RELEASE_TARGETS)}; do", block)
         self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', block)
         self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', block)
 
@@ -670,14 +671,15 @@ class WorkflowHygieneTests(unittest.TestCase):
     def test_only_bazel_and_the_gate_run_while_the_inputs_exist(self):
         blocks, delete = self.blocks, self.delete
         self.assertIn("if: always()", blocks[delete])
-        self.assertEqual(delete, first_step(blocks, "verify_zzz_apple.py xcframework") + 1,
-                         "the gate is the last step before the deletion")
+        sdk = first_step(blocks, "zzz_release.py build apple")
+        self.assertLess(first_step(blocks, "verify_zzz_apple.py xcframework"), sdk)
+        self.assertEqual(delete, sdk + 1)
         for block in blocks[1:delete]:
             for used in re.findall(r"uses: (\S+)", block):
                 self.assertEqual("./.github/actions/bazel-repo-cache", used, block)
             for needle in AFTER_DELETION:
                 self.assertNotIn(needle, block)
-        for needle in ("test-speech.sh", "upload-artifact"):
+        for needle in ("check_speech.py --cli", "test-speech.sh", "upload-artifact"):
             uses = [i for i, block in enumerate(blocks) if needle in block]
             self.assertTrue(uses, needle)
             self.assertTrue(all(i > delete for i in uses), needle)

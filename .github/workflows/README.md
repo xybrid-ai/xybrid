@@ -167,8 +167,8 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 | [`test-choice-conformance.yml`](test-choice-conformance.yml) | CI: Choice conformance | called by `ci.yml`, schedule (`23 5 * * *`), workflow_dispatch | none | Regenerate and verify choice-scoring conformance artifacts against pinned sha256s, then score FORMS through core, the Rust SDK and the CLI; daily cold rebuild. |
 | [`test-decision-conformance.yml`](test-decision-conformance.yml) | CI: Decision conformance | called by `ci.yml`, schedule (`41 5 * * *`), workflow_dispatch | none | Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights. |
 | [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, merge_group (checks_requested), schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master. |
-| [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator. |
-| [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Build the speech XCFramework on master with the pinned engine, gate it, then synthesize Phonon speech through the Swift package on an arm64 iOS Simulator. |
+| [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Gate Android and Linux speech builds on master, check Gradle packaging, test the AAR on an emulator and run Phonon with the Linux CLI. |
+| [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Gate Apple speech builds on master, then run Phonon with the macOS CLI and the Swift package on the arm64 iOS Simulator. |
 | [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests. |
 
 ### SDK
@@ -469,7 +469,7 @@ folder's contents to `XybridNotices/` with the Run Script phase in
 Pull requests have no engine: `build-apple.yml` gates the speech-free
 `:XybridFFI` with `--no-speech` and proves the isolation on a fake engine.
 `test-zzz-apple.yml` is the proof lane on `master`, with the master-only
-`zzz-engine` environment: it stages the device and simulator slices, builds the
+`zzz-engine` environment. It stages iOS and macOS slices, builds the
 default and the speech XCFramework, gates both, deletes the staged inputs, then
 runs `SpeechRuntimeTests` (Phonon batch, streaming and cancellation) through
 the Swift package on an arm64 iOS Simulator, and fails if a Phonon test was
@@ -484,8 +484,11 @@ Dispatching it on `master` uploads the speech XCFramework for on-device testing
 libraries, the desktop Bolt libraries shared with the Python wheels and
 the two desktop CLIs. Packaging jobs run the [installed speech
 checks](../../docs/sdk/PHONON.md#check-an-installed-package) before a draft.
-They get the notices from the verified Android zip. No other job needs
-the private archives.
+They get the notices from the verified Android zip. On `master`, the Android
+and Apple speech jobs run the same `zzz_release.py build` and `verify` commands.
+After deleting the staged inputs, they strip the Linux x86_64 and macOS arm64
+CLIs and require non-silent Phonon audio. These jobs keep the additional
+libraries and executables on the runner.
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on

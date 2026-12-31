@@ -1093,6 +1093,8 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertIn("'!**.md'", on)
         for path in ("'vendor/llama-cpp'", "'crates/llama-cpp-sys/**'", "'.github/llamacpp-version.json'",
                      "'.bazelrc'", "'Cargo.lock'", "'bindings/kotlin/settings.gradle.kts'",
+                     "'tools/scripts/zzz_release.py'", "'tools/scripts/check_speech.py'",
+                     "'crates/xybrid-cli/**'", "'bindings/flutter/rust/**'",
                      "'bindings/kotlin/gradle/**'", "'crates/xybrid-core/src/runtime_adapter/zzz/**'",
                      "'tools/scripts/verify_android_jni.py'", "'tools/scripts/verify_unity_android_natives.py'"):
             self.assertIn(f"      - {path}\n", on)
@@ -1105,9 +1107,17 @@ class WorkflowHygieneTests(unittest.TestCase):
         blocks, stage = self.assert_single_token_step(text, speech, "ZZZ_CI_ENABLED")
         self.assertIn("if: env.ZZZ_CI_ENABLED == 'true'", blocks[stage])
         self.assertTrue(any("::notice" in block and "ZZZ_CI_ENABLED != 'true'" in block for block in blocks))
+        verify = first(blocks, "--verify-only")
+        for index in (stage, verify):
+            self.assertIn("for target in aarch64-linux-android x86_64-unknown-linux-gnu; do", blocks[index])
+        self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', blocks[verify])
+        self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', blocks[verify])
         build = first(blocks, "bazelisk build")
         self.assertIn("--//:tts_zzz=true", blocks[build])
-        delete = self.assert_inputs_deleted_before_packaging(blocks, build)
+        sdk = first(blocks, "zzz_release.py build elf")
+        self.assertLess(build, sdk)
+        delete = self.assert_inputs_deleted_before_packaging(blocks, sdk)
+        self.assertLess(delete, first(blocks, "check_speech.py --cli"))
         for needle in ("aar \"$RUNNER_TEMP/aars/default.aar\"", "--no-speech", "compare-imports",
                        "cmp -s", "::warning"):
             self.assertLess(build, first(blocks, needle))
