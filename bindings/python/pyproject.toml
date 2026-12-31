@@ -28,8 +28,9 @@ where = ["."]
 include = ["xybrid*"]
 
 [tool.setuptools.package-data]
-xybrid = ["py.typed"]
+xybrid = ["py.typed", "notices/zzz/*.md", "notices/zzz/LICENSES/*.txt", "notices/onnxruntime-NOTICE.txt"]
 # The generated package ships its type stubs plus the two binaries
 # build-python-bolt.sh stages: the CPython bridge and the cdylib it dlopens.
+# Release wheels on Linux also ship the dynamically loaded libonnxruntime.so.
 # `_native.c` is build input, not a runtime artifact, so it stays out.
 "xybrid._bolt" = ["py.typed", "*.pyi", "*.dylib", "*.so", "*.dll", "*.pyd"]

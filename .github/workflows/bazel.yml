@@ -262,14 +262,15 @@ jobs:
           }
           bolt=//crates/xybrid-bolt:xybrid_bolt_cdylib
           flutter=//bindings/flutter/rust:xybrid_flutter_ffi
+          cli=//crates/xybrid-cli:xybrid
           for target in "$bolt" "${flutter}_cdylib"; do
             require_engine android "$target" --config=android-arm64
           done
-          for target in "$bolt" "${flutter}_cdylib"; do
+          for target in "$bolt" "${flutter}_cdylib" "$cli"; do
             require_engine linux "$target" -c opt
           done
           # On Linux, macos-metal can fail toolchain resolution before Bazel reports the missing slice.
-          for target in "$bolt" "${flutter}_staticlib"; do
+          for target in "$bolt" "${flutter}_staticlib" "$cli"; do
             require_engine macos "$target" --config=macos -c opt
           done
           # (a)'s positive control, then (c)

@@ -306,13 +306,15 @@ still links the unmodified archive. See `crates/zzz-sys/README.md`.
 **Additional release binaries** use `tools/scripts/zzz_release.py` inside
 the same two trusted jobs. Build Android covers standalone Android arm64
 and Linux x86_64. Build XCFramework covers arm64 iOS devices, the arm64
-simulator (Flutter) and macOS arm64. Only verified final libraries go to
-other jobs. Windows packages omit ZZZ. Packaging jobs verify the fourteen
-notices from the Android zip and include them in the Flutter plugin's
-generated `NOTICES` and the Unity bundles. Never commit generated notices
-or model weights. Unity copies the terms into player StreamingAssets.
-Both packages must pass Phonon synthesis before the draft. See
-`docs/sdk/PHONON.md` for the checks.
+simulator (Flutter) and macOS arm64. Only verified final libraries and CLI
+executables go to other jobs. Windows packages omit ZZZ. Packaging jobs
+verify the fourteen notices from the Android zip and include them in the
+Flutter plugin's generated `NOTICES`, the Unity bundles, the Python wheels
+and the CLI's `.NOTICE`. Never commit generated notices or model weights.
+Unity copies the terms into player StreamingAssets. Python wheels use the
+same stripped desktop Bolt library as Unity. All these packages must pass
+Phonon synthesis before the draft. Kitten needs a converted bundle supplied
+separately via `XYBRID_KITTEN_DIR`. See `docs/sdk/PHONON.md` for the checks.
 
 
 ### The llama.cpp build definition (`native-build.json`)
@@ -530,7 +532,8 @@ The Python SDK (`bindings/python`, not a workspace member) runs on boltffi's
 **generated** bindings as of 0.29: `xybrid/_bolt/` is generator output
 (`tools/scripts/gen_python_bolt.py`, byte-compared in CI via `--check`), and it
 imports a compiled CPython bridge that dlopens the `xybrid-bolt` cdylib. Both
-binaries are staged by `tools/scripts/build-python-bolt.sh` and are **build
+binaries are staged by `tools/scripts/build-python-bolt.sh` for development
+and `tools/scripts/build_speech_wheel.py` for releases. They are **build
 outputs, never committed** — so wheels are per-interpreter (`cp3XX`) and the
 SDK requires Python >= 3.10.
 
@@ -804,7 +807,7 @@ manifest must pass verification and a packaged Linux consumer build before
 the draft is created. Before tagging, release publication checks the signed
 manifest against the merge commit's Flutter crate hash and native inputs
 digest. Those checks and the XCFramework checksum are the only ones: the
-other draft assets (Android, Unity, CLI and npm) are not compared
+other draft assets (Android, Unity, Python, CLI and npm) are not compared
 with the merge commit before tagging. So after any push to a release branch, including merging
 master into it, queue the release PR only once
 `tools/scripts/release_draft_check.py <version>` passes: no prep run is still

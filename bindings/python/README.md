@@ -8,6 +8,28 @@ Python >= 3.10; `pytest` is used for tests.
 
 ## Installation
 
+### Release wheels
+
+The release workflow builds CPython 3.10–3.14 wheels for macOS 14+ on
+Apple Silicon and Linux x86_64 with glibc 2.28 or later. Choose a wheel on the
+[GitHub release](https://github.com/xybrid-ai/xybrid/releases) that matches
+your interpreter and OS. For example, CPython 3.12 uses `cp312-cp312` and
+the platform suffix `macosx_14_0_arm64` or `manylinux_2_28_x86_64`. In a directory
+containing only that wheel, run
+
+```sh
+python -m pip install ./xybrid-*.whl
+```
+
+These wheels include the native speech engine. Linux speech requires an
+x86-64-v3 CPU. The Linux wheel also includes ONNX Runtime. When you import
+`xybrid`, it sets `ORT_DYLIB_PATH` to the bundled library if the variable is
+unset. Set it before import to use your own compatible runtime.
+
+Preserve `xybrid/notices/` when bundling the SDK with an application. On
+Linux, `onnxruntime-NOTICE.txt` contains the runtime license and third-party
+notices. The source build below keeps the private speech backend optional.
+
 ### Local Development
 
 Build the native artifacts and stage them into the package:
@@ -124,26 +146,37 @@ python bindings/python/examples/quickstart.py
 
 ## Text to Speech and Voices
 
+The speech-enabled wheels resolve Phonon from the registry. To use Kitten
+TTS 2, replace the loader with `xybrid.XybridModel.from_directory(kitten_dir)`
+pointing to the [converted local bundle](../unity/Samples~/KittenTts/README.md).
+Both produce mono 24 kHz PCM16. Write a WAV header before playback.
+
 ```python
+import wave
 import xybrid
 
-xybrid.init()
+model = xybrid.XybridModel.from_registry("phonon-31m-en")
+try:
+    result = model.run(xybrid.XybridEnvelope.text("Hello from Xybrid."))
+    with wave.open("speech.wav", "wb") as output:
+        output.setparams((1, 2, 24000, 0, "NONE", ""))
+        output.writeframes(result.audio_bytes)
+finally:
+    model.unload()
+```
+
+For models with named voices, list the model's voices and pass a voice ID.
+
+```python
 model = xybrid.XybridModel.from_registry("kokoro-82m")
-
-for voice in model.voices():
-    label = "female" if voice.is_female else "male" if voice.is_male else "voice"
-    print(voice.id, voice.name, label)
-
-envelope = xybrid.XybridEnvelope.text(
-    "This is generated on device.",
-    voice="af_heart",
-    speed=1.0,
-)
-result = model.run(envelope)
-
-audio = result.audio_bytes
-if audio is not None:
-    Path("speech.wav").write_bytes(audio)
+try:
+    for voice in model.voices():
+        print(voice.id, voice.name)
+    result = model.run(xybrid.XybridEnvelope.text(
+        "This is generated on device.", voice="af_heart", speed=1.0,
+    ))
+finally:
+    model.unload()
 ```
 
 ## Generation Config
@@ -255,9 +288,9 @@ a generator change that drops one fails the suite instead of user code. Those
 added members are not in the generated `.pyi` stubs yet, so type checkers do
 not see them.
 
-Wheels bundle both binaries, so they are tagged per interpreter ABI
-(`cp312-cp312-macosx_11_0_arm64`) rather than `py3-none-any` — one wheel per
-Python version and platform.
+The release build compiles the Linux bridge with Zig's glibc 2.28 sysroot.
+It checks the bridge, Bolt and ONNX Runtime against the wheel's platform
+tag and runs a small ONNX classifier and Phonon in each installed wheel.
 
 ## Directory Structure
 

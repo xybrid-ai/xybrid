@@ -127,7 +127,21 @@ download_and_install() {
     fi
   fi
 
+  # Keep the license sidecar with the installed binary. This includes
+  # the speech runtime terms on macOS arm64 and Linux x86_64.
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$TMPFILE.NOTICE" "$URL.NOTICE" || {
+      rm -rf "$TMPDIR"
+      error "Could not download the native licenses from $URL.NOTICE"
+    }
+  else
+    wget -qO "$TMPFILE.NOTICE" "$URL.NOTICE" || {
+      rm -rf "$TMPDIR"
+      error "Could not download the native licenses from $URL.NOTICE"
+    }
+  fi
   chmod +x "$TMPFILE"
+  mv "$TMPFILE.NOTICE" "$INSTALL_DIR/$BINARY_NAME.NOTICE"
   mv "$TMPFILE" "$INSTALL_DIR/$BINARY_NAME"
   rm -rf "$TMPDIR"
 }

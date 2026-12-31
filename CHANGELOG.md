@@ -19,8 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   engine on Android arm64, iOS arm64, Apple Silicon Macs and Linux x86-64-v3.
   Flutter also supports the arm64 iOS simulator. Release preparation builds
   the Unity resolver bundles before creating the draft.
-  See the [speech guide](docs/sdk/PHONON.md) for notices, supported CPUs
-  and the separate Kitten model bundle.
+- The CLI and CPython 3.10–3.14 wheels include speech on macOS arm64 and
+  Linux x86-64-v3. Windows speech requires a custom MSVC build. See the
+  [speech guide](docs/sdk/PHONON.md) for notices, supported CPUs and the
+  separate Kitten model bundle.
 
 ### Fixed
 

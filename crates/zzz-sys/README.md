@@ -180,19 +180,21 @@ unchanged until all session/cancellation handles are gone.
 ## SDK releases
 
 Through 0.25.1, the Android AAR and iOS XCFramework are the only standard
-packages with ZZZ. Release preparation now also builds speech into Flutter
-and Unity. See the [platform matrix and installed-package
+packages with ZZZ. Release preparation now also builds speech into Flutter,
+Unity, Python wheels and the CLI. See the [platform matrix and installed-package
 tests](../../docs/sdk/PHONON.md). The default Cargo and Bazel builds still
 work without the private engine. Linux arm64 and [Windows MSVC](#windows-x86_64)
 support custom speech builds only.
 
-`tools/scripts/zzz_release.py` builds the additional libraries
+`tools/scripts/zzz_release.py` builds the additional libraries and executables
 in the same two trusted jobs, after the AAR or XCFramework. The jobs delete
 staged inputs and verify the exact set of linked binaries before upload.
+The Python wheels and Unity bundles share a stripped desktop Bolt library.
 The separate packaging jobs verify all fourteen notices against the pins
 using the release Android zip. It holds the same notice set as every slice.
-They preserve those bytes in Flutter's `NOTICES` and Unity's
-`<platform>/Notices/zzz/`. The Unity player hook adds them to StreamingAssets.
+They preserve those bytes in Flutter's `NOTICES`, Unity's
+`<platform>/Notices/zzz/`, Python's `xybrid/notices/zzz/` and the CLI's
+`.NOTICE` sidecar. The Unity player hook adds them to StreamingAssets.
 
 ## Android SDK
 
