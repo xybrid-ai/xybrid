@@ -509,7 +509,7 @@ class SpeechReleaseTests(unittest.TestCase):
         self.assertLess(flutter.index("zzz_release.py flutter-notices"), flutter.index("dart pub publish"))
         self.assertIn("bindings/flutter/NOTICES", flutter)
 
-    def test_staging_uses_the_exact_ios_tested_archive_after_verifying_its_native_pins(self):
+    def test_staging_compares_the_whole_ios_tested_archive_with_the_tag(self):
         candidate = self.prep["verify-ios-speech"]
         ordered = ["pin-ios-checksum.sh", "test-speech.sh", "test-candidate-ios.sh", "name: react-native-npm"]
         positions = [candidate.index(needle) for needle in ordered]
@@ -523,11 +523,14 @@ class SpeechReleaseTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         publish = self.publish["publish-npm"]
         self.assertIn("verify-kotlin-maven", needs(publish))
+        self.assertIn("ref: ${{ needs.publish-release.outputs.tag }}", publish)
         archive = '"$RUNNER_TEMP/xybrid-react-native-$VERSION.tgz"'
         self.assertIn('gh release download "$TAG" --pattern "$archive" --pattern "$archive.sha256"', publish)
         check = publish.index("node scripts/check-pack.mjs " + archive)
         self.assertLess(publish.index('test "$(sha256sum "$archive")" = "$(cat "$archive.sha256")"'), check)
-        self.assertLess(check, publish.index("scripts/stage-npm.sh"))
+        compare = publish.index("python3 ../../tools/scripts/verify_rn_tarball.py " + archive)
+        self.assertLess(check, compare)
+        self.assertLess(compare, publish.index("run: scripts/stage-npm.sh"))
         self.assertNotIn("npm pack ", publish)
 
     def test_recovery_cannot_publish_drafts_or_other_packages(self):
@@ -555,10 +558,18 @@ class SpeechReleaseTests(unittest.TestCase):
         self.assertLess(consumer.index('test-candidate-ios.sh "$sim"'), consumer.index("actions/upload-artifact"))
         stage = self.publish["stage-rn-recovery"]
         self.assertIn("verify-rn-recovery", needs(stage))
-        for operation in ("maven.py validate --bundle", '--commit "$MERGE_SHA"',
-                          "maven.py verify --channel stable", '--central --wait-minutes 10 --bundle "$bundle"',
-                          "sha256sum", "node bindings/react-native/scripts/check-pack.mjs"):
-            self.assertLess(stage.index(operation), stage.index("scripts/stage-npm.sh"))
+        ordered = [
+            "maven.py validate --bundle", '--commit "$MERGE_SHA"',
+            "maven.py verify --channel stable", '--central --wait-minutes 10 --bundle "$bundle"',
+            'sha256sum "$archive"', 'git checkout --detach "$MERGE_SHA"',
+            'git restore --source="$GITHUB_WORKFLOW_SHA" -- tools/scripts/verify_rn_tarball.py',
+            "cd bindings/react-native && npm ci",
+            'node bindings/react-native/scripts/check-pack.mjs "$RUNNER_TEMP/$archive"',
+            'python3 tools/scripts/verify_rn_tarball.py "$RUNNER_TEMP/$archive"',
+            "run: scripts/stage-npm.sh",
+        ]
+        positions = [stage.index(needle) for needle in ordered]
+        self.assertEqual(positions, sorted(positions))
         for job in (stage, self.publish["publish-npm"]):
             self.assertIn("id-token: write", job)
             auth = [s for s in steps(job) if "NODE_AUTH_TOKEN" in s]

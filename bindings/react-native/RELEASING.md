@@ -27,7 +27,9 @@ version and the Kotlin SDK pin (`tools/scripts/version-sync.sh`).
    tests SwiftPM against the same zip. The draft includes
    `xybrid-react-native-<version>.tgz` and its `.sha256` file. Staging
    verifies the archive's SHA-256, version, XCFramework checksum and Gradle
-   pin and sends those same bytes to npm.
+   pin. It also packs the tagged sources in a temporary directory and compares
+   every file's path, mode and contents. Only the original simulator-tested
+   archive goes to npm.
 2. **`release-publish.yml`**, after the release PR merges:
    - `publish-release` checks the draft's zip against both pins at the merge
      commit and, on a mismatch, stops before the release or its tag goes
@@ -82,8 +84,9 @@ For tags through v0.25.1 it packs the tagged sources. Later releases must
 supply the archive and SHA-256 saved by release preparation. SwiftPM and the
 Expo app install the public XCFramework and must pass the simulator checks.
 The staging job verifies the signed Kotlin bundle against the tag, matches
-the artifacts on Central and resolves the AAR with Gradle. It skips a
-version already public on npm.
+the artifacts on Central and resolves the AAR with Gradle. The same full
+package comparison runs before staging. It skips a version already public
+on npm.
 
 A maintainer reviews the staged version and approves it on npmjs.com with
 2FA. After approval, qualify the published version on both platforms.

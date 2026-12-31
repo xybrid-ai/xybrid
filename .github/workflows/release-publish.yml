@@ -1032,10 +1032,13 @@ jobs:
           cd "$RUNNER_TEMP"
           test "$(sha256sum "$archive")" = "$(cat "$archive.sha256")"
 
-      - name: Verify both native pins in the npm tarball
+      - name: Compare the tested npm tarball with the tagged package
         env:
           VERSION: ${{ needs.publish-release.outputs.version }}
-        run: node scripts/check-pack.mjs "$RUNNER_TEMP/xybrid-react-native-$VERSION.tgz"
+        run: |
+          set -euo pipefail
+          node scripts/check-pack.mjs "$RUNNER_TEMP/xybrid-react-native-$VERSION.tgz"
+          python3 ../../tools/scripts/verify_rn_tarball.py "$RUNNER_TEMP/xybrid-react-native-$VERSION.tgz"
 
       # Verify the whole published artifact, not only that a POM exists:
       # Maven Central must serve complete checksummed, signed files and Gradle
@@ -1058,9 +1061,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_REACT_NATIVE_TOKEN || secrets.NPM_TOKEN }}
         run: scripts/stage-npm.sh
 
-  # Retry after fixing npm authentication or Maven publication. Never create
-  # a new tarball for a release with a tested archive. Tags through v0.25.1
-  # need a one-time build from their exact tagged sources.
+  # Retry after fixing npm authentication or Maven publication. Always stage
+  # the tested archive. Only tags through v0.25.1 need a new candidate.
   verify-rn-recovery:
     name: Qualify the released React Native package for npm recovery
     if: inputs.react_native_only
@@ -1169,10 +1171,16 @@ jobs:
       - name: Verify the exact tested archive against the tag
         run: |
           set -euo pipefail
-          git restore --source="$MERGE_SHA" -- bindings/react-native/{package.json,android/build.gradle}
           archive="xybrid-react-native-$VERSION.tgz"
           (cd "$RUNNER_TEMP" && test "$(sha256sum "$archive")" = "$(cat "$archive.sha256")")
+          # Pack from the complete tag, including the lockfile, Swift SDK,
+          # license and notices. Only the unshipped checks come from master.
+          git checkout --detach "$MERGE_SHA"
+          git restore --source="$GITHUB_WORKFLOW_SHA" -- tools/scripts/verify_rn_tarball.py \
+            bindings/react-native/scripts/{check-pack.mjs,stage-npm.sh}
+          (cd bindings/react-native && npm ci --no-audit --no-fund)
           node bindings/react-native/scripts/check-pack.mjs "$RUNNER_TEMP/$archive"
+          python3 tools/scripts/verify_rn_tarball.py "$RUNNER_TEMP/$archive"
       - name: Stage for npm approval
         working-directory: bindings/react-native
         env:
