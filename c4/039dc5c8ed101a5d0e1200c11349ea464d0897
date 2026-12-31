@@ -1,0 +1,69 @@
+.github/workflows/README.md
+  s_55ebc5995bbe43::t_eff8aa59d0dc2f 170
+.github/workflows/bazel.yml
+  s_55ebc5995bbe43::t_ef330c24708b1e 202-205,288-289
+.github/workflows/build-unity.yml
+  s_55ebc5995bbe43::t_7a8d0ca407b6ae 210
+.github/workflows/release-prep.yml
+  s_55ebc5995bbe43::t_025a8718fd6b4e 747-752,924-927
+.github/workflows/test-zzz-android.yml
+  s_55ebc5995bbe43::t_345a04d5a53c49 1,8-9,59,98-99,151,162,180,270-273,281-286
+AGENTS.md
+  s_55ebc5995bbe43::t_2ba2c474e39702 272,304-309
+bazel/zzz/BUILD.bazel
+  s_55ebc5995bbe43::t_f3d4c3ec0f2dee 2-4,141-150
+bazel/zzz/isolate.bzl
+  s_55ebc5995bbe43::t_e74a53573f23bc 60-64,83-88,91,183-186,207-208,240-244,281,284,299,301,318-328
+bazel/zzz/isolate_engine_coff.sh
+  s_55ebc5995bbe43::t_8f138659c66829 1-80
+bazel/zzz/selftest/BUILD.bazel
+  s_55ebc5995bbe43::t_c2094482bf43ca 43,46-62
+bazel/zzz/selftest/check_coff.sh
+  s_55ebc5995bbe43::t_23895f7c03905c 1-86
+bindings/flutter/README.md
+  s_55ebc5995bbe43::t_84d4e54b41fc44 70-74
+bindings/python/README.md
+  s_55ebc5995bbe43::t_759205789e0b3d 25-27,29-30
+crates/xybrid-cli/README.md
+  s_55ebc5995bbe43::t_54b28e5bc6b204 52-54
+crates/zzz-sys/BUILD.bazel
+  s_55ebc5995bbe43::t_8d7d5b5290127b 15-17
+crates/zzz-sys/README.md
+  s_55ebc5995bbe43::t_ed75b21395bfb6 187-188,268-278
+tools/scripts/audit_windows_dll.py
+  s_55ebc5995bbe43::t_757ab47eea91a7 7-8,113-116,161,174-175,185-190,201-226,292
+tools/scripts/build_speech_wheel.py
+  s_55ebc5995bbe43::t_6994be111e9cad 24,66,102-105
+tools/scripts/tests/test_audit_windows_dll.py
+  s_55ebc5995bbe43::t_cb8976e9a31b4e 6,10,18-38,49-57
+tools/scripts/tests/test_release_publish.py
+  s_55ebc5995bbe43::t_39d0e67cc1ab96 585-586,592-593,622-626
+tools/scripts/tests/test_verify_zzz_android.py
+  s_55ebc5995bbe43::t_3a0753b0bb8173 1136-1137,1153-1154,1161-1170
+tools/scripts/tests/test_zzz_feature_wiring.py
+  s_55ebc5995bbe43::t_1a09361e3d42a6 98,102,122,207
+tools/scripts/tests/test_zzz_isolation.py
+  s_55ebc5995bbe43::t_5cace20168e95b 4,9,36,100,103,169-177,183,276,278,290,774,777-778,809-818,845,853-855
+tools/scripts/tests/test_zzz_platforms.py
+  s_55ebc5995bbe43::t_64fb7914190d37 181
+tools/scripts/tests/test_zzz_release.py
+  s_55ebc5995bbe43::t_08e0d9ba69ac79 88,98-103,182-183,209-218,278-283,302-306,308,313,329-330
+tools/scripts/zzz_release.py
+  s_55ebc5995bbe43::t_cf9c7d61addea1 18,112-113,164-173,191-193,210-211,225-226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "c4039dc5c8ed101a5d0e1200c11349ea464d0897",
+  "prompts": {},
+  "sessions": {
+    "s_55ebc5995bbe43": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e4a-0db9-7683-b308-1cd3e0e14e4b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
