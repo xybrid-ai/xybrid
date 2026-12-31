@@ -9,7 +9,8 @@ extends SceneTree
 #
 # Bad input is checked too: the binding refuses a blank model ID and two
 # unusable envelopes while it reads GDScript input. Those calls are
-# synchronous, so they must leave the async task counters alone.
+# synchronous and return before the async chain starts, so they are checked
+# before any task is started.
 
 var _started := 0
 var _completions := 0
@@ -93,8 +94,6 @@ func _initialize() -> void:
 # closest reachable mistake of the same shape.
 func _check_invalid_input(runtime: XybridRuntime) -> bool:
 	var context := XybridConversationContext.new()
-	var started_before := _started
-	var completions_before := _completions
 
 	if not _check_failure("model_from_registry with a blank model ID",
 			runtime.model_from_registry("   ")):
@@ -106,15 +105,19 @@ func _check_invalid_input(runtime: XybridRuntime) -> bool:
 			context.push({"kind": "multipart", "parts": [1]})):
 		return false
 
-	# These calls are synchronous, so they must not start or finish a task.
-	if _started != started_before or _completions != completions_before:
-		_fail("the invalid-input checks changed the task counters")
+	# A refused envelope must not break the context: the binding reads the
+	# envelope before it stores it, so a valid envelope after a refused one is
+	# still accepted.
+	if not context.push({"kind": "text", "role": "user", "text": "after a refused push"}).ok:
+		_fail("the context did not accept a valid envelope after a refused one")
 		return false
 	return true
 
 
-# Assert one failure dictionary. The counters stay untouched: these calls are
-# synchronous and start no task.
+# Assert one failure dictionary: ok == false, code == 0, retryable == false and
+# a nonempty message. The async counters are left alone: these calls are
+# synchronous and start no task, and the script checks the counters once the
+# async chain has run.
 func _check_failure(case: String, result: Dictionary) -> bool:
 	if result.ok:
 		_fail("%s: expected a failure, got ok" % case)
