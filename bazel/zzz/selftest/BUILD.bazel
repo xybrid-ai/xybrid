@@ -40,8 +40,40 @@
 #
 # build-apple.yml runs exactly that on its macOS runner.
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("//bazel/zzz:isolate.bzl", "ZZZ_EMBED_API", "zzz_isolated_engine")
+load("//bazel/zzz:isolate.bzl", "LINUX_ELF_TOOLS", "ZZZ_EMBED_API", "zzz_isolated_engine")
 load(":check.bzl", "isolation_selftest", "macho_isolation_selftest")
+
+# Exercise the actual desktop toolchains before a release. The Android and
+# iOS fixtures below also inspect the final mobile link. Their TLS relocation
+# and platform assertions are specific to those targets.
+cc_library(
+    name = "fake_desktop_engine",
+    srcs = ["fake_engine.c", "fake_engine_unused.c"],
+    copts = ["-fno-builtin", "-fno-common"],
+    linkstatic = True,
+    tags = ["manual"],
+)
+
+zzz_isolated_engine(
+    name = "linux_selftest",
+    api = ZZZ_EMBED_API,
+    elf_tools = LINUX_ELF_TOOLS,
+    engine = ":fake_desktop_engine",
+    public_diagnostics = True,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+zzz_isolated_engine(
+    name = "macos_selftest",
+    api = ZZZ_EMBED_API,
+    arch = "arm64",
+    engine = ":fake_desktop_engine",
+    object_format = "macho",
+    public_diagnostics = True,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+)
 
 _AAR_ARM64 = [
     "@platforms//os:android",

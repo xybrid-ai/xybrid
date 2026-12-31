@@ -95,13 +95,12 @@ RULES_RS_PLATFORMS = {
 # @platforms aliases that config_settings may name.
 ALIASES = {_OS + "macos": _OS + "osx"}
 NO_SPEECH = "no speech"
-# The Android and iOS slices reach zzz-sys only through their isolation, which
-# wraps @zzz_android//:zzz, @zzz_ios//:zzz and @zzz_ios_sim//:zzz
-# (bazel/zzz/isolate.bzl; test_zzz_isolation.py).
+# ELF and Mach-O slices reach zzz-sys through their isolation rules.
 ANDROID_ENGINE = "//bazel/zzz:android_engine"
 IOS_ENGINE = "//bazel/zzz:ios_engine"
 IOS_SIM_ENGINE = "//bazel/zzz:ios_sim_engine"
-ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE)
+ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE,
+                    "//bazel/zzz:linux_engine", "//bazel/zzz:linux_arm64_engine", "//bazel/zzz:macos_engine")
 # Expected flag-on outcome per platform: the engine slice that zzz-sys links,
 # NO_SPEECH (built without tts-zzz), or INCOMPATIBLE (tts-zzz plus a zzz-sys
 # that cannot build, so an explicit request fails loudly).
@@ -111,10 +110,10 @@ EXPECTED = {
     "armv7-linux-androideabi": NO_SPEECH,
     "x86_64-linux-android": NO_SPEECH,
     "i686-linux-android": INCOMPATIBLE,
-    "x86_64-unknown-linux-gnu": "@zzz_linux//:zzz",
-    "aarch64-unknown-linux-gnu": "@zzz_linux_arm64//:zzz",
+    "x86_64-unknown-linux-gnu": "//bazel/zzz:linux_engine",
+    "aarch64-unknown-linux-gnu": "//bazel/zzz:linux_arm64_engine",
     "aarch64-unknown-linux-musl": INCOMPATIBLE,
-    "aarch64-apple-darwin": "@zzz_macos//:zzz",
+    "aarch64-apple-darwin": "//bazel/zzz:macos_engine",
     "x86_64-apple-darwin": INCOMPATIBLE,
     "aarch64-apple-ios": IOS_ENGINE,
     "aarch64-apple-ios-sim": IOS_SIM_ENGINE,
@@ -204,7 +203,7 @@ def speech_settings():
         "load": lambda *a, **kw: None,
         "config_setting": lambda **kw: settings.update({kw["name"]: kw}),
         "selects": types.SimpleNamespace(config_setting_group=lambda **kw: groups.append(kw)),
-        "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [],
+        "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [], "LINUX_ELF_TOOLS": [],
     }
     path = ROOT / "bazel/zzz/BUILD.bazel"
     exec(compile(path.read_text(), str(path), "exec"), namespace)

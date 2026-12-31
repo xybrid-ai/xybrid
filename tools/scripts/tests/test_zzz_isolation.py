@@ -28,6 +28,9 @@ ANDROID_ENGINE = "//bazel/zzz:android_engine"
 # The isolated engines and the raw slice each one takes.
 ISOLATED = {
     "android": ("android_engine", "zzz_android"),
+    "linux": ("linux_engine", "zzz_linux"),
+    "linux_arm64": ("linux_arm64_engine", "zzz_linux_arm64"),
+    "macos": ("macos_engine", "zzz_macos"),
     "ios": ("ios_engine", "zzz_ios"),
     "ios_sim": ("ios_sim_engine", "zzz_ios_sim"),
 }
@@ -47,7 +50,8 @@ def isolate_bzl():
     namespace = {
         "load": lambda *a, **kw: None, "fail": fail, "struct": types.SimpleNamespace,
         "rule": lambda **kw: kw, "Label": str, "use_cc_toolchain": lambda: [],
-        "attr": types.SimpleNamespace(string_list=lambda **kw: kw, label=lambda **kw: kw,
+        "attr": types.SimpleNamespace(string_list=lambda **kw: kw, label_list=lambda **kw: kw,
+                                      label=lambda **kw: kw,
                                       string=lambda **kw: kw, bool=lambda **kw: kw),
         "CcInfo": "CcInfo",
         "apple_support": types.SimpleNamespace(action_required_attrs=lambda: {"_xcode_config": {}},
@@ -55,7 +59,7 @@ def isolate_bzl():
         "ACTION_NAMES": types.SimpleNamespace(cpp_link_static_library="c++-link-static-library"),
         "apple_common": types.SimpleNamespace(
             XcodeVersionConfig="XcodeVersionConfig", platform_type=types.SimpleNamespace(ios="ios"),
-            platform=types.SimpleNamespace(ios_device="ios_device", ios_simulator="ios_simulator")),
+            platform=types.SimpleNamespace(macos="macos", ios_device="ios_device", ios_simulator="ios_simulator")),
     }
     path = ROOT / "bazel/zzz/isolate.bzl"
     exec(compile(path.read_text(), str(path), "exec"), namespace)
@@ -91,6 +95,7 @@ def build_calls(relative, **names):
     namespace = {"load": lambda *a, **kw: None, "glob": lambda *a, **kw: [], "select": Select,
                  "exports_files": lambda *a, **kw: None, "alias": capture, "XYBRID_VERSION": "test",
                  "all_crate_deps": lambda **kw: [], "ZZZ_EMBED_API": API,
+                 "LINUX_ELF_TOOLS": isolate_bzl()["LINUX_ELF_TOOLS"],
                  "selects": types.SimpleNamespace(config_setting_group=capture)}
     for rule in ("config_setting", "rust_library", "cc_library", "cc_binary", "zzz_isolated_engine",
                  "isolation_selftest", "macho_isolation_selftest"):
@@ -119,9 +124,9 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("target_compatible_with", engine)
         self.assertEqual(["//crates/zzz-sys:__pkg__"], engine["visibility"])
 
-    def test_ios_engines_isolate_the_pinned_slices_as_macho(self):
+    def test_apple_engines_isolate_the_pinned_slices_as_macho(self):
         calls = build_calls("bazel/zzz/BUILD.bazel")
-        for setting in ("ios", "ios_sim"):
+        for setting in ("ios", "ios_sim", "macos"):
             name, repository = ISOLATED[setting]
             with self.subTest(engine=name):
                 engine = calls[name]
@@ -148,16 +153,26 @@ class WiringTests(unittest.TestCase):
         for path in configs:
             self.assertNotIn("ZZZ_ISOLATE_PUBLIC_DIAGNOSTICS", path.read_text(), path)
 
-    def test_zzz_sys_links_android_and_ios_only_through_the_isolation(self):
+    def test_desktop_smokes_use_the_release_isolation_tools(self):
+        real = build_calls("bazel/zzz/BUILD.bazel")
+        smoke = build_calls("bazel/zzz/selftest/BUILD.bazel")
+        for name in ("linux_engine", "linux_arm64_engine"):
+            tools = real[name]["elf_tools"]
+            self.assertEqual(["@llvm//tools:" + tool for tool in
+                              ("ld.lld", "llvm-objcopy", "llvm-nm", "llvm-ar")], tools)
+            self.assertEqual(tools, smoke["linux_selftest"]["elf_tools"])
+        self.assertNotIn("elf_tools", real["android_engine"])
+        for arg in ("object_format", "arch", "api"):
+            self.assertEqual(real["macos_engine"][arg], smoke["macos_selftest"][arg])
+
+    def test_zzz_sys_isolates_elf_and_macho_and_links_msvc_directly(self):
         deps = build_calls("crates/zzz-sys/BUILD.bazel")["xybrid_zzz_sys"]["deps"]
         arms = next(part for part in deps if isinstance(part, Select)).arms
         self.assertEqual([ANDROID_ENGINE], arms["//bazel/zzz:android_enabled"])
+        self.assertEqual(["@zzz_windows//:zzz"], arms["//bazel/zzz:windows_enabled"])
         for setting, (name, _) in ISOLATED.items():
             self.assertEqual([f"//bazel/zzz:{name}"], arms[f"//bazel/zzz:{setting}_enabled"])
-        for setting, repository in (("linux", "zzz_linux"), ("macos", "zzz_macos"),
-                                    ("linux_arm64", "zzz_linux_arm64")):
-            self.assertEqual([f"@{repository}//:zzz"], arms[f"//bazel/zzz:{setting}_enabled"])
-        # No other BUILD or .bzl file links a raw Android or iOS archive.
+        # Only the isolation rules may link the raw ELF and Mach-O archives.
         tracked = subprocess.run(["git", "ls-files", "-z", "--", "*BUILD.bazel", "*BUILD", "*.bzl"], cwd=ROOT,
                                  capture_output=True, check=True).stdout.decode().split("\0")
         for _, repository in ISOLATED.values():
@@ -232,11 +247,13 @@ class WiringTests(unittest.TestCase):
         # Built through the lane's BuildBuddy fallback, which adds the cache
         # config ($REMOTE, empty without a key) and retries only BuildBuddy's
         # exits, as for the XCFramework; a failed selftest (any other exit)
-        # ends the step at once. The simulator config is the only option.
+        # ends the step at once. Check both actual target toolchains.
         self.assertEqual([], re.findall(r"\bbazelisk build\b.*", step))
         builds = re.findall(r"\n +(tools/scripts/bazel-remote-fallback\.sh .*)", step)
         self.assertEqual(["tools/scripts/bazel-remote-fallback.sh build --config=ios-sim "
-                          "//bazel/zzz/selftest:apple_selftest"], builds)
+                          "//bazel/zzz/selftest:apple_selftest",
+                          "tools/scripts/bazel-remote-fallback.sh build --config=macos-metal -c opt "
+                          "//bazel/zzz/selftest:macos_selftest"], builds)
         for line in ("set -euo pipefail", "cat bazel-bin/bazel/zzz/selftest/apple_selftest.txt"):
             self.assertIn(line, step)
         self.assertLess(step.index("bazel-remote-fallback.sh"), step.index("cat bazel-bin/"))
@@ -269,6 +286,9 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("        if:", step)
         # (b) proves the arm64 slice reaches the engine through the isolation.
         self.assertIn('"//bazel/zzz:android_engine"', step)
+        # The Linux runner must reach the missing macOS slice without resolving Metal.
+        configs = re.findall(r"require_engine macos \S+ --config=(\S+)", step)
+        self.assertEqual({"macos"}, set(configs))
 
 
 def library(static=None, pic=None, dynamic=None, interface=None, alwayslink=False):
@@ -650,9 +670,9 @@ class IsolateMachoScriptTests(unittest.TestCase):
     def test_the_platform_version_is_required(self):
         # Outside an iOS target the rule passes empty strings: never run ld so.
         self.assertIsolationFails(self.isolate(macho_engine_symbols(), platform=("", "", "")),
-                                  "unsupported platform '' (not an iOS target?)")
-        self.assertIsolationFails(self.isolate(macho_engine_symbols(), platform=("macos", "14.0", "26.2")),
-                                  "unsupported platform 'macos' (not an iOS target?)")
+                                  "unsupported platform ''")
+        self.assertIsolationFails(self.isolate(macho_engine_symbols(), platform=("tvos", "14.0", "26.2")),
+                                  "unsupported platform 'tvos'")
         self.assertIsolationFails(self.isolate(macho_engine_symbols(), platform=("ios", "16.0", "")),
                                   "-platform_version ios needs a minimum OS and an SDK version; got '16.0' ''")
         result = self.isolate(macho_engine_symbols(), platform=("ios", "16.0", "26.2.1"))
@@ -733,7 +753,7 @@ class RuleFormatTests(unittest.TestCase):
         # XcodeVersionConfig: --ios_minimum_os and the Xcode's SDK per platform.
         xcode = types.SimpleNamespace(
             minimum_os_for_platform_type=lambda platform_type: {"ios": "16.0"}[platform_type],
-            sdk_version_for_platform=lambda platform: {"ios_device": "26.2", "ios_simulator": "26.2.1"}[platform])
+            sdk_version_for_platform=lambda platform: {"macos": "15.5", "ios_device": "26.2", "ios_simulator": "26.2.1"}[platform])
 
         actions = types.SimpleNamespace(
             declare_file=lambda name: name, write=lambda *a, **kw: None, args=Args, run=run)
@@ -741,6 +761,7 @@ class RuleFormatTests(unittest.TestCase):
             attr=types.SimpleNamespace(engine={"CcInfo": engine}, api=list(API), object_format=object_format,
                                        arch=arch, public_diagnostics=public_diagnostics,
                                        _xcode_config={"XcodeVersionConfig": xcode}),
+            files=types.SimpleNamespace(elf_tools=[]),
             label=types.SimpleNamespace(name="engine"), actions=actions, features=[], disabled_features=[],
             fragments=types.SimpleNamespace(apple="apple-fragment"),
             executable=types.SimpleNamespace(_isolate="isolate_engine.sh", _isolate_macho="isolate_engine_macho.sh"))
@@ -793,11 +814,11 @@ class RuleFormatTests(unittest.TestCase):
         for environment in ("device", None):
             run = self.run_rule("macho", "arm64", environment=environment)
             self.assertEqual(["ios", "16.0", "26.2"], run["arguments"][0].values[4:7], environment)
-        # Not an iOS target (rules_rust's exec configuration): empty strings,
-        # which the script refuses if the action ever runs; analysis passes.
-        for os_name in ("macos", None):
-            run = self.run_rule("macho", "arm64", os_name=os_name)
-            self.assertEqual(["", "", ""], run["arguments"][0].values[4:7], os_name)
+        run = self.run_rule("macho", "arm64", os_name="macos")
+        self.assertEqual(["/usr/bin/ld", "/usr/bin/nm", "/usr/bin/libtool",
+                          "arm64", "macos", "13.0", "15.5"], run["arguments"][0].values[:7])
+        run = self.run_rule("macho", "arm64", os_name=None)
+        self.assertEqual(["", "", ""], run["arguments"][0].values[4:7])
 
     def test_public_diagnostics_reach_the_script_as_an_env_var(self):
         for object_format, arch in (("elf", ""), ("macho", "arm64")):
