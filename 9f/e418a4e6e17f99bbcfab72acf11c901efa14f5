@@ -1,0 +1,69 @@
+.github/workflows/README.md
+  s_80834eab99f635::t_6120a813bf9f41 172,450-458
+.github/workflows/build-unity.yml
+  s_3bba08324e49b2::t_714351bbf609a5 134-135,143,150,159,165,177-189,197-198,207,210-214,743,756,798-819
+.github/workflows/release-prep.yml
+  s_3bba08324e49b2::t_2b192082cb32f3 43-45,807,820,833,881,918-920,946-953,1863,1874
+.github/workflows/test-zzz-engine.yml
+  s_80834eab99f635::t_9ade24989c7113 1,14-15,26-27,45-51,219-271
+AGENTS.md
+  s_80834eab99f635::t_f204c5f01a3790 309,311
+CHANGELOG.md
+  s_80834eab99f635::t_deeb4749c3f44b 22-24,31
+bindings/unity/Editor/NativeLibraryBuildHook.cs
+  s_3bba08324e49b2::t_6d5ba46f2bc89f 89
+bindings/unity/README.md
+  s_80834eab99f635::t_7b35f55b02c753 167-168,183-186
+bindings/unity/Tests/Editor/NativeLibraryBuildHookTests.cs
+  s_3bba08324e49b2::t_7118a21720c2d8 99
+crates/zzz-sys/README.md
+  s_80834eab99f635::t_945325ae4e6358 72-73
+docs/content/docs/(integration)/sdks/unity.mdx
+  s_80834eab99f635::t_07166620e29eef 243-244,259-262
+docs/content/docs/(integration)/sdks/unity.zh.mdx
+  s_80834eab99f635::t_2cd5c7985e5ad5 238,246
+docs/sdk/PHONON.md
+  s_80834eab99f635::t_5df54e80688119 23,38,73-76,177-178
+docs/telemetry/registry.md
+  s_80834eab99f635::t_7d9dfb7fd234c9 325
+tools/scripts/audit_windows_dll.py
+  s_80834eab99f635::t_707640ba8da639 157-160
+tools/scripts/test-unity-windows-speech.ps1
+  s_80834eab99f635::t_a7c802acb5c327 1-30
+tools/scripts/tests/test_audit_windows_dll.py
+  s_80834eab99f635::t_199deef72d7c1c 26-30
+tools/scripts/tests/test_release_publish.py
+  s_80834eab99f635::t_49bcbc23e25881 548,581-602
+tools/scripts/tests/test_zzz_inventory.py
+  s_80834eab99f635::t_9a7f1ebadd78f2 1330,1338-1355
+tools/scripts/tests/test_zzz_release.py
+  s_80834eab99f635::t_17e4f7975c71bb 53,81-100,188
+tools/scripts/zzz_release.py
+  s_3bba08324e49b2::t_ed62b1e4dce5f4 40-46,66-67,83-85
+tools/unity-bolt-compile-check/NativeImportCheck.cs
+  s_3bba08324e49b2::t_e31d209638dbdb 9,16,23,28-29,34-38,58-59,61-64,78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "9fe418a4e6e17f99bbcfab72acf11c901efa14f5",
+  "prompts": {},
+  "sessions": {
+    "s_3bba08324e49b2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbcf-473c-7692-ba23-c6b8568c14c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    },
+    "s_80834eab99f635": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2cbcf-473c-7692-ba23-c6b8568c14c0",
+        "model": "unknown"
+      },
+      "human_author": "Glenn Sonna <3216616+theGlenn@users.noreply.github.com>"
+    }
+  }
+}
