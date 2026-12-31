@@ -22,12 +22,12 @@ python -m pip install ./xybrid-*.whl
 ```
 
 These wheels include the native speech engine. Linux speech requires an
-x86-64-v3 CPU. The Linux wheel also includes ONNX Runtime. When you import
-`xybrid`, it sets `ORT_DYLIB_PATH` to the bundled library if the variable is
-unset. Set it before import to use your own compatible runtime.
+x86-64-v3 CPU. The macOS wheel links ONNX Runtime statically. On Linux,
+importing `xybrid` sets `ORT_DYLIB_PATH` to the bundled shared library if
+the variable is unset. Set it before import to use your own compatible runtime.
 
-Preserve `xybrid/notices/` when bundling the SDK with an application. On
-Linux, `onnxruntime-NOTICE.txt` contains the runtime license and third-party
+Preserve `xybrid/notices/` when bundling the SDK with an application. In both
+wheels, `onnxruntime-NOTICE.txt` contains the runtime license and third-party
 notices. The source build below keeps the private speech backend optional.
 
 ### Local Development

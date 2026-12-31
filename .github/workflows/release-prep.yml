@@ -744,6 +744,12 @@ jobs:
           python3 tools/scripts/zzz_release.py cli-notice "$RUNNER_TEMP"/android/xybrid-android-*.zip "$BIN.NOTICE"
           python3 tools/scripts/check_speech.py --cli "$BIN"
 
+      # Both the rehearsal and release executables link ONNX Runtime statically.
+      - name: Append the ONNX Runtime license and third-party notices
+        env:
+          BIN: dist-cli/xybrid-${{ needs.check-release-branch.outputs.tag }}-macos-arm64
+        run: python3 tools/scripts/zzz_release.py append-ort-notice "$BIN.NOTICE"
+
       - name: Attest macOS CLI provenance
         # No provenance for rehearsal artifacts (the binary won't ship).
         if: needs.check-release-branch.outputs.dry_run != 'true'

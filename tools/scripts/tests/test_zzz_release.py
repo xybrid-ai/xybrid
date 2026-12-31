@@ -179,6 +179,8 @@ class LicenseTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.data = {"TERMS.md": b"runtime terms", "LICENSES/Test.txt": b"license"}
+        ort = release.ROOT / "bindings/kotlin/src/main/assets/xybrid/onnxruntime"
+        self.ort = (ort / "LICENSE").read_bytes() + b"\n\n" + (ort / "ThirdPartyNotices.txt").read_bytes()
         pins = {name: hashlib.sha256(value).hexdigest() for name, value in self.data.items()}
         self.enterContext(patch.object(release, "NOTICES", pins))
 
@@ -204,6 +206,16 @@ class LicenseTests(unittest.TestCase):
             for name, value in self.data.items():
                 self.assertIn(b"zzz/" + name.encode() + b" -----\n\n" + value, content)
             self.assertNotIn(b"never copied", content)
+            self.assertEqual(content.count(self.ort), 1 if flutter else 0)
+
+    def test_macos_cli_appends_ort_to_release_and_rehearsal_notices(self):
+        sidecar = self.root / "xybrid.NOTICE"
+        release.combined_notices(self.archive(self.data), sidecar, flutter=False)
+        for original in (sidecar.read_bytes(), b"llama only"):
+            sidecar.write_bytes(original)
+            with patch.object(sys, "argv", ["zzz_release.py", "append-ort-notice", str(sidecar)]):
+                release.main()
+            self.assertEqual(sidecar.read_bytes(), original + b"\n\n----- ONNX Runtime -----\n\n" + self.ort)
 
     def test_missing_extra_wrong_digest_and_unpinned_paths_cannot_be_packaged(self):
         for entries in ({"TERMS.md": b"runtime terms"}, {**self.data, "receipt.json": b"extra"},
@@ -263,8 +275,12 @@ class LicenseTests(unittest.TestCase):
                     wheels.check_linux_library(path)
 
     def test_apple_wheel_matches_both_macos_arm64_binaries(self):
-        bolt = self.root / "libxybrid_bolt.dylib"
-        bridge = self.root / "_native.cpython-312-darwin.so"
+        native = self.root / "_bolt"
+        native.mkdir()
+        bolt = native / "libxybrid_bolt.dylib"
+        bridge = native / "_native.cpython-312-darwin.so"
+        (self.root / "notices").mkdir()
+        (self.root / "notices" / wheels.ORT_NOTICE).write_bytes(self.ort)
         binaries = (bolt.name, bridge.name)
         wheel = self.root / "xybrid-1.0-cp312-cp312-macosx_14_0_arm64.whl"
 
@@ -283,14 +299,18 @@ class LicenseTests(unittest.TestCase):
                 archive.writestr("xybrid/_bolt/" + name, macho())
             for name, data in self.data.items():
                 archive.writestr("xybrid/notices/zzz/" + name, data)
-        wheels.verify_wheel(wheel, self.root, binaries)
+        with self.assertRaisesRegex(ValueError, wheels.ORT_NOTICE):
+            wheels.verify_wheel(wheel, native, binaries)
+        with zipfile.ZipFile(wheel, "a") as archive:
+            archive.writestr("xybrid/notices/onnxruntime-NOTICE.txt", self.ort)
+        wheels.verify_wheel(wheel, native, binaries)
         with self.assertRaisesRegex(ValueError, "arm64"):
-            wheels.verify_wheel(wheel.with_name(wheel.name.replace("arm64", "universal2")), self.root, binaries)
+            wheels.verify_wheel(wheel.with_name(wheel.name.replace("arm64", "universal2")), native, binaries)
         for library in (bolt, bridge):
             for invalid in (macho(arch=0x1000007), macho(platform=2), macho(minimum=15)):
                 library.write_bytes(invalid)
                 with self.assertRaisesRegex(ValueError, library.name):
-                    wheels.verify_wheel(wheel, self.root, binaries)
+                    wheels.verify_wheel(wheel, native, binaries)
                 library.write_bytes(macho())
 
     def test_universal_python_builds_an_arm64_only_wheel(self):
@@ -306,6 +326,8 @@ class LicenseTests(unittest.TestCase):
                 return
             self.assertEqual("macosx-14.0-arm64", env["_PYTHON_HOST_PLATFORM"])
             self.assertEqual("14.0", env["MACOSX_DEPLOYMENT_TARGET"])
+            notice = kwargs["cwd"] / "xybrid/notices/onnxruntime-NOTICE.txt"
+            self.assertEqual(notice.read_bytes(), self.ort)
             dist = Path(command[command.index("--wheel-dir") + 1])
             dist.mkdir()
             (dist / "xybrid-1.0-cp311-cp311-macosx_14_0_arm64.whl").touch()

@@ -161,6 +161,16 @@ def stage_notices(archive: Path, dest: Path) -> None:
         output.write_bytes(data)
 
 
+def ort_notice() -> bytes:
+    """Use the same pinned ONNX Runtime texts as the AAR and Unity bundles."""
+    return b"\n\n".join(android.NATIVE_NOTICES[android.ORT_ROOT + name].read_bytes()
+                        for name in ("LICENSE", "ThirdPartyNotices.txt"))
+
+
+def append_ort_notice(dest: Path) -> None:
+    dest.write_bytes(dest.read_bytes() + b"\n\n----- ONNX Runtime -----\n\n" + ort_notice())
+
+
 def combined_notices(archive: Path, dest: Path, *, flutter: bool) -> None:
     """Ship the original SDK licenses together with every engine notice.
 
@@ -178,6 +188,9 @@ def combined_notices(archive: Path, dest: Path, *, flutter: bool) -> None:
         contents.extend(f"\n\n----- zzz/{name} -----\n\n".encode())
         contents.extend(data)
     dest.write_bytes(contents)
+    if flutter:
+        # The published plugin includes the iOS and macOS static builds.
+        append_ort_notice(dest)
 
 
 def main() -> None:
@@ -194,6 +207,8 @@ def main() -> None:
             cmd.add_argument("dest", type=Path)
         else:
             cmd.add_argument("prefix")
+    cmd = commands.add_parser("append-ort-notice")
+    cmd.add_argument("dest", type=Path)
     cmd = commands.add_parser("check-binary")
     cmd.add_argument("path", type=Path)
     mode = cmd.add_mutually_exclusive_group()
@@ -207,6 +222,8 @@ def main() -> None:
         verify(args.group, args.out)
     elif args.operation == "check-binary":
         check_binary(args.path, not args.without_speech, android_arm64=args.android_arm64)
+    elif args.operation == "append-ort-notice":
+        append_ort_notice(args.dest)
     elif args.operation in ("cli-notice", "flutter-notices"):
         combined_notices(args.archive, args.dest, flutter=args.operation == "flutter-notices")
     elif args.operation == "notices":
