@@ -374,11 +374,12 @@ It reads the runs and the head again after the draft, and fails if either
 changed. A pass describes that moment: queue the release PR right after it,
 and re-run nothing on the branch in between. A dry-run dispatch never touches the draft, but it
 shares the branch's concurrency group and can cancel the run that would. When
-the head's own run failed or was cancelled, the script names it and how to
-recover: `gh run rerun <run-id> --failed` while the run's artifacts last (the
-Android zip and the XCFramework expire after three days), and otherwise a new
-commit on the branch (an empty one is enough), because a full re-run starts again from the
-run's original commit and its checksum push is then rejected.
+the head's own run failed or was cancelled, the script names it and explains
+how to recover. Use `gh run rerun <run-id> --failed` while the artifacts last.
+All artifacts linked with the speech engine and the tested npm archive expire
+after three days. After that, push a new commit on the branch (an empty one
+is enough). A full re-run starts from the run's original commit and its
+checksum push is then rejected.
 
 Master moves only through the queue, so the coordinator holds it for a
 release: (1) stop queueing and let the queue drain, (2) merge master into

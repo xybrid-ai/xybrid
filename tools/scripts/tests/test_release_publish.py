@@ -412,6 +412,26 @@ class SpeechReleaseTests(unittest.TestCase):
         self.unity = workflow_jobs(WORKFLOW.with_name("build-unity.yml"))
         self.publish = workflow_jobs()
 
+    def test_dry_run_summary_requires_the_cli_checks_despite_skipped_engine_builds(self):
+        summary = self.prep["dryrun-summary"]
+        checks = {"build-cli-linux", "build-cli-macos", "smoke-cli-windows"}
+        self.assertEqual(needs(summary), checks | {"check-release-branch"})
+        self.assertIn("build-cli-windows", needs(self.prep["smoke-cli-windows"]))
+        condition = summary.split("    if: >-")[1].split("    needs:")[0]
+        self.assertEqual({term.strip() for term in condition.split("&&")}, {
+            "!cancelled()", "needs.check-release-branch.outputs.dry_run == 'true'",
+            *(f"needs.{name}.result == 'success'" for name in checks),
+        })
+
+    def test_speech_uploads_expire_after_three_days(self):
+        for name in ("build-android", "build-xcframework", "verify-ios-speech", "python-wheels",
+                     "precompile-flutter-darwin", "precompile-flutter-linux",
+                     "build-cli-macos", "build-cli-linux"):
+            uploads = [s for s in steps(self.prep[name]) if "actions/upload-artifact@" in s]
+            self.assertTrue(uploads, name)
+            for upload in uploads:
+                self.assertRegex(upload, r"(?m)^          retention-days: 3$", name)
+
     def test_only_the_two_trusted_builds_stage_slices(self):
         trusted = {"build-xcframework": "apple", "build-android": "elf"}
         for name, job in self.prep.items():

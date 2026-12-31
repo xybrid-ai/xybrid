@@ -638,6 +638,7 @@ jobs:
           name: flutter-natives-darwin
           path: ${{ runner.temp }}/flutter-natives/*.gz
           if-no-files-found: error
+          retention-days: 3
           compression-level: 0
           overwrite: true
 
@@ -754,6 +755,7 @@ jobs:
         with:
           name: cli-macos-arm64
           path: dist-cli/*
+          retention-days: 3
 
   # =========================================================================
   # Android .so files build: the Kotlin AAR's natives, with Phonon/Kitten
@@ -1175,6 +1177,7 @@ jobs:
           name: flutter-natives-linux
           path: ${{ runner.temp }}/flutter-natives/*.gz
           if-no-files-found: error
+          retention-days: 3
           compression-level: 0
           overwrite: true
 
@@ -1521,6 +1524,7 @@ jobs:
         with:
           name: cli-linux-x86_64
           path: dist/*
+          retention-days: 3
 
   build-cli-windows:
     # Flip 3 (Windows): the CLI .exe, cross-compiled from Linux on BuildBuddy's
@@ -1869,11 +1873,9 @@ jobs:
           BRANCH: ${{ needs.check-release-branch.outputs.branch }}
         run: |
           set -euo pipefail
-          # android-libs and xcframework are kept for three days only (both
-          # link the speech engine), and the download above skips an expired
-          # artifact without failing. A re-run after one expired would
-          # otherwise create a draft without the zip that maven-bundle, or
-          # Package.swift and the React Native pod, need once the tag is public.
+          # All engine-linked artifacts and the tested npm archive expire
+          # after three days. A download by pattern can silently skip them,
+          # so check the full set before replacing any existing draft.
           for zip in "xybrid-android-${TAG}.zip" "XybridFFI-${TAG}.xcframework.zip"; do
             if [ ! -f "artifacts/$zip" ]; then
               echo "::error::artifacts/$zip is missing (its artifact expires after three days). Push a new commit to ${BRANCH} (an empty one is enough) to start a fresh run: re-running all jobs starts again from this run's commit, and its checksum push is rejected once the branch holds the checksum commit."
@@ -2082,12 +2084,16 @@ jobs:
   # =========================================================================
   dryrun-summary:
     name: Dry-run summary (CLI leg)
-    if: needs.check-release-branch.outputs.dry_run == 'true'
+    # The Linux and macOS builds intentionally skip their speech inputs
+    # in a rehearsal. Check the CLI results explicitly despite those skips.
+    if: >-
+      !cancelled() && needs.check-release-branch.outputs.dry_run == 'true' &&
+      needs.build-cli-linux.result == 'success' && needs.build-cli-macos.result == 'success' &&
+      needs.smoke-cli-windows.result == 'success'
     needs:
       - check-release-branch
       - build-cli-linux
       - build-cli-macos
-      - build-cli-windows
       - smoke-cli-windows
     runs-on: ubuntu-latest
     steps:
