@@ -42,7 +42,7 @@ let sdkVersion = "0.26.0"
 // SHA-256 of XybridFFI-v<sdkVersion>.xcframework.zip on the GitHub release.
 // Updated by `bindings/apple/scripts/sync-spm-checksum.sh` (or the release
 // workflow) so the manifest at the tagged commit matches the published asset.
-let xybridFFIChecksum = "e8cb34fce66bedd1201425eb67c4b0b65e04af4016b37715eb647e3c32316eb3"
+let xybridFFIChecksum = "36141e81079b76c32908463d3d89b075fa4f067336751a8a0c2b117b61463fab"
 
 let package = Package(
     name: "Xybrid",
