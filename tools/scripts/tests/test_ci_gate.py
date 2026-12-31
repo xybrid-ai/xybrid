@@ -461,6 +461,13 @@ class LaneTests(unittest.TestCase):
             "tools/scripts/check_choice_provenance.py": {"choice", "choice_gguf"},
             "vendor/llama-cpp": {"choice", "choice_gguf"},
             ".github/workflows/test-choice-conformance.yml": {"choice", "choice_gguf"},
+            # The GGUF job also scores labels: the natives, the readout and the
+            # backend's scorer decide its numbers.
+            "crates/llama-cpp-sys/wrapper.cpp": {"choice", "choice_gguf"},
+            "crates/xybrid-llama/src/scoring.rs": {"choice", "choice_gguf"},
+            "crates/xybrid-core/src/runtime_adapter/llm.rs": {"choice", "choice_gguf"},
+            "crates/xybrid-core/src/runtime_adapter/llama_cpp/scoring.rs": {"choice", "choice_gguf"},
+            "crates/xybrid-core/src/execution/choice/math.rs": {"choice", "choice_gguf"},
             # The decision tooling is no input of the GGUF job.
             "tools/conformance/decision/check.py": {"choice"},
             "crates/xybrid-core/src/lib.rs": {"choice"},
