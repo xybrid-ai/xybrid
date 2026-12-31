@@ -359,8 +359,10 @@ the native libraries:
   every APK that includes the package; do not exclude them.
 - **iOS** includes the speech notices under `XybridFFI.xcframework/Notices/zzz/`.
   The pod copies the full `Notices/` tree into `XybridNotices.bundle/Notices/`,
-  including `llama/NOTICE` and `onnxruntime/`. If you use v0.26.0, add the
-  [ONNX Runtime notices separately](../apple/README.md#third-party-notices).
+  including `llama/NOTICE` and `onnxruntime/`.
+  Published XCFrameworks through v0.26.0 lack the ONNX Runtime texts.
+  For those versions,
+  [add the notices separately](../apple/README.md#third-party-notices).
   Keep this bundle in your app. It sits at the app's root or inside
   `react_native_xybrid.framework` when the Podfile uses dynamic
   `use_frameworks!`. Releases before 0.24.0 do not add it.

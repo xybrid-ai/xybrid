@@ -29,7 +29,15 @@ class SpeechBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bazel = root / "bazelisk"
-            bazel.write_text('#!/bin/sh\necho "$*" > called\nexit "$RESULT"\n')
+            # Expunge can block behind an active build. Check staging at
+            # entry and leave a late file for the EXIT trap to remove.
+            bazel.write_text(
+                '#!/bin/sh\n'
+                'echo "$*" > called\n'
+                'for path in "$RUNNER_TEMP"/zzz-*; do [ ! -e "$path" ] || exit 2; done\n'
+                'touch "$RUNNER_TEMP/zzz-late" || exit 3\n'
+                'exit "$RESULT"\n'
+            )
             bazel.chmod(0o755)
             env = dict(os.environ, RUNNER_TEMP=tmp, PATH=tmp + os.pathsep + os.environ["PATH"])
             kept = [root / "sdks-windows", root / "sdks-apple", root / ".context/local.bazelrc"]

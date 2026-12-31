@@ -1883,7 +1883,7 @@ jobs:
             echo
             echo "**Swift (iOS 16+)**"
             echo "- SPM: \`.package(url: \"https://github.com/${{ github.repository }}\", from: \"${TAG#v}\")\`"
-            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech, plus the third-party notices under \`XybridFFI.xcframework/Notices/\`: \`llama/NOTICE\` for llama.cpp and \`zzz/\` for the speech engine. Ship them with your app: the React Native pod copies them in as \`XybridNotices.bundle/Notices/\`; for Swift Package Manager, see Third-party notices in bindings/apple/README.md"
+            echo "- \`XybridFFI-${TAG}.xcframework.zip\` — Pre-built XCFramework (iOS device and simulator) with Phonon/Kitten TTS 2 speech. Ship the entire \`XybridFFI.xcframework/Notices/\` folder with your app, including \`llama/NOTICE\` for llama.cpp, \`onnxruntime/\` for ONNX Runtime and \`zzz/\` for the speech engine. The React Native pod copies it into \`XybridNotices.bundle/Notices/\`. For Swift Package Manager, see Third-party notices in bindings/apple/README.md"
             echo
             echo "**React Native**"
             echo "- The iOS simulator checks used \`xybrid-react-native-${TAG#v}.tgz\`. Download it with its \`.sha256\` file and run \`shasum -a 256 -c xybrid-react-native-${TAG#v}.tgz.sha256\`."

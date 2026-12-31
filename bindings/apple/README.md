@@ -176,8 +176,8 @@ Swift Package Manager links the slices but leaves the notices in the
 download folder. Copy the whole folder into your app. The React Native pod
 does this automatically in `XybridNotices.bundle/Notices/`.
 
-The v0.26.0 XCFramework lacks the ONNX Runtime texts. For that release,
-also include the [license](https://github.com/microsoft/onnxruntime/blob/v1.23.2/LICENSE)
+Published XCFrameworks through v0.26.0 lack the ONNX Runtime texts. If you
+ship one of those versions, include the [license](https://github.com/microsoft/onnxruntime/blob/v1.23.2/LICENSE)
 and [third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.23.2/ThirdPartyNotices.txt)
 in your app's open-source notices.
 
@@ -512,11 +512,12 @@ A credential-free final-package check is available from the reviewed SDK tree:
 python3 bindings/apple/pack_zzz_notices.py verify --archive path/to/XybridFFI-v<version>.xcframework.zip
 ```
 
-Exit zero means the expected ZIP layout, CRCs and all fourteen notice hashes
-passed. This check does not prove native symbols, runtime behavior, provenance
+This verifier rejects published XCFrameworks through v0.26.0 because they
+lack the ONNX Runtime license and third-party notices. Exit zero confirms
+the ZIP layout, CRCs, both ONNX Runtime texts and all fourteen speech notice
+hashes. This check does not prove native symbols, runtime behavior, provenance
 or installed application notice retention. An app that ships the framework
-must ship these notices itself (see
-[Third-party notices](#third-party-notices)).
+must ship these notices itself (see [Third-party notices](#third-party-notices)).
 
 ### Speech runtime tests (Phonon, Kitten TTS 2)
 
