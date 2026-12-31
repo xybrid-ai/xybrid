@@ -1,7 +1,7 @@
 //! Build script for `xybrid-zzz-sys`.
 //!
 //! Locates, re-verifies, and statically links the private Phonon/Kitten speech engine
-//! slice (`libzzz_embed.a`) that the packaged `zzz_pull.py` staged from the
+//! slice (`zzz_embed.lib` on MSVC, `libzzz_embed.a` elsewhere) that the packaged `zzz_pull.py` staged from the
 //! zzz release pinned in `crates/zzz-sys/natives-manifest.json`.
 //!
 //! # The invariant
@@ -40,13 +40,14 @@ use std::process;
 
 /// Recognized static targets. Recognition does not supply a pin: the verifier
 /// rejects unadopted targets before staging or fetching any engine bytes.
-const SUPPORTED_TARGETS: [&str; 6] = [
+const SUPPORTED_TARGETS: [&str; 7] = [
     "aarch64-apple-darwin",
     "aarch64-apple-ios",
     "aarch64-apple-ios-sim",
     "aarch64-linux-android",
     "aarch64-unknown-linux-gnu",
     "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
 ];
 
 fn main() {
@@ -111,7 +112,11 @@ fn verified_slice() -> PathBuf {
 
     let python = env::var_os("XYBRID_ZZZ_PYTHON").unwrap_or_else(|| "python3".into());
     let mut command = process::Command::new(python);
-    command.arg(verifier).arg("--target").arg(&target);
+    command
+        .env("PYTHONIOENCODING", "utf-8")
+        .arg(verifier)
+        .arg("--target")
+        .arg(&target);
     if env::var_os("XYBRID_ZZZ_PREBUILT_DIR").is_some() {
         command.arg("--verify-only");
     }
@@ -153,7 +158,7 @@ fn verified_slice() -> PathBuf {
 /// Emit the link directives for the verified slice.
 ///
 /// Verification is already done; this is mechanical emission. The library
-/// name is fixed by the pinned `library` path (`lib/libzzz_embed.a`), and the
+/// name is fixed by the target-specific `library` pin, and the
 /// required system libraries are read from the verified receipt
 /// (`dependencies.system_libraries`), which `zzz_pull.py` has checked to
 /// match the committed pin exactly.

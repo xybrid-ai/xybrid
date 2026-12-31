@@ -20,7 +20,7 @@ const LEAF1_REQUIRED: u32 = (1 << 0) // SSE3
     | (1 << 29); // F16C
 const LEAF7_REQUIRED: u32 = (1 << 3) | (1 << 5) | (1 << 8); // BMI1, AVX2, BMI2
 const EXTENDED1_REQUIRED: u32 = (1 << 0) | (1 << 5); // LAHF/SAHF, LZCNT
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
+#[cfg(any(target_arch = "x86_64", test))]
 const XSAVE_ENABLED: u32 = (1 << 26) | (1 << 27);
 const AVX_STATE: u64 = (1 << 1) | (1 << 2); // XMM, YMM
 
@@ -54,7 +54,7 @@ impl CpuFacts {
 }
 
 // XGETBV itself faults unless both the CPU and OS have enabled XSAVE.
-#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
+#[cfg(any(target_arch = "x86_64", test))]
 fn read_avx_state(leaf1_ecx: u32, read_xcr0: impl FnOnce() -> u64) -> u64 {
     if leaf1_ecx & XSAVE_ENABLED == XSAVE_ENABLED {
         read_xcr0()
@@ -63,19 +63,19 @@ fn read_avx_state(leaf1_ecx: u32, read_xcr0: impl FnOnce() -> u64) -> u64 {
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 fn detect() -> CpuFacts {
-    use std::arch::x86_64::{__cpuid, __cpuid_count, _xgetbv};
+    use std::arch::x86_64::{__cpuid_count, _xgetbv};
 
-    let max_basic = __cpuid(0).eax;
-    let leaf1_ecx = if max_basic >= 1 { __cpuid(1).ecx } else { 0 };
-    let leaf7_ebx = if max_basic >= 7 {
-        __cpuid_count(7, 0).ebx
-    } else {
-        0
-    };
-    let extended1_ecx = if __cpuid(0x8000_0000).eax >= 0x8000_0001 {
-        __cpuid(0x8000_0001).ecx
+    // SAFETY: CPUID is guaranteed on x86-64. The pinned Bazel toolchain
+    // still marks this intrinsic unsafe, while newer Rust versions do not.
+    let cpuid = |leaf| unsafe { __cpuid_count(leaf, 0) };
+
+    let max_basic = cpuid(0).eax;
+    let leaf1_ecx = if max_basic >= 1 { cpuid(1).ecx } else { 0 };
+    let leaf7_ebx = if max_basic >= 7 { cpuid(7).ebx } else { 0 };
+    let extended1_ecx = if cpuid(0x8000_0000).eax >= 0x8000_0001 {
+        cpuid(0x8000_0001).ecx
     } else {
         0
     };
@@ -95,7 +95,7 @@ fn detect() -> CpuFacts {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(target_arch = "x86_64"))]
 fn detect() -> CpuFacts {
     CpuFacts::default()
 }
@@ -217,6 +217,11 @@ mod tests {
             assert_eq!(read_avx_state(leaf1_ecx, || panic!("unsafe XGETBV")), 0);
         }
         assert_eq!(read_avx_state(XSAVE_ENABLED, || AVX_STATE), AVX_STATE);
+    }
+
+    #[test]
+    fn native_cpu_floor_matches_the_pinned_architecture() {
+        assert_eq!(detect().requires_v3, cfg!(target_arch = "x86_64"));
     }
 
     #[test]

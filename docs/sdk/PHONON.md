@@ -1,7 +1,7 @@
 # Phonon speech
 
 Phonon runs locally through the optional `tts-zzz` backend on macOS ARM64,
-Linux x86-64-v3, Android ARM64 and iOS ARM64 (devices and the arm64
+Linux ARM64, Linux and Windows (MSVC) x86-64-v3, Android ARM64 and iOS ARM64 (devices and the arm64
 simulator). Of the standard prebuilt SDK artifacts, two enable it:
 
 - **Android:** the arm64-v8a library of `ai.xybrid:xybrid-kotlin` (which
@@ -27,8 +27,10 @@ described in [zzz-sys](../../crates/zzz-sys/README.md).
 Registry availability does not establish native SDK support.
 The engine has platform minimums of macOS 13, glibc 2.28, Android API 29 and
 iOS 16 for the corresponding slices;
-the final linked SDK can require a newer OS. Linux consumers need an
-x86-64-v3 CPU for the x86_64 slice. This backend does not support Windows or Metal.
+the final linked SDK can require a newer OS. Windows requires Windows 10 or later.
+Both x86_64 targets require x86-64-v3. For Windows, follow the
+[private build and offline test](../../crates/zzz-sys/README.md#windows-x86_64)
+and use a local bundle with `ModelLoader::from_directory`. This backend is CPU-only.
 
 ## Checkpoints
 
@@ -52,7 +54,7 @@ Gradium's three smaller English checkpoints, `phonon-13.3m-en`,
 | 202605 beta | Earlier private preview | Not public | `marlowe` | 0.4 |
 
 `phonon-31m-en` needs the zzz engine pinned by this SDK version,
-`v0.1.0-rc.11` ([natives-manifest.json](../../crates/zzz-sys/natives-manifest.json)).
+`v0.1.0-rc.12` ([natives-manifest.json](../../crates/zzz-sys/natives-manifest.json)).
 The SDK stages the `phonon-kitten-tts2` profile, which contains only Phonon
 and Kitten TTS 2, exposes the unchanged `zzz_embed` ABI, and carries the
 engine's runtime terms and fourteen third-party notices. The

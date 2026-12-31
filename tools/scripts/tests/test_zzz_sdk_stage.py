@@ -87,7 +87,7 @@ class ProducerGuardTests(unittest.TestCase):
                 with self.assertRaises(STAGE.Error):
                     STAGE.schema5_apple_manifest(changed)
 
-    def test_actual_reviewed_manifest_has_exact_six_schema5_pins(self):
+    def test_actual_reviewed_manifest_has_exact_seven_schema5_pins(self):
         import json
         path = ROOT / "crates/zzz-sys/natives-manifest.json"
         manifest = json.loads(path.read_bytes())
@@ -363,22 +363,6 @@ class ExactSourceTreeTests(unittest.TestCase):
                                                 for name, target in STAGE.STAGING_REPOSITORIES.items()) + "\n"
         import json
         manifest = json.loads(STAGE.PULL.DEFAULT_MANIFEST.read_bytes())
-        template = manifest["archives"][0]
-        manifest["release_tag"] = "v0.1.0-rc.9"
-        manifest["archives"] = []
-        for target in STAGE.STAGING_TARGETS:
-            entry = copy.deepcopy(template)
-            if target in STAGE.PULL.NEW_TARGET_CONTRACTS:
-                slice_name, cpu, minimum, libraries = STAGE.PULL.NEW_TARGET_CONTRACTS[target]
-            else:
-                original = next(row for row in json.loads(STAGE.PULL.DEFAULT_MANIFEST.read_bytes())["archives"]
-                                if row["target"] == target)
-                slice_name, cpu, minimum, libraries = (original[key] for key in
-                                                      ("slice", "cpu", "deployment_minimum", "system_libraries"))
-            entry.update(target=target, slice=slice_name, cpu=cpu, deployment_minimum=minimum,
-                         system_libraries=libraries, receipt_schema=5, notice_files=STAGE.PULL.SCHEMA5_NOTICE_FILES,
-                         archive=f"zzz-{STAGE.PULL.PROFILE}-{slice_name}-v0.1.0-rc.9.tar.gz")
-            manifest["archives"].append(entry)
         files[STAGE.SOURCE.MANIFEST] = json.dumps(manifest)
         fixture_root = self.root / "source-policy-fixture"
         fixture_root.mkdir()
@@ -476,11 +460,11 @@ class FunctionalPhaseTests(unittest.TestCase):
         origins = {modules[name]["path"]: modules[name]["url"] for name in modules.sections()}
         self.assertEqual(origins, STAGE.SUBMODULES)
 
-    def test_closed_six_target_set_is_exactly_the_actual_module_repositories(self):
+    def test_closed_seven_target_set_is_exactly_the_actual_module_repositories(self):
         import re
         declarations = re.findall(r'^zzz_prebuilt_repository\(name = "([^"]+)", target = "([^"]+)"\)$',
                                   (ROOT / "MODULE.bazel").read_text(), re.MULTILINE)
-        self.assertEqual(len(declarations), 6)
+        self.assertEqual(len(declarations), 7)
         self.assertEqual(dict(declarations), STAGE.STAGING_REPOSITORIES)
         self.assertEqual(set(STAGE.STAGING_TARGETS), set(STAGE.PULL.ZIG_TARGETS))
 
@@ -524,7 +508,11 @@ class OfflineProducerFlowTests(unittest.TestCase):
         self.pull.setUp()
         self.addCleanup(self.pull.doCleanups)
         self.pull.use_schema5()
-        self.pull.add_future_target_pins()
+        # Keep the real target contracts and replace the bytes and digests.
+        import json
+        self.pull.manifest_data = json.loads(STAGE.PULL.DEFAULT_MANIFEST.read_bytes())
+        for entry in self.pull.manifest_data["archives"]:
+            entry["notice_files"] = dict(STAGE.PULL.SCHEMA5_NOTICE_FILES)
         self.archives = {}
         for target in STAGE.STAGING_TARGETS:
             self.archives[target], _pin = self.pull.make_archive(target=target)
@@ -630,7 +618,7 @@ class OfflineProducerFlowTests(unittest.TestCase):
             name, members = STAGE.pre_upload(ROOT, self.source, self.commit, "0.14.0", "2026-10-24", github(), self.private)
         self.assertEqual(name, "zzz-sdk-apple-123-attempt-1")
         self.assertEqual(set(members), {"packages/xybrid-apple-v0.14.0.xcframework.zip", "source-binding.json"})
-        self.assertEqual(self.events.count("trusted-pull-only"), 6)
+        self.assertEqual(self.events.count("trusted-pull-only"), 7)
         self.assertEqual(sum("build" in command for command in self.native_calls), 1)
         self.assertEqual(self.events.count("trusted-final-package-verifier"), 2)
 

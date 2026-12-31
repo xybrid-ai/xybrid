@@ -1,7 +1,6 @@
 //! Real Phonon speech through public batch and audio-streaming APIs.
-#![cfg(all(feature = "tts-zzz", unix))]
+#![cfg(feature = "tts-zzz")]
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,7 +20,8 @@ const CURRENT: &str = "Phonon-7e71a02d-200.gguf";
 const NINE_VOICES: &str = "Phonon-4.5m-en-9voices.gguf";
 
 fn load_model(file: &str, overrides: Value) -> Option<(tempfile::TempDir, XybridModel)> {
-    let fixture = PathBuf::from(std::env::var_os("HOME")?)
+    let fixture = std::env::home_dir()
+        .expect("home directory for Phonon fixtures")
         .join(".zzz/models")
         .join(file);
     if !fixture.is_file() {
@@ -33,8 +33,16 @@ fn load_model(file: &str, overrides: Value) -> Option<(tempfile::TempDir, Xybrid
         eprintln!("skipping SDK Phonon test: model fixture unavailable");
         return None;
     }
-    let directory = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(fixture, directory.path().join("model.gguf")).unwrap();
+    let directory = tempfile::Builder::new()
+        .prefix("Phonon 测试 ")
+        .tempdir()
+        .unwrap();
+    let alias = directory.path().join("model.gguf");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(fixture, alias).unwrap();
+    // Windows symlinks require special privileges. Temp and home may be on different volumes.
+    #[cfg(windows)]
+    std::fs::copy(fixture, alias).unwrap();
     let mut template = json!({"type":"ZzzPhonon", "model_file":"model.gguf"});
     template
         .as_object_mut()
@@ -85,6 +93,20 @@ fn collect(
         .any(|sample| i16::from_le_bytes(*sample) != 0));
     assert_eq!(summary.samples, pcm.len() as u64 / 2);
     (pcm, summary)
+}
+
+/// Run this test in isolation with ZZZ_REQUIRE_FIXTURES=1 to require only
+/// the public checkpoint, including on hosts with no preview model access.
+#[test]
+fn zzz_phonon_31m_offline_dialogue() {
+    let Some((_directory, model)) = load_model("Phonon-31m-en.gguf", json!({})) else {
+        return;
+    };
+    let line = Envelope::new(EnvelopeKind::Text("The gate is open, Mira.".into()));
+    let batch = model.run(&line, None).unwrap();
+    let (streamed, summary) = collect(&model, &line, &RunOptions::default());
+    assert_eq!(summary.status, TtsStatus::Completed);
+    assert_eq!(batch.audio_bytes().unwrap(), streamed);
 }
 
 #[test]

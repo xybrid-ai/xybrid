@@ -3,7 +3,7 @@
 //! Skips loudly — like `tts_smoke` — without the local Kitten TTS 2 assets:
 //! these tests exercise the pinned engine slice (`tts-zzz`) with real
 //! bundle files, so they build a synthetic bundle on a tempdir whose four
-//! asset entries symlink to the model store and the zzz reference fixtures.
+//! asset entries point to the model store and the zzz reference fixtures.
 
 #![cfg(feature = "tts-zzz")]
 
@@ -24,7 +24,7 @@ struct BundleAssets {
 /// Resolve the four Kitten TTS 2 assets from the environment or the shared
 /// model store plus the zzz reference fixtures; `None` skips the tests.
 fn resolved_assets() -> Option<BundleAssets> {
-    let home = env::var_os("HOME").map(PathBuf::from)?;
+    let home = env::home_dir()?;
     let language_model = env::var_os("ZZZ_TEST_LANGUAGE_MODEL")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".zzz/models/kitten-tts-2-q2_0.gguf"));
@@ -68,7 +68,7 @@ fn resolved_assets() -> Option<BundleAssets> {
     Some(bundle)
 }
 
-/// A synthetic bundle whose four asset entries are symlinks.
+/// A synthetic bundle with the four model store assets.
 struct SyntheticBundle {
     _dir: tempfile::TempDir,
     metadata: ModelMetadata,
@@ -78,7 +78,10 @@ fn synthetic_bundle() -> Option<SyntheticBundle> {
     let assets = resolved_assets()?;
     let dir = tempfile::TempDir::new().expect("bundle tempdir");
     let alias = |target: &std::path::Path, name: &str| -> String {
+        #[cfg(unix)]
         std::os::unix::fs::symlink(target, dir.path().join(name)).expect("symlink into bundle");
+        #[cfg(windows)]
+        std::fs::copy(target, dir.path().join(name)).expect("copy into bundle");
         name.to_string()
     };
     let metadata = ModelMetadata {

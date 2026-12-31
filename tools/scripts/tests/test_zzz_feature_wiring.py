@@ -88,6 +88,7 @@ RULES_RS_PLATFORMS = {
     "aarch64-apple-ios": {_CPU + "aarch64", _OS + "ios", "@build_bazel_apple_support//constraints:device"},
     "aarch64-apple-ios-sim": {_CPU + "aarch64", _OS + "ios", "@build_bazel_apple_support//constraints:simulator"},
     "x86_64-apple-ios": {_CPU + "x86_64", _OS + "ios", "@build_bazel_apple_support//constraints:simulator"},
+    "x86_64-pc-windows-msvc": {_CPU + "x86_64", _OS + "windows", "@llvm//constraints/windows/abi:msvc"},
     "x86_64-pc-windows-gnu": {_CPU + "x86_64", _OS + "windows", "@llvm//constraints/windows/abi:gnu",
                               "@llvm//constraints/windows/crt:msvcrt"},
 }
@@ -118,6 +119,7 @@ EXPECTED = {
     "aarch64-apple-ios": IOS_ENGINE,
     "aarch64-apple-ios-sim": IOS_SIM_ENGINE,
     "x86_64-apple-ios": INCOMPATIBLE,
+    "x86_64-pc-windows-msvc": "@zzz_windows//:zzz",
     "x86_64-pc-windows-gnu": INCOMPATIBLE,
 }
 

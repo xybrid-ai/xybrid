@@ -61,7 +61,10 @@ SCHEMA5_NOTICE_FILES = {
     "RUNTIME_TERMS.md": "6efce1cf8639bb04218b01a3fe69ae5fcc0ad31befb6fbaf271c6fe9e7d4ff93",
     "THIRD_PARTY_NOTICES.md": "cbf1b58004ae71c11e7ddda97a116d255118641bf81ffacd25ad837a26be6bab",
 }
+WINDOWS_TARGET = "x86_64-pc-windows-msvc"
+WINDOWS_RESOLVED = "x86_64-windows.win10...win11_dt-msvc"
 ZIG_TARGETS = {
+    WINDOWS_TARGET: "x86_64-windows-msvc",
     "aarch64-apple-darwin": "aarch64-macos-none",
     "aarch64-apple-ios": "aarch64-ios-none",
     "aarch64-apple-ios-sim": "aarch64-ios-simulator",
@@ -71,6 +74,7 @@ ZIG_TARGETS = {
 }
 # The engine release's slice name for each Rust target; a pin's slice and archive name use it.
 SLICES = {
+    WINDOWS_TARGET: "windows-x86_64",
     "aarch64-apple-darwin": "macos-arm64",
     "aarch64-apple-ios": "ios-arm64",
     "aarch64-apple-ios-sim": "ios-arm64-simulator",
@@ -81,6 +85,9 @@ SLICES = {
 # Targets added with schema 5 (pinned from rc.9). Frozen rc.8 has no such archives.
 # Mirrors the engine release slice contract; these are requirements, not pins.
 NEW_TARGET_CONTRACTS = {
+    WINDOWS_TARGET: (
+        "windows-x86_64", "x86_64_v3", "win10", ["ntdll", "kernel32", "msvcrt"]
+    ),
     "aarch64-apple-ios": ("ios-arm64", "baseline", "16.0", ["System"]),
     "aarch64-apple-ios-sim": (
         "ios-arm64-simulator", "baseline", "16.0", ["System"]
@@ -186,7 +193,7 @@ def select_pin_from(target: str, data: dict) -> Pin:
         "models": MODELS,
         "backend": "cpu",
         "apis": APIS,
-        "library": "lib/libzzz_embed.a",
+        "library": "lib/zzz_embed.lib" if target == WINDOWS_TARGET else "lib/libzzz_embed.a",
         "headers": HEADERS,
     }.items():
         expect(entry, field, value, "pin")
@@ -199,6 +206,9 @@ def select_pin_from(target: str, data: dict) -> Pin:
     else:
         require(tag not in FROZEN_RELEASE_TAGS, "frozen releases cannot use schema 5")
         expect(entry, "notice_files", SCHEMA5_NOTICE_FILES, "pin")
+    if target == WINDOWS_TARGET:
+        require(tag not in {"v0.1.0-rc.9", "v0.1.0-rc.10", "v0.1.0-rc.11"},
+                "release predates Windows support")
     expect(entry, "slice", SLICES[target], "pin")
     expect(entry, "archive", f"zzz-{PROFILE}-{SLICES[target]}-{tag}.tar.gz", "pin")
     require(
@@ -279,6 +289,7 @@ def validate_receipt(receipt: dict, metadata: dict, pin: Pin) -> None:
     resolved = receipt.get("resolved_target")
     minimum = re.escape(entry["deployment_minimum"])
     target_patterns = {
+        WINDOWS_TARGET: re.escape(WINDOWS_RESOLVED),
         "aarch64-apple-darwin": rf"aarch64-macos\.{minimum}(?:\.\.\.[0-9.]+)?-none",
         "aarch64-apple-ios": rf"aarch64-ios\.{minimum}(?:\.\.\.[0-9.]+)?-none",
         "aarch64-apple-ios-sim": rf"aarch64-ios\.{minimum}(?:\.\.\.[0-9.]+)?-simulator",
@@ -300,10 +311,67 @@ def validate_receipt(receipt: dict, metadata: dict, pin: Pin) -> None:
     expect(metadata, "target", resolved, "embedded metadata")
 
 
+def is_link(path: Path) -> bool:
+    # Path.is_symlink() misses Windows directory junctions.
+    if os.name != "nt":
+        return path.is_symlink()
+    try:
+        return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except FileNotFoundError:
+        return False
+
+
+def require_private(paths: list[Path], message: str) -> None:
+    if os.name != "nt":
+        require(all(not path.stat().st_mode & 0o077 for path in paths), message)
+        return
+    # Windows stat() mode bits do not describe access. Check the owner and
+    # every inherited/explicit grant in one invocation of Windows PowerShell.
+    # Paths travel as ASCII JSON on stdin, never as command text.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$trusted = @($user, 'S-1-5-18', 'S-1-5-32-544') # user, SYSTEM, Administrators
+$paths = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
+foreach ($path in $paths) {
+    # Use the built-in .NET Framework APIs even when launched from pwsh,
+    # whose PSModulePath can shadow Windows PowerShell's security module.
+    $acl = if ([IO.Directory]::Exists($path)) {
+        [IO.Directory]::GetAccessControl($path)
+    } else {
+        [IO.File]::GetAccessControl($path)
+    }
+    $sid = [Security.Principal.SecurityIdentifier]
+    if ($acl.GetOwner($sid).Value -notin $trusted) { exit 1 }
+    # Python 3.13 mkdir(0700) grants OWNER RIGHTS (S-1-3-4). It refers
+    # to the file's actual owner, which we checked separately above.
+    $rules = $acl.GetAccessRules($true, $true, $sid)
+    if (!$rules.Count) { exit 1 }
+    foreach ($rule in $rules) {
+        if ($rule.AccessControlType -eq 'Allow' -and
+            $rule.IdentityReference.Value -ne 'S-1-3-4' -and
+            $rule.IdentityReference.Value -notin $trusted) { exit 1 }
+    }
+}
+exit 0
+"""
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    try:
+        check = subprocess.run(
+            [str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+            input=json.dumps([str(path.absolute()) for path in paths]).encode("ascii"),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise StageError("cannot verify Windows private permissions") from None
+    require(check.returncode == 0, message)
+
+
 def open_regular(path: Path):
-    require(not path.is_symlink(), "input links are not allowed")
+    require(not is_link(path), "input links are not allowed")
     descriptor = os.open(
-        path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        path, os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     )
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
@@ -394,34 +462,26 @@ def inspect_archive(
 
 
 def private_directory(path: Path) -> None:
-    require(not path.is_symlink(), "private directory must not be a link")
+    require(not is_link(path), "private directory must not be a link")
     path.mkdir(parents=True, mode=0o700, exist_ok=True)
-    require(
-        path.is_dir() and not path.stat().st_mode & 0o077,
-        "staging and cache directories require private permissions (0700)",
-    )
+    require(path.is_dir(), "expected a private directory")
+    require_private([path], "staging and cache directories require private permissions (0700)")
 
 
 def verify_staged(path: Path, pin: Pin) -> Path:
     require(
-        not path.is_symlink() and path.is_dir(), "missing or unsafe staged directory"
+        not is_link(path) and path.is_dir(), "missing or unsafe staged directory"
     )
     expected = pin.files | {STAGED_ARCHIVE}
     found = set()
+    paths = [path]
     for current, directories, files in os.walk(path, followlinks=False):
         directory = Path(current)
-        require(
-            not directory.stat().st_mode & 0o077,
-            "staged directory requires private permissions",
-        )
         for name in directories + files:
             item = directory / name
             relative = item.relative_to(path).as_posix()
-            require(not item.is_symlink(), "staged links are not allowed")
-            require(
-                not item.stat().st_mode & 0o077,
-                "staged inputs require private permissions",
-            )
+            require(not is_link(item), "staged links are not allowed")
+            paths.append(item)
             if name in directories:
                 require(relative in pin.directories, "unexpected staged directory")
             else:
@@ -430,6 +490,7 @@ def verify_staged(path: Path, pin: Pin) -> Path:
                 )
                 found.add(relative)
     require(found == expected, "missing staged payload or pinned archive")
+    require_private(paths, "staged inputs require private permissions")
     try:
         hashes = inspect_archive(path / STAGED_ARCHIVE, pin)
     except StageError as error:
@@ -460,14 +521,11 @@ def verify_staged(path: Path, pin: Pin) -> Path:
 def verify_prebuilt(path: Path, pin: Pin) -> Path:
     """Accept a single slice or a private root with Rust-target children."""
     require(
-        not path.is_symlink() and path.is_dir(), "missing or unsafe staged directory"
+        not is_link(path) and path.is_dir(), "missing or unsafe staged directory"
     )
     child = path / pin.entry["target"]
-    if child.exists() or child.is_symlink():
-        require(
-            not path.stat().st_mode & 0o077,
-            "prebuilt root requires private permissions (0700)",
-        )
+    if child.exists() or is_link(child):
+        require_private([path], "prebuilt root requires private permissions (0700)")
         # An explicitly supplied child always wins, even if it is invalid.
         # Never fetch or fall back to a different target on verification failure.
         return verify_staged(child, pin)
@@ -555,11 +613,8 @@ def fetch_archive(pin: Pin, cache: Path, use_gh_auth: bool = False) -> Path:
     for component in pin.key:
         cache /= component
         private_directory(cache)
-    if archive.exists() or archive.is_symlink():
-        require(
-            not archive.stat().st_mode & 0o077,
-            "cached archive requires private permissions",
-        )
+    if archive.exists() or is_link(archive):
+        require_private([archive], "cached archive requires private permissions")
         inspect_archive(archive, pin)
         return archive
     repository, environment = github_environment(use_gh_auth)
@@ -607,7 +662,7 @@ def stage_archive(archive: Path, pin: Pin, destination: Path) -> Path:
         parent /= component
         private_directory(parent)
     staged = parent / pin.entry["sha256"]
-    if staged.exists() or staged.is_symlink():
+    if staged.exists() or is_link(staged):
         return verify_staged(staged, pin)
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=parent) as temp:
         # Rename a subdirectory of the temporary root, never the root itself.

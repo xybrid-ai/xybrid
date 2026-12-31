@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use xybrid_zzz_sys::{default_options, PhononSession, PhononSettings, SynthesisStatus, ZzzError};
 
 fn model(file: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("HOME")?)
+    let path = std::env::home_dir()
+        .expect("home directory for Phonon fixtures")
         .join(".zzz/models")
         .join(file);
     if path.is_file() {

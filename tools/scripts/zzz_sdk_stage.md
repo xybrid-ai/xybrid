@@ -2,8 +2,8 @@
 
 `.github/workflows/trusted-zzz-sdk.yml` is a manual, protected-master producer
 for the existing Apple device/ARM-simulator SDK, using the actual opt-in
-notice-bearing Bazel target. The current six engine pins use published `v0.1.0-rc.11` schema-5 archives.
-All six passed actual inspection, private staging and staged-byte verification.
+notice-bearing Bazel target. The current seven engine pins use published `v0.1.0-rc.12` schema-5 archives.
+All seven passed actual inspection, private staging and staged-byte verification.
 This enables producer preflight to accept their notice contract; default
 features, the public release workflow and publication path remain unchanged.
 
@@ -36,7 +36,7 @@ and gitlinks cannot change in C.
 1. **Prepare without credentials.** Refuse producer-verifier credential/TLS
    override names plus remote-cache/cloud credential names. Check the full
    schema-5 notice map and strict packaged `select_pin` result for the closed
-   six-target staging set below. Fetch C's raw Git objects only from the fixed
+   seven-target staging set below. Fetch C's raw Git objects only from the fixed
    public SDK origin; recompute the actual source-policy binding with no
    approved-checksum substitution. Initialize fresh private Git stores for the
    fixed public submodule origins, fetch each exact gitlink commit, and
@@ -88,15 +88,16 @@ fabricated here. The runtime run ID is actual GitHub context.
 | `zzz_ios` | `aarch64-apple-ios` |
 | `zzz_ios_sim` | `aarch64-apple-ios-sim` |
 | `zzz_linux_arm64` | `aarch64-unknown-linux-gnu` |
+| `zzz_windows` | `x86_64-pc-windows-msvc` |
 
 Preflight binds this fixed map to the actual repository declarations in reviewed
-`MODULE.bazel`; offline tests check the exact same six. All six require genuine
+`MODULE.bazel`; offline tests check the exact same seven. All seven require genuine
 schema-5 pins and the immutable 14-file notice map through the existing packaged
 verifier. This conservatively supports loading of unselected `select`-arm
 repositories without relaxing the existing strict repository checks. Extra
 archives remain private verified data: none executes or appears in the upload.
 **Only the two actual iOS slices are linked and packaged by this Apple target.**
-The extra stage does not build or qualify Android/Linux/macOS SDK packages.
+The extra stage does not build or qualify Android/Linux/macOS/Windows SDK packages.
 
 ## Source and build isolation
 
@@ -186,7 +187,7 @@ comparison, actual tiny synthetic pinned-archive inspection/restaging and the
 actual final notice packager/verifier bodies. They stub only external mirror
 subprocess transport and native Bazel/Xcode execution. Synthetic native files,
 notices and hashes are test-only; no production pin or license hash is changed.
-They exercise ordering, token/environment isolation, six-target staging,
+They exercise ordering, token/environment isolation, seven-target staging,
 source/submodule and notice corruption, final API-facing member allowlists and
 failures. No real API, private download, native code, workflow dispatch or
 installed package is executed by these tests.

@@ -33,8 +33,8 @@ pub(crate) type SessionCall = unsafe extern "C" fn(*mut c_void);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum UnavailableReason {
-    /// The static Linux archive needs a v3 CPU and OS-enabled AVX state.
-    #[error("Linux x86_64 requires an x86-64-v3 CPU and OS-enabled AVX/XMM/YMM state")]
+    /// Each static x86_64 archive needs a v3 CPU and OS-enabled AVX state.
+    #[error("zzz on x86_64 requires an x86-64-v3 CPU and OS-enabled AVX/XMM/YMM state")]
     UnsupportedCpu,
 }
 
