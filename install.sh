@@ -103,47 +103,45 @@ choose_install_dir() {
 
 # --- Download and install ---
 
+# Downloads $1 to $2 and stops the installation if it cannot.
+fetch() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$2" "$1"
+  else
+    wget -qO "$2" "$1"
+  fi || error "Could not download $1
+  Try installing from source: cargo install --git https://github.com/$REPO xybrid-cli"
+}
+
 download_and_install() {
   URL="https://github.com/$REPO/releases/download/${VERSION}/${ARTIFACT}"
   TMPDIR=$(mktemp -d)
+  trap 'rm -rf "$TMPDIR"' EXIT
   TMPFILE="$TMPDIR/$BINARY_NAME"
 
+  # ONNX models need ONNX Runtime beside the binary. On macOS it is built in.
+  case "$PLATFORM" in
+    linux)   RUNTIME="libonnxruntime.so" ;;
+    windows) RUNTIME="onnxruntime.dll" ;;
+    *)       RUNTIME="" ;;
+  esac
+
   info "Downloading xybrid ${VERSION} for ${PLATFORM}-${ARCH}..."
-
-  if command -v curl >/dev/null 2>&1; then
-    HTTP_CODE=$(curl -sL -w "%{http_code}" -o "$TMPFILE" "$URL")
-    if [ "$HTTP_CODE" != "200" ]; then
-      rm -rf "$TMPDIR"
-      error "Download failed (HTTP $HTTP_CODE). Binary may not exist for this release.
-  URL: $URL
-  Try installing from source: cargo install --git https://github.com/$REPO xybrid-cli"
-    fi
-  elif command -v wget >/dev/null 2>&1; then
-    if ! wget -qO "$TMPFILE" "$URL"; then
-      rm -rf "$TMPDIR"
-      error "Download failed. Binary may not exist for this release.
-  URL: $URL
-  Try installing from source: cargo install --git https://github.com/$REPO xybrid-cli"
-    fi
-  fi
-
+  fetch "$URL" "$TMPFILE"
   # Keep the license sidecar with the installed binary. This includes
   # the speech runtime terms on macOS arm64 and Linux x86_64.
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "$TMPFILE.NOTICE" "$URL.NOTICE" || {
-      rm -rf "$TMPDIR"
-      error "Could not download the native licenses from $URL.NOTICE"
-    }
-  else
-    wget -qO "$TMPFILE.NOTICE" "$URL.NOTICE" || {
-      rm -rf "$TMPDIR"
-      error "Could not download the native licenses from $URL.NOTICE"
-    }
+  fetch "$URL.NOTICE" "$TMPFILE.NOTICE"
+  if [ -n "$RUNTIME" ]; then
+    fetch "${URL%.exe}.$RUNTIME" "$TMPDIR/$RUNTIME"
+    mv "$TMPDIR/$RUNTIME" "$INSTALL_DIR/$RUNTIME"
   fi
   chmod +x "$TMPFILE"
   mv "$TMPFILE.NOTICE" "$INSTALL_DIR/$BINARY_NAME.NOTICE"
   mv "$TMPFILE" "$INSTALL_DIR/$BINARY_NAME"
-  rm -rf "$TMPDIR"
+
+  if [ "$PLATFORM" = "windows" ]; then
+    info "ONNX models also need the latest Microsoft Visual C++ Redistributable: https://aka.ms/vs/17/release/vc_redist.x64.exe"
+  fi
 }
 
 # --- Verify installation ---

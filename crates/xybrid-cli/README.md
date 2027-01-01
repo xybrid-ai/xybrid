@@ -23,6 +23,10 @@ irm https://raw.githubusercontent.com/xybrid-ai/xybrid/master/install.ps1 | iex
 cargo install --git https://github.com/xybrid-ai/xybrid xybrid-cli --features platform-macos
 ```
 
+On Linux and Windows, ONNX models such as `kokoro-82m` need ONNX Runtime beside
+the executable. The install scripts add it. Otherwise
+[add it yourself](../../docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows).
+
 ## Quick Start
 
 ```bash
@@ -49,8 +53,8 @@ xybrid run --huggingface "unsloth/SmolLM2-360M-Instruct-GGUF:Q4_K_M" --input-tex
 
 Choose a CLI release that lists Phonon. It includes ZZZ on macOS arm64
 and Linux x86-64-v3. The installer keeps `xybrid.NOTICE` beside the binary.
-On macOS this file also contains the license and third-party notices for
-the statically linked ONNX Runtime. Keep the file when redistributing the CLI.
+This file also contains the license and third-party notices for ONNX Runtime.
+Keep it when redistributing the CLI.
 The Windows download and default Cargo builds omit the ZZZ engine.
 
 ```bash

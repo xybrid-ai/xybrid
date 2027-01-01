@@ -413,6 +413,9 @@ jobs:
           MAX_GLIBC=$(strings "$BIN" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -1)
           echo "glibc floor: $MAX_GLIBC"
           [ "$(printf '%s\n' "$MAX_GLIBC" GLIBC_2.31 | sort -V | tail -1)" = "GLIBC_2.31" ] || { echo "glibc floor regressed above 2.31: $MAX_GLIBC"; exit 1; }
+          # The release ships ONNX Runtime with the CLI. Run a model with both.
+          python3 tools/scripts/stage_unity_desktop_ort.py linux "$RUNNER_TEMP/ort"
+          python3 tools/scripts/check_cli_onnx.py "$BIN" "$RUNNER_TEMP/ort/libonnxruntime.so"
           echo "linux CLI smoke: OK ✅"
 
       # Windows .exe payload gate (static half): verify the artifact is a real
@@ -959,6 +962,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tools/scripts
+            integration-tests/fixtures/tts/fake
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bazel-xybrid-windows-exe
@@ -968,9 +977,12 @@ jobs:
         run: |
           ls -la xybrid.exe
           ./xybrid.exe --help
-          ./xybrid.exe --version || true
+          ./xybrid.exe --version
           grep -aq 'mtmd_' xybrid.exe || { echo "MISSING vision (mtmd) markers"; exit 1; }
           grep -aq 'huggingface\.co' xybrid.exe || { echo "MISSING huggingface support"; exit 1; }
+          # The release ships ONNX Runtime with the CLI. Run a model with both.
+          python tools/scripts/stage_unity_desktop_ort.py windows "$RUNNER_TEMP/ort"
+          python tools/scripts/check_cli_onnx.py xybrid.exe "$RUNNER_TEMP/ort/onnxruntime.dll"
           echo "windows .exe smoke: OK"
 
   # Run-it half of the windows bolt-DLL proof (Unity native): a real Windows

@@ -1533,12 +1533,26 @@ jobs:
           python3 tools/scripts/zzz_release.py cli-notice "$RUNNER_TEMP"/android/xybrid-android-*.zip "$BIN.NOTICE"
           python3 tools/scripts/check_speech.py --cli "$BIN"
 
+      # The CLI opens ONNX Runtime at run time. install.sh puts this file beside
+      # it. After cli-notice, which rewrites the notice.
+      - name: Add ONNX Runtime and run a model with it
+        env:
+          BIN: ${{ steps.prepare.outputs.artifact_path }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/stage_unity_desktop_ort.py linux "$RUNNER_TEMP/ort"
+          cp "$RUNNER_TEMP/ort/libonnxruntime.so" "$BIN.libonnxruntime.so"
+          python3 tools/scripts/zzz_release.py append-ort-notice "$BIN.NOTICE"
+          python3 tools/scripts/check_cli_onnx.py "$BIN" "$BIN.libonnxruntime.so"
+
       - name: Attest CLI provenance (linux-x86_64)
         # No provenance for rehearsal artifacts (the binary won't ship).
         if: needs.check-release-branch.outputs.dry_run != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ steps.prepare.outputs.artifact_path }}
+          subject-path: |
+            ${{ steps.prepare.outputs.artifact_path }}
+            ${{ steps.prepare.outputs.artifact_path }}.libonnxruntime.so
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1619,17 +1633,26 @@ jobs:
         run: |
           mkdir -p dist
           ARTIFACT="dist/xybrid-${TAG}-windows-x86_64.exe"
+          RUNTIME="dist/xybrid-${TAG}-windows-x86_64.onnxruntime.dll"
           EXE=$(tools/scripts/bazel-output.sh //crates/xybrid-cli:xybrid --config=remote --config=windows -c opt)
           cp "$EXE" "$ARTIFACT"
           cp crates/llama-cpp-sys/NOTICE "${ARTIFACT}.NOTICE"
+          # The CLI opens ONNX Runtime at run time. install.ps1 puts this file
+          # beside it, and smoke-cli-windows runs a model with both.
+          python3 tools/scripts/stage_unity_desktop_ort.py windows "$RUNNER_TEMP/ort"
+          cp "$RUNNER_TEMP/ort/onnxruntime.dll" "$RUNTIME"
+          python3 tools/scripts/zzz_release.py append-ort-notice "${ARTIFACT}.NOTICE"
           echo "artifact_path=$ARTIFACT" >> "$GITHUB_OUTPUT"
+          echo "runtime_path=$RUNTIME" >> "$GITHUB_OUTPUT"
 
       - name: Attest CLI provenance (windows-x86_64)
         # No provenance for rehearsal artifacts (the binary won't ship).
         if: needs.check-release-branch.outputs.dry_run != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ steps.prepare.outputs.artifact_path }}
+          subject-path: |
+            ${{ steps.prepare.outputs.artifact_path }}
+            ${{ steps.prepare.outputs.runtime_path }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1647,6 +1670,12 @@ jobs:
     needs: [build-cli-windows]
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tools/scripts
+            integration-tests/fixtures/tts/fake
+
       - name: Download windows CLI artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1659,9 +1688,10 @@ jobs:
           EXE=$(printf '%s\n' dist/xybrid-*-windows-x86_64.exe | head -1)
           echo "resolved artifact: $EXE"
           "$EXE" --help
-          "$EXE" --version || true
+          "$EXE" --version
           grep -aq 'mtmd_' "$EXE" || { echo "MISSING vision (mtmd) markers"; exit 1; }
           grep -aq 'huggingface\.co' "$EXE" || { echo "MISSING huggingface support"; exit 1; }
+          python tools/scripts/check_cli_onnx.py "$EXE" "${EXE%.exe}.onnxruntime.dll"
           echo "windows CLI smoke: OK"
 
   # =========================================================================
@@ -1891,6 +1921,7 @@ jobs:
             echo
             echo "**CLI**"
             echo "- Download the CLI for macOS arm64, Linux x86_64 or Windows x86_64. The macOS arm64 and Linux x86-64-v3 builds include Phonon and Kitten TTS 2."
+            echo "- The install scripts also add ONNX Runtime, which ONNX models need on Linux and Windows. If you download the CLI by hand, save \`xybrid-${TAG}-linux-x86_64.libonnxruntime.so\` as \`libonnxruntime.so\`, or \`xybrid-${TAG}-windows-x86_64.onnxruntime.dll\` as \`onnxruntime.dll\`, in the same folder."
             echo "- Keep the matching .NOTICE with each binary. It contains the native dependency licenses and, on macOS and Linux, the speech runtime terms."
             echo
             echo "**Python**"
@@ -1926,7 +1957,8 @@ jobs:
           for asset in "xybrid-react-native-${TAG#v}.tgz"{,.sha256} \
               xybrid-unity-native-{android,ios,macos,linux,windows}-"$TAG".zip \
               "xybrid-unity-natives-$TAG.manifest.json" \
-              xybrid-"$TAG"-{linux-x86_64,macos-arm64,windows-x86_64.exe}{,.NOTICE}; do
+              xybrid-"$TAG"-{linux-x86_64,macos-arm64,windows-x86_64.exe}{,.NOTICE} \
+              xybrid-"$TAG"-{linux-x86_64.libonnxruntime.so,windows-x86_64.onnxruntime.dll}; do
             test -s "artifacts/$asset" || { echo "::error::missing $asset"; exit 1; }
           done
           for minor in 10 11 12 13 14; do

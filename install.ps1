@@ -39,48 +39,66 @@ if (-not (Test-Path $InstallDir)) {
 }
 
 $Dest = Join-Path $InstallDir "$BinaryName.exe"
-$NoticeDest = Join-Path $InstallDir "$BinaryName.NOTICE"
 
 Write-Host "==> Downloading xybrid $Version for $Platform..." -ForegroundColor Blue
 
-# Download both files before replacing an existing installation. The release
-# asset ends in .exe.NOTICE, but the installed sidecar is xybrid.NOTICE.
+# Installed name and release asset of each file. ONNX models need ONNX Runtime
+# beside the executable.
+$Files = [ordered]@{
+    "$BinaryName.exe"    = $Url
+    "$BinaryName.NOTICE" = "$Url.NOTICE"
+    "onnxruntime.dll"    = $Url -replace '\.exe$', '.onnxruntime.dll'
+}
+
+# Download every file before replacing an existing installation.
 $Staging = Join-Path $InstallDir ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $Staging | Out-Null
-$PreviousExe = Join-Path $Staging "previous.exe"
-$PreviousNotice = Join-Path $Staging "previous.NOTICE"
-$NoticeInstalled = $false
+$Previous = @()
+$Installed = @()
 $KeepStaging = $false
 try {
-    $Exe = Join-Path $Staging "$BinaryName.exe"
-    $Notice = Join-Path $Staging "$BinaryName.NOTICE"
-    Invoke-WebRequest -Uri $Url -OutFile $Exe -UseBasicParsing
-    Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice -UseBasicParsing
+    foreach ($Name in $Files.Keys) {
+        Invoke-WebRequest -Uri $Files[$Name] -OutFile (Join-Path $Staging $Name) -UseBasicParsing
+    }
 
-    # Move the old pair aside on the same volume. If Windows blocks the
-    # rename, fail before touching the notice.
-    if ([IO.File]::Exists($Dest)) { [IO.File]::Move($Dest, $PreviousExe) }
-    if ([IO.File]::Exists($NoticeDest)) { [IO.File]::Move($NoticeDest, $PreviousNotice) }
-    [IO.File]::Move($Notice, $NoticeDest)
-    $NoticeInstalled = $true
-    [IO.File]::Move($Exe, $Dest)
+    # Move the old files aside on the same volume, the executable first. If
+    # Windows blocks its rename, nothing else has changed.
+    foreach ($Name in $Files.Keys) {
+        $Path = Join-Path $InstallDir $Name
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Move($Path, (Join-Path $Staging "previous-$Name"))
+            $Previous += $Name
+        }
+    }
+    foreach ($Name in $Files.Keys) {
+        [IO.File]::Move((Join-Path $Staging $Name), (Join-Path $InstallDir $Name))
+        $Installed += $Name
+    }
 } catch {
     $InstallError = $_.Exception.Message
     try {
-        if ($NoticeInstalled) { [IO.File]::Delete($NoticeDest) }
-        if ([IO.File]::Exists($PreviousNotice)) { [IO.File]::Move($PreviousNotice, $NoticeDest) }
-        if ([IO.File]::Exists($PreviousExe)) { [IO.File]::Move($PreviousExe, $Dest) }
+        foreach ($Name in $Installed) { [IO.File]::Delete((Join-Path $InstallDir $Name)) }
+        foreach ($Name in $Previous) {
+            [IO.File]::Move((Join-Path $Staging "previous-$Name"), (Join-Path $InstallDir $Name))
+        }
     } catch {
         $KeepStaging = $true
         Write-Warning "Could not restore the previous installation. Recover the backups from $Staging. $($_.Exception.Message)"
     }
-    Write-Error "Could not install the CLI and its license notice. $InstallError`nTry: cargo install --git https://github.com/$Repo xybrid-cli"
+    Write-Error "Could not install the CLI and the files it needs. $InstallError`nTry: cargo install --git https://github.com/$Repo xybrid-cli"
     exit 1
 } finally {
     # Windows can allow renaming a running executable but block its deletion.
     if (-not $KeepStaging) {
         Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+# ONNX Runtime needs the Visual C++ runtime 14.40 or newer and crashes with an
+# older one. The CLI itself does not need it.
+$System = if ([Environment]::Is64BitProcess) { "System32" } else { "Sysnative" }
+if ((Get-Item "$env:SystemRoot\$System\msvcp140_1.dll" -ErrorAction SilentlyContinue).VersionInfo.FileMinorPart -lt 40) {
+    Write-Warning "ONNX models such as kokoro-82m also need the latest Microsoft Visual C++ Redistributable: https://aka.ms/vs/17/release/vc_redist.x64.exe"
 }
 
 # --- Add to PATH ---

@@ -34,20 +34,20 @@ chmod +x xybrid-v*-macos-arm64
 sudo mv xybrid-v*-macos-arm64 /usr/local/bin/xybrid
 ```
 
+在 Linux 和 Windows 上，还需要下载 [ONNX Runtime](#linux-和-windows-上的-onnx-runtime)。
+
 ## Linux 和 Windows 上的 ONNX Runtime
 
-`kokoro-82m`、`kitten-tts-nano-0.8` 等 ONNX 模型需要 ONNX Runtime 1.23 或更高版本。在 Linux 和 Windows 上，CLI、Rust crate 和 Flutter 插件都不包含它。GGUF 和 whisper.cpp 模型不需要它。
+`kokoro-82m`、`kitten-tts-nano-0.8` 等 ONNX 模型需要 ONNX Runtime 1.23 或更高版本，GGUF 和 whisper.cpp 模型不需要。安装脚本会将它放在 `xybrid` 旁边。Rust crate、Flutter 插件以及用 Cargo 构建的 CLI 不包含它。
 
-从微软下载 1.23.2 版本（[Linux x86_64](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-x64-1.23.2.tgz) 或 [Windows x86_64](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-x64-1.23.2.zip)），并将库文件放在 `xybrid` 可执行文件旁边：
+如需自行添加，请从 [Releases](https://github.com/xybrid-ai/xybrid/releases) 页面下载 1.23.2 版本，并按右栏的文件名保存在可执行文件旁边：
 
-```bash
-# Linux。如果 xybrid 安装在你的主目录中，请去掉 sudo。
-tar xzf onnxruntime-linux-x64-1.23.2.tgz
-sudo cp -L onnxruntime-linux-x64-1.23.2/lib/libonnxruntime.so \
-  "$(dirname "$(readlink -f "$(command -v xybrid)")")/"
-```
+| 平台 | 下载 | 另存为 |
+|------|------|--------|
+| Linux x86_64 | `xybrid-v*-linux-x86_64.libonnxruntime.so` | `libonnxruntime.so` |
+| Windows x86_64 | `xybrid-v*-windows-x86_64.onnxruntime.dll` | `onnxruntime.dll` |
 
-在 Windows 上，复制压缩包中的 `lib\onnxruntime.dll`。它还需要 [Visual C++ Redistributable（x64）](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
+这些文件由微软构建。Linux arm64 请使用[微软的压缩包](https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2)。在 Windows 上，ONNX Runtime 还需要最新的 [Visual C++ Redistributable（x64）](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
 
 Xybrid 使用以下第一个适用的位置：
 
@@ -362,7 +362,7 @@ xybrid cache clear kokoro-82m  # 清除指定模型
 **通过脚本安装：**
 
 ```bash
-rm $(which xybrid)
+bin=$(command -v xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
 # （可选）删除缓存
 rm -rf ~/.xybrid
 ```
