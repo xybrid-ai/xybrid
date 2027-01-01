@@ -515,8 +515,11 @@ pub struct llama_context_params {
     pub cb_eval_user_data: *mut ::std::os::raw::c_void,
     pub type_k: ggml_type,
     pub type_v: ggml_type,
+    pub type_act: ggml_type,
     pub moe_cache_size: usize,
     pub moe_cache_cpu_share: f32,
+    pub moe_cache_host_size: usize,
+    pub kv_offload_dir: *const ::std::os::raw::c_char,
     pub abort_callback: ggml_abort_callback,
     pub abort_callback_data: *mut ::std::os::raw::c_void,
     pub embeddings: bool,
@@ -541,6 +544,13 @@ pub struct llama_model_imatrix_data {
     pub name: *const ::std::os::raw::c_char,
     pub data: *const f32,
     pub size: usize,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct llama_model_probe_data {
+    pub name: *const ::std::os::raw::c_char,
+    pub type_: ggml_type,
+    pub dkl: f64,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -569,6 +579,7 @@ pub struct llama_model_quantize_params {
     pub target_exclude: *const ggml_type,
     pub abort_callback: ggml_abort_callback,
     pub abort_callback_data: *mut ::std::os::raw::c_void,
+    pub dkl_probes: *const llama_model_probe_data,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -709,6 +720,7 @@ pub const mtmd_video_template_MTMD_VIDEO_TEMPLATE_DEFAULT: mtmd_video_template =
 pub const mtmd_video_template_MTMD_VIDEO_TEMPLATE_LFM3: mtmd_video_template = 1;
 pub const mtmd_video_template_MTMD_VIDEO_TEMPLATE_LFM3_OMNI: mtmd_video_template = 2;
 pub const mtmd_video_template_MTMD_VIDEO_TEMPLATE_QWEN3VL: mtmd_video_template = 3;
+pub const mtmd_video_template_MTMD_VIDEO_TEMPLATE_MUSE_GLIMMER: mtmd_video_template = 4;
 pub type mtmd_video_template = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1005,6 +1017,9 @@ pub type mtmd_helper_post_decode_callback = ::std::option::Option<
         batch: *const mtmd_helper_embd_batch,
         user_data: *mut ::std::os::raw::c_void,
     ) -> i32,
+>;
+pub type mtmd_helper_post_decode_range_callback = ::std::option::Option<
+    unsafe extern "C" fn(offset: i32, n_tokens: i32, user_data: *mut ::std::os::raw::c_void) -> i32,
 >;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

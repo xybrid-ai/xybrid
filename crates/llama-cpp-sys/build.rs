@@ -6,7 +6,7 @@
 //!
 //! # Vendor location (epic open decision §1, resolved)
 //!
-//! Pinned upstream commit `7b923e60af99239b876f33c192b736623ab573cf`.
+//! Pinned upstream commit `f1abd29bce8675f9c57a8d970e8a520b37f87b2a`.
 //! Source lives at workspace `vendor/llama-cpp/`, alongside
 //! `vendor/mlx-apple/` and `vendor/ort-{ios,android}/`. `.gitmodules`
 //! is updated to match.
@@ -60,7 +60,7 @@ const LLAMA_CPP_REPO: &str = "https://github.com/ggml-org/llama.cpp";
 // cache git deps, crates.io tarballs) get a reproducible build instead of
 // upstream HEAD. A clone left in OUT_DIR by an earlier build is reused only
 // when it is checked out at this commit; any other is cloned again.
-const LLAMA_CPP_COMMIT: &str = "7b923e60af99239b876f33c192b736623ab573cf";
+const LLAMA_CPP_COMMIT: &str = "f1abd29bce8675f9c57a8d970e8a520b37f87b2a";
 
 fn main() {
     println!("cargo:rerun-if-changed=wrapper.cpp");
