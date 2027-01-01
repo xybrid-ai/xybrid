@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **llama.cpp:** update to [v1.3.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0) (commit `f1abd29bce8675f9c57a8d970e8a520b37f87b2a`).
+
 ## [0.26.0] - 2026-12-31
 
 ### Changed
