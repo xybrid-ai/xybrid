@@ -317,6 +317,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
         "tools/scripts/flutter-consumer-check.sh",
+        "tools/scripts/stage_unity_desktop_ort.py",
         "tools/scripts/flutter_native_inputs.py",
         ".github/workflows/build-flutter.yml",
         "!**.md",
@@ -495,6 +496,7 @@ BAZEL_PATHS = [
     "integration-tests/**",
     "xtask/**",
     "bindings/flutter/rust/**",
+    "bindings/flutter/cmake/**",
     # No Bazel target builds the Godot crate, but the lockfile resolution
     # reads every member's manifest, so a manifest edit can break it.
     "bindings/godot/rust/Cargo.toml",

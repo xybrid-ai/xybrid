@@ -10,8 +10,9 @@ The Flutter SDK (`xybrid_flutter`) provides Dart bindings to the Xybrid Rust cor
 - iOS 16.0+
 - macOS 14.0+ on Apple Silicon
 - Android 10 / API 29+
+- Linux or Windows on x86-64. Windows PCs need the latest [Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
-The plugin declares these minimums. An app targeting an earlier version fails at build time.
+The plugin declares the Apple and Android minimums. An app targeting an earlier version fails at build time.
 
 - **Android**: set `minSdk = 29` or higher in `defaultConfig` of `android/app/build.gradle.kts`. Flutter's default, `flutter.minSdkVersion`, is lower.
 - **iOS**: set `platform :ios, '16.0'` in `ios/Podfile` and the Runner target's iOS Deployment Target to 16.0 in Xcode.

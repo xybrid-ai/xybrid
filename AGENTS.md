@@ -404,9 +404,11 @@ with `runtime_adapter::onnx::session_builder()`, or call
 the failure as an error. Never call `ort::init_from` in a binding. `ort` cannot
 retry a failed load, and the next call would report success and then panic. The
 loader already looks beside the library that contains xybrid, so a binding only
-has to ship ONNX Runtime in the same folder.
-`crates/xybrid-core/tests/onnx_runtime_missing.rs` checks that xybrid-core opens
-every session this way. Nothing checks the other crates.
+has to ship ONNX Runtime in the same folder. The Flutter plugin gives its copy a
+name of its own, because Flutter puts the libraries of every plugin in one folder.
+`crates/xybrid-core/tests/onnx_runtime_missing.rs` fails when a file under
+`crates/xybrid-core/src` calls `Session::builder()` itself. Nothing checks the
+examples or the other crates.
 
 ### Liquid decision models (`lfm3-d1/text/v1`)
 
