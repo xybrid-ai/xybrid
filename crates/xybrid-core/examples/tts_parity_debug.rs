@@ -610,6 +610,7 @@ fn run_onnx_inference(
 ) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
     use ort::session::{Session, SessionInputs};
 
+    xybrid_core::runtime_adapter::onnx::ensure_onnx_runtime()?;
     let mut session = Session::builder()?.commit_from_file(model_path)?;
 
     // Collect input names

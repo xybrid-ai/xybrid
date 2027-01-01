@@ -392,6 +392,10 @@ class ChangeSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(classify("pull_request", pr_files(path))["python_sdk"], "true")
 
+    def test_the_onnx_runtime_loader_runs_the_python_suite(self):
+        path = "crates/xybrid-core/src/runtime_adapter/onnx/loader.rs"
+        self.assertEqual(classify("pull_request", pr_files(path))["python_sdk"], "true")
+
     def test_each_generator_and_its_outputs_run_the_drift_job(self):
         for path in (
             "bindings/unity/Runtime/Bolt/XybridError.cs",

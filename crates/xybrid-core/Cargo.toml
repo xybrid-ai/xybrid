@@ -257,7 +257,6 @@ walkdir = "2.4"  # For directory traversal in tests
 ureq = { version = "2.8", default-features = false, features = ["json", "tls"] }  # For HTTP in tests
 httpmock = "0.7"  # Loopback HTTP server for the cloud client tests
 criterion = { version = "0.5", features = ["html_reports"] }  # Benchmarking framework
-libloading = "0.8"  # Test-only ort dylib probe (ort_runtime_available) — already in the lock via ort
 
 [[example]]
 name = "neutts_tts"
@@ -328,6 +327,14 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # hermetic path). No build-time download.
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 ort = { version = "=2.0.0-rc.11", default-features = false, features = ["ndarray", "std", "load-dynamic"] }
+# Why the system refused the library: ort reports only "dlopen failed". Same
+# version as ort's own.
+libloading = "0.9"
+
+# dladdr, to find an ONNX Runtime shipped beside the library that contains
+# xybrid (runtime_adapter/onnx/loader.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 # Apple thermal poller (macOS + iOS): NSProcessInfo.thermalState — same
 # Foundation API on both, no entitlement, microsecond-class. The
@@ -388,8 +395,10 @@ objc2-core-foundation = { version = "0.3", features = ["CFString", "CFNumber", "
 # functions, not interfaces). The `windows` crate is the supported path
 # for COM/WMI, so it joins `windows-sys` here scoped to the WMI feature
 # set. Lazy-linked bindings keep the binary impact minimal.
+# Win32_System_LibraryLoader finds the DLL that contains xybrid
+# (runtime_adapter/onnx/loader.rs).
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_System_Power", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = ["Win32_System_Power", "Win32_Foundation", "Win32_System_LibraryLoader"] }
 windows = { version = "0.61", features = [
     "Win32_System_Com",
     "Win32_System_Ole",

@@ -279,10 +279,8 @@ struct Worker<T> {
     handle: Option<JoinHandle<()>>,
 }
 
-/// Run `work` on the calling thread, turning a panic into an error outcome.
-///
-/// An ONNX model on Linux or Windows without a loadable ONNX Runtime, for
-/// one, panics inside the SDK; the script gets `ok == false` instead.
+/// Run `work` on the calling thread, turning a panic into an error outcome, so
+/// the script gets `ok == false` instead.
 pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
         Err(refused(format!(
@@ -403,8 +401,8 @@ mod tests {
 
     #[test]
     fn a_panic_on_the_calling_thread_becomes_an_error() {
-        let outcome: Result<u32, Failure> = guarded(|| panic!("ONNX Runtime missing"));
-        assert_eq!(refusal(outcome), "xybrid panicked: ONNX Runtime missing");
+        let outcome: Result<u32, Failure> = guarded(|| panic!("tokenizer exploded"));
+        assert_eq!(refusal(outcome), "xybrid panicked: tokenizer exploded");
         assert_eq!(guarded(|| Ok(3_u32)).unwrap(), 3);
     }
 

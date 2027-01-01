@@ -27,8 +27,8 @@ _sugar.install()
 from ._errors import *  # noqa: E402,F403 -- ordering is deliberate, see above
 from ._errors import ConfigError, XybridError  # noqa: E402
 
-# The Linux wheel bundles ONNX Runtime. Bolt loads it lazily and its
-# dynamic loader does not search the wheel directory by default.
+# The Linux wheel bundles ONNX Runtime beside Bolt, which loads it on first use.
+# Bolt would also find it there without the variable.
 _ORT_LIBRARY = Path(__file__).resolve().parent / "_bolt" / "libonnxruntime.so"
 if _ORT_LIBRARY.is_file():
     os.environ.setdefault("ORT_DYLIB_PATH", str(_ORT_LIBRARY))

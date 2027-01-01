@@ -6557,7 +6557,7 @@ dependencies = [
  "image 0.25.10",
  "lazy_static",
  "libc",
- "libloading 0.8.9",
+ "libloading 0.9.0",
  "log",
  "mel_spec",
  "minijinja",
@@ -6625,7 +6625,6 @@ name = "xybrid-godot"
 version = "0.26.0"
 dependencies = [
  "godot",
- "ort",
  "tokio",
  "xybrid-ffi-facade",
  "xybrid-sdk",

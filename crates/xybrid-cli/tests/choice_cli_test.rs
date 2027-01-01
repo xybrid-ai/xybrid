@@ -13,7 +13,8 @@
 //! request that got past the checks would fail to load instead. The scored
 //! runs compare the CLI's `--output` JSON with the same request run through
 //! the Rust SDK in this process; they skip without ONNX Runtime unless
-//! `XYBRID_REQUIRE_MODELS` is set, where they fail instead.
+//! `XYBRID_REQUIRE_MODELS` is set, where they fail instead. One run points
+//! `ORT_DYLIB_PATH` at a missing file to check what users see without it.
 
 use std::ffi::OsStr;
 use std::net::TcpListener;
@@ -126,14 +127,33 @@ impl Cli {
         }
     }
 
-    /// Runs `xybrid run <args>`. The child keeps this process's working
-    /// directory: under Bazel the binary's path is relative to it.
+    /// Runs `xybrid run <args>`.
     fn run<I, S>(&self, args: I) -> Output
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        Command::new(xybrid_bin())
+        self.command(args).output().expect("spawn the xybrid CLI")
+    }
+
+    /// `xybrid run <args>`, not started. The child keeps this process's
+    /// working directory: under Bazel the binary's path is relative to it.
+    fn command<I, S>(&self, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.command_of(&xybrid_bin(), args)
+    }
+
+    /// [`Cli::command`] for another copy of the CLI.
+    fn command_of<I, S>(&self, xybrid: &Path, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut command = Command::new(xybrid);
+        command
             .arg("run")
             .args(args)
             .env("HOME", self.home.path())
@@ -151,9 +171,8 @@ impl Cli {
             .env_remove("HTTPS_PROXY")
             .env_remove("http_proxy")
             .env_remove("https_proxy")
-            .env_remove("ALL_PROXY")
-            .output()
-            .expect("spawn the xybrid CLI")
+            .env_remove("ALL_PROXY");
+        command
     }
 
     /// Seeds the model cache with a scorer, as `RegistryClient::resolve_offline`
@@ -614,6 +633,54 @@ fn speculative_cloud_refuses_a_cached_scorer() {
             stdout(&output)
         );
     }
+}
+
+/// Apple platforms link ONNX Runtime in, so it cannot be missing there.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[test]
+fn an_unusable_onnx_runtime_is_an_error_that_names_the_file() {
+    let cli = Cli::new();
+    let model = scorer(Some("dynamic.onnx"));
+    let args = [
+        "--directory".as_ref(),
+        model.path().as_os_str(),
+        "--input-text".as_ref(),
+        "FORM Intake".as_ref(),
+    ];
+    let assert_names = |output: Output, library: &Path| {
+        let err = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{err}");
+        assert!(err.contains("ONNX Runtime could not be loaded"), "{err}");
+        assert!(err.contains(library.to_str().unwrap()), "{err}");
+        assert!(!err.contains("panicked"), "{err}");
+    };
+
+    let missing = cli.home.path().join("libonnxruntime.so");
+    let output = cli
+        .command(args)
+        .env("ORT_DYLIB_PATH", &missing)
+        .output()
+        .expect("spawn the xybrid CLI");
+    assert_names(output, &missing);
+
+    // A file that cannot load shows which copy was chosen: the one beside the
+    // CLI, not whatever this machine has on its search path.
+    let installed = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(installed.path()).unwrap();
+    let xybrid = dir.join(xybrid_bin().file_name().unwrap());
+    std::fs::copy(xybrid_bin(), &xybrid).unwrap();
+    let beside = dir.join(if cfg!(windows) {
+        "onnxruntime.dll"
+    } else {
+        "libonnxruntime.so"
+    });
+    std::fs::write(&beside, b"not a library").unwrap();
+    let output = cli
+        .command_of(&xybrid, args)
+        .env_remove("ORT_DYLIB_PATH")
+        .output()
+        .expect("spawn the copied xybrid CLI");
+    assert_names(output, &beside);
 }
 
 // ---------------------------------------------------------------------------

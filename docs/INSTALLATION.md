@@ -34,6 +34,45 @@ chmod +x xybrid-v*-macos-arm64
 sudo mv xybrid-v*-macos-arm64 /usr/local/bin/xybrid
 ```
 
+## ONNX Runtime on Linux and Windows
+
+ONNX models such as `kokoro-82m` and `kitten-tts-nano-0.8` need ONNX Runtime
+1.23 or newer. On Linux and Windows the CLI, the Rust crate and the Flutter
+plugin do not include it. GGUF and whisper.cpp models do not need it.
+
+Download version 1.23.2 from Microsoft for
+[Linux x86_64](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-x64-1.23.2.tgz)
+or [Windows x86_64](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-x64-1.23.2.zip),
+and put the library beside the `xybrid` executable:
+
+```bash
+# Linux. Leave out sudo if xybrid is installed in your home directory.
+tar xzf onnxruntime-linux-x64-1.23.2.tgz
+sudo cp -L onnxruntime-linux-x64-1.23.2/lib/libonnxruntime.so \
+  "$(dirname "$(readlink -f "$(command -v xybrid)")")/"
+```
+
+On Windows, copy `lib\onnxruntime.dll` from the archive. It also needs the
+[Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+
+Xybrid uses the first of these that applies:
+
+1. The file named by `ORT_DYLIB_PATH`.
+2. `libonnxruntime.so` or `onnxruntime.dll` beside the library that contains
+   Xybrid, such as a plugin, or else beside the executable.
+3. The system's library search path.
+
+In a Rust project, put the library in the folder that contains `.cargo` and add
+this to `.cargo/config.toml`, so that `cargo run` and `cargo test` both find it.
+On Windows, use `onnxruntime.dll`:
+
+```toml
+[env]
+ORT_DYLIB_PATH = { value = "libonnxruntime.so", relative = true }
+```
+
+Ship the library beside your application's executable.
+
 ## Install from Source
 
 Requires the [Rust toolchain](https://rustup.rs/) (1.75+).
@@ -123,10 +162,9 @@ only binaries you compile yourself.
 | `platform-macos` | ONNX download + CoreML + Metal + llama.cpp with vision + whisper.cpp ASR |
 | `platform-ios` | ONNX download + CoreML + Metal + llama.cpp with vision + whisper.cpp ASR |
 | `platform-android` | ONNX dynamic + llama.cpp with vision + whisper.cpp ASR |
-| `platform-desktop` | ONNX download + llama.cpp with vision + whisper.cpp ASR |
+| `platform-desktop` | [ONNX loaded at run time](#onnx-runtime-on-linux-and-windows) + llama.cpp with vision + whisper.cpp ASR |
 | **Individual flags** | |
-| `ort-download` | Download prebuilt ONNX Runtime binaries |
-| `ort-dynamic` | Load ONNX Runtime .so at runtime |
+| `ort-download`, `ort-dynamic` | No effect, kept for compatibility. macOS and iOS link ONNX Runtime in; other platforms load it at run time |
 | `ort-coreml` | Links ONNX Runtime's Core ML execution provider (the SDK does not select it yet) |
 | `candle` | Candle ML backend (Whisper models) |
 | `candle-metal` | Metal GPU acceleration for Candle |

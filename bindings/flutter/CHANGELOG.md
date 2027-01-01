@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* A missing ONNX Runtime no longer causes a panic on Android, Linux or Windows.
+  Running an ONNX model returns an error that names the file, the reason and
+  how to fix it. Linux and Windows apps still need to
+  [supply ONNX Runtime](https://github.com/xybrid-ai/xybrid/blob/master/docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows).
+
 ## 0.26.0
 
 * **Android now requires Android 10 (API 29).** Set `minSdk = 29` or higher

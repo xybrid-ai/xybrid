@@ -395,6 +395,19 @@ cmake/cc/NDK versions. That is right for publisher/consumer cache parity and
 wrong for distribution, which is why the download path selects by target +
 feature set + ABI attributes from the manifest instead of recomputing it.
 
+### ONNX Runtime is loaded in one place
+
+Off Apple platforms `ort` opens ONNX Runtime on first use and panics when it
+cannot, which also breaks every later session in the process. Open sessions
+with `runtime_adapter::onnx::session_builder()`, or call
+`ensure_onnx_runtime()` before using `ort` outside `xybrid-core`: both return
+the failure as an error. Never call `ort::init_from` in a binding. `ort` cannot
+retry a failed load, and the next call would report success and then panic. The
+loader already looks beside the library that contains xybrid, so a binding only
+has to ship ONNX Runtime in the same folder.
+`crates/xybrid-core/tests/onnx_runtime_missing.rs` checks that xybrid-core opens
+every session this way. Nothing checks the other crates.
+
 ### Liquid decision models (`lfm3-d1/text/v1`)
 
 Decision models answer typed questions without generating text. A request is
