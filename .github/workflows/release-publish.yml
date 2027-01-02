@@ -238,7 +238,7 @@ jobs:
             exit 1
           fi
 
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
         if: steps.meta.outputs.already_published == 'false'
 
       - name: Verify the draft's Flutter natives against the merge commit
@@ -329,7 +329,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
 
       - name: Download and verify all Flutter assets anonymously
         working-directory: bindings/flutter/cargokit/build_tool
@@ -381,7 +381,7 @@ jobs:
         with:
           toolchain: stable
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           prefix-key: "v1-rust"
           shared-key: "publish-crates"
@@ -482,11 +482,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.publish-release.outputs.tag }}
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
       # flutter-actions/setup-flutter is pinned to an untagged commit
       # (mirrors the SHA the upstream pub.dev publish workflow uses; no
       # corresponding release tag exists on flutter-actions/setup-flutter).
-      - uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc
+      - uses: flutter-actions/setup-flutter@ce48b5950bc4bcf301454b20d84f1d59f69fc5a8
       - name: Include the verified speech notices in the plugin and Flutter apps
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

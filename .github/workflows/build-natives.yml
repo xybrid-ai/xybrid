@@ -165,7 +165,7 @@ jobs:
           echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $GITHUB_ENV
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026 # v2
         with:
           prefix-key: "v1-rust"
           # Per-target shared-key: the rows must not stomp each other's cache.
@@ -201,7 +201,7 @@ jobs:
         run: which cargo-ndk || cargo install cargo-ndk
 
       - name: Setup oras
-        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
 
       - name: Setup Vulkan SDK
         if: contains(matrix.feature, 'vulkan')
