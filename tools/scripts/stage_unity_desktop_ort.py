@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the pinned desktop ONNX Runtime for Unity or Godot."""
+"""Stage the pinned desktop ONNX Runtime for Unity, Godot, Python or the CLI."""
 
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ PluginImporter:
 
 
 def stage_from_archive(
-    spec: RuntimeSpec, archive: Path, output_dir: Path, *, godot: bool = False
+    spec: RuntimeSpec, archive: Path, output_dir: Path, *, with_notices: bool = False
 ) -> Path:
     actual_sha = sha256(archive)
     if actual_sha != spec.sha256:
@@ -161,7 +161,7 @@ def stage_from_archive(
     try:
         with zipfile.ZipFile(archive) as package:
             runtime = package.read(spec.archive_member)
-            if godot:
+            if with_notices:
                 notices = package.read("LICENSE") + b"\n\n" + package.read("ThirdPartyNotices.txt")
     except (KeyError, zipfile.BadZipFile) as error:
         raise ValueError(
@@ -177,7 +177,7 @@ def stage_from_archive(
     finally:
         with suppress(OSError):
             temporary.unlink()
-    if godot:
+    if with_notices:
         (output_dir / "onnxruntime-NOTICE.txt").write_bytes(notices)
     else:
         destination.with_name(f"{destination.name}.meta").write_text(
@@ -187,12 +187,11 @@ def stage_from_archive(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Download, verify, and stage desktop ONNX Runtime for Unity or Godot."
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=sorted(RUNTIMES))
     parser.add_argument("output_dir", type=Path, help="Platform plugin directory")
-    parser.add_argument("--godot", action="store_true", help="Stage notices instead of Unity metadata")
+    parser.add_argument("--with-notices", "--godot", action="store_true",
+                        help="Stage the license and third-party notices instead of Unity metadata")
     parser.add_argument("--cache-dir", type=Path, help="Reuse the verified NuGet package across builds")
     return parser.parse_args()
 
@@ -212,7 +211,7 @@ def main() -> int:
                 source = Path(temp) / filename
                 print(f"Downloading ONNX Runtime {ORT_VERSION} for {spec.platform}...")
                 download(spec, source)
-            destination = stage_from_archive(spec, source, args.output_dir, godot=args.godot)
+            destination = stage_from_archive(spec, source, args.output_dir, with_notices=args.with_notices)
             if source != archive:
                 source.replace(archive)
         print(f"Staged {destination}")

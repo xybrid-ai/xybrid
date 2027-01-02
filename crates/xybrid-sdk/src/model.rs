@@ -9,6 +9,7 @@
 use crate::cache::layout::CacheLayout;
 use crate::cache::CacheManager;
 use crate::download::{ModelDownload, MAX_IN_FLIGHT_PROGRESS_BP};
+use crate::gguf_files::{gguf_model_parts, is_gguf_companion, missing_gguf_parts};
 use crate::model_registry::AutoReleasePolicy;
 use crate::observability::{
     AttemptReason, AttemptSpec, KeyValue, Location, ObservationContext, ObservationRef,
@@ -1341,11 +1342,6 @@ const GGUF_PREFERENCE_ORDER: &[&str] = &[
 const VISION_PROJECTOR_PREFERENCE_ORDER: &[&str] =
     &["Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M", "F16", "BF16"];
 
-pub(crate) fn is_gguf_companion(filename: &str) -> bool {
-    let filename = filename.to_ascii_lowercase();
-    filename.contains("mmproj") || filename.contains("drafter") || filename.contains("dspark")
-}
-
 fn is_gguf_vision_projector(filename: &str) -> bool {
     filename.to_ascii_lowercase().contains("mmproj")
 }
@@ -1440,6 +1436,19 @@ pub(crate) fn select_huggingface_files_to_download<'a>(
         )));
     }
 
+    let model_parts = selected_gguf.map(gguf_model_parts).unwrap_or_default();
+    if let Some(selected) = selected_gguf {
+        let missing = missing_gguf_parts(selected, |part| all_filenames.contains(&part));
+        if !missing.is_empty() {
+            return Err(SdkError::load(format!(
+                "Model '{selected}' in HuggingFace repo '{repo}' is split into {} files, \
+                 but the repo is missing: {}",
+                model_parts.len(),
+                missing.join(", ")
+            )));
+        }
+    }
+
     Ok(all_filenames
         .iter()
         .filter(|filename| {
@@ -1455,10 +1464,11 @@ pub(crate) fn select_huggingface_files_to_download<'a>(
                 return selected_projector == Some(**filename);
             }
 
-            if let Some(selected) = selected_gguf {
-                if filename.ends_with(".gguf") && **filename != selected {
-                    return false;
-                }
+            if selected_gguf.is_some()
+                && filename.ends_with(".gguf")
+                && !model_parts.iter().any(|part| part == *filename)
+            {
+                return false;
             }
 
             let dominated_by_model = selected_gguf.is_some() || gguf_files.len() == 1;
@@ -1478,6 +1488,75 @@ fn is_safe_huggingface_filename(filename: &str) -> bool {
         && Path::new(filename)
             .components()
             .all(|component| matches!(component, Component::Normal(_)))
+}
+
+/// Whether the language model a cached Hugging Face copy names is usable.
+///
+/// SDK releases up to 0.25.1 could cache a companion file as the model, or one
+/// part of a split model. Copies whose metadata cannot be read, or that hold
+/// another kind of model, are left for the loader to judge.
+#[cfg(feature = "huggingface")]
+fn cached_gguf_model_is_complete(dir: &Path) -> bool {
+    let Some(metadata) = std::fs::read(dir.join("model_metadata.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ModelMetadata>(&bytes).ok())
+    else {
+        return true;
+    };
+    let (ExecutionTemplate::Gguf { model_file, .. }
+    | ExecutionTemplate::VisionLanguage { model_file, .. }) = &metadata.execution_template
+    else {
+        return true;
+    };
+    if is_gguf_companion(model_file) {
+        return false;
+    }
+    gguf_model_parts(model_file).len() == 1
+        || missing_gguf_parts(model_file, |part| dir.join(part).is_file()).is_empty()
+}
+
+/// Drops the metadata of a copy that names the wrong or an incomplete model,
+/// so filling the directory generates it again. Returns whether it did so.
+#[cfg(feature = "huggingface")]
+fn drop_incomplete_model_metadata(dir: &Path) -> bool {
+    if cached_gguf_model_is_complete(dir) {
+        return false;
+    }
+    log::warn!(
+        target: "xybrid_sdk",
+        "Cached copy at {} does not hold a complete language model; rebuilding it",
+        dir.display()
+    );
+    if let Err(e) = std::fs::remove_file(dir.join("model_metadata.json")) {
+        log::warn!(target: "xybrid_sdk", "Failed to remove stale metadata in {}: {}", dir.display(), e);
+    }
+    true
+}
+
+/// Whether a commit-keyed cached copy can be loaded as it is.
+#[cfg(feature = "huggingface")]
+fn cached_huggingface_revision_is_usable(dir: &Path) -> bool {
+    !drop_incomplete_model_metadata(dir) && crate::cache::hf_shared::remove_dangling_files(dir) == 0
+}
+
+/// Empties the unpinned copy in a repository's cache directory.
+///
+/// The same directory holds the cached revisions and their references in
+/// hidden entries, which stay.
+#[cfg(feature = "huggingface")]
+fn clear_unpinned_huggingface_copy(repo_dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(repo_dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn huggingface_materialized_cache_dir(
@@ -2875,6 +2954,7 @@ impl ModelLoader {
                 variant,
             );
             std::fs::create_dir_all(&cache_dir)?;
+            drop_incomplete_model_metadata(&cache_dir);
             let shared_files: Vec<&str> = shared_files.iter().map(String::as_str).collect();
             crate::cache::hf_shared::materialize_from_shared(&snapshot, &shared_files, &cache_dir)
                 .map_err(|e| {
@@ -2959,25 +3039,26 @@ impl ModelLoader {
             let cache_dir = huggingface_materialized_cache_dir(&cache_layout, repo, None, variant);
             if cache_layout.is_huggingface_repo_materialized(repo, &cache_dir) {
                 let dangling = crate::cache::hf_shared::remove_dangling_files(&cache_dir);
-                if dangling == 0 {
+                let complete = cached_gguf_model_is_complete(&cache_dir);
+                if dangling == 0 && complete {
                     log::info!(target: "xybrid_sdk", "Loading HuggingFace model from cache: {}", cache_dir.display());
                     crate::observability::record_load_cache_hit(true);
                     return self.load_from_directory(&cache_dir);
                 }
                 log::warn!(
                     target: "xybrid_sdk",
-                    "Cached copy of '{}' has {} dangling symlink(s) (source cache pruned?); removing it and re-materializing",
-                    repo, dangling
+                    "Cached copy of '{}' is unusable ({} dangling symlink(s), language model complete: {}); removing it and re-materializing",
+                    repo, dangling, complete
                 );
                 // Surviving entries may belong to an older commit than the
                 // one about to be materialized, and refilling around them
                 // would mix commits in one directory. This unpinned dir is
                 // not commit-keyed, so the only safe repair is rebuilding it
                 // from scratch at a single resolved commit.
-                if let Err(e) = std::fs::remove_dir_all(&cache_dir) {
+                if let Err(e) = clear_unpinned_huggingface_copy(&cache_dir) {
                     log::warn!(
                         target: "xybrid_sdk",
-                        "Failed to remove corrupt cache dir {}: {}",
+                        "Failed to clear corrupt cache dir {}: {}",
                         cache_dir.display(),
                         e
                     );
@@ -3052,14 +3133,14 @@ impl ModelLoader {
                                     variant,
                                 )
                                 .unwrap_or(cache_dir);
-                            if crate::cache::hf_shared::remove_dangling_files(&cache_dir) == 0 {
+                            if cached_huggingface_revision_is_usable(&cache_dir) {
                                 log::info!(target: "xybrid_sdk", "Loading offline HuggingFace revision from cache: {}", cache_dir.display());
                                 crate::observability::record_load_cache_hit(true);
                                 return self.load_from_directory(&cache_dir);
                             }
                             log::warn!(
                                 target: "xybrid_sdk",
-                                "Offline cache for '{}'@{} has dangling symlinks (source cache pruned?); trying the shared Hugging Face cache",
+                                "Offline cache for '{}'@{} is unusable (source cache pruned, or incomplete model); trying the shared Hugging Face cache",
                                 repo, requested_revision
                             );
                         }
@@ -3106,7 +3187,7 @@ impl ModelLoader {
                 let materialized_dir = cache_layout
                     .materialized_huggingface_revision_dir(repo, &repo_info.sha, variant)
                     .unwrap_or_else(|| cache_dir.clone());
-                if crate::cache::hf_shared::remove_dangling_files(&materialized_dir) == 0 {
+                if cached_huggingface_revision_is_usable(&materialized_dir) {
                     cache_layout.record_huggingface_revision(
                         repo,
                         requested_revision,
@@ -3119,7 +3200,7 @@ impl ModelLoader {
                 }
                 log::info!(
                     target: "xybrid_sdk",
-                    "Cached revision of '{}' had dangling symlink(s) (source cache pruned?); re-downloading",
+                    "Cached revision of '{}' is unusable (source cache pruned, or incomplete model); re-downloading",
                     repo
                 );
             }
@@ -3221,6 +3302,7 @@ impl ModelLoader {
 
         // Create cache directory
         std::fs::create_dir_all(&cache_dir)?;
+        drop_incomplete_model_metadata(&cache_dir);
 
         // Shared Hugging Face cache snapshot at the exact commit the Hub API
         // just resolved, if the user already has one (via `huggingface-cli
@@ -7073,6 +7155,193 @@ mod tests {
             select_gguf_variant(&files, None).unwrap(),
             "Bonsai-27B-Q1_0.gguf"
         );
+    }
+
+    /// File lists as published on Hugging Face on 2026-12-29, without the
+    /// other quantizations of the same layout.
+    const UNSLOTH_QWEN4_FILES: &[&str] = &[
+        ".gitattributes",
+        "BF16/Qwen4-35B-A3B-BF16-00001-of-00003.gguf",
+        "BF16/Qwen4-35B-A3B-BF16-00002-of-00003.gguf",
+        "BF16/Qwen4-35B-A3B-BF16-00003-of-00003.gguf",
+        "LICENSE",
+        "MTP/DFLASH_LICENSE",
+        "MTP/DFLASH_NOTICE",
+        "MTP/README.md",
+        "MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf",
+        "MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf",
+        "MTP/graft_mtp.py",
+        "MTP/mtp-Qwen4-35B-A3B-BF16.gguf",
+        "MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf",
+        "MTP/mtp-Qwen4-35B-A3B-Q5_K.gguf",
+        "MTP/mtp-Qwen4-35B-A3B-Q6_K.gguf",
+        "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+        "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
+        "Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf",
+        "README.md",
+        "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf",
+        "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf",
+        "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
+        "engram/README.md",
+        "imatrix_unsloth.gguf_file",
+        "mmproj-BF16.gguf",
+        "mmproj-F16.gguf",
+        "mmproj-F32.gguf",
+    ];
+
+    const GGML_ORG_QWEN4_FILES: &[&str] = &[
+        ".gitattributes",
+        ".src_sha",
+        "Qwen4-35B-A3B-Q2_K-00001-of-00003.gguf",
+        "Qwen4-35B-A3B-Q2_K-00002-of-00003.gguf",
+        "Qwen4-35B-A3B-Q2_K-00003-of-00003.gguf",
+        "Qwen4-35B-A3B-Q4_K-00001-of-00003.gguf",
+        "Qwen4-35B-A3B-Q4_K-00002-of-00003.gguf",
+        "Qwen4-35B-A3B-Q4_K-00003-of-00003.gguf",
+        "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+        "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+        "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+        "Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf",
+        "Qwen4-35B-A3B-Q8_0-00002-of-00003.gguf",
+        "Qwen4-35B-A3B-Q8_0-00003-of-00003.gguf",
+        "README.md",
+        "convert.log",
+        "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "mtp-Qwen4-35B-A3B-BF16.gguf",
+        "mtp-Qwen4-35B-A3B-Q4_0.gguf",
+        "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+    ];
+
+    /// Runs the selection the way both Hugging Face load paths do.
+    fn gguf_downloads<'a>(files: &[&'a str], variant: Option<&str>) -> SdkResult<Vec<&'a str>> {
+        let gguf: Vec<&str> = files
+            .iter()
+            .copied()
+            .filter(|file| file.ends_with(".gguf"))
+            .collect();
+        let selected = select_gguf_variant(&gguf, variant)?;
+        let projector = select_vision_projector(&gguf);
+        let mut downloads =
+            select_huggingface_files_to_download("org/model", files, Some(&selected), projector)?;
+        downloads.retain(|file| file.ends_with(".gguf"));
+        Ok(downloads)
+    }
+
+    #[test]
+    fn unsloth_qwen4_downloads_every_part_and_no_draft_file() {
+        assert_eq!(
+            gguf_downloads(UNSLOTH_QWEN4_FILES, None).unwrap(),
+            [
+                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+                "mmproj-BF16.gguf",
+            ]
+        );
+        assert_eq!(
+            gguf_downloads(UNSLOTH_QWEN4_FILES, Some("Q8_0")).unwrap(),
+            [
+                "Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf",
+                "Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf",
+                "mmproj-BF16.gguf",
+            ]
+        );
+    }
+
+    #[test]
+    fn ggml_org_qwen4_downloads_every_part_and_no_draft_file() {
+        assert_eq!(
+            gguf_downloads(GGML_ORG_QWEN4_FILES, None).unwrap(),
+            [
+                "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+                "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+                "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+                "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_split_model_with_a_missing_part_fails_before_download() {
+        let files: Vec<&str> = GGML_ORG_QWEN4_FILES
+            .iter()
+            .copied()
+            .filter(|file| *file != "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf")
+            .collect();
+
+        let message = gguf_downloads(&files, None).unwrap_err().to_string();
+
+        assert!(message.contains("is split into 3 files"), "{message}");
+        assert!(
+            message.ends_with("missing: Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_model_named_after_its_built_in_mtp_is_still_selected() {
+        let files = [
+            "Qwen4-35B-A3B-MTP-Q4_K_M.gguf",
+            "mtp-Qwen4-35B-A3B-Q4_K_M.gguf",
+        ];
+
+        assert_eq!(select_gguf_variant(&files, None).unwrap(), files[0]);
+    }
+
+    #[cfg(feature = "huggingface")]
+    #[test]
+    fn a_cached_copy_with_the_wrong_or_partial_model_is_rebuilt() {
+        let part = |index: u32| format!("model-Q4_K_M-{index:05}-of-00002.gguf");
+        let dir = tempfile::tempdir().unwrap();
+        let metadata_path = dir.path().join("model_metadata.json");
+        let cache = |model_file: &str| {
+            let mut metadata = ModelMetadata::onnx("model", "1.0", model_file);
+            metadata.execution_template = ExecutionTemplate::Gguf {
+                model_file: model_file.to_string(),
+                chat_template: None,
+                context_length: 4096,
+                generation_params: None,
+            };
+            std::fs::write(&metadata_path, serde_json::to_string(&metadata).unwrap()).unwrap();
+        };
+
+        cache("mmproj-F16.gguf");
+        assert!(!cached_huggingface_revision_is_usable(dir.path()));
+        assert!(!metadata_path.exists(), "stale metadata must be dropped");
+
+        cache(&part(1));
+        std::fs::write(dir.path().join(part(1)), b"one").unwrap();
+        assert!(!cached_huggingface_revision_is_usable(dir.path()));
+
+        cache(&part(1));
+        std::fs::write(dir.path().join(part(2)), b"two").unwrap();
+        assert!(cached_huggingface_revision_is_usable(dir.path()));
+
+        cache("model-Q4_K_M.gguf");
+        assert!(cached_huggingface_revision_is_usable(dir.path()));
+    }
+
+    #[cfg(feature = "huggingface")]
+    #[test]
+    fn clearing_the_unpinned_copy_keeps_cached_revisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = [".repo-id", ".refs/main", ".revisions/abc/model.gguf"];
+        let cleared = ["model_metadata.json", "MTP/dflash-model.gguf"];
+        for file in kept.iter().chain(&cleared) {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+
+        clear_unpinned_huggingface_copy(dir.path()).unwrap();
+
+        for file in kept {
+            assert!(dir.path().join(file).exists(), "{file}");
+        }
+        for file in cleared {
+            assert!(!dir.path().join(file).exists(), "{file}");
+        }
     }
 
     #[test]

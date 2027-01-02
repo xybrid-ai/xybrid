@@ -10,14 +10,14 @@ Add Xybrid to your Xcode project:
 
 1. In Xcode, select **File > Add Package Dependencies...**
 2. Enter: `https://github.com/xybrid-ai/xybrid`
-3. Set **Dependency Rule** to **Up to Next Major Version** → `0.25.1`
+3. Set **Dependency Rule** to **Up to Next Major Version** → `0.26.0`
 4. Select the **Xybrid** library product
 
 Or add it to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid", from: "0.25.1")
+    .package(url: "https://github.com/xybrid-ai/xybrid", from: "0.26.0")
 ]
 ```
 
@@ -162,21 +162,24 @@ The engine's runtime terms and upstream licenses (fourteen files) ship in the
 release zip, `XybridFFI-v<version>.xcframework.zip`, under
 `XybridFFI.xcframework/Notices/zzz/`, for example
 `Notices/zzz/RUNTIME_TERMS.md`, `Notices/zzz/THIRD_PARTY_NOTICES.md` and
-`Notices/zzz/LICENSES/Zig-MIT.txt`. llama.cpp's notice is beside them, at
-`XybridFFI.xcframework/Notices/llama/NOTICE`. An app that ships the framework
-must ship these notices too, for example beside its other open-source notices;
-[Third-party notices](#third-party-notices) shows how. The Apache-2.0 license
-covers xybrid's own sources; the engine linked into both slices comes under
-those runtime terms and licenses instead.
+`Notices/zzz/LICENSES/Zig-MIT.txt`. An app that ships the framework must
+ship these notices too. [Third-party notices](#third-party-notices) shows how.
+The Apache-2.0 license covers xybrid's own sources. The engine linked into
+both slices has its own runtime terms and licenses.
 
 ### Third-party notices
 
-The XCFramework carries the notices of the native code it links in a
-`Notices/` folder beside its slices: llama.cpp's at `Notices/llama/NOTICE`
-and, from 0.24.0, the speech engine's fourteen under `Notices/zzz/`. Swift
-Package Manager links the slices but copies nothing else from a binary target,
-so the notices reach your app only if you copy them. (The React Native pod
-does it for you, in `XybridNotices.bundle/Notices/`.)
+The XCFramework's `Notices/` folder contains llama.cpp's `llama/NOTICE`,
+the ONNX Runtime license and third-party notices under `onnxruntime/`, and
+the speech engine's fourteen notices under `zzz/` in speech builds.
+Swift Package Manager links the slices but leaves the notices in the
+download folder. Copy the whole folder into your app. The React Native pod
+does this automatically in `XybridNotices.bundle/Notices/`.
+
+Published XCFrameworks through v0.26.0 lack the ONNX Runtime texts. If you
+ship one of those versions, include the [license](https://github.com/microsoft/onnxruntime/blob/v1.23.2/LICENSE)
+and [third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.23.2/ThirdPartyNotices.txt)
+in your app's open-source notices.
 
 Add a Run Script build phase to the app target (Build Phases, +, New Run Script
 Phase), untick "Based on dependency analysis" so it runs on every build, and
@@ -200,10 +203,10 @@ mkdir -p "$destination"
 cp -R "$framework/Notices/." "$destination/"
 ```
 
-The app then holds `XybridNotices/llama/NOTICE` and `XybridNotices/zzz/...`
-(`Bundle.main.url(forResource: "XybridNotices", withExtension: nil)`), and the
-build fails if they are missing. The script reads the package's download
-folder, so turn off User Script Sandboxing for the app target
+The app then holds the entire tree under `XybridNotices/`
+(`Bundle.main.url(forResource: "XybridNotices", withExtension: nil)`).
+The build fails if it cannot find `llama/NOTICE`. The script reads the package's
+download folder, so turn off User Script Sandboxing for the app target
 (`ENABLE_USER_SCRIPT_SANDBOXING = NO`, on by default for targets created in
 Xcode 15 or later). When packages are not resolved under
 `<derived data>/SourcePackages` (`xcodebuild -clonedSourcePackagesDirPath
@@ -218,8 +221,7 @@ Instead of a script, you can unzip the release asset
 add it with "Create folders", select it, and set Build Rules to "Apply Once to
 Folder" in the File inspector; otherwise Xcode copies its files loose into the
 app. In earlier Xcode, choose "Create folder references". The app then holds
-`Notices/llama/NOTICE` and `Notices/zzz/...`. Take the folder again on every
-Xybrid update.
+the entire `Notices/` tree. Take the folder again on every Xybrid update.
 
 ### Reasoning (thinking models)
 
@@ -461,6 +463,7 @@ bindings/apple/XCFrameworks/
 └── XybridFFI.xcframework/
     ├── Info.plist
     ├── Notices/llama/NOTICE            # llama.cpp's notice
+    ├── Notices/onnxruntime/            # LICENSE and ThirdPartyNotices.txt
     ├── ios-arm64/
     │   └── XybridFFI.framework/        # static framework (binary, Headers/, Modules/)
     └── ios-arm64-simulator/
@@ -488,9 +491,9 @@ target.
 The final ZIP preserves every framework payload byte and adds the exact
 fourteen immutable notices under `XybridFFI.xcframework/Notices/zzz/`:
 `RUNTIME_TERMS.md`, `THIRD_PARTY_NOTICES.md` and twelve files in `LICENSES/`.
-llama.cpp's notice, which `:XybridFFI` already carries, stays at
-`XybridFFI.xcframework/Notices/llama/NOTICE`. Both input inventories must
-independently match the packaged verifier's fixed path/hash contract. Missing,
+The wrapper retains the llama.cpp and ONNX Runtime texts from `:XybridFFI`
+and checks both ONNX Runtime files against their pinned originals.
+Each speech inventory must match the verifier's fixed paths and hashes. Missing,
 additional, duplicated or changed notices fail; an already packaged notice set
 must be complete and identical. The wrapper accepts the actual two-slice arm64
 iOS device/simulator layout, checks its plist, and rejects links, aliases,
@@ -509,11 +512,12 @@ A credential-free final-package check is available from the reviewed SDK tree:
 python3 bindings/apple/pack_zzz_notices.py verify --archive path/to/XybridFFI-v<version>.xcframework.zip
 ```
 
-Exit zero means the expected ZIP layout, CRCs and all fourteen notice hashes
-passed. This check does not prove native symbols, runtime behavior, provenance
+This verifier rejects published XCFrameworks through v0.26.0 because they
+lack the ONNX Runtime license and third-party notices. Exit zero confirms
+the ZIP layout, CRCs, both ONNX Runtime texts and all fourteen speech notice
+hashes. This check does not prove native symbols, runtime behavior, provenance
 or installed application notice retention. An app that ships the framework
-must ship these notices itself (see
-[Third-party notices](#third-party-notices)).
+must ship these notices itself (see [Third-party notices](#third-party-notices)).
 
 ### Speech runtime tests (Phonon, Kitten TTS 2)
 
@@ -536,38 +540,32 @@ input to `macos-15`, the image release-prep builds the XCFramework on (Xcode
 release branch is cut. The release itself takes the engine credentials from
 the `zzz-release` environment, not `zzz-engine`.
 
-To run the tests locally, stage `aarch64-apple-ios` and `aarch64-apple-ios-sim`
-under one private root (`<root>/<target>/`, see `crates/zzz-sys/README.md`), then
-from the repo root:
+On an Apple Silicon Mac with Xcode and an iOS simulator runtime, run the
+following from the repository root. The script uses a temporary copy of
+the package and leaves `Package.swift` unchanged.
 
 ```bash
-bazel build --config=ios --//:tts_zzz=true \
-  --repo_env=XYBRID_ZZZ_PREBUILT_DIR=/private/engine-slices \
-  --repo_env=XYBRID_ZZZ_PYTHON="$(command -v python3.11)" \
-  //bindings/apple:XybridFFI_zzz
-rm -rf bindings/apple/XCFrameworks/XybridFFI.xcframework
-unzip -o bazel-bin/bindings/apple/XybridFFI_zzz.xcframework.zip -d bindings/apple/XCFrameworks
-./bindings/apple/scripts/set-natives-mode.sh --set-local
-SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh "Xybrid speech")"
-TEST_RUNNER_XYBRID_SPEECH=1 xcodebuild test -scheme Xybrid \
-  -destination "platform=iOS Simulator,id=$SIM_ID" \
-  -only-testing:XybridTests/SpeechRuntimeTests \
-  -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO
+# SwiftPM downloads the release pinned by this checkout.
+bindings/apple/scripts/test-speech.sh
+
+# Test an unpublished release with the same simulator checks.
+bindings/apple/scripts/test-speech.sh /path/to/XybridFFI.xcframework.zip
 ```
 
-`xcodebuild` passes a variable to the tests only with the `TEST_RUNNER_` prefix.
-Add `TEST_RUNNER_XYBRID_KITTEN_DIR=<dir>` to run Kitten from a bundle directory
-(`model_metadata.json` with `"type": "ZzzEmbed"` and its four files). Add
-`TEST_RUNNER_XYBRID_SPEECH_RESULTS=<dir>` to keep a WAV of each run. Phonon
-needs network to download the model. Switch back with `--set-remote` before
-committing.
+Set `XYBRID_SPEECH_RESULTS` to an existing directory to keep the WAVs and
+counters. Set `XYBRID_KITTEN_DIR` to the absolute path of a [converted
+Kitten TTS 2 bundle](../unity/Samples~/KittenTts/README.md#assets-and-metadata)
+to require Kitten synthesis too. Phonon needs network access on first use.
+Each invocation requires fresh audio and a completion marker for every
+requested test. Release preparation runs these checks against the candidate
+archive before creating a draft.
 
-A package's test target cannot run on a physical iPhone, because XCTest needs a
-host app there. To test on a device, dispatch `test-zzz-apple.yml` on `master`
-and download the `xybrid-apple-zzz-xcframework` artifact, which is kept for one
-day. Unzip `speech.zip` into `bindings/apple/XCFrameworks`, switch to local
-natives, and build an app that depends on this package (such as
-`examples/ios`) for the device.
+A physical iPhone needs a signed host app. The [Expo device
+check](../react-native/consumer-smoke/README.md#physical-iphone) tests the
+same framework through the installed pod and saves a JSON report. To test
+the Swift API directly, install the release with SwiftPM in a signed iOS
+app and run the [speech example](#speech-phonon--kitten-tts-2). Include the
+[notice copy phase](#third-party-notices) when distributing the app.
 
 ### Environment Variables
 

@@ -102,6 +102,37 @@ Calls that can fail return either `{"ok": true, "value": ...}` or `{"ok": false,
 
 Envelope `metadata` is a dictionary of strings. For Kokoro, pass `{"voice_id": "af_bella", "speed": "1.0"}` in `metadata`. Kokoro returns little-endian PCM16 audio (`metadata.format` is `pcm16`). Read `int(result.value.metadata.sample_rate)` and `int(result.value.metadata.channels)` before playback. A decision result contains `decisions.answers`, `passes` and `input_tokens`. Leave generation settings empty for decisions.
 
+### Play speech through an `AudioStreamPlayer`
+
+Add an `AudioStreamPlayer` node to the scene that owns the script (here it is a child named `Speaker`) and call `play_speech` with the dictionary that `run_async(...).completed` returns. Check `ok` before reading `value.audio_bytes`. `pcm16` is raw little-endian 16-bit audio without a WAV header, so the bytes go straight into an `AudioStreamWAV`. Read the sample rate and channel count from `value.metadata` as integers and apply both, otherwise the clip plays at the wrong speed and pitch.
+
+```gdscript
+@onready var speaker: AudioStreamPlayer = $Speaker
+
+func say(model: XybridModel, text: String) -> void:
+	var result: Dictionary = await model.run_async({"kind": "text", "text": text}, {}, {}).completed
+	play_speech(result)
+
+func play_speech(result: Dictionary) -> void:
+	if not result.ok:
+		push_error("speech failed (%d): %s" % [result.code, result.message])
+		return
+	var value: Dictionary = result.value
+	var metadata: Dictionary = value.metadata
+	if metadata.get("format", "pcm16") != "pcm16":
+		push_error("unexpected audio format: %s" % metadata.format)
+		return
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = int(metadata.sample_rate)
+	stream.stereo = int(metadata.get("channels", "1")) == 2
+	stream.data = value.audio_bytes
+	speaker.stream = stream
+	speaker.play()
+```
+
+The example plays one completed utterance; for a second one, call `play_speech` again with the next result.
+
 `generation_config` accepts `max_tokens`, `temperature`, `top_p`, `min_p`, `top_k`, `repetition_penalty`, `stop_sequences` and `grammar`. Pass conversation history through `run_options.context` and add turns yourself.
 
 ```gdscript

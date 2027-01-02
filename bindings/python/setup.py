@@ -15,7 +15,7 @@ the binaries are missing. Editable installs from a checkout are unaffected.
 import os
 from pathlib import Path
 
-from setuptools import setup
+from setuptools import Distribution, setup
 
 try:
     from setuptools.command.bdist_wheel import bdist_wheel
@@ -27,11 +27,15 @@ _LIBRARY_SUFFIXES = {".dylib", ".so", ".dll"}
 _BRIDGE_SUFFIXES = {".so", ".pyd"}
 
 
-class _NativeBdistWheel(bdist_wheel):
-    def finalize_options(self) -> None:
-        super().finalize_options()
-        self.root_is_pure = False
+class _NativeDistribution(Distribution):
+    def has_ext_modules(self) -> bool:
+        # The extension is compiled before setuptools runs. Mark the entire
+        # distribution native so the binaries go into platlib, even on
+        # systems that install pure Python packages in a different location.
+        return True
 
+
+class _NativeBdistWheel(bdist_wheel):
     def get_tag(self) -> tuple[str, str, str]:
         # With root_is_pure False this is already the running interpreter's
         # (cp314, cp314, <plat>) — keep the impl/ABI, only clamp the platform.
@@ -74,4 +78,4 @@ class _NativeBdistWheel(bdist_wheel):
         super().run()
 
 
-setup(cmdclass={"bdist_wheel": _NativeBdistWheel})
+setup(distclass=_NativeDistribution, cmdclass={"bdist_wheel": _NativeBdistWheel})

@@ -88,36 +88,38 @@ RULES_RS_PLATFORMS = {
     "aarch64-apple-ios": {_CPU + "aarch64", _OS + "ios", "@build_bazel_apple_support//constraints:device"},
     "aarch64-apple-ios-sim": {_CPU + "aarch64", _OS + "ios", "@build_bazel_apple_support//constraints:simulator"},
     "x86_64-apple-ios": {_CPU + "x86_64", _OS + "ios", "@build_bazel_apple_support//constraints:simulator"},
+    "x86_64-pc-windows-msvc": {_CPU + "x86_64", _OS + "windows", "@llvm//constraints/windows/abi:msvc"},
     "x86_64-pc-windows-gnu": {_CPU + "x86_64", _OS + "windows", "@llvm//constraints/windows/abi:gnu",
                               "@llvm//constraints/windows/crt:msvcrt"},
 }
 # @platforms aliases that config_settings may name.
 ALIASES = {_OS + "macos": _OS + "osx"}
 NO_SPEECH = "no speech"
-# The Android and iOS slices reach zzz-sys only through their isolation, which
-# wraps @zzz_android//:zzz, @zzz_ios//:zzz and @zzz_ios_sim//:zzz
-# (bazel/zzz/isolate.bzl; test_zzz_isolation.py).
+# All slices reach zzz-sys through their isolation rules.
 ANDROID_ENGINE = "//bazel/zzz:android_engine"
 IOS_ENGINE = "//bazel/zzz:ios_engine"
 IOS_SIM_ENGINE = "//bazel/zzz:ios_sim_engine"
-ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE)
+ISOLATED_ENGINES = (ANDROID_ENGINE, IOS_ENGINE, IOS_SIM_ENGINE, "//bazel/zzz:windows_engine",
+                    "//bazel/zzz:linux_engine", "//bazel/zzz:linux_arm64_engine", "//bazel/zzz:macos_engine")
 # Expected flag-on outcome per platform: the engine slice that zzz-sys links,
 # NO_SPEECH (built without tts-zzz), or INCOMPATIBLE (tts-zzz plus a zzz-sys
 # that cannot build, so an explicit request fails loudly).
 EXPECTED = {
     "aarch64-linux-android": ANDROID_ENGINE,
     "//bazel/ggml:android_arm64_cpu_variants": ANDROID_ENGINE,
+    "//bazel/toolchains/android:arm64_api29": ANDROID_ENGINE,
     "armv7-linux-androideabi": NO_SPEECH,
     "x86_64-linux-android": NO_SPEECH,
     "i686-linux-android": INCOMPATIBLE,
-    "x86_64-unknown-linux-gnu": "@zzz_linux//:zzz",
-    "aarch64-unknown-linux-gnu": "@zzz_linux_arm64//:zzz",
+    "x86_64-unknown-linux-gnu": "//bazel/zzz:linux_engine",
+    "aarch64-unknown-linux-gnu": "//bazel/zzz:linux_arm64_engine",
     "aarch64-unknown-linux-musl": INCOMPATIBLE,
-    "aarch64-apple-darwin": "@zzz_macos//:zzz",
+    "aarch64-apple-darwin": "//bazel/zzz:macos_engine",
     "x86_64-apple-darwin": INCOMPATIBLE,
     "aarch64-apple-ios": IOS_ENGINE,
     "aarch64-apple-ios-sim": IOS_SIM_ENGINE,
     "x86_64-apple-ios": INCOMPATIBLE,
+    "x86_64-pc-windows-msvc": "//bazel/zzz:windows_engine",
     "x86_64-pc-windows-gnu": INCOMPATIBLE,
 }
 
@@ -202,7 +204,8 @@ def speech_settings():
         "load": lambda *a, **kw: None,
         "config_setting": lambda **kw: settings.update({kw["name"]: kw}),
         "selects": types.SimpleNamespace(config_setting_group=lambda **kw: groups.append(kw)),
-        "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [],
+        "exports_files": lambda *a, **kw: None, "COFF_TOOLS": [],
+        "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [], "LINUX_ELF_TOOLS": [],
     }
     path = ROOT / "bazel/zzz/BUILD.bazel"
     exec(compile(path.read_text(), str(path), "exec"), namespace)
@@ -276,16 +279,18 @@ def resolve(model, value, constraints, flags):
 
 
 def platform_constraints():
-    """Constraint sets per platform, including the AAR's arm64 child platform."""
+    """Constraint sets per platform, including both Android 10 arm64 platforms."""
     platforms = {triple: frozenset(values) for triple, values in RULES_RS_PLATFORMS.items()}
-    ggml = {}
-    exec_build("bazel/ggml/BUILD.bazel", platform=lambda **kw: ggml.update({kw["name"]: kw}),
-               constraint_setting=lambda **kw: None, constraint_value=lambda **kw: None,
-               config_setting=lambda **kw: None)
-    child = ggml["android_arm64_cpu_variants"]
-    parent = child["parents"][0].rsplit(":", 1)[1]
-    platforms["//bazel/ggml:android_arm64_cpu_variants"] = platforms[parent] | {
-        canonical(value, "//bazel/ggml") for value in child["constraint_values"]}
+    for package, name in (("bazel/ggml", "android_arm64_cpu_variants"),
+                          ("bazel/toolchains/android", "arm64_api29")):
+        children = {}
+        exec_build(package + "/BUILD.bazel", platform=lambda **kw: children.update({kw["name"]: kw}),
+                   constraint_setting=lambda **kw: None, constraint_value=lambda **kw: None,
+                   config_setting=lambda **kw: None, package=lambda **kw: None, toolchain=lambda **kw: None)
+        child = children[name]
+        parent = child["parents"][0].rsplit(":", 1)[1]
+        platforms[f"//{package}:{name}"] = platforms[parent] | {
+            canonical(value, "//" + package) for value in child["constraint_values"]}
     return platforms
 
 

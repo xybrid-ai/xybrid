@@ -326,6 +326,14 @@ speech.audioBytesBase64; // WAV/PCM, base64
 
 #### Phonon and Kitten TTS 2
 
+Check the installed version with
+`node -p "require('@xybrid/react-native/package.json').version"`.
+The npm release can lag the native SDKs. Version 0.20.0 predates iOS
+speech. Use a package at 0.24.0 or later for both platforms. While npm
+approval is pending, install the matching `xybrid-react-native-<version>.tgz`
+from [the release assets](https://github.com/xybrid-ai/xybrid/releases)
+when available. See the [installed-package and iPhone checks](consumer-smoke/README.md).
+
 The zzz speech engine is linked into the Kotlin SDK's arm64-v8a library on
 Android and, from 0.24.0, into both slices of the XCFramework that
 `pod install` downloads on iOS. So Android arm64-v8a devices, iOS devices and
@@ -349,14 +357,15 @@ the native libraries:
 
 - **Android**: in the AAR under `assets/xybrid/zzz/`. Android merges them into
   every APK that includes the package; do not exclude them.
-- **iOS**: in the XCFramework under `XybridFFI.xcframework/Notices/zzz/`,
-  beside llama.cpp's `Notices/llama/NOTICE`. The pod copies that `Notices`
-  folder into your app in a resource bundle, `XybridNotices.bundle`
-  (`XybridNotices.bundle/Notices/llama/NOTICE`,
-  `XybridNotices.bundle/Notices/zzz/...`); do not exclude it. The bundle sits
-  at the app's root, or inside `react_native_xybrid.framework` when the
-  Podfile uses dynamic `use_frameworks!`. Releases before 0.24.0 do not add
-  it.
+- **iOS** includes the speech notices under `XybridFFI.xcframework/Notices/zzz/`.
+  The pod copies the full `Notices/` tree into `XybridNotices.bundle/Notices/`,
+  including `llama/NOTICE` and `onnxruntime/`.
+  Published XCFrameworks through v0.26.0 lack the ONNX Runtime texts.
+  For those versions,
+  [add the notices separately](../apple/README.md#third-party-notices).
+  Keep this bundle in your app. It sits at the app's root or inside
+  `react_native_xybrid.framework` when the Podfile uses dynamic
+  `use_frameworks!`. Releases before 0.24.0 do not add it.
 
 Voices and options are in [Phonon speech](../../docs/sdk/PHONON.md). The
 Kitten bundle's files, checksums and `model_metadata.json` are in the

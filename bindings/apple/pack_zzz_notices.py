@@ -28,7 +28,11 @@ sys.modules[SPEC.name] = PULL
 SPEC.loader.exec_module(PULL)
 FRAMEWORK = "XybridFFI.xcframework"
 NOTICE_ROOT = FRAMEWORK + "/Notices/zzz/"
-BASE_FILES = {FRAMEWORK + "/Info.plist", FRAMEWORK + "/Notices/llama/NOTICE"} | {
+ORT_NOTICES = {
+    FRAMEWORK + "/Notices/onnxruntime/" + name: ROOT / "bindings/kotlin/src/main/assets/xybrid/onnxruntime" / name
+    for name in ("LICENSE", "ThirdPartyNotices.txt")
+}
+BASE_FILES = {FRAMEWORK + "/Info.plist", FRAMEWORK + "/Notices/llama/NOTICE", *ORT_NOTICES} | {
     FRAMEWORK + "/" + platform + "/XybridFFI.framework/" + name
     for platform in ("ios-arm64", "ios-arm64-simulator")
     for name in ("XybridFFI", "Info.plist", "Headers/xybrid-bolt.h", "Modules/module.modulemap")
@@ -150,6 +154,11 @@ def member_index(archive, count, require_notices):
             files[name] = info
     allowed = [expected] if require_notices else [BASE_FILES, expected]
     require(set(files) in allowed, "XCFramework payload or complete notice inventory is missing")
+    # Both modes link ONNX Runtime. Verify its two texts independently of
+    # the optional speech inventory, including in the standalone verifier.
+    for name, source in ORT_NOTICES.items():
+        require(files[name].file_size <= MAX_NOTICE and archive.read(files[name]) == source.read_bytes(),
+                "packaged ONNX Runtime notice differs from the pinned text")
     return files
 
 

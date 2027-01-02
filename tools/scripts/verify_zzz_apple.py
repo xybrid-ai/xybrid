@@ -18,7 +18,10 @@ XybridFFI.framework/XybridFFI, the static archive an app links:
                  tts-zzz feature's runtime);
                - the fourteen schema-5 notices sit byte-exact at
                  XybridFFI.xcframework/Notices/zzz/ (pack_zzz_notices.py).
-  --no-speech  No zzz_embed_* definition or reference, no message, no notices.
+  --no-speech  No zzz_embed_* definition or reference, no message, no zzz notices.
+
+Both modes require the pinned ONNX Runtime license and third-party notices
+byte for byte under XybridFFI.xcframework/Notices/onnxruntime/.
 
 Both modes read each archive the way the linker does. nm runs with
 --no-llvm-bc, so it lists each member's Mach-O symbol table and never the LLVM

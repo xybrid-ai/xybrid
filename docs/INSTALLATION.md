@@ -34,6 +34,50 @@ chmod +x xybrid-v*-macos-arm64
 sudo mv xybrid-v*-macos-arm64 /usr/local/bin/xybrid
 ```
 
+On Linux and Windows, also download [ONNX Runtime](#onnx-runtime-on-linux-and-windows).
+
+## ONNX Runtime on Linux and Windows
+
+ONNX models such as `kokoro-82m` and `kitten-tts-nano-0.8` need ONNX Runtime
+1.23 or newer. GGUF and whisper.cpp models do not. The install scripts put it
+beside `xybrid`, and the Flutter plugin bundles it with x86-64 apps. The Rust
+crate and a CLI built with Cargo do not include it.
+
+To add it yourself, download it from the
+[latest release](https://github.com/xybrid-ai/xybrid/releases/latest) and save it
+beside the executable under the name on the right:
+
+| Platform | Download | Save as |
+|----------|----------|---------|
+| Linux x86_64 | `xybrid-v*-linux-x86_64.libonnxruntime.so` | `libonnxruntime.so` |
+| Windows x86_64 | `xybrid-v*-windows-x86_64.onnxruntime.dll` | `onnxruntime.dll` |
+
+These are Microsoft's own 1.23.2 builds. For Linux arm64, save
+`lib/libonnxruntime.so.1.23.2` from
+[Microsoft's archive](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-aarch64-1.23.2.tgz)
+as `libonnxruntime.so`.
+On Windows, ONNX Runtime also needs the latest
+[Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+
+Xybrid uses the first of these that applies:
+
+1. The file named by `ORT_DYLIB_PATH`.
+2. `libonnxruntime.so` or `onnxruntime.dll` beside the library that contains
+   Xybrid, such as a plugin, or else beside the executable. In a Flutter app,
+   the copy that the plugin bundles comes first.
+3. The system's library search path.
+
+In a Rust project, put the library in the folder that contains `.cargo` and add
+this to `.cargo/config.toml`, so that `cargo run` and `cargo test` both find it.
+On Windows, use `onnxruntime.dll`:
+
+```toml
+[env]
+ORT_DYLIB_PATH = { value = "libonnxruntime.so", relative = true }
+```
+
+Ship the library beside your application's executable.
+
 ## Install from Source
 
 Requires the [Rust toolchain](https://rustup.rs/) (1.75+).
@@ -123,10 +167,9 @@ only binaries you compile yourself.
 | `platform-macos` | ONNX download + CoreML + Metal + llama.cpp with vision + whisper.cpp ASR |
 | `platform-ios` | ONNX download + CoreML + Metal + llama.cpp with vision + whisper.cpp ASR |
 | `platform-android` | ONNX dynamic + llama.cpp with vision + whisper.cpp ASR |
-| `platform-desktop` | ONNX download + llama.cpp with vision + whisper.cpp ASR |
+| `platform-desktop` | [ONNX loaded at run time](#onnx-runtime-on-linux-and-windows) + llama.cpp with vision + whisper.cpp ASR |
 | **Individual flags** | |
-| `ort-download` | Download prebuilt ONNX Runtime binaries |
-| `ort-dynamic` | Load ONNX Runtime .so at runtime |
+| `ort-download`, `ort-dynamic` | No effect, kept for compatibility. macOS and iOS link ONNX Runtime in; other platforms load it at run time |
 | `ort-coreml` | Links ONNX Runtime's Core ML execution provider (the SDK does not select it yet) |
 | `candle` | Candle ML backend (Whisper models) |
 | `candle-metal` | Metal GPU acceleration for Candle |
@@ -422,7 +465,7 @@ xybrid cache clear kokoro-82m  # Clear specific model
 **Installed via script:**
 
 ```bash
-rm $(which xybrid)
+bin=$(which xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
 # Optionally remove cache
 rm -rf ~/.xybrid
 ```

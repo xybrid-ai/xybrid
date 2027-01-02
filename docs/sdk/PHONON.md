@@ -1,34 +1,131 @@
 # Phonon speech
 
-Phonon runs locally through the optional `tts-zzz` backend on macOS ARM64,
-Linux x86-64-v3, Android ARM64 and iOS ARM64 (devices and the arm64
-simulator). Of the standard prebuilt SDK artifacts, two enable it:
+Phonon and Kitten TTS 2 run locally on the CPU. **The engine and model
+weights ship separately.** Load `phonon-31m-en` from the registry, or load
+a converted bundle from a local directory. Kitten TTS 2 requires the
+[converted model, decoder and two voice files](../../bindings/unity/Samples~/KittenTts/README.md#assets-and-metadata)
+beside a [ZzzEmbed manifest](../../bindings/unity/Samples~/KittenTts/model_metadata.json).
+KittenTTS 0.8 uses a different backend.
 
-- **Android:** the arm64-v8a library of `ai.xybrid:xybrid-kotlin` (which
-  React Native also uses on Android) links the engine, and its armeabi-v7a
-  and x86_64 libraries do not (see the
-  [Kotlin README](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2)).
-- **iOS, from 0.24.0:** the release XCFramework that the Swift package and
-  the React Native pod install, `XybridFFI-v<version>.xcframework.zip`, links
-  the engine into both slices: `ios-arm64` (devices) and
-  `ios-arm64-simulator` (the arm64 simulator on Apple Silicon Macs); see the
-  [Swift README](../../bindings/apple/README.md#speech-phonon--kitten-tts-2).
-  0.23.0 and earlier ship no iOS speech. The zip carries the engine's
-  fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside
-  llama.cpp's `XybridFFI.xcframework/Notices/llama/NOTICE`. An app that
-  ships the framework must include them. The React Native pod copies the
-  folder into your app as `XybridNotices.bundle/Notices/`; with Swift Package
-  Manager, add the Run Script phase in the
-  [Swift README](../../bindings/apple/README.md#third-party-notices).
+## Prebuilt packages
 
-The Flutter SDK (on every platform) and the Unity SDK ship without the
-engine. Elsewhere, build a custom native SDK with the verified engine archive
-described in [zzz-sys](../../crates/zzz-sys/README.md).
-Registry availability does not establish native SDK support.
-The engine has platform minimums of macOS 13, glibc 2.28, Android API 29 and
-iOS 16 for the corresponding slices;
-the final linked SDK can require a newer OS. Linux consumers need an
-x86-64-v3 CPU for the x86_64 slice. This backend does not support Windows or Metal.
+Through v0.25.1, only the Android AAR and iOS XCFramework contain ZZZ.
+For Flutter, Unity, Python wheels and the CLI, check that the
+[release notes](https://github.com/xybrid-ai/xybrid/releases) list Phonon
+for your package. On npm, approval can lag the GitHub release.
+
+| Package | Speech targets | Where the engine notices go |
+|---|---|---|
+| [Kotlin](../../bindings/kotlin/README.md#speech-phonon--kitten-tts-2) | Android 10+ arm64-v8a | The AAR merges `assets/xybrid/zzz/` into the APK |
+| [Swift](../../bindings/apple/README.md#speech-phonon--kitten-tts-2) | iOS 16+ arm64 device and simulator since 0.24.0 | Add the [SwiftPM copy phase](../../bindings/apple/README.md#third-party-notices) |
+| [React Native](../../bindings/react-native/README.md#phonon-and-kitten-tts-2) | Same Android AAR and iOS XCFramework. iOS requires npm package 0.24.0+ | The pod copies `XybridNotices.bundle/Notices/` on iOS |
+| [Flutter](../../bindings/flutter/README.md) | Android 10+ arm64, iOS 16+ arm64 device and simulator, macOS 14+ arm64, Linux x86-64-v3 | The pub.dev package's `NOTICES` enters Flutter's app license registry |
+| [Unity](../../bindings/unity/README.md) | Android 10+ arm64, iOS 16+ arm64 device, macOS 14+ arm64, Linux x86-64-v3 and Windows 10+ x86-64-v3 | The player build adds `StreamingAssets/Xybrid/Notices/zzz/` |
+| [Python wheels](../../bindings/python/README.md) | CPython 3.10–3.14 on macOS 14+ arm64 and Linux x86-64-v3 with glibc 2.28+ | Preserve `xybrid/notices/`, including the ONNX Runtime terms on both macOS and Linux |
+| [CLI](../../crates/xybrid-cli/README.md) | macOS arm64 and Linux x86-64-v3 | Keep the release's matching `.NOTICE` sidecar |
+
+The fourteen notices include the runtime terms. Preserve them in distributed
+applications, including statically linked apps. The model and voice licences
+apply separately. Speech uses neither Metal nor a cloud service.
+
+Android packages include speech only for arm64-v8a. The Linux x86_64 engine
+requires glibc 2.28 or newer. A linked SDK can require a newer OS.
+
+## Custom builds
+
+Default source builds leave `tts-zzz` off. The pinned rc.12 engine also
+supports Linux ARM64 (glibc 2.28+) and Windows x86_64 (Windows 10+, MSVC)
+for custom builds. On Windows only Unity ships the engine. Follow the
+[Windows build and offline test](../../crates/zzz-sys/README.md#windows-x86_64)
+and load a converted local bundle with `ModelLoader::from_directory`.
+Both Linux and Windows x86_64 require an x86-64-v3 CPU. On older CPUs the
+SDK omits the ZZZ capabilities. See [zzz-sys](../../crates/zzz-sys/README.md)
+for the full list of engine targets and minimums.
+
+## Check an installed package
+
+Use a clean consumer project with the matching release package. For manual
+qualification, set `XYBRID_CI=1`. To exercise Kitten too, set
+`XYBRID_KITTEN_DIR` to the absolute path of the converted directory. Leave
+it unset for a Phonon-only run. A successful Phonon run gives no evidence
+of Kitten execution.
+
+```bash
+# Run at the repository root with the wheel installed in the active environment.
+export XYBRID_CI=1
+python -I tools/scripts/check_speech.py
+python -I tools/scripts/check_speech.py --cli "$(command -v xybrid)"
+
+# On an Apple Silicon Mac with Xcode and an iOS simulator runtime.
+bindings/apple/scripts/test-speech.sh
+```
+
+The Swift check resolves the package's pinned release by default. Pass a
+candidate XCFramework zip as its first argument to test before publication.
+Set `XYBRID_SPEECH_RESULTS` to an existing directory to retain the WAVs and
+counters. The simulator check requires fresh Phonon batch, streaming and
+cancellation results, plus Kitten batch when requested. The [Expo consumer
+instructions](../../bindings/react-native/consumer-smoke/README.md) cover a
+signed iPhone build and the installed npm tarball.
+
+Before creating a draft, release preparation also checks audible PCM and
+stream completion in an installed Flutter Linux app, the extracted Unity
+Linux and Windows x64 bundles through C#, and each desktop wheel. It verifies
+the WAV from each stripped desktop CLI. The Windows job uses the pinned
+public Phonon GGUF and the DLLs from the release ZIP. It runs under .NET
+on Windows Server 2025, outside the Unity Editor.
+
+### Verified Phonon installs
+
+The iOS checks used the [v0.25.0 XCFramework](https://github.com/xybrid-ai/xybrid/releases/tag/v0.25.0)
+on an arm64 iOS 27.3 simulator. They checked mono PCM16 at 24 kHz and
+confirmed that the model could speak again after cancelling a stream.
+
+| Date | Installation | Result |
+|---|---|---|
+| 2026-12-27 | SwiftPM, remote binary target | 101,760 samples in batch and 101,760 across 53 streamed packets. Cancellation stopped the stream after one packet. |
+| 2026-12-28 | Expo 58.0.25, React Native 0.88.1, the packed SDK and CocoaPods | 65,280 streamed samples and 65,280 in the batch after cancellation. The installed notice tree matched the framework, including all 14 ZZZ files. |
+
+The Expo app installed a tarball built from the v0.25.0 tag (SHA-256
+`82648cca13df5981f04198d0eca76fb36906de70d63e811330aba19fb208105f`).
+The [published-package check](../../bindings/react-native/consumer-smoke/README.md)
+runs separately after npm approval. The matching Android arm64 Expo APK
+resolved the signed Kotlin 0.25.0 AAR from Maven Central. The APK check
+verified API 29, the ten native libraries, all fourteen ZZZ notices and
+all 200 names used by JNI after minification.
+
+On 2026-12-31, the Expo consumer installed a tarball built from
+[v0.25.1](https://github.com/xybrid-ai/xybrid/releases/tag/v0.25.1) (SHA-256
+`4866b1985f81699c8d447927e7d0f8a3ea0ea2a98b541a7b31f0a47e08932cf8`).
+Both the arm64-only and the arm64 + x86_64 minified APKs passed the same
+packaging checks against Kotlin 0.25.1 from Maven Central. Only arm64
+contained the engine.
+
+A native probe loaded the arm64 libraries from the AAR and then from the
+minified APK under QEMU with Android 10's bionic runtime. For
+`phonon-31m-en`, batch and streaming produced byte-identical mono PCM16
+across both runs (65,280 samples at 24 kHz, 34 packets, peak 13,214).
+The APK probe cancelled a second stream after 1,920 samples, received
+`tts_status=cancelled` and completed the next batch on the same model.
+This exercised the Bolt API directly. Android JavaScript execution and
+physical-device synthesis remain unverified by this probe.
+
+On 2026-12-28, local Apple Silicon builds with the then-current rc.11 engine
+passed these desktop checks with `phonon-31m-en`. These were candidate
+builds. The public desktop packages through v0.25.1 lack this engine.
+
+| Candidate | Phonon result |
+|---|---|
+| Stripped macOS CLI | The WAV contained 65,280 mono PCM16 samples at 24 kHz, with a peak magnitude of 13,214. |
+| Unity C# API with the macOS Bolt library | Batch and streaming returned matching sample counts. The check ran under .NET outside the Unity Editor. |
+| Installed macOS arm64 Python wheels | Batch and streaming passed separately on CPython 3.10, 3.11, 3.12, 3.13 and 3.14. |
+
+### Still unverified as of 2026-12-31
+
+- A full release build with the pinned ZZZ `v0.1.0-rc.12` engine.
+- Phonon synthesis on Linux x86_64 with the private ZZZ engine.
+- Phonon synthesis on a [physical iPhone](../../bindings/react-native/consumer-smoke/README.md#physical-iphone).
+- Kitten TTS 2 synthesis with a converted bundle supplied through `XYBRID_KITTEN_DIR`.
 
 ## Checkpoints
 
@@ -45,14 +142,14 @@ Gradium's three smaller English checkpoints, `phonon-13.3m-en`,
 | Bundle | Status | Licence | Default voice | Default temperature |
 |---|---|---|---|---|
 | `phonon-31m-en` | Recommended; public | Apache-2.0 | `default` | 0.3 |
-| `phonon-13.3m-en` | Public; gated on Hugging Face | CC BY-NC 4.0, non-commercial use only | `default` | 0.3 |
-| `phonon-6.8m-en` | Public; gated on Hugging Face | CC BY-NC 4.0, non-commercial use only | `default` | 0.3 |
-| `phonon-4.5m-en-9voices` | Public; gated on Hugging Face | CC BY-NC 4.0, non-commercial use only | `tilly` | 0.3 |
+| `phonon-13.3m-en` | Public GGUF on Hugging Face | CC BY-NC 4.0, non-commercial use only | `default` | 0.3 |
+| `phonon-6.8m-en` | Public GGUF on Hugging Face | CC BY-NC 4.0, non-commercial use only | `default` | 0.3 |
+| `phonon-4.5m-en-9voices` | Public GGUF on Hugging Face | CC BY-NC 4.0, non-commercial use only | `tilly` | 0.3 |
 | Gradium `7e71a02d@200` | Earlier private preview | Not public | `freya` | 0.3 |
 | 202605 beta | Earlier private preview | Not public | `marlowe` | 0.4 |
 
 `phonon-31m-en` needs the zzz engine pinned by this SDK version,
-`v0.1.0-rc.11` ([natives-manifest.json](../../crates/zzz-sys/natives-manifest.json)).
+`v0.1.0-rc.12` ([natives-manifest.json](../../crates/zzz-sys/natives-manifest.json)).
 The SDK stages the `phonon-kitten-tts2` profile, which contains only Phonon
 and Kitten TTS 2, exposes the unchanged `zzz_embed` ABI, and carries the
 engine's runtime terms and fourteen third-party notices. The
@@ -75,19 +172,24 @@ tokenizer and voices.
   `ios-arm64`. Every entry requires `zzz-phonon-31m`; clients missing that
   backend receive a structured HTTP 404. The Android SDK advertises it from
   its arm64-v8a library only, and from 0.24.0 the iOS XCFramework (Swift and
-  React Native) from both slices. The standard Flutter and Unity binaries do
-  not advertise it, so the registry does not serve them `phonon-31m-en`.
+  React Native) from both slices. The new Flutter, Unity, Python and CLI
+  release binaries advertise it on the supported platforms above.
+  Windows Unity uses `windows-x86_64`. Until the registry serves that key,
+  use the local bundle below with `Xybrid.ModelLoader.FromDirectory`.
 
   ```rust,ignore
   let model = ModelLoader::from_registry("phonon-31m-en").load()?;
   ```
 
-- **Bring your own converted bundle.** Place it in a directory beside a
-  `model_metadata.json` (below) and load it with
-  `ModelLoader::from_directory`. The reference conversion is
-  `Phonon-31m-en.gguf`, 74,446,144 bytes, SHA-256
-  `749244c33060d81af3ea5b66bef627bf9fdd05d6f2a2c86dfcb943dc4b63e2e6`, built
-  from `gradium/phonon-31m-en` at revision
+- **Load a local bundle.** Download the converted
+  [`Phonon-31m-en.gguf`](https://huggingface.co/xybrid-ai/Phonon-31M-EN/resolve/6cee2abde9d77efa2453e053b3e212c8e1b7fd56/Phonon-31m-en.gguf)
+  and save the JSON below as `model_metadata.json` in the same directory.
+  Pass that directory to `Xybrid.ModelLoader.FromDirectory` in Unity or
+  `ModelLoader::from_directory` in Rust.
+
+  The file is 74,446,144 bytes with SHA-256
+  `749244c33060d81af3ea5b66bef627bf9fdd05d6f2a2c86dfcb943dc4b63e2e6`.
+  It was built from `gradium/phonon-31m-en` at revision
   `52433c46975bfa13144c56204c9f4ee1c5b148aa` and `gradium/phonon-voices` at
   revision `da6c9ec0d47be8df5c87c730a3aa97187f3229c3`.
 
@@ -115,9 +217,10 @@ Gradium published three smaller English checkpoints on 2026-12-14. The
 weights, tokenizer and voices in their repositories are released under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which **does
 not allow commercial use**, and a converted bundle carries the same licence.
-The Hugging Face repositories are gated with automatic approval: accept
-Gradium's terms on each model page before downloading. Each name counts the
-parameters without the Mimi decoder, which adds 2.7M.
+Gradium's original checkpoints on Hugging Face require accepting the terms
+on each model page. Approval is automatic. Xybrid's converted GGUFs below
+are available without signing in. Each name counts the parameters without
+the Mimi decoder, which adds 2.7M.
 
 | Model id | Hugging Face repository and revision | Voices | zzz bundle profile |
 |---|---|---|---|
@@ -149,11 +252,15 @@ them.
   let model = ModelLoader::from_registry("phonon-6.8m-en").load()?;
   ```
 
-- **Bring your own converted bundle**, with a `model_metadata.json` like the
-  one above (set `model_id`, `model_file` and `files`). This needs a bundle
-  you already have: the zzz engine's Phonon converter is not public and no
-  converted bundle is published, so the bundles will come through the
-  registry. The registry will serve these conversions:
+- **Bring your own converted bundle.** Download the GGUF from Xybrid on
+  Hugging Face ([13.3M](https://huggingface.co/xybrid-ai/Phonon-13.3M-EN),
+  [6.8M](https://huggingface.co/xybrid-ai/Phonon-6.8M-EN) or
+  [4.5M](https://huggingface.co/xybrid-ai/Phonon-4.5M-EN-9Voices)).
+  The Phonon converter is not public. The repositories do not include
+  `model_metadata.json`. Create it beside the GGUF using the example above.
+  Set `model_id` to the ID in the first table and use the downloaded filename
+  for `execution_template.model_file` and the entry in `files`. Load the
+  directory with `ModelLoader::from_directory`.
 
   | File | Bytes | SHA-256 |
   |---|---:|---|

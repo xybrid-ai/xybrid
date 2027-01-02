@@ -168,8 +168,8 @@ jobs:
       # build phase copies them; the podspec's XybridNotices resource bundle
       # is what carries them into an app. Fail unless the built app holds the
       # framework's Notices tree byte for byte. This job builds the speech-free
-      # framework, so the tree is llama.cpp's NOTICE alone; the release
-      # framework adds the speech engine's zzz/ beside it.
+      # framework with the llama.cpp and ONNX Runtime notices. The release
+      # framework also includes the speech engine's zzz/ folder.
       - name: The example app carries the XCFramework's notices
         working-directory: bindings/react-native/example/ios
         run: |
@@ -184,6 +184,9 @@ jobs:
           diff -r "$notices" "$bundle/Notices" \
             || { echo "::error::${bundle#"$app"/}/Notices differs from the XCFramework's Notices"; exit 1; }
           cmp "$GITHUB_WORKSPACE/crates/llama-cpp-sys/NOTICE" "$bundle/Notices/llama/NOTICE"
+          for file in LICENSE ThirdPartyNotices.txt; do
+            cmp "$GITHUB_WORKSPACE/bindings/kotlin/src/main/assets/xybrid/onnxruntime/$file" "$bundle/Notices/onnxruntime/$file"
+          done
           echo "${bundle#"$app"/}/Notices matches the XCFramework's:"
           (cd "$bundle/Notices" && find . -type f | sort)
 

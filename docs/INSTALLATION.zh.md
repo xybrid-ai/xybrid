@@ -34,6 +34,36 @@ chmod +x xybrid-v*-macos-arm64
 sudo mv xybrid-v*-macos-arm64 /usr/local/bin/xybrid
 ```
 
+在 Linux 和 Windows 上，还需要下载 [ONNX Runtime](#linux-和-windows-上的-onnx-runtime)。
+
+## Linux 和 Windows 上的 ONNX Runtime
+
+`kokoro-82m`、`kitten-tts-nano-0.8` 等 ONNX 模型需要 ONNX Runtime 1.23 或更高版本，GGUF 和 whisper.cpp 模型不需要。安装脚本会将它放在 `xybrid` 旁边，Flutter 插件会将它打包到 x86-64 应用中。Rust crate 和用 Cargo 构建的 CLI 不包含它。
+
+如需自行添加，请从[最新发布版本](https://github.com/xybrid-ai/xybrid/releases/latest)下载，并按右栏的文件名保存在可执行文件旁边：
+
+| 平台 | 下载 | 另存为 |
+|------|------|--------|
+| Linux x86_64 | `xybrid-v*-linux-x86_64.libonnxruntime.so` | `libonnxruntime.so` |
+| Windows x86_64 | `xybrid-v*-windows-x86_64.onnxruntime.dll` | `onnxruntime.dll` |
+
+这些是微软构建的 1.23.2 版本。Linux arm64 请将[微软压缩包](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-aarch64-1.23.2.tgz)中的 `lib/libonnxruntime.so.1.23.2` 另存为 `libonnxruntime.so`。在 Windows 上，ONNX Runtime 还需要最新的 [Visual C++ Redistributable（x64）](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
+
+Xybrid 使用以下第一个适用的位置：
+
+1. `ORT_DYLIB_PATH` 指定的文件。
+2. 包含 Xybrid 的库（例如插件）旁边的 `libonnxruntime.so` 或 `onnxruntime.dll`，否则为可执行文件旁边的同名文件。在 Flutter 应用中，插件自带的副本优先。
+3. 系统的库搜索路径。
+
+在 Rust 项目中，请将库文件放在 `.cargo` 所在的文件夹中，并在 `.cargo/config.toml` 中添加以下内容，这样 `cargo run` 和 `cargo test` 都能找到它。在 Windows 上请使用 `onnxruntime.dll`：
+
+```toml
+[env]
+ORT_DYLIB_PATH = { value = "libonnxruntime.so", relative = true }
+```
+
+发布应用时，请将库文件放在可执行文件旁边。
+
 ## 从源码安装
 
 需要 [Rust 工具链](https://rustup.rs/)（1.75+）。
@@ -65,10 +95,9 @@ cargo install --git https://github.com/xybrid-ai/xybrid xybrid-cli --features pl
 | `platform-macos` | ONNX 下载 + CoreML + Metal + 支持视觉的 llama.cpp + whisper.cpp 语音识别 |
 | `platform-ios` | ONNX 下载 + CoreML + Metal + 支持视觉的 llama.cpp + whisper.cpp 语音识别 |
 | `platform-android` | ONNX 动态加载 + 支持视觉的 llama.cpp + whisper.cpp 语音识别 |
-| `platform-desktop` | ONNX 下载 + 支持视觉的 llama.cpp + whisper.cpp 语音识别 |
+| `platform-desktop` | [运行时加载 ONNX](#linux-和-windows-上的-onnx-runtime) + 支持视觉的 llama.cpp + whisper.cpp 语音识别 |
 | **独立标志** | |
-| `ort-download` | 下载预编译的 ONNX Runtime 二进制文件 |
-| `ort-dynamic` | 在运行时加载 ONNX Runtime 的 .so |
+| `ort-download`、`ort-dynamic` | 没有作用，仅为兼容而保留。macOS 和 iOS 直接链接 ONNX Runtime；其他平台在运行时加载 |
 | `ort-coreml` | 链接 ONNX Runtime 的 Core ML 执行提供程序（SDK 目前尚未选用） |
 | `candle` | Candle ML 后端（Whisper 模型） |
 | `candle-metal` | Candle 的 Metal 显卡加速 |
@@ -333,7 +362,7 @@ xybrid cache clear kokoro-82m  # 清除指定模型
 **通过脚本安装：**
 
 ```bash
-rm $(which xybrid)
+bin=$(which xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
 # （可选）删除缓存
 rm -rf ~/.xybrid
 ```

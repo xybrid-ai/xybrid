@@ -36,6 +36,8 @@ NATIVE_ROOT_FILES = frozenset({
     ".bazelignore", ".bazelrc", ".bazelversion", ".gitmodules", "BUILD.bazel",
     "Cargo.lock", "MODULE.bazel", "MODULE.bazel.lock", "rust-toolchain", "rust-toolchain.toml",
 })
+# The native build matrix and its flags live in this script.
+SPEECH_BUILD = "tools/scripts/zzz_release.py"
 # cargo's download list of prebuilt llama.cpp archives. No Bazel target reads
 # it, and cargo uses a row only while wrapper.cpp, wrapper.h, build.rs and the
 # llama.cpp pin match the ones it records; those are checked themselves, so a
@@ -61,7 +63,7 @@ def feeds_libraries(path: str) -> bool:
         return False
     if "/" not in path:
         return path in NATIVE_ROOT_FILES or path.endswith(".patch")
-    return path.startswith(NATIVE_DIRS)
+    return path == SPEECH_BUILD or path.startswith(NATIVE_DIRS)
 
 
 

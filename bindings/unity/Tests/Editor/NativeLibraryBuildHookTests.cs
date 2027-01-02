@@ -2,7 +2,9 @@
 // Uses a real PluginImporter without loading native code or exporting Xcode.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using NUnit.Framework;
 using UnityEditor;
@@ -34,6 +36,109 @@ namespace Xybrid.Tests.Editor
             {
                 Assert.IsTrue(AssetDatabase.DeleteAsset(_assetRoot), "Remove the disposable fixture assets");
             }
+        }
+
+        [Test]
+        public void AndroidRequiresApi29()
+        {
+            Assert.Throws<BuildFailedException>(() => NativeLibraryBuildHook.CheckAndroidVersion(28));
+            NativeLibraryBuildHook.CheckAndroidVersion(29);
+            NativeLibraryBuildHook.CheckAndroidVersion(35);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ResolverRemembersWhetherTheArchiveCarriedSpeechNotices(bool speech)
+        {
+            const string version = "0.25.1";
+            var zip = Path.Combine(_directory, "bundle.zip");
+            using (var bundle = ZipFile.Open(zip, ZipArchiveMode.Create))
+            {
+                bundle.CreateEntry("Linux/plugin");
+                bundle.CreateEntry("Linux/Notices/onnxruntime/LICENSE");
+                bundle.CreateEntry("Linux/Notices/onnxruntime/ThirdPartyNotices.txt");
+                if (speech) bundle.CreateEntry("Linux/Notices/zzz/RUNTIME_TERMS.md");
+            }
+            var installed = NativeLibraryResolver.ExtractInto(zip, _directory);
+            Assert.AreEqual(speech, installed);
+            var marker = NativeLibraryResolver.VersionMarker(version, installed);
+            Assert.IsTrue(NativeLibraryResolver.MatchesVersion(marker + "\n", version, out var cached));
+            Assert.AreEqual(speech, cached);
+            Assert.IsFalse(NativeLibraryResolver.MatchesVersion(marker, "0.25.0", out _));
+            if (!speech) Assert.AreEqual(version, marker);
+        }
+
+        [TestCase("macos", "macOS")]
+        [TestCase("linux", "Linux")]
+        [TestCase("android", "Android")]
+        [TestCase("ios", "iOS")]
+        [TestCase("windows", "Windows")]
+        public void OnnxRuntimeNoticesReachPlayersIndependentlyOfSpeech(string platform, string folder)
+        {
+            var root = Path.Combine(_directory, folder, "Notices", "onnxruntime");
+            Directory.CreateDirectory(root);
+            var player = new Dictionary<string, string>();
+            void Add(string source, string path) => player.Add(path, File.ReadAllText(source));
+            File.WriteAllText(Path.Combine(root, "LICENSE"), "MIT");
+            File.WriteAllText(Path.Combine(root, "LICENSE.meta"), "ignore");
+            Assert.Throws<BuildFailedException>(() =>
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add));
+            Assert.IsEmpty(player);
+
+            File.WriteAllText(Path.Combine(root, "ThirdPartyNotices.txt"), "third-party");
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add);
+            Assert.AreEqual(2, player.Count);
+            Assert.AreEqual("MIT", player["Xybrid/Notices/onnxruntime/LICENSE"]);
+            Assert.AreEqual("third-party", player["Xybrid/Notices/onnxruntime/ThirdPartyNotices.txt"]);
+        }
+
+        [TestCase("macos", "macOS")]
+        [TestCase("linux", "Linux")]
+        [TestCase("android", "Android")]
+        [TestCase("ios", "iOS")]
+        [TestCase("windows", "Windows")]
+        public void OnlyTheTargetsSpeechNoticesReachStreamingAssets(string platform, string folder)
+        {
+            var player = new Dictionary<string, string>();
+            void Add(string source, string path) => player.Add(path, File.ReadAllText(source));
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add);
+            Assert.IsEmpty(player);
+            Assert.Throws<BuildFailedException>(() =>
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add));
+
+            var notices = Path.Combine(_directory, folder, "Notices", "zzz");
+            Directory.CreateDirectory(Path.Combine(notices, "LICENSES"));
+            var expected = new Dictionary<string, string>();
+            void Write(string relative)
+            {
+                var source = Path.Combine(notices, relative);
+                File.WriteAllText(source, relative);
+                File.WriteAllText(source + ".meta", "");
+                expected.Add("Xybrid/Notices/zzz/" + relative, relative);
+            }
+            Write("RUNTIME_TERMS.md");
+            Write("THIRD_PARTY_NOTICES.md");
+            for (var i = 0; i < 12; i++) Write($"LICENSES/{i}.txt");
+
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add);
+            CollectionAssert.AreEquivalent(expected, player);
+            player.Clear();
+            var ort = Path.Combine(_directory, folder, "Notices", "onnxruntime");
+            Directory.CreateDirectory(ort);
+            foreach (var name in new[] { "LICENSE", "ThirdPartyNotices.txt" })
+            {
+                File.WriteAllText(Path.Combine(ort, name), name);
+                expected.Add("Xybrid/Notices/onnxruntime/" + name, name);
+            }
+            NativeLibraryBuildHook.AddNativeNotices(_directory, platform, false, Add);
+            CollectionAssert.AreEquivalent(expected, player);
+            player.Clear();
+            File.WriteAllText(Path.Combine(notices, "RUNTIME_TERMS.md"), "");
+            Assert.Throws<BuildFailedException>(() =>
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add));
+            File.Delete(Path.Combine(notices, "RUNTIME_TERMS.md"));
+            Assert.Throws<BuildFailedException>(() =>
+                NativeLibraryBuildHook.AddNativeNotices(_directory, platform, true, Add));
         }
 
         [Test]

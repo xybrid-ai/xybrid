@@ -1,4 +1,4 @@
-# Purpose: Build the speech XCFramework on master with the pinned engine, gate it, then synthesize Phonon speech through the Swift package on an arm64 iOS Simulator.
+# Purpose: Gate Apple speech builds on master, then run Phonon with the macOS CLI and the Swift package on the arm64 iOS Simulator.
 name: "CI: zzz Apple XCFramework"
 
 # The Phonon/Kitten TTS 2 engine can be linked into the iOS XCFramework
@@ -16,10 +16,12 @@ name: "CI: zzz Apple XCFramework"
 #      nothing else of the engine external, the tts-zzz runtime, the fourteen
 #      notices byte-exact; and in both, the libc canary (no member defines
 #      memcpy, expf, ... externally, so no engine copy can serve the app).
-#   2. The speech XCFramework replaces the package's binary target (local
+#   2. Build the same iOS and macOS libraries and macOS CLI as release-prep,
+#      verify the payloads and run Phonon with the stripped CLI after cleanup.
+#   3. The speech XCFramework replaces the package's binary target (local
 #      natives, as build-apple.yml) and SpeechRuntimeTests runs on an arm64
 #      iOS Simulator: Phonon from the registry in batch, streamed and
-#      cancelled, through the public Swift API. The step after it fails
+#      cancelled, through the public Swift API. The test script fails
 #      unless every Phonon test ran to its end (each writes a marker file), so
 #      a skip cannot pass for proof. Kitten TTS 2 needs a local bundle of
 #      private model-store weights and skips here with a notice.
@@ -71,6 +73,7 @@ on:
       # and bazel/ort_ios_sim.bzl fetches the simulator's ONNX Runtime slice.
       - 'vendor/llama-cpp'
       - 'vendor/ort-ios/**'
+      - 'vendor/ort-macos/**'
       - 'crates/llama-cpp-sys/**'
       - '.github/llamacpp-version.json'
       - 'bazel/ggml/**'
@@ -84,6 +87,8 @@ on:
       - 'crates/xybrid-core/BUILD.bazel'
       - 'crates/xybrid-core/src/runtime_adapter/zzz/**'
       - 'crates/xybrid-sdk/BUILD.bazel'
+      - 'crates/xybrid-cli/**'
+      - 'bindings/flutter/rust/**'
       # What SpeechRuntimeTests asserts, as test-zzz-engine.yml lists it: the
       # zzz-phonon-31m registry backend (no phonon-31m-en without it), the
       # tts_status/sample_rate/channels/samples metadata, the SDK's streamed
@@ -96,10 +101,14 @@ on:
       # tests (SpeechRuntimeTests) and the manifest that links them.
       - 'Package.swift'
       - 'bindings/apple/**'
+      - 'bindings/kotlin/BUILD.bazel'
+      - 'bindings/kotlin/src/main/assets/xybrid/onnxruntime/**'
       # The gate, the staging tool's entry point, and the helpers the build
       # steps run (bazel-repo-cache runs while the inputs exist).
       - 'tools/scripts/verify_zzz_apple.py'
       - 'tools/scripts/zzz_pull.py'
+      - 'tools/scripts/zzz_release.py'
+      - 'tools/scripts/check_speech.py'
       - 'tools/scripts/bazel-output.sh'
       - '.github/actions/bazel-repo-cache/**'
       - '.github/workflows/test-zzz-apple.yml'
@@ -151,10 +160,10 @@ jobs:
       # checkout, before any toolchain, cache restore or Bazel step, with the
       # runner image's gh and python3; -I keeps tools/scripts/ off sys.path.
       # Each slice moves into a private 0700 root as <root>/<target>, the
-      # layout bazel/zzz/repositories.bzl resolves for @zzz_ios and
-      # @zzz_ios_sim. BSD mv has no -T, so an existing destination (into which
+      # layout bazel/zzz/repositories.bzl resolves for iOS and macOS.
+      # BSD mv has no -T, so an existing destination (into which
       # mv would move the slice) fails the step instead.
-      - name: Stage the pinned speech engine (iOS device and simulator)
+      - name: Stage the pinned speech engine (iOS and macOS)
         if: env.ZZZ_CI_ENABLED == 'true'
         id: stage
         env:
@@ -165,7 +174,7 @@ jobs:
           umask 077
           inputs="$RUNNER_TEMP/zzz-inputs"
           mkdir -m 0700 "$inputs"
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+          for target in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
             slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
               --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
             if [ -e "$inputs/$target" ] || [ -L "$inputs/$target" ]; then
@@ -188,7 +197,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(stat -f %Lp "$RUNNER_TEMP/zzz-inputs")" = 700
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+          for target in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
             XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target" \
               python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only > /dev/null
           done
@@ -247,76 +256,33 @@ jobs:
           python3 tools/scripts/verify_zzz_apple.py xcframework "$RUNNER_TEMP/xcframeworks/speech.zip" \
             --nm nm --speech
 
+      - name: Build and verify the iOS and macOS speech SDKs (Bazel, local)
+        if: steps.stage.outputs.staged == 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/zzz_release.py build apple "$RUNNER_TEMP/sdks-apple"
+          python3 tools/scripts/zzz_release.py verify apple "$RUNNER_TEMP/sdks-apple"
+
       # Nothing below needs the private inputs, and xcodebuild compiles and runs
       # the package's code. always(): a failed step must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
-      # build-apple.yml's "Stage XCFramework" with the speech zip: its root is
-      # XybridFFI.xcframework/, the path Package.swift's local-natives mode
-      # reads. The flip to local natives is CI-only, never committed.
-      - name: Stage the speech XCFramework for the Swift package
+      - name: Synthesize Phonon speech with the macOS release CLI
         if: steps.stage.outputs.staged == 'true'
         run: |
           set -euo pipefail
-          DEST="bindings/apple/XCFrameworks"
-          rm -rf "$DEST/XybridFFI.xcframework"
-          mkdir -p "$DEST"
-          unzip -q -o "$RUNNER_TEMP/xcframeworks/speech.zip" -d "$DEST"
-          test -f "$DEST/XybridFFI.xcframework/ios-arm64-simulator/XybridFFI.framework/XybridFFI"
-          ./bindings/apple/scripts/set-natives-mode.sh --set-local
+          BIN="$RUNNER_TEMP/sdks-apple/cli/xybrid"
+          chmod +x "$BIN"
+          strip "$BIN"
+          python3 tools/scripts/zzz_release.py check-binary "$BIN"
+          python3 tools/scripts/check_speech.py --cli "$BIN"
 
-      # Only SpeechRuntimeTests, with build-apple.yml's test flags. xcodebuild
-      # hands the test runner only TEST_RUNNER_-prefixed variables (prefix
-      # stripped): XYBRID_SPEECH=1 runs the tests, XYBRID_CI=1 marks the
-      # registry requests as CI (AGENTS.md), and XYBRID_SPEECH_RESULTS is the
-      # host directory the tests write their markers and WAVs into (the
-      # simulator reads and writes host paths). No Kitten bundle here.
       - name: Synthesize speech through the Swift package (iOS Simulator)
         if: steps.stage.outputs.staged == 'true'
         timeout-minutes: 40
-        run: |
-          set -euo pipefail
-          results="$RUNNER_TEMP/speech-results"
-          rm -rf "$results"
-          mkdir -p "$results"
-          SIM_ID="$(./bindings/apple/scripts/boot-ci-simulator.sh)"
-          env \
-            TEST_RUNNER_XYBRID_SPEECH=1 \
-            TEST_RUNNER_XYBRID_CI=1 \
-            "TEST_RUNNER_XYBRID_SPEECH_RESULTS=$results" \
-          xcodebuild test \
-            -scheme Xybrid \
-            -destination "platform=iOS Simulator,id=$SIM_ID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -only-testing:XybridTests/SpeechRuntimeTests \
-            -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO
-
-      # A skipped XCTest passes, so xcodebuild's exit code alone cannot tell a
-      # run from a skip. Each test writes <name>.txt last, once its checks
-      # passed (continueAfterFailure is off); every Phonon marker must exist.
-      - name: Require every Phonon test to have run
-        if: steps.stage.outputs.staged == 'true'
-        run: |
-          set -euo pipefail
-          results="$RUNNER_TEMP/speech-results"
-          missing=0
-          for test in phonon-batch phonon-stream phonon-cancel; do
-            if [ -s "$results/$test.txt" ]; then
-              echo "$test: $(cat "$results/$test.txt")"
-            else
-              echo "::error title=$test did not run::SpeechRuntimeTests wrote no $test marker: the test was skipped (XYBRID_SPEECH not forwarded?) or stopped before its end."
-              missing=1
-            fi
-          done
-          if [ -s "$results/kitten-batch.txt" ]; then
-            echo "kitten-batch: $(cat "$results/kitten-batch.txt")"
-          else
-            echo "::notice title=Kitten TTS 2 not run::No Kitten bundle on this runner (TEST_RUNNER_XYBRID_KITTEN_DIR unset): its weights are private model-store assets."
-          fi
-          exit "$missing"
+        run: bindings/apple/scripts/test-speech.sh "$RUNNER_TEMP/xcframeworks/speech.zip"
 
       # Manual runs only: every master push would otherwise publish an
       # engine-linked build of an unreleased pin as a downloadable artifact.

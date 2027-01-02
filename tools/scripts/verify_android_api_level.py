@@ -6,10 +6,9 @@ and that object carries a `.note.android.ident` ELF note whose description
 starts with the API level as a little-endian int32 (every Android ABI is
 little-endian). So the note records which toolchain linked the library:
 
-- the Kotlin AAR's arm64-v8a libraries (libxybrid_bolt.so, libllama.so,
-  libggml*.so, libmtmd.so): 29, from @androidndk_api29 (Android 10);
-- every other Bazel Android native (the AAR's armeabi-v7a and x86_64 slices,
-  the Flutter precompiled libraries, the Unity plugin): 28, from @androidndk.
+- The Kotlin AAR, Flutter and Unity link their arm64-v8a libraries with
+  @androidndk_api29 at API 29 (Android 10).
+- Their other Bazel ABIs use @androidndk at API 28.
 
 A library linked for a higher level than its SDK promises may not load on the
 older devices (native ELF TLS, newer libc symbols). Prebuilt libraries we only

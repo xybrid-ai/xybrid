@@ -167,9 +167,9 @@ The pull-request pipeline (ci.yml, bazel.yml) and suites that run only on master
 | [`test-choice-conformance.yml`](test-choice-conformance.yml) | CI: Choice conformance | called by `ci.yml`, schedule (`23 5 * * *`), workflow_dispatch | none | Regenerate and verify choice-scoring conformance artifacts against pinned sha256s, then score FORMS through core, the Rust SDK and the CLI; daily cold rebuild. |
 | [`test-decision-conformance.yml`](test-decision-conformance.yml) | CI: Decision conformance | called by `ci.yml`, schedule (`41 5 * * *`), workflow_dispatch | none | Verify the decision corpus and run isolated preparation, finalization, matched CPU inference and SDK lifecycle checks against pinned d1 weights. |
 | [`ci.yml`](ci.yml) | CI: Workspace | push to `master`, pull_request to `master`, merge_group (checks_requested), schedule (`29 2 * * *`), workflow_dispatch | checks, id-token | The pull-request pipeline: repository checks, Rust format, lint, tests and feature matrix, binding drift, API contract, observability, Python and Web SDKs, the backend lanes, and the SDK and conformance lanes it calls. Gates merges and the merge queue, and runs nightly on master. |
-| [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator. |
-| [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Build the speech XCFramework on master with the pinned engine, gate it, then synthesize Phonon speech through the Swift package on an arm64 iOS Simulator. |
-| [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, and compare every pin with the engine release's assets and digests. |
+| [`test-zzz-android.yml`](test-zzz-android.yml) | CI: zzz Android AAR | push to `master`, workflow_dispatch | none | Gate Android, Linux and Windows speech builds on master, check Gradle packaging, test the AAR on an emulator and run Phonon with the Linux CLI. |
+| [`test-zzz-apple.yml`](test-zzz-apple.yml) | CI: zzz Apple XCFramework | push to `master`, workflow_dispatch | none | Gate Apple speech builds on master, then run Phonon with the macOS CLI and the Swift package on the arm64 iOS Simulator. |
+| [`test-zzz-engine.yml`](test-zzz-engine.yml) | CI: zzz engine | push to `master`, workflow_dispatch | none | Fetch, verify and link the macOS arm64, Linux x86_64 and Android arm64 engine slices into Rust tests, run Phonon through Rust and Unity C# on Windows x64 and compare every pin with the engine release's assets and digests. |
 
 ### SDK
 
@@ -205,8 +205,8 @@ Cut, validate, publish and announce a release.
 | [`release-maven-preview.yml`](release-maven-preview.yml) | Release: Maven preview (manual) | workflow_dispatch | none | Manual: build a master-only speech-enabled Kotlin Maven preview and publish it to previews/. |
 | [`release-prep.yml`](release-prep.yml) | Release: Prepare | push to `release/v*`, workflow_dispatch | attestations, contents, id-token, pull-requests | Release step 1: build every artifact on a release/v* branch, create the draft release, open the release PR. |
 | [`release-publish.yml`](release-publish.yml) | Release: Publish | pull_request (closed) to `master`, workflow_dispatch | contents, id-token | Release step 2: when the release PR merges, publish the release and the language packages. |
-| [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on current Expo by running FunctionGemma in Release apps on an Android emulator and an iOS Simulator; weekly against npm latest. |
-| [`build-unity.yml`](build-unity.yml) | Release: Unity bundles | push of tags `v*`, workflow_dispatch | contents | On a v* tag, build the Unity native libraries for every platform and upload the bundles to the release. |
+| [`verify-react-native-published.yml`](verify-react-native-published.yml) | Release: React Native published-package smoke | schedule (`0 5 * * 1`), workflow_dispatch | none | Qualify a published @xybrid/react-native release on Expo with FunctionGemma, Android arm64 speech packaging and iOS speech synthesis. Runs weekly against npm latest. |
+| [`build-unity.yml`](build-unity.yml) | Release: Unity bundles | called by `release-prep.yml`, workflow_dispatch | none | Package all Unity native bundles for the release draft, or rehearse without private engine inputs on a manual run. |
 
 ### Security
 
@@ -374,11 +374,12 @@ It reads the runs and the head again after the draft, and fails if either
 changed. A pass describes that moment: queue the release PR right after it,
 and re-run nothing on the branch in between. A dry-run dispatch never touches the draft, but it
 shares the branch's concurrency group and can cancel the run that would. When
-the head's own run failed or was cancelled, the script names it and how to
-recover: `gh run rerun <run-id> --failed` while the run's artifacts last (the
-Android zip and the XCFramework expire after three days), and otherwise a new
-commit on the branch (an empty one is enough), because a full re-run starts again from the
-run's original commit and its checksum push is then rejected.
+the head's own run failed or was cancelled, the script names it and explains
+how to recover. Use `gh run rerun <run-id> --failed` while the artifacts last.
+All artifacts linked with the speech engine and the tested npm archive expire
+after three days. After that, push a new commit on the branch (an empty one
+is enough). A full re-run starts from the run's original commit and its
+checksum push is then rejected.
 
 Master moves only through the queue, so the coordinator holds it for a
 release: (1) stop queueing and let the queue drain, (2) merge master into
@@ -417,12 +418,14 @@ are in [docs/development/llamacpp-updates.md](../../docs/development/llamacpp-up
 draft release, opens the release PR) and `release-dryrun.yml` (version sync,
 changelog, pub.dev and Kotlin dry-runs; it builds no artifacts and does not
 exercise prep or publish). Merging the release PR starts `release-publish.yml`,
-which publishes the release and the language packages. Two steps re-dispatch by
-file name. pub.dev accepts only a dispatch from the tag, so publish re-runs
-itself with `flutter_only`. `build-unity.yml` triggers on `push: tags: v*`,
-which a tag created with `GITHUB_TOKEN` does not fire, so publish dispatches it.
-Both need `RELEASE_PAT`; without it the job summary prints the
-`gh workflow run` command. `release-notify.yml` announces on the
+which publishes the release and the language packages. pub.dev accepts only a
+dispatch from the tag, so publish re-runs itself with `flutter_only`. This
+needs `RELEASE_PAT`. Without it the job summary prints the command.
+Release preparation calls `build-unity.yml` to assemble the five plug-in
+bundles and manifest before the draft. Its manual run rehearses packaging
+without speech and uploads no release assets. The [React Native npm recovery
+mode](../../bindings/react-native/RELEASING.md#retry-react-native-staging)
+checks the latest public stable tag from master and only stages npm. `release-notify.yml` announces on the
 `release: published` event. The full flow is in [AGENTS.md](../../AGENTS.md),
 Releases.
 
@@ -444,6 +447,15 @@ build, gates and Gradle packaging on `master` with the master-only
 `zzz-engine` environment, which `test-zzz-engine.yml`, `test-zzz-apple.yml` and
 `trusted-zzz-sdk.yml` also use.
 
+**Windows speech.** On relevant pushes to `master`, `test-zzz-engine.yml`
+checks the Windows MSVC archive, Rust SDK and Unity C# API on Windows Server
+2025. It requires the public Phonon 31M fixture and uploads nothing.
+During release preparation, Build Android also cross-compiles the Windows
+Unity DLL locally on Linux. Only that DLL goes to the Unity packaging job.
+A Windows runner extracts the resolver ZIP and checks streaming and batch
+PCM through C# before the draft can be created. Manual Unity rehearsals
+keep speech disabled.
+
 **Apple speech.** The same engine links into both iOS slices of
 `//bindings/apple:XybridFFI_zzz` (`--//:tts_zzz=true`), isolated so only its C
 API stays external. `release-prep.yml`'s Build XCFramework job builds that
@@ -453,19 +465,20 @@ simulator. The job binds `zzz-release` to stage the device and simulator
 slices, and fails without it. It deletes the staged inputs after the build,
 then gates the zip with `tools/scripts/verify_zzz_apple.py --speech` before it
 is attested and uploaded (kept three days). The zip carries the engine's
-fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, beside llama.cpp's
-`Notices/llama/NOTICE`; an app that ships the framework must include them.
+fourteen notices under `XybridFFI.xcframework/Notices/zzz/`, alongside
+`Notices/llama/NOTICE` and `Notices/onnxruntime/`. Apps must include the whole tree.
 The React Native pod copies the folder into the app as
 `XybridNotices.bundle/Notices/`. `build-react-native.yml`'s iOS job fails
-unless the example app holds the framework's `Notices/` tree byte for byte; it
-builds the speech-free framework, whose tree holds llama.cpp's NOTICE alone, so
-no job checks the `zzz/` tree in an app yet. A Swift package app copies the
+unless the example app holds the speech-free framework's `Notices/` tree byte
+for byte, including the original llama.cpp and ONNX Runtime texts. Release
+preparation compares the full tree including `zzz/` in the installed Expo app and tests
+Phonon through SwiftPM and the npm candidate. A Swift package app copies the
 folder's contents to `XybridNotices/` with the Run Script phase in
 `bindings/apple/README.md`.
 Pull requests have no engine: `build-apple.yml` gates the speech-free
 `:XybridFFI` with `--no-speech` and proves the isolation on a fake engine.
 `test-zzz-apple.yml` is the proof lane on `master`, with the master-only
-`zzz-engine` environment: it stages the device and simulator slices, builds the
+`zzz-engine` environment. It stages iOS and macOS slices, builds the
 default and the speech XCFramework, gates both, deletes the staged inputs, then
 runs `SpeechRuntimeTests` (Phonon batch, streaming and cancellation) through
 the Swift package on an arm64 iOS Simulator, and fails if a Phonon test was
@@ -475,6 +488,18 @@ A push runs it on `macos-26`; its `runner` dispatch input also offers
 build and the gate under the release toolchain before a release branch is cut.
 Dispatching it on `master` uploads the speech XCFramework for on-device testing
 (kept one day).
+
+**Other speech packages.** The same two trusted jobs build Flutter and Unity
+libraries, the desktop Bolt libraries shared with the Python wheels and
+the two desktop CLIs. Packaging jobs run the [installed speech
+checks](../../docs/sdk/PHONON.md#check-an-installed-package) before a draft.
+They get the notices from the verified Android zip. On `master`, the Android
+and Apple speech jobs run the same `zzz_release.py build` and `verify` commands.
+These jobs, release preparation and the Maven preview copy out the finished
+artifacts, then remove the staged inputs, Bazel output base and local build
+cache before running other tools. The master jobs strip the Linux x86_64 and
+macOS arm64 CLIs and require non-silent Phonon audio. They keep the additional
+libraries and executables on the runner.
 
 **Manual only.** `test-ci.yml` dry-runs the speech-free Kotlin packaging; the
 speech publish path is rehearsed by dispatching `test-zzz-android.yml` on

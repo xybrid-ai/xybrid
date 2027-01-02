@@ -1,8 +1,14 @@
 # KittenTTS 2 local SDK integration
 
 Kitten runs through `ModelLoader.FromDirectory`, the Bolt plugin, and the existing
-Unity audio API. The plugin must be built with `tts-zzz`; installing these
-managed sources alone does not enable Kitten in an existing plugin.
+Unity audio API. Choose a [release](https://github.com/xybrid-ai/xybrid/releases)
+that lists Phonon support for Unity on your platform. Unity bundles through
+v0.25.1 lack the ZZZ engine. Use the speech-enabled version when you
+[install the Unity SDK](../../README.md#installation), then supply the bundle below.
+
+The speech-enabled plugin includes the engine on Android arm64, iOS arm64
+devices, macOS on Apple Silicon and Linux x86-64-v3. The Windows package
+and other Android ABIs have no ZZZ engine.
 
 ## Assets and metadata
 
@@ -33,19 +39,19 @@ Xybrid does not split or fade each native packet. Sentence mode computes an
 entire sentence waveform before emitting it; packets are not incremental
 waveform decoding of speech tokens.
 
-## Build the local plugin
+## Optional custom build
 
 Native artifacts use Bazel. Private engine slices are verified by `zzz_pull.py`
-against the rc.11 `phonon-kitten-tts2` profile checksum, receipt, notices, ABI and target. Keep
+against the rc.12 `phonon-kitten-tts2` profile checksum, receipt, notices, ABI and target. Keep
 engine archives, receipts and staging directories outside public artifacts and
 caches.
 
 ```bash
-# Python 3.11+, authenticated access to the pinned release as needed.
+# Python 3.11+. Set ARCHIVE_DIR to the directory holding the pinned archive.
 python3 tools/scripts/zzz_pull.py --target aarch64-apple-darwin \
-  --archive /private/path/zzz-phonon-kitten-tts2-macos-arm64-v0.1.0-rc.11.tar.gz \
+  --archive "$ARCHIVE_DIR/zzz-phonon-kitten-tts2-macos-arm64-v0.1.0-rc.12.tar.gz" \
   > /tmp/xybrid-kitten-slice.txt
-bazel build -c opt --config=macos --//:tts_zzz=true \
+bazel build -c opt --config=macos-metal --//:tts_zzz=true \
   --repo_env=XYBRID_ZZZ_PREBUILT_DIR="$(cat /tmp/xybrid-kitten-slice.txt)" \
   --remote_cache= --remote_executor= \
   //crates/xybrid-bolt:xybrid_bolt_cdylib
@@ -56,16 +62,16 @@ python3 tools/scripts/stage_unity_native.py \
 ```
 
 For Linux use target `x86_64-unknown-linux-gnu`, its corresponding archive,
-remove `--config=macos`, and stage `libxybrid_bolt.so`. If Python 3.11 is not the
+remove `--config=macos-metal`, and stage `libxybrid_bolt.so`. If Python 3.11 is not the
 host `python3`, pass `--repo_env=XYBRID_ZZZ_PYTHON=/usr/bin/python3.11`.
 A Bazel build resolves only its target platform's slice, also when
-cross-building from Linux: build tools never link the engine. To build several
+cross-building Android from Linux. Build tools never link the engine. To build several
 targets with one setting, point the repo environment variable at a private
 directory containing verified slice directories named by target, such as
 `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`. Copy verified
 directories with private permissions; symlinks inside staged slices are
-rejected. This is a grouping root for Bazel; Cargo still takes one exact
-verified slice.
+rejected. Both Cargo and Bazel support this layout. The Mach-O isolation
+step requires Xcode on a Mac.
 
 Linux also needs the pinned ORT library for the existing Kokoro route:
 
@@ -76,15 +82,13 @@ python3 tools/scripts/stage_unity_desktop_ort.py linux \
 
 The macOS plugin links its pinned ONNX Runtime statically.
 
-The engine slices support macOS ARM64 13+, Linux x86-64-v3/glibc 2.28+, and
-Android ARM64 API 29+. The complete cross-built macOS SDK plugin currently has
-`LC_BUILD_VERSION minos 14.0`; use macOS 14+ for that artifact and set the Unity
-player minimum accordingly. Inspect the linked plugin rather than deriving its
-minimum from the engine slice. Android's verified slice needs separate device
-validation. The Unity plugin adds no Windows/iOS/Metal Kitten support; on iOS, the Swift
-and React Native SDKs link the engine from 0.24.0.
+Use macOS 14+ on Apple Silicon, iOS 16+ on arm64 devices or Android 10+
+(API 29) on arm64. The Linux engine needs an x86-64-v3 CPU and glibc 2.28+
+and the linked plugin can require a newer glibc. Synthesis runs on the CPU.
+For a custom build, include the engine's fourteen notice files under the
+plugin platform folder's `Notices/zzz/` before building the player.
 
-## Install in a Unity project
+## Install a custom plugin in a Unity project
 
 Close Unity before replacing a loaded plugin. Point `Packages/manifest.json`
 at this checkout's managed package (or a copied `bindings/unity` folder):

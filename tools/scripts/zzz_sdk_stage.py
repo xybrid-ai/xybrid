@@ -33,6 +33,7 @@ FORBIDDEN_ENV = (*PRODUCER.FORBIDDEN_ENV, "BUILDBUDDY_API_KEY", "SCCACHE_GHA_ENA
                  "SCCACHE_S3_KEY_PREFIX", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
                  "AWS_SESSION_TOKEN", "AZURE_STORAGE_KEY", "GOOGLE_APPLICATION_CREDENTIALS")
 STAGING_REPOSITORIES = {
+    "zzz_windows": "x86_64-pc-windows-msvc",
     "zzz_linux": "x86_64-unknown-linux-gnu", "zzz_macos": "aarch64-apple-darwin",
     "zzz_android": "aarch64-linux-android", "zzz_ios": "aarch64-apple-ios",
     "zzz_ios_sim": "aarch64-apple-ios-sim", "zzz_linux_arm64": "aarch64-unknown-linux-gnu",
@@ -89,7 +90,7 @@ def schema5_apple_manifest(manifest):
             "all producer engine inputs require the reviewed schema-5 notices")
     for target in STAGING_TARGETS:
         require(sum(entry.get("target") == target for entry in entries) == 1,
-                "genuine schema-5 pins are required for the exact six staging repositories")
+                "genuine schema-5 pins are required for the exact seven staging repositories")
 
 
 def trusted_pins(manifest_path=None):
@@ -451,7 +452,7 @@ def preflight(tooling, repo, candidate, version, release_date, environment, *, f
     declarations = re.findall(r'^zzz_prebuilt_repository\(name = "([^"]+)", target = "([^"]+)"\)$', module, re.MULTILINE)
     require(len(re.findall(r'^zzz_prebuilt_repository\s*\(', module, re.MULTILINE)) == len(STAGING_REPOSITORIES) and
             len(declarations) == len(STAGING_REPOSITORIES) and dict(declarations) == STAGING_REPOSITORIES,
-            "reviewed MODULE staging repositories differ from the fixed six-target set")
+            "reviewed MODULE staging repositories differ from the fixed seven-target set")
     manifest = tooling / SOURCE.MANIFEST
     require(manifest.read_bytes() == trusted.blob(entries[SOURCE.MANIFEST]),
             "trusted manifest checkout bytes changed")

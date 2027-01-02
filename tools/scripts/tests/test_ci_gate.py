@@ -392,6 +392,10 @@ class ChangeSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(classify("pull_request", pr_files(path))["python_sdk"], "true")
 
+    def test_the_onnx_runtime_loader_runs_the_python_suite(self):
+        path = "crates/xybrid-core/src/runtime_adapter/onnx/loader.rs"
+        self.assertEqual(classify("pull_request", pr_files(path))["python_sdk"], "true")
+
     def test_each_generator_and_its_outputs_run_the_drift_job(self):
         for path in (
             "bindings/unity/Runtime/Bolt/XybridError.cs",
@@ -612,13 +616,14 @@ class LaneTests(unittest.TestCase):
             "tools/scripts/bazel-remote-fallback.sh": {"apple", "react_native"},
             # React Native's iOS job compares the app's notices with it.
             "crates/llama-cpp-sys/NOTICE": {"android", "apple", "react_native"},
+            "bindings/kotlin/src/main/assets/xybrid/onnxruntime/LICENSE": {"android", "apple", "react_native"},
             ".github/workflows/build-android.yml": {"android"},
-            # The speech-free AAR gate and the engine contract it reads.
+            # The mobile gates and Unity's player notice fixture share the contract.
             "tools/scripts/verify_zzz_android.py": {"android"},
-            "crates/zzz-sys/zzz_pull.py": {"android", "apple"},
+            "crates/zzz-sys/zzz_pull.py": {"android", "apple", "unity_editor"},
             ".github/workflows/unity-editor.yml": {"unity_editor"},
             "bindings/flutter/README.md": set(),
-            # Only verify-react-native-published.yml runs the published-package app.
+            # Release workflows run the installed-package app.
             "bindings/react-native/consumer-smoke/qualify.ts": set(),
         }
         for path, expected in cases.items():

@@ -29,7 +29,8 @@ common --@rules_python//python/config_settings:bootstrap_impl=script
 # Android per-ABI target configs (shipping semantics: opt + the toolchain's
 # per-triple flags — +fp16 lives on the rust toolchain in MODULE.bazel now, so
 # it also applies under build-graph transitions, not just these configs).
-build:android-arm64 --platforms=@rules_rs//rs/platforms:aarch64-linux-android
+# Standalone Flutter and Unity libraries use API 29, with static llama.cpp.
+build:android-arm64 --platforms=//bazel/toolchains/android:arm64_api29
 build:android-arm64 --compilation_mode=opt
 build:android-armv7 --platforms=@rules_rs//rs/platforms:armv7-linux-androideabi
 build:android-armv7 --compilation_mode=opt
@@ -49,9 +50,10 @@ build:windows --platforms=@rules_rs//rs/platforms:x86_64-pc-windows-gnu
 # Reaching any target under this config downloads ~1.3 GB of Microsoft payload.
 build:windows-msvc --platforms=@rules_rs//rs/platforms:x86_64-pc-windows-msvc
 
-# Desktop macOS (CPU lane), cross-compiled from Linux RBE via hermetic clang +
-# @macos_sdk. Metal/Accelerate stay OFF (//:llama default arm): CPU-only is
-# the lane that can leave the Mac — Metal/Swift/xcframework need Xcode.
+# The macOS CPU build disables Metal and Accelerate. With speech off, Linux
+# RBE can cross-compile it using hermetic Clang and @macos_sdk.
+# --//:tts_zzz=true requires Xcode on a Mac for Mach-O symbol isolation.
+# Metal, Swift and XCFramework builds also require Xcode.
 # ort is satisfied by the vendored static lib (vendor/ort-macos, see the
 # ort-sys annotation in MODULE.bazel) instead of ort's build-time download,
 # which is structurally incompatible with remote execution.

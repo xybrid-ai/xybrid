@@ -40,8 +40,57 @@
 #
 # build-apple.yml runs exactly that on its macOS runner.
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("//bazel/zzz:isolate.bzl", "ZZZ_EMBED_API", "zzz_isolated_engine")
+load("//bazel/zzz:isolate.bzl", "COFF_TOOLS", "LINUX_ELF_TOOLS", "ZZZ_EMBED_API", "zzz_isolated_engine")
 load(":check.bzl", "isolation_selftest", "macho_isolation_selftest")
+
+# Build and inspect PE DLLs on Linux without downloading the Microsoft SDK.
+_COFF_TEST_TOOLS = ["//bazel/zzz:isolate_engine_coff.sh"] + COFF_TOOLS + [
+    "@llvm//tools:clang",
+    "@llvm//tools:llvm-ar",
+    "@llvm//tools:llvm-dlltool",
+    "@llvm//tools:lld-link",
+]
+
+genrule(
+    name = "windows_selftest",
+    outs = ["windows_selftest.txt"],
+    cmd = "$(location :check_coff.sh) " + " ".join(["$(location %s)" % tool for tool in _COFF_TEST_TOOLS] + ZZZ_EMBED_API) + " > $@",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    tools = [":check_coff.sh"] + _COFF_TEST_TOOLS,
+)
+
+# Exercise the actual desktop toolchains before a release. The Android and
+# iOS fixtures below also inspect the final mobile link. Their TLS relocation
+# and platform assertions are specific to those targets.
+cc_library(
+    name = "fake_desktop_engine",
+    srcs = ["fake_engine.c", "fake_engine_unused.c"],
+    copts = ["-fno-builtin", "-fno-common"],
+    linkstatic = True,
+    tags = ["manual"],
+)
+
+zzz_isolated_engine(
+    name = "linux_selftest",
+    api = ZZZ_EMBED_API,
+    elf_tools = LINUX_ELF_TOOLS,
+    engine = ":fake_desktop_engine",
+    public_diagnostics = True,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+zzz_isolated_engine(
+    name = "macos_selftest",
+    api = ZZZ_EMBED_API,
+    arch = "arm64",
+    engine = ":fake_desktop_engine",
+    object_format = "macho",
+    public_diagnostics = True,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+)
 
 _AAR_ARM64 = [
     "@platforms//os:android",

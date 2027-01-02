@@ -74,8 +74,10 @@ PATH_FILTERS = {
     # The suite exports manual observations to a local receiver, so it also
     # covers the facade those handles wrap, and runs the shared observability
     # scenario (tools/scripts/observability_capture/) end to end, so it also
-    # covers the SDK and the observability crate that export it.
-    "python_sdk": r"^(bindings/python/|tools/scripts/(gen_python_bolt\.py|build-python-bolt\.sh)$|tools/scripts/observability_capture/|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|crates/xybrid-sdk/|crates/xybrid-observability/)",
+    # covers the SDK and the observability crate that export it. It is also the
+    # one job that runs xybrid as a plugin, so it checks that the loader finds
+    # an ONNX Runtime beside the library.
+    "python_sdk": r"^(bindings/python/|crates/xybrid-core/src/runtime_adapter/onnx/loader\.rs$|tools/scripts/(gen_python_bolt\.py|build-python-bolt\.sh)$|tools/scripts/observability_capture/|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|crates/xybrid-sdk/|crates/xybrid-observability/)",
     # The Web SDK job lints, tests and packs bindings/web with its sibling
     # @xybrid/observability, and has Bazel build //bindings/web/runtime:runtime
     # for CPU and WebGPU: xybrid-llama over llama-cpp-sys and the pinned
@@ -271,6 +273,9 @@ LANE_PATHS: Dict[str, List[str]] = {
     ],
     "apple": [
         "bindings/apple/**",
+        # Both XCFrameworks include the same ONNX Runtime texts as the AAR.
+        "bindings/kotlin/BUILD.bazel",
+        "bindings/kotlin/src/main/assets/xybrid/onnxruntime/**",
         "crates/xybrid-bolt/**",
         "crates/xybrid-ffi-facade/**",
         "crates/xybrid-core/**",
@@ -316,6 +321,7 @@ LANE_PATHS: Dict[str, List[str]] = {
         # The shared observability scenario's receiver and checker.
         "tools/scripts/observability_capture/**",
         "tools/scripts/flutter-consumer-check.sh",
+        "tools/scripts/stage_unity_desktop_ort.py",
         "tools/scripts/flutter_native_inputs.py",
         ".github/workflows/build-flutter.yml",
         "!**.md",
@@ -333,8 +339,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         # The iOS job compares the example app's XybridNotices.bundle with it.
         "crates/llama-cpp-sys/NOTICE",
         ".github/workflows/build-react-native.yml",
-        # The published-package app; verify-react-native-published.yml runs
-        # it, and no job here builds it.
+        # The installed-package app runs during release preparation and
+        # published-package verification. No job here builds it.
         "!bindings/react-native/consumer-smoke/**",
         "!**.md",
     ],
@@ -348,6 +354,8 @@ LANE_PATHS: Dict[str, List[str]] = {
         # Android and Flutter lanes, which run the same scenario on its changes.
         "crates/xybrid-sdk/**",
         "crates/xybrid-observability/**",
+        # The test player exercises the speech notice inventory.
+        "crates/zzz-sys/zzz_pull.py",
         "tools/unity-runtime-smoke/**",
         "tools/scripts/stage_unity_native.py",
         "tools/scripts/stage_unity_desktop_ort.py",
@@ -492,6 +500,7 @@ BAZEL_PATHS = [
     "integration-tests/**",
     "xtask/**",
     "bindings/flutter/rust/**",
+    "bindings/flutter/cmake/**",
     # No Bazel target builds the Godot crate, but the lockfile resolution
     # reads every member's manifest, so a manifest edit can break it.
     "bindings/godot/rust/Cargo.toml",

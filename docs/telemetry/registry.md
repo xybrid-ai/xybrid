@@ -176,7 +176,7 @@ Source: `xybrid_sdk::current_platform()` (`crates/xybrid-sdk/src/platform.rs`). 
 | `ort-cuda` | `ort-cuda` | ONNX Runtime with CUDA execution provider |
 | `ort-download` | `ort-download` | ONNX Runtime resolved via prebuilt downloads |
 | `ort-dynamic` | `ort-dynamic` | ONNX Runtime loaded dynamically at runtime (Android) |
-| `tts-zzz` | `tts-zzz` | Kitten TTS 2 and Phonon through the pinned zzz CPU engine (macOS ARM64, Linux x86-64-v3, Android ARM64, iOS ARM64 device and simulator). Opt-in only — no `platform-*` preset enables it |
+| `tts-zzz` | `tts-zzz` | Kitten TTS 2 and Phonon through the pinned ZZZ CPU engine on macOS ARM64, Linux ARM64 and x86_64, Windows x86_64 (MSVC), Android ARM64 and iOS ARM64 devices and simulators. Both x86_64 targets require x86-64-v3. No Cargo `platform-*` preset enables it |
 | `vision` | _(none — always on)_ | Vision envelopes + preprocessing pipeline; compiled in unconditionally, so this value appears on every build |
 | `zzz-phonon-31m` | `tts-zzz` | The build's pinned zzz engine loads Gradium's `phonon-31m-en` ([Phonon speech](../sdk/PHONON.md)). 0.12.0 builds report `tts-zzz` too, but their engine rejects that model, so the registry serves `phonon-31m-en` only to clients that list `zzz-phonon-31m`, and `resolve` also sends it in its query (see [When the header is sent](#when-the-header-is-sent)) |
 | `zzz-phonon-small` | `tts-zzz` | The build's pinned zzz engine (`v0.1.0-rc.11` or later) loads Gradium's CC BY-NC 4.0 checkpoints `phonon-6.8m-en`, `phonon-13.3m-en` and `phonon-4.5m-en-9voices` ([Phonon speech](../sdk/PHONON.md#the-non-commercial-checkpoints)). 0.23.0 builds report `tts-zzz` and `zzz-phonon-31m` too, but their `v0.1.0-rc.10` engine rejects all three, so the registry serves them only to clients that list `zzz-phonon-small`, and `resolve` also sends it in its query (see [When the header is sent](#when-the-header-is-sent)) |
@@ -321,7 +321,11 @@ adds `ios-arm64` resolution of the existing Phonon GGUF with
 Of the standard prebuilt SDK artifacts, the Android AAR's arm64-v8a library
 ships the speech engine, and so, from 0.24.0, do both slices of
 the iOS XCFramework that Swift Package Manager and React Native on iOS install.
-Flutter builds ship without it; see [Phonon speech](../sdk/PHONON.md).
+Release preparation also enables it for Flutter, Unity, Python
+wheels and the CLI on [supported targets](../sdk/PHONON.md#prebuilt-packages).
+Unity ships the Windows MSVC engine. Linux ARM64 requires a custom build. On Linux
+and Windows x86_64, CPUs without x86-64-v3 omit the ZZZ backends even
+with the engine linked.
 
 ## Setting `binding` from a custom client
 

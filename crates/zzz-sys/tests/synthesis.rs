@@ -22,7 +22,7 @@ use xybrid_zzz_sys::{
 fn kitten_assets() -> Option<[(PathBuf, &'static str); 4]> {
     let env_or =
         |var: &str, default: PathBuf| env::var_os(var).map(PathBuf::from).or(Some(default));
-    let home = env::var_os("HOME").map(PathBuf::from)?;
+    let home = env::home_dir()?;
     let language_model = env_or(
         "ZZZ_TEST_LANGUAGE_MODEL",
         home.join(".zzz/models/kitten-tts-2-q2_0.gguf"),

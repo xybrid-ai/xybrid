@@ -1,11 +1,12 @@
-# Purpose: Build the arm64-v8a speech AAR on master with the pinned engine, gate it and its Gradle repackaging, then dlopen its x86_64 slice on an emulator.
+# Purpose: Gate Android, Linux and Windows speech builds on master, check Gradle packaging, test the AAR on an emulator and run Phonon with the Linux CLI.
 name: "CI: zzz Android AAR"
 
 # The release ships Phonon/Kitten TTS 2 speech in the Kotlin AAR's arm64-v8a
 # slice: release-prep.yml (build-android) builds the AAR with
 # --//:tts_zzz=true and gates it, and release-publish.yml (maven-bundle)
-# repackages it through Gradle for Maven Central. This lane runs both paths
-# on master, before a release depends on them:
+# repackages it through Gradle for Maven Central. This lane also builds the
+# standalone Android and Linux libraries, checks the Windows Unity DLL's CRT
+# imports and tests the Linux CLI on master.
 #
 #   1. Bazel builds the default AAR and the speech AAR (RBE), and
 #      tools/scripts/verify_zzz_android.py gates both: no speech anywhere in
@@ -50,12 +51,12 @@ on:
   push:
     branches: [master]
     paths:
-      # Root BUILD.bazel defines //:tts_zzz (target-scoped, so only the arm64
-      # slice is staged) and //:tts_zzz_enabled, which selects the notices.
+      # Root BUILD.bazel defines //:tts_zzz and //:tts_zzz_enabled.
       - 'BUILD.bazel'
       - 'crates/zzz-sys/**'
       - 'bazel/zzz/**'
       - 'bazel/toolchains/android/**'
+      - 'bazel/toolchains/windows_msvc/**'
       - 'bazel/ggml/**'
       # The llama.cpp targets' options, archives and backend select
       # (from crates/llama-cpp-sys/native-build.json).
@@ -76,9 +77,14 @@ on:
       - 'crates/xybrid-bolt/BUILD.bazel'
       - 'crates/xybrid-bolt/src/**'
       - 'crates/xybrid-core/BUILD.bazel'
+      - 'crates/xybrid-core/src/features.rs'
       - 'crates/xybrid-core/src/runtime_adapter/zzz/**'
       - 'crates/xybrid-sdk/BUILD.bazel'
+      - 'crates/xybrid-sdk/src/model.rs'
+      - 'crates/xybrid-cli/**'
+      - 'bindings/flutter/rust/**'
       - 'bindings/kotlin/BUILD.bazel'
+      - 'bindings/kotlin/src/main/assets/xybrid/onnxruntime/**'
       - 'bindings/kotlin/bazel/**'
       # The Gradle repackaging this lane replays (jniLibs + src/main/assets),
       # the AGP, plugin and wrapper pins, and the consumer smoke.
@@ -88,6 +94,13 @@ on:
       - 'bindings/kotlin/gradle/**'
       - 'bindings/kotlin/consumer-smoke/**'
       # The gate, the helpers it loads, and the dlopen gate.
+      - 'tools/scripts/zzz_pull.py'
+      - 'tools/scripts/zzz_release.py'
+      - 'tools/scripts/audit_windows_dll.py'
+      - 'tools/scripts/pefile-requirements.txt'
+      - 'tools/scripts/check_speech.py'
+      - 'tools/scripts/bazel-output.sh'
+      - '.github/actions/bazel-repo-cache/**'
       - 'tools/scripts/verify_zzz_android.py'
       - 'tools/scripts/verify_android_jni.py'
       - 'tools/scripts/verify_android_api_level.py'
@@ -134,9 +147,9 @@ jobs:
       # The only step that sees the engine credentials. It runs straight after
       # checkout, before any toolchain, cache restore or Bazel step, with the
       # runner image's gh and python3; -I keeps tools/scripts/ off sys.path.
-      # The slice moves into a private 0700 root as <root>/<target>, the layout
+      # Each slice moves into a private 0700 root as <root>/<target>, the layout
       # release-prep.yml stages and bazel/zzz/repositories.bzl resolves.
-      - name: Stage the pinned speech engine (arm64-v8a)
+      - name: Stage the pinned speech engine (Android, Linux and Windows)
         if: env.ZZZ_CI_ENABLED == 'true'
         id: stage
         env:
@@ -147,7 +160,7 @@ jobs:
           umask 077
           inputs="$RUNNER_TEMP/zzz-inputs"
           mkdir -m 0700 "$inputs"
-          for target in aarch64-linux-android; do
+          for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
             slice=$(python3 -I tools/scripts/zzz_pull.py --target "$target" \
               --cache-dir "$RUNNER_TEMP/zzz-cache" --dest "$RUNNER_TEMP/zzz-staging")
             mv -T -- "$slice" "$inputs/$target"
@@ -162,12 +175,13 @@ jobs:
 
       - name: Verify the staged engine inputs
         if: steps.stage.outputs.staged == 'true'
-        env:
-          XYBRID_ZZZ_PREBUILT_DIR: ${{ runner.temp }}/zzz-inputs/aarch64-linux-android
         run: |
           set -euo pipefail
           test "$(stat -c %a "$RUNNER_TEMP/zzz-inputs")" = 700
-          python3 -I tools/scripts/zzz_pull.py --target aarch64-linux-android --verify-only > /dev/null
+          for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target" \
+              python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only > /dev/null
+          done
 
       # Two AAR builds, Gradle and the NDK share the runner: reclaim what this
       # job never touches (keeping /usr/local/lib/android, which it uses).
@@ -247,12 +261,39 @@ jobs:
             fi
           done
 
+      - name: Build and verify the Android and Linux speech SDKs (Bazel on RBE)
+        if: steps.stage.outputs.staged == 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/zzz_release.py build elf "$RUNNER_TEMP/sdks-elf"
+          python3 tools/scripts/zzz_release.py verify elf "$RUNNER_TEMP/sdks-elf"
+
+      - name: Cross-build the Windows Unity speech DLL locally
+        if: steps.stage.outputs.staged == 'true'
+        run: python3 tools/scripts/zzz_release.py build windows "$RUNNER_TEMP/sdks-windows"
+
       # Nothing below needs the private inputs, and the SDK/NDK setup, Gradle
       # and the upload actions run third-party code. always(): a failed step
       # must not leave them either.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
+
+      - name: Check the Windows Unity speech DLL and its Microsoft CRT imports
+        if: steps.stage.outputs.staged == 'true'
+        run: |
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
+          python3 tools/scripts/zzz_release.py verify windows "$RUNNER_TEMP/sdks-windows"
+
+      - name: Synthesize Phonon speech with the Linux release CLI
+        if: steps.stage.outputs.staged == 'true'
+        run: |
+          set -euo pipefail
+          BIN="$RUNNER_TEMP/sdks-elf/cli/xybrid"
+          chmod +x "$BIN"
+          strip "$BIN"
+          python3 tools/scripts/zzz_release.py check-binary "$BIN"
+          python3 tools/scripts/check_speech.py --cli "$BIN"
 
       # The runner's ANDROID_HOME is not in the `env` context, so the cache
       # path goes through GITHUB_ENV first.

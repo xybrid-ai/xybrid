@@ -1,10 +1,15 @@
-# Purpose: On a v* tag, build the Unity native libraries for every platform and upload the bundles to the release.
+# Purpose: Package all Unity native bundles for the release draft, or rehearse without private engine inputs on a manual run.
 name: "Release: Unity bundles"
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+    secrets:
+      BUILDBUDDY_API_KEY:
+        required: false
   workflow_dispatch:
 
 env:
@@ -14,30 +19,18 @@ env:
 permissions: read-all
 
 jobs:
-  #
-  # Version check - verify all package versions match the git tag
-  #
   check-version:
     name: Verify Version
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check versions match git tag
+      - name: Check the Unity version against release preparation
+        env:
+          TAG: ${{ inputs.release_tag }}
         run: |
           ./tools/scripts/version-sync.sh --check
-          TAG_VERSION=${GITHUB_REF#refs/tags/v}
-          UNITY_VERSION=$(python3 -c "import json; print(json.load(open('bindings/unity/package.json'))['version'])")
-          echo "Git tag version: $TAG_VERSION"
-          echo "Unity package:   $UNITY_VERSION"
-          if [ "$UNITY_VERSION" != "$TAG_VERSION" ]; then
-            echo ""
-            echo "ERROR: Version mismatch! Tag is v$TAG_VERSION but Unity package.json has $UNITY_VERSION"
-            echo "Run 'just bump-version $TAG_VERSION' and commit before tagging."
-            exit 1
-          fi
-          echo "Unity version matches v$TAG_VERSION"
+          version=$(python3 -c "import json; print(json.load(open('bindings/unity/package.json'))['version'])")
+          if [ -n "$TAG" ]; then test "$TAG" = "v$version"; fi
 
   #
   # macOS native library builds (arm64 only)
@@ -45,12 +38,18 @@ jobs:
   build-unity-macos:
     name: Build macOS Libraries
     needs: [check-version]
-    if: always() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+
+      - name: Download the checked native libraries
+        if: inputs.release_tag != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdks-apple
+          path: ${{ runner.temp }}/sdks
 
       # Unity's macOS native is built by Bazel — the same
       # //crates/xybrid-bolt:xybrid_bolt_cdylib target every other binding uses —
@@ -59,6 +58,7 @@ jobs:
       # bazelisk ships on macos runners and honors .bazelversion; local_tools
       # (rules_foreign_cc) needs cmake + pkg-config.
       - name: Install Bazel build tools
+        if: inputs.release_tag == ''
         run: |
           which cmake >/dev/null || brew install cmake
           which pkg-config >/dev/null || brew install pkg-config
@@ -67,6 +67,7 @@ jobs:
       # permanently and its only mirror throttles Actions runners. Analyzed on
       # every target platform, not just Apple ones — see the action.
       - name: Cache the pinned macOS SDK
+        if: inputs.release_tag == ''
         uses: ./.github/actions/bazel-repo-cache
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
@@ -79,6 +80,7 @@ jobs:
       # defaults to fastbuild — a non-optimized native. Matches the release
       # profile the replaced `build-ffi --release` shipped.
       - name: Build xybrid-bolt native (Bazel, Metal ON, opt)
+        if: inputs.release_tag == ''
         run: bazelisk build --config=macos-metal -c opt //crates/xybrid-bolt:xybrid_bolt_cdylib
 
       # Stage the Bazel output into the Unity plugins tree (copy + generate the
@@ -86,12 +88,19 @@ jobs:
       # fed from Bazel instead of cargo. Must match the build's `-c opt` so cquery
       # resolves the same (opt) output path.
       - name: Stage into Unity plugins
+        if: inputs.release_tag == ''
         run: |
           LIB=$(tools/scripts/bazel-output.sh //crates/xybrid-bolt:xybrid_bolt_cdylib --config=macos-metal -c opt)
           echo "Bazel output: $LIB"
           python3 tools/scripts/stage_unity_native.py \
             --lib "$LIB" \
             --target aarch64-apple-darwin
+
+      - name: Stage the release Bolt library
+        if: inputs.release_tag != ''
+        run: |
+          python3 tools/scripts/stage_unity_native.py \
+            --lib "$RUNNER_TEMP/sdks/bolt/aarch64-apple-darwin/libxybrid_bolt.dylib" --target aarch64-apple-darwin
 
       - name: Strip debug symbols (macOS)
         run: strip -x bindings/unity/Runtime/Plugins/macOS/libxybrid_bolt.dylib
@@ -104,11 +113,16 @@ jobs:
           echo "Checking architecture:"
           file bindings/unity/Runtime/Plugins/macOS/*.dylib || true
 
+      - name: Check speech after stripping
+        if: inputs.release_tag != ''
+        run: python3 tools/scripts/zzz_release.py check-binary bindings/unity/Runtime/Plugins/macOS/libxybrid_bolt.dylib
+
       - name: Upload macOS plugins
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unity-plugins-macos
           path: bindings/unity/Runtime/Plugins/macOS/
+          retention-days: 3
           if-no-files-found: error
 
   #
@@ -117,10 +131,8 @@ jobs:
   build-unity-windows:
     name: Build Unity native (Windows)
     needs: [check-version]
-    if: always() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped')
-    # No Windows runner: the DLL is cross-compiled MSVC-ABI on Linux RBE
-    # workers by //bazel/toolchains/windows_msvc, the same toolchain the
-    # shipped Flutter windows native uses. Mirrors build-unity-linux below.
+    # Releases use the verified MSVC DLL from the trusted build. Manual
+    # rehearsals cross-compile without private inputs.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,12 +140,14 @@ jobs:
           submodules: true
 
       - name: Free disk space
+        if: inputs.release_tag == ''
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force || true
 
       - name: Configure BuildBuddy remote config
+        if: inputs.release_tag == ''
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: tools/scripts/write-buildbuddy-rc.sh remote
@@ -142,11 +156,13 @@ jobs:
       # permanently and its only mirror throttles Actions runners. Analyzed on
       # every target platform, not just Apple ones — see the action.
       - name: Cache the pinned macOS SDK
+        if: inputs.release_tag == ''
         uses: ./.github/actions/bazel-repo-cache
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
       - name: Build + stage Windows native (Bazel)
+        if: inputs.release_tag == ''
         run: |
           set -euo pipefail
           remote_args=()
@@ -158,6 +174,19 @@ jobs:
           echo "Bazel output: $LIB"
           python3 tools/scripts/stage_unity_native.py --lib "$LIB" --target x86_64-pc-windows-msvc
 
+      - name: Download the checked Windows speech DLL
+        if: inputs.release_tag != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unity-windows-bolt
+          path: ${{ runner.temp }}/bolt
+
+      - name: Stage the release Bolt library
+        if: inputs.release_tag != ''
+        run: |
+          python3 tools/scripts/stage_unity_native.py \
+            --lib "$RUNNER_TEMP/bolt/xybrid_bolt.dll" --target x86_64-pc-windows-msvc
+
       - name: Stage ONNX Runtime (Windows)
         run: python3 tools/scripts/stage_unity_desktop_ort.py windows bindings/unity/Runtime/Plugins/Windows
 
@@ -165,6 +194,8 @@ jobs:
       # DLL has no debug sections, only a reference to a .pdb we never ship),
       # unlike the cargo/MSVC build this replaces.
       - name: Verify deployed libraries
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           echo "Windows plugin directory:"
@@ -173,17 +204,20 @@ jobs:
           test -f "$PLUGINS/xybrid_bolt.dll"
           test -f "$PLUGINS/onnxruntime.dll"
           test -f "$PLUGINS/onnxruntime.dll.meta"
-          # The linux job ctypes-loads its ORT here; a Windows DLL cannot be
-          # loaded on this host, so check the format instead. The bolt DLL is
-          # load-tested for real by bazel-windows-msvc-smoke in bazel.yml.
+          # The packaged release runs on Windows after the ZIP is built.
           file "$PLUGINS/onnxruntime.dll" | grep -q 'PE32+.*x86-64' || { echo "ORT is not a PE32+ x86-64 DLL"; exit 1; }
           file "$PLUGINS/xybrid_bolt.dll" | grep -q 'PE32+.*x86-64' || { echo "bolt is not a PE32+ x86-64 DLL"; exit 1; }
+          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
+          if [[ -n "$RELEASE_TAG" ]]; then
+            python3 tools/scripts/zzz_release.py check-binary "$PLUGINS/xybrid_bolt.dll"
+          else
+            python3 tools/scripts/zzz_release.py check-binary --without-speech "$PLUGINS/xybrid_bolt.dll"
+          fi
           # Unity reaches the native purely through P/Invoke, so the export
           # table IS the contract — assert every EntryPoint the C# declares.
           # vcruntime140_1.dll (the x64 C++ exception handler, pulled in since
           # llama.cpp v0.6.0) ships in the same VC++ redistributable as the two
           # required DLLs. Allowed, not required.
-          python3 -m pip install --quiet --user --require-hashes -r tools/scripts/pefile-requirements.txt
           python3 tools/scripts/audit_windows_dll.py --dll "$PLUGINS/xybrid_bolt.dll" \
             --require-import vcruntime140.dll \
             --require-import msvcp140.dll \
@@ -196,23 +230,31 @@ jobs:
         with:
           name: unity-plugins-windows
           path: bindings/unity/Runtime/Plugins/Windows/
+          retention-days: 3
           if-no-files-found: error
 
   build-unity-linux:
     name: Build Linux Libraries
     needs: [check-version]
-    if: always() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
 
+      - name: Download the checked native libraries
+        if: inputs.release_tag != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdks-elf
+          path: ${{ runner.temp }}/sdks
+
       # Bazel builds the Linux bolt cdylib — a host build on the ubuntu runner,
       # RBE cache-fed. ORT ships dynamically on Linux, so the following
       # stage_unity_desktop_ort.py step still bundles libonnxruntime.so beside it.
       # Bazel doesn't strip desktop libs, so the strip step below is kept.
       - name: Configure BuildBuddy remote config
+        if: inputs.release_tag == ''
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: tools/scripts/write-buildbuddy-rc.sh remote
@@ -221,11 +263,13 @@ jobs:
       # permanently and its only mirror throttles Actions runners. Analyzed on
       # every target platform, not just Apple ones — see the action.
       - name: Cache the pinned macOS SDK
+        if: inputs.release_tag == ''
         uses: ./.github/actions/bazel-repo-cache
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
 
       - name: Build + stage Linux native (Bazel)
+        if: inputs.release_tag == ''
         run: |
           set -euo pipefail
           remote_args=()
@@ -234,6 +278,12 @@ jobs:
           LIB=$(tools/scripts/bazel-output.sh //crates/xybrid-bolt:xybrid_bolt_cdylib "${remote_args[@]}" -c opt)
           echo "Bazel output: $LIB"
           python3 tools/scripts/stage_unity_native.py --lib "$LIB" --target x86_64-unknown-linux-gnu
+
+      - name: Stage the release Bolt library
+        if: inputs.release_tag != ''
+        run: |
+          python3 tools/scripts/stage_unity_native.py \
+            --lib "$RUNNER_TEMP/sdks/bolt/x86_64-unknown-linux-gnu/libxybrid_bolt.so" --target x86_64-unknown-linux-gnu
 
       - name: Stage ONNX Runtime (Linux)
         run: >-
@@ -254,11 +304,16 @@ jobs:
           python3 -c "import ctypes; ctypes.CDLL('$PLUGINS/libonnxruntime.so')"
           echo "Linux ORT runtime loads successfully."
 
+      - name: Check speech after stripping
+        if: inputs.release_tag != ''
+        run: python3 tools/scripts/zzz_release.py check-binary bindings/unity/Runtime/Plugins/Linux/libxybrid_bolt.so
+
       - name: Upload Linux plugins
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unity-plugins-linux
           path: bindings/unity/Runtime/Plugins/Linux/
+          retention-days: 3
           if-no-files-found: error
 
   #
@@ -267,7 +322,6 @@ jobs:
   build-unity-android:
     name: Build Android Libraries
     needs: [check-version]
-    if: always() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -299,7 +353,16 @@ jobs:
       # Runtime/Plugins/Android/<abi>/ and bundles the vendored ORT beside it
       # where vendor/ort-android has that ABI. No libc++_shared.so: Unity's
       # GameActivity packages its own, and Gradle rejects a second copy.
+      - name: Download the checked native libraries
+        if: inputs.release_tag != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdks-elf
+          path: ${{ runner.temp }}/sdks
+
       - name: Build + stage Android natives (Bazel, per ABI)
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           remote_args=()
@@ -312,9 +375,13 @@ jobs:
             "x86_64-linux-android:android-x86_64"; do
             triple="${spec%%:*}"; cfg="${spec##*:}"
             echo "=== $triple ($cfg) ==="
-            bazelisk build "${remote_args[@]}" --config="$cfg" //crates/xybrid-bolt:xybrid_bolt_cdylib
-            LIB=$(tools/scripts/bazel-output.sh //crates/xybrid-bolt:xybrid_bolt_cdylib "${remote_args[@]}" --config="$cfg")
-            echo "Bazel output: $LIB"
+            if [[ -n "$RELEASE_TAG" && "$triple" == aarch64-linux-android ]]; then
+              LIB="$RUNNER_TEMP/sdks/bolt/$triple/libxybrid_bolt.so"
+            else
+              bazelisk build "${remote_args[@]}" --config="$cfg" //crates/xybrid-bolt:xybrid_bolt_cdylib
+              LIB=$(tools/scripts/bazel-output.sh //crates/xybrid-bolt:xybrid_bolt_cdylib "${remote_args[@]}" --config="$cfg")
+              python3 tools/scripts/zzz_release.py check-binary --without-speech "$LIB"
+            fi
             python3 tools/scripts/stage_unity_native.py \
               --lib "$LIB" \
               --target "$triple"
@@ -338,6 +405,7 @@ jobs:
         with:
           name: unity-plugins-android
           path: bindings/unity/Runtime/Plugins/Android/
+          retention-days: 3
           if-no-files-found: error
 
       # Stage everything the dlopen-gate job needs (x86_64 — the ABI the CI
@@ -372,6 +440,7 @@ jobs:
         with:
           name: unity-android-dlopen-gate
           path: dlopen-gate/
+          retention-days: 3
           if-no-files-found: error
 
   #
@@ -472,12 +541,18 @@ jobs:
   build-unity-ios:
     name: Build iOS Libraries
     needs: [check-version]
-    if: always() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+
+      - name: Download the checked native libraries
+        if: inputs.release_tag != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdks-apple
+          path: ${{ runner.temp }}/sdks
 
       # iOS bolt STATICLIB (.a) is built by Bazel on this macOS runner —
       # --config=ios is Mac-local (iphoneos SDK + llama.cpp Metal shaders; no Mac
@@ -486,11 +561,13 @@ jobs:
       # ORT bundle. bazelisk ships on macos runners; local_tools (rules_foreign_cc)
       # needs cmake + pkg-config.
       - name: Install Bazel build tools
+        if: inputs.release_tag == ''
         run: |
           which cmake >/dev/null || brew install cmake
           which pkg-config >/dev/null || brew install pkg-config
 
       - name: Verify ORT iOS library
+        if: inputs.release_tag == ''
         run: |
           if [ ! -f "vendor/ort-ios/onnxruntime.xcframework/ios-arm64/libonnxruntime.a" ]; then
             echo "ERROR: ORT iOS library not found at vendor/ort-ios/onnxruntime.xcframework/ios-arm64/libonnxruntime.a"
@@ -503,6 +580,7 @@ jobs:
       # permanently and its only mirror throttles Actions runners. Analyzed on
       # every target platform, not just Apple ones — see the action.
       - name: Cache the pinned macOS SDK
+        if: inputs.release_tag == ''
         uses: ./.github/actions/bazel-repo-cache
         with:
           macos-sdk-mirror: ${{ vars.MACOS_SDK_MIRROR }}
@@ -510,13 +588,21 @@ jobs:
       # --config=ios already sets compilation_mode=opt (unlike macos-metal), so
       # no explicit -c opt here.
       - name: Build iOS bolt staticlib (Bazel)
+        if: inputs.release_tag == ''
         run: bazelisk build --config=ios //crates/xybrid-bolt:xybrid_bolt_staticlib
 
       - name: Stage into Unity plugins
+        if: inputs.release_tag == ''
         run: |
           LIB=$(tools/scripts/bazel-output.sh //crates/xybrid-bolt:xybrid_bolt_staticlib --config=ios)
           echo "Bazel output: $LIB"
           python3 tools/scripts/stage_unity_native.py --lib "$LIB" --target aarch64-apple-ios
+
+      - name: Stage the release Bolt library
+        if: inputs.release_tag != ''
+        run: |
+          python3 tools/scripts/stage_unity_native.py \
+            --lib "$RUNNER_TEMP/sdks/bolt/aarch64-apple-ios/libxybrid_bolt.a" --target aarch64-apple-ios
 
       - name: Strip debug symbols (iOS)
         run: strip -S bindings/unity/Runtime/Plugins/iOS/libxybrid_bolt.a
@@ -529,11 +615,16 @@ jobs:
           echo "Checking file type:"
           file bindings/unity/Runtime/Plugins/iOS/*.a || true
 
+      - name: Check speech after stripping
+        if: inputs.release_tag != ''
+        run: python3 tools/scripts/zzz_release.py check-binary bindings/unity/Runtime/Plugins/iOS/libxybrid_bolt.a
+
       - name: Upload iOS plugins
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unity-plugins-ios
           path: bindings/unity/Runtime/Plugins/iOS/
+          retention-days: 3
           if-no-files-found: error
 
   #
@@ -541,10 +632,7 @@ jobs:
   #
   package-unity:
     name: Package Unity SDK
-    permissions:
-      contents: write   # gh release upload of the packaged SDK tarball
     needs: [build-unity-macos, build-unity-windows, build-unity-linux, build-unity-ios, build-unity-android, unity-android-dlopen-gate]
-    if: always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -597,6 +685,13 @@ jobs:
           done
           echo "Unity desktop bundles contain xybrid_bolt + ONNX Runtime."
 
+      - name: Download the gated notice source
+        if: inputs.release_tag != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-libs
+          path: ${{ runner.temp }}/android
+
       - name: Extract version
         id: version
         run: |
@@ -611,10 +706,13 @@ jobs:
       # The manifest shape MUST match the resolver's `NativePlatform` model and
       # the xtask `UnityNativePlatform` struct; keep all three in sync.
       - name: Package Unity native resolver bundles
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           VERSION=${{ steps.version.outputs.version }}
           PLUGINS=bindings/unity/Runtime/Plugins
+          ORT_NOTICES=bindings/kotlin/src/main/assets/xybrid/onnxruntime
           mkdir -p dist
           # platform-key:PluginDir:primary-lib-relative-path ("" = any-ABI Android)
           MAPPINGS=(
@@ -637,7 +735,14 @@ jobs:
               PRESENT=false; [ -f "$SRC/$LIB" ] && PRESENT=true
             fi
             if [ "$PRESENT" != true ]; then
-              echo "skip $KEY — no native at $SRC"; continue
+              echo "::error::missing native for $KEY"; exit 1
+            fi
+            # All five bundles include ORT, statically on Apple platforms.
+            mkdir -p "$SRC/Notices/onnxruntime"
+            cp "$ORT_NOTICES"/{LICENSE,ThirdPartyNotices.txt} "$SRC/Notices/onnxruntime/"
+            if [[ -n "$RELEASE_TAG" ]]; then
+              python3 tools/scripts/zzz_release.py notices \
+                "$RUNNER_TEMP/android/xybrid-android-${RELEASE_TAG}.zip" "$SRC/Notices/zzz"
             fi
             ASSET="xybrid-unity-native-${KEY}-v${VERSION}.zip"
             # zip root mirrors Runtime/Plugins/: <Dir>/... plus the folder .meta,
@@ -645,6 +750,12 @@ jobs:
             ZIP_ARGS=("$DIR")
             [ -f "$PLUGINS/$DIR.meta" ] && ZIP_ARGS+=("$DIR.meta")
             ( cd "$PLUGINS" && zip -r -q "$GITHUB_WORKSPACE/dist/$ASSET" "${ZIP_ARGS[@]}" )
+            for file in LICENSE ThirdPartyNotices.txt; do
+              unzip -p "dist/$ASSET" "$DIR/Notices/onnxruntime/$file" | cmp "$ORT_NOTICES/$file" -
+            done
+            if [[ -n "$RELEASE_TAG" ]]; then
+              python3 tools/scripts/zzz_release.py check-notices "dist/$ASSET" "$DIR/Notices/zzz/"
+            fi
             SHA=$(shasum -a 256 "dist/$ASSET" | awk '{print $1}')
             SIZE=$(wc -c < "dist/$ASSET" | tr -d ' ')
             echo "  ✓ $ASSET ($SIZE bytes)"
@@ -666,29 +777,43 @@ jobs:
           PY
           echo "Wrote $MANIFEST (${#ENTRIES[@]} platform(s))"
 
-      - name: Upload native resolver bundles to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Run the Unity C# API against the packaged Linux plug-in
+        if: inputs.release_tag != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          XYBRID_CI: '1'
+          DOTNET_ROLL_FORWARD: Major
         run: |
           set -euo pipefail
-          VERSION=${{ steps.version.outputs.version }}
-          for i in $(seq 1 20); do
-            if gh release view "v${VERSION}" > /dev/null 2>&1; then
-              gh release upload "v${VERSION}" \
-                dist/xybrid-unity-native-*.zip \
-                "dist/xybrid-unity-natives-v${VERSION}.manifest.json" --clobber
-              echo "Uploaded Unity native bundles + manifest to v${VERSION}."
-              exit 0
-            fi
-            echo "Waiting for release v${VERSION}... (attempt $i/20)"
-            sleep 30
-          done
-          echo "::warning::Release v${VERSION} not found within 10 min — native bundles are CI artifacts only."
+          unzip -q dist/xybrid-unity-native-linux-*.zip -d "$RUNNER_TEMP/consumer"
+          LD_LIBRARY_PATH="$RUNNER_TEMP/consumer/Linux" \
+            dotnet run --project tools/unity-bolt-compile-check -c Release -f net8.0 -- --speech
 
       - name: Upload native bundles as CI artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unity-native-bundles
           path: dist/xybrid-unity-native*
+          retention-days: 3
           if-no-files-found: error
+
+  windows-speech:
+    name: Run packaged Unity speech on Windows x64
+    needs: package-unity
+    if: inputs.release_tag != ''
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unity-native-bundles
+          path: dist
+      - name: Exercise the exact resolver bundle through Unity C#
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $zip = "dist/xybrid-unity-native-windows-$env:RELEASE_TAG.zip"
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/consumer"
+          ./tools/scripts/test-unity-windows-speech.ps1 -PluginDir "$env:RUNNER_TEMP/consumer/Windows"

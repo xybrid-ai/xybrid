@@ -1261,6 +1261,8 @@ fn build_flutter_native(target: &str, release: bool, features: &str) -> Result<(
 
 /// Build Flutter FFI for Android using cargo-ndk or manual NDK setup
 fn build_flutter_android(target: &str, release: bool) -> Result<()> {
+    // Match the plugin's minSdkVersion and CargoKit source builds.
+    const API_LEVEL: &str = "29";
     println!("  Building with features: platform-android");
 
     // Check for cargo-ndk first
@@ -1275,14 +1277,8 @@ fn build_flutter_android(target: &str, release: bool) -> Result<()> {
         cmd.arg("ndk")
             .arg("--target")
             .arg(target)
-            // Use API level 28 for Android builds
-            // Required because:
-            // - POSIX_MADV_* constants (used by llama.cpp) require API 23+
-            // - aws-lc-sys (used for TLS) requires API 28+ for getentropy()
-            // It matches the plugin's minSdkVersion: a library linked for API 28
-            // needs API 28 at runtime (bindings/flutter/android/build.gradle)
             .arg("--platform")
-            .arg("28")
+            .arg(API_LEVEL)
             .arg("build")
             .arg("-p")
             .arg("xybrid_flutter")
@@ -1306,13 +1302,9 @@ fn build_flutter_android(target: &str, release: bool) -> Result<()> {
         )?;
 
         // Determine the linker name based on target
-        // Use API level 28 for Android builds because:
-        // - POSIX_MADV_* constants (used by llama.cpp) require API 23+
-        // - aws-lc-sys (used for TLS) requires API 28+ for getentropy()
-        let (clang_target, api_level) = match target {
-            "armv7-linux-androideabi" => ("armv7a-linux-androideabi", "28"),
-            "aarch64-linux-android" => ("aarch64-linux-android", "28"),
-            "x86_64-linux-android" => ("x86_64-linux-android", "28"),
+        let clang_target = match target {
+            "armv7-linux-androideabi" => "armv7a-linux-androideabi",
+            "aarch64-linux-android" | "x86_64-linux-android" => target,
             _ => anyhow::bail!("Unsupported Android target: {}", target),
         };
 
@@ -1328,7 +1320,7 @@ fn build_flutter_android(target: &str, release: bool) -> Result<()> {
             })
             .join("bin");
 
-        let clang_path = toolchain_bin.join(format!("{}{}-clang", clang_target, api_level));
+        let clang_path = toolchain_bin.join(format!("{clang_target}{API_LEVEL}-clang"));
 
         // Set up environment for cross-compilation
         let linker_env = format!(

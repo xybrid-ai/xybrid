@@ -167,6 +167,14 @@ _CORE_INTEGRATION_TESTS = {
         ":xybrid-core",
         "@crates//:image",
     ],
+    "onnx_runtime_custom_api": [
+        ":xybrid-core",
+        "@crates//:ort",
+    ],
+    "onnx_runtime_missing": [
+        ":xybrid-core",
+        "@crates//:tempfile",
+    ],
     "pipeline_yaml_integration": [":xybrid-core"],
     "tts_integration": [
         ":xybrid-core",
@@ -208,13 +216,15 @@ _CORE_TEST_FEATURES = {
     "vlm_lfm2_smoke": ["llm-llamacpp"],
 }
 
-# legacy_cache_names is a source-scanning lint: it walks the crate's own src/
-# looking for retired cache-key names, so the sources themselves are inputs.
+# legacy_cache_names and onnx_runtime_missing scan the crate's own src/ (for
+# retired cache-key names and for ONNX sessions opened outside the loader), so
+# the sources themselves are inputs.
 _CORE_TEST_DATA = {
     "legacy_cache_names": glob(["src/**/*.rs"]),
     "llamacpp_stream_text": ["//integration-tests:model_metadata_fixtures"],
     "llm_context_integration": ["//integration-tests:model_metadata_fixtures"],
     "mobilenet_vision_parity": ["//integration-tests:model_metadata_fixtures"],
+    "onnx_runtime_missing": glob(["src/**/*.rs"]),
     "tts_integration": ["//integration-tests:model_metadata_fixtures"],
     "tts_smoke": ["//integration-tests:model_metadata_fixtures"],
     "lfm3_smoke": ["//integration-tests:model_metadata_fixtures"],
@@ -270,7 +280,6 @@ rust_test(
         "@crates//:dirs",
         "@crates//:hound",
         "@crates//:httpmock",
-        "@crates//:libloading",
         "@crates//:tempfile",
     ] + _CORE_TEST_UREQ,
 )

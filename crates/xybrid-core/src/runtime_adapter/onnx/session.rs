@@ -42,6 +42,7 @@
 //! ```
 
 use super::execution_provider::ExecutionProviderKind;
+use super::loader::session_builder;
 use super::profiling::{parse_profile_json, ResolvedExecutionProviders};
 use crate::runtime_adapter::{AdapterError, AdapterResult};
 use ndarray::{ArrayD, IxDyn};
@@ -247,17 +248,11 @@ impl ONNXSession {
             )));
         }
 
-        // Initialize ONNX Runtime environment (singleton, safe to call multiple times)
-        let _ = ort::init().commit();
-
         // Build the session-builder up front; the profiling branch adds
         // a tempdir and a `with_profiling` call, the default branch
         // skips both. Keeping the two paths visibly separate is what
         // lets sandboxed targets stay on the no-tempdir path safely.
-        let mut builder = Session::builder()
-            .map_err(|e| {
-                AdapterError::RuntimeError(format!("Failed to create session builder: {}", e))
-            })?
+        let mut builder = session_builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| {
                 AdapterError::RuntimeError(format!("Failed to set optimization level: {}", e))
@@ -883,8 +878,8 @@ mod tests {
     #[test]
     fn test_session_creation_with_mock_file() {
         // The mock file passes the existence check, so this reaches real ort
-        // initialization — under load-dynamic a missing libonnxruntime panics
-        // inside ort, so skip on runners without the binary.
+        // initialization. Without ONNX Runtime the loader's error would stand
+        // in for the one under test, so skip there.
         if !crate::runtime_adapter::onnx::ort_runtime_available() {
             eprintln!("skipping: onnxruntime dylib not available in this environment");
             return;

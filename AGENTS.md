@@ -211,25 +211,18 @@ Android is configured as `CMAKE_SYSTEM_NAME=Linux`, so a CMake hook
 set, and `CMAKE_PLATFORM_NO_VERSIONED_SONAME` keeps sonames unversioned (an APK
 only carries `lib*.so`).
 
-**The same platform carries the Android 10 floor; nothing else does.**
-`//bazel/ggml:android_arm64_cpu_variants` also carries
-`//bazel/toolchains/android:api29`, so the AAR's arm64 slice compiles and links
-with `@androidndk_api29` (the pinned NDK at API 29), which is why the Kotlin
-and React Native SDKs require Android 10 (`minSdk 29`). Every other Bazel
-Android target (the AAR's armeabi-v7a / x86_64 slices, the Flutter precompiled
-libraries, the Unity plugin via `--config=android-*`) stays on `@androidndk` at
-API 28 and must not require Android 10. The API-29 toolchain wins only because
-MODULE.bazel registers it before `@androidndk//:all`, whose toolchains match any
-Android platform of their CPU; keep that order. `ggml_cpu_backend.cpp` refuses
-to compile below API 29, so a fallback to API 28 fails the build. CI also reads
-the API level each library was linked for from its `.note.android.ident`
-(`tools/scripts/verify_android_api_level.py`): build-android.yml requires 29 for
-the AAR's arm64 libraries and 28 for its other slices, and
-`verify_unity_android_natives.py` and release-prep's Flutter payload check
-require 28.
+**All four Android SDKs require Android 10 (API 29) for native TLS.**
+Both arm64 platforms carry `//bazel/toolchains/android:api29`. The AAR uses
+`//bazel/ggml:android_arm64_cpu_variants`. Flutter and Unity use
+`--config=android-arm64` (`//bazel/toolchains/android:arm64_api29`) to
+keep llama.cpp static. Register `@androidndk_api29` before `@androidndk`
+because the latter also matches API 29. The AAR, Flutter and Unity gates
+read `.note.android.ident` and require 29 for arm64, 28 for the other
+Bazel ABIs (armeabi-v7a and x86_64). CargoKit builds Flutter's i686 library
+at the plugin minimum, API 29.
 
-**Speech ships in the AAR's arm64 slice and both iOS slices.** Two standard
-binaries are built with `--//:tts_zzz=true`. In the Kotlin AAR (so Kotlin and
+**Release builds enable Phonon and Kitten TTS 2 with `--//:tts_zzz=true`.**
+In the Kotlin AAR (so Kotlin and
 React Native on Android), the arm64-v8a `libxybrid_bolt.so` links the private
 zzz engine (Phonon, Kitten TTS 2) statically, and armeabi-v7a / x86_64 build
 without it through `//bazel/zzz:android_without_slice`. For the release
@@ -251,9 +244,10 @@ build host's slice; keep it. The engine's fourteen notices ride in the AAR at
 In the XCFramework zip they sit at `XybridFFI.xcframework/Notices/zzz/<path>`,
 beside llama.cpp's `Notices/llama/NOTICE`. The React Native pod copies that
 folder into the app as `XybridNotices.bundle/Notices/` (its podspec's resource
-bundle). build-react-native.yml's iOS job fails unless the example app holds
-the folder byte for byte, but it builds the speech-free framework, whose folder
-holds llama.cpp's NOTICE alone: no job checks the `zzz/` tree in an app yet.
+bundle). The example checks the speech-free bundle in build-react-native.yml.
+Release preparation compares the entire folder in an installed Expo app,
+tests speech there and through SwiftPM, then preserves the tested npm tarball
+and SHA-256 for staging after Kotlin verification.
 Swift Package Manager copies nothing but the slices, so a Swift package app
 adds the Run Script phase in `bindings/apple/README.md` (Third-party notices),
 which copies the folder's contents to `XybridNotices/`;
@@ -275,7 +269,7 @@ publish before the draft exists, and again in release-publish's `maven-bundle`
 job before the signed bundle is preserved and uploaded to Maven Central
 (`docs/development/maven-distribution.md`).
 
-**The engine is isolated at build time: only `zzz_embed_*` stays global.** Its
+**Bazel isolates the engine so only `zzz_embed_*` keeps its global names.** Its
 archive bundles its own runtime and defines memcpy, strlen, expf,
 `__stack_chk_fail` and other libc, libm and compiler-rt names globally, and the
 AAR takes the whole archive into `libxybrid_bolt.so`, where those copies used
@@ -306,9 +300,26 @@ expf, ... and the libc canary still referenced). build-apple.yml runs the
 `--no-speech` gate and a Mach-O selftest on a fake engine
 (`//bazel/zzz/selftest:apple_selftest`) on every PR. The release XCFramework
 links the real engine, and release-prep's Build XCFramework job gates it with
-`--speech`. The macOS, Linux and
-Linux ARM64 slices and every Cargo build still link the archive as is (a
-follow-up; see `crates/zzz-sys/README.md`).
+`--speech`. The macOS arm64 rule uses the same isolation with Xcode on a Mac.
+Linux x86_64 and arm64 use the ELF rule with the pinned LLVM tools.
+On Windows MSVC, `//bazel/zzz:windows_engine` renames the other external COFF
+definitions and their references throughout the archive. CI and release-prep
+check the Unity DLL's Microsoft CRT imports so the engine's x86-64-v3 runtime
+cannot take over host calls during startup. Cargo still links the unmodified
+archive. See `crates/zzz-sys/README.md`.
+
+**Additional release binaries** use `tools/scripts/zzz_release.py` inside
+the same two trusted jobs. Build Android covers standalone Android arm64
+and Linux x86_64 plus the Windows x64 Unity DLL. Build XCFramework covers arm64 iOS devices, the arm64
+simulator (Flutter) and macOS arm64. Only verified final libraries and CLI
+executables go to other jobs. Windows CLI and Flutter omit ZZZ. Packaging jobs
+verify the fourteen notices from the Android zip and include them in the
+Flutter plugin's generated `NOTICES`, the Unity bundles, the Python wheels
+and the CLI's `.NOTICE`. Never commit generated notices or model weights.
+Unity copies the terms into player StreamingAssets. Python wheels use the
+same stripped desktop Bolt library as Unity. All these packages must pass
+Phonon synthesis before the draft. Kitten needs a converted bundle supplied
+separately via `XYBRID_KITTEN_DIR`. See `docs/sdk/PHONON.md` for the checks.
 
 
 ### The llama.cpp build definition (`native-build.json`)
@@ -383,6 +394,21 @@ The publisher fingerprint (`natives-fingerprint.sh`) folds in the LOCAL
 cmake/cc/NDK versions. That is right for publisher/consumer cache parity and
 wrong for distribution, which is why the download path selects by target +
 feature set + ABI attributes from the manifest instead of recomputing it.
+
+### ONNX Runtime is loaded in one place
+
+Off Apple platforms `ort` opens ONNX Runtime on first use and panics when it
+cannot, which also breaks every later session in the process. Open sessions
+with `runtime_adapter::onnx::session_builder()`, or call
+`ensure_onnx_runtime()` before using `ort` outside `xybrid-core`: both return
+the failure as an error. Never call `ort::init_from` in a binding. `ort` cannot
+retry a failed load, and the next call would report success and then panic. The
+loader already looks beside the library that contains xybrid, so a binding only
+has to ship ONNX Runtime in the same folder. The Flutter plugin gives its copy a
+name of its own, because Flutter puts the libraries of every plugin in one folder.
+`crates/xybrid-core/tests/onnx_runtime_missing.rs` fails when a file under
+`crates/xybrid-core/src` calls `Session::builder()` itself. Nothing checks the
+examples or the other crates.
 
 ### Liquid decision models (`lfm3-d1/text/v1`)
 
@@ -526,7 +552,8 @@ The Python SDK (`bindings/python`, not a workspace member) runs on boltffi's
 **generated** bindings as of 0.29: `xybrid/_bolt/` is generator output
 (`tools/scripts/gen_python_bolt.py`, byte-compared in CI via `--check`), and it
 imports a compiled CPython bridge that dlopens the `xybrid-bolt` cdylib. Both
-binaries are staged by `tools/scripts/build-python-bolt.sh` and are **build
+binaries are staged by `tools/scripts/build-python-bolt.sh` for development
+and `tools/scripts/build_speech_wheel.py` for releases. They are **build
 outputs, never committed** — so wheels are per-interpreter (`cp3XX`) and the
 SDK requires Python >= 3.10.
 
@@ -744,8 +771,11 @@ channel boundary, or storing the value behind a trait object.
 `release/v<version>` branch. An agent's *only* correct action to start a release
 is to create and push that branch — everything else (artifact builds, checksum
 patch, draft GitHub Release, the release PR, the tag, and the crates.io / pub.dev
-/ Maven Central publishes) is generated by CI. The ritual
-(`.github/workflows/release-prep.yml` → `release-publish.yml`):
+/ Maven Central publishes) is generated by CI in `.github/workflows/release-prep.yml`
+and `release-publish.yml`.
+
+Merge the release notes into the Unreleased sections of both changelogs on
+`master` first. The source policy accepts only new headings in the bump commit.
 
 ```bash
 git switch -c release/v<version> origin/master
@@ -754,7 +784,8 @@ just bump-version <version>     # syncs every manifest: Cargo, pubspec, Unity,
                                 # pyproject, and the install-snippet pins in
                                 # the READMEs and docs pages (install_pins.py)
 ./bindings/apple/scripts/set-natives-mode.sh --set-remote   # useLocalNatives=false
-# fill the CHANGELOG entry for <version> (and bindings/flutter/CHANGELOG.md)
+# Below Unreleased, add only "## [<version>] - YYYY-MM-DD" in CHANGELOG.md
+# and "## <version>" in bindings/flutter/CHANGELOG.md. Keep both Unreleased headings.
 git commit -am "bump: <version>" && git push -u origin release/v<version>
 ```
 
@@ -788,10 +819,11 @@ on an unlisted page or a package named with a version no pin owns. Pins follow
 prereleases too: an rc release PR merges to master, so until the final release
 the READMEs on master and docs.xybrid.dev say to install the rc.
 
-`just bump-version` only rewrites the workspace `version`; it does **not** touch
-internal path-dep `version = "..."` pins (e.g. `xybrid-sdk`/`xybrid-core` in
-sibling `Cargo.toml`s). If those drift, lockfile regen fails under `^0.1.x` —
-update them to match and re-run `cargo update -w` when bumping.
+`just bump-version` updates the workspace version and internal path dependency
+pins before regenerating the Python bindings. If a bump stops partway, fix the
+reported error and rerun `just bump-version <version>` on the release branch.
+`cargo update -w` alone leaves the generated Python bindings, observability
+and web versions stale. Check the result with `tools/scripts/version-sync.sh --check`.
 
 **Flutter natives ship on the versioned release.** Release preparation builds
 nine Flutter targets from the release branch, stages ten gzip libraries, and
@@ -800,8 +832,8 @@ manifest must pass verification and a packaged Linux consumer build before
 the draft is created. Before tagging, release publication checks the signed
 manifest against the merge commit's Flutter crate hash and native inputs
 digest. Those checks and the XCFramework checksum are the only ones: the
-draft's Android zip and web and observability archives are not compared with
-the merge commit. So after any push to a release branch, including merging
+other draft assets (Android, Unity, Python, CLI and npm) are not compared
+with the merge commit before tagging. So after any push to a release branch, including merging
 master into it, queue the release PR only once
 `tools/scripts/release_draft_check.py <version>` passes: no prep run is still
 going, the last `Create draft release` job to run succeeded on the branch

@@ -521,9 +521,11 @@ class XybridModule(reactContext: ReactApplicationContext) : NativeXybridSpec(rea
           }
         }
       } catch (t: Throwable) {
+        // Classify first: dispose cancels the token itself.
+        val error = cancellationAware(t, s.cancel)
         // Dispose also aborts a stream rejected for an unsupported event.
         handles.dispose(stream)
-        throw cancellationAware(t, s.cancel)
+        throw error
       }
     }
   }

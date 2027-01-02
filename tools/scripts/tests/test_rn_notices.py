@@ -7,9 +7,13 @@ the built example app for them. These checks keep the podspec, the staging
 script and that job pointing at the same folder.
 """
 
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -81,12 +85,15 @@ class ReactNativeNoticesTests(unittest.TestCase):
         self.assertIn("set -euo pipefail", check)
         self.assertIn("app=build/DerivedData/Build/Products/Debug-iphonesimulator/example.app", check)
         self.assertIn(f'notices="$GITHUB_WORKSPACE/bindings/react-native/{NOTICES}"', check)
-        # Exactly one bundle, the whole tree byte for byte, and llama.cpp's
-        # NOTICE equal to its source.
+        # Exactly one bundle, the whole tree byte for byte, and the native
+        # notices equal to their sources.
         self.assertIn("-name XybridNotices.bundle", check)
         self.assertIn('[ "$count" = 1 ]', check)
         self.assertIn('diff -r "$notices" "$bundle/Notices"', check)
         self.assertIn(f'cmp "$GITHUB_WORKSPACE/{LLAMA_NOTICE}" "$bundle/Notices/llama/NOTICE"', check)
+        self.assertIn("for file in LICENSE ThirdPartyNotices.txt; do", check)
+        self.assertIn('cmp "$GITHUB_WORKSPACE/bindings/kotlin/src/main/assets/xybrid/onnxruntime/$file" '
+                      '"$bundle/Notices/onnxruntime/$file"', check)
         self.assertNotIn("continue-on-error", check)
         self.assertNotIn("|| true", check)
 
@@ -94,6 +101,57 @@ class ReactNativeNoticesTests(unittest.TestCase):
         install = self.step("pod install")
         self.assertIn("working-directory: bindings/react-native", install)
         self.assertIn("XYBRID_XCFRAMEWORK_PATH:", install)
+
+    def test_installed_ios_consumer_requires_the_whole_speech_notice_tree(self):
+        # Run the real shell gate on an Expo install layout. Stand in for
+        # Xcode and the simulator so the missing-directory case runs on Linux.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rn = root / "bindings/react-native"
+            script = rn / "scripts/test-consumer-ios.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / script.relative_to(root), script)
+            consumer = rn / "consumer-smoke"
+            (consumer / "ios").mkdir(parents=True)
+            notices = consumer / "node_modules/@xybrid/react-native" / NOTICES
+            app = root / "consumer-smoke-derived/Build/Products/Release-iphonesimulator/consumersmoke.app"
+            app.mkdir(parents=True)
+            bundle = app / "XybridNotices.bundle/Notices"
+            for tool, body in (("xcodebuild", "exit 0"), ("node", 'echo "$VERSION"'),
+                               ("python3", 'echo "$@"')):
+                path = root / tool
+                path.write_text("#!/bin/sh\n" + body + "\n")
+                path.chmod(0o755)
+
+            def run(version="0.25.0"):
+                env = {"PATH": f"{root}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "VERSION": version}
+                return subprocess.run(["bash", script, "sim"], env=env, capture_output=True, text=True)
+
+            legacy = run("0.20.0")
+            self.assertEqual(legacy.returncode, 0, legacy.stderr)
+            self.assertNotIn("--require-speech", legacy.stdout)
+            for version in ("0.24.0", "0.25.0", "1.0.0"):
+                self.assertNotEqual(run(version).returncode, 0, version)
+            (notices / "llama").mkdir(parents=True)
+            (notices / "llama/NOTICE").write_text("llama")
+            (notices / "zzz").mkdir()
+            for index in range(13):
+                (notices / "zzz" / str(index)).write_text("license")
+            shutil.copytree(notices, bundle)
+            self.assertNotEqual(run().returncode, 0)  # both copies incomplete
+            (notices / "zzz/13").write_text("license")
+            (bundle / "zzz/13").write_text("wrong")
+            self.assertNotEqual(run().returncode, 0)
+            (bundle / "zzz/13").write_text("license")
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--require-speech", result.stdout)
+            (notices / "onnxruntime").mkdir()
+            for name in ("LICENSE", "ThirdPartyNotices.txt"):
+                (notices / "onnxruntime" / name).write_text(name)
+            self.assertNotEqual(run().returncode, 0)
+            shutil.copytree(notices / "onnxruntime", bundle / "onnxruntime")
+            self.assertEqual(run().returncode, 0)
 
     def test_the_react_native_lane_runs_on_every_input_of_the_check(self):
         for path in (
@@ -116,6 +174,7 @@ class ReactNativeNoticesTests(unittest.TestCase):
         framework = re.search(r'native_notices_xcframework\(\s*name = "XybridFFI",(.*?)\n\)', apple, re.S)
         self.assertIsNotNone(framework)
         self.assertIn('notice = "//crates/llama-cpp-sys:decision_notices",', framework.group(1))
+        self.assertIn('ort_notices = "//bindings/kotlin:ort_notices",', framework.group(1))
         llama = (ROOT / "crates/llama-cpp-sys/BUILD.bazel").read_text(encoding="utf-8")
         group = re.search(r'filegroup\(\s*name = "decision_notices",(.*?)\n\)', llama, re.S)
         self.assertIsNotNone(group)

@@ -156,6 +156,28 @@ jobs:
             > tools/unity-runtime-smoke/Assets/Xybrid/Plugins/.xybrid-native-linux-version
           ls -la bindings/unity/Runtime/Plugins/Linux
 
+      # This CI library has no private engine. Exercise the release hook
+      # with the same paths and distinct fixture contents for every file.
+      - name: Stage the notice fixture for the Linux test player
+        if: env.UNITY_LICENSE != ''
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/unity-notices" <<'PY'
+          from pathlib import Path
+          import sys
+
+          sys.path.insert(0, "crates/zzz-sys")
+          from zzz_pull import SCHEMA5_NOTICE_FILES
+
+          for name in SCHEMA5_NOTICE_FILES:
+              path = Path(sys.argv[1], name)
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(f"Unity smoke test fixture for {name}\n")
+          PY
+          dest=tools/unity-runtime-smoke/Assets/Xybrid/Plugins/Linux/Notices
+          mkdir -p "$dest"
+          cp -R "$RUNNER_TEMP/unity-notices" "$dest/zzz"
+
       # Personal-license activation per GameCI v4: the .ulf is generated once by
       # Unity Hub and stored as UNITY_LICENSE, together with the account
       # email/password. Fork PRs carry no secrets, so this is skipped there
@@ -198,6 +220,7 @@ jobs:
           LOG="$RUNNER_TEMP/linux-il2cpp-player.log"
           ls -l "$PLAYER"
           test -x "$PLAYER"
+          diff -r "$RUNNER_TEMP/unity-notices" "${PLAYER%.x86_64}_Data/StreamingAssets/Xybrid/Notices/zzz"
           command -v xvfb-run
 
           set +e

@@ -9,11 +9,12 @@ Flutter SDK（`xybrid_flutter`）通过 FFI 提供到 Xybrid Rust 核心的 Dart
 
 - iOS 16.0+
 - macOS 14.0+，需 Apple Silicon
-- Android 9 / API 28+
+- Android 10 / API 29+
+- x86-64 上的 Linux 或 Windows。Windows 电脑需要最新的 [Visual C++ Redistributable（x64）](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
 
-预编译的原生库面向这些版本构建。0.16.0 之后的版本中，插件也会声明这些最低版本，因此目标版本更低的应用会在构建时失败。请提高应用的最低版本：
+插件会声明 Apple 和 Android 的最低版本，目标版本更低的应用会在构建时失败。
 
-- **Android**：在 `android/app/build.gradle.kts` 的 `defaultConfig` 中将 `minSdk` 设为 28 或更高。Flutter 的默认值 `flutter.minSdkVersion` 低于此值。
+- **Android**：在 `android/app/build.gradle.kts` 的 `defaultConfig` 中将 `minSdk` 设为 29 或更高。Flutter 的默认值 `flutter.minSdkVersion` 低于此值。
 - **iOS**：在 `ios/Podfile` 中设置 `platform :ios, '16.0'`，并在 Xcode 中将 Runner target 的 iOS Deployment Target 设为 16.0。
 - **macOS**：在 `macos/Podfile` 中设置 `platform :osx, '14.0'`，并在 Xcode 中将 Runner target 的 macOS Deployment Target 设为 14.0。
 
@@ -23,7 +24,7 @@ Flutter SDK（`xybrid_flutter`）通过 FFI 提供到 Xybrid Rust 核心的 Dart
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.25.1
+  xybrid_flutter: ^0.26.0
 ```
 
 ## 初始化
@@ -86,6 +87,23 @@ final result = await model.run(envelope);
 // 获取用于播放的 WAV 格式音频字节
 final wavBytes = result.audioAsWav(sampleRate: 24000);
 ```
+
+### Phonon 和 Kitten TTS 2
+
+请选择更新日志中明确支持 Phonon 的预编译插件。这些版本在 Android arm64、iOS arm64 真机与模拟器、Apple Silicon Mac 和 Linux x86-64-v3 上内置 ZZZ 引擎。Windows 和其他 Android ABI 的预编译插件不包含此引擎。Flutter 会将插件的 `NOTICES` 文件加入应用的许可证列表。
+
+```dart
+final model = await Xybrid.model('phonon-31m-en').load();
+try {
+  final audio = await model.run(XybridEnvelope.text('Hello from Xybrid.'));
+  final wav = audio.audioAsWav(sampleRate: 24000);
+  print(wav?.length);
+} finally {
+  await model.unload();
+}
+```
+
+使用 Kitten TTS 2 时，请通过 `await XybridModelLoader.fromDirectory(kittenDir).load()` 加载[已转换的本地模型目录](https://github.com/xybrid-ai/xybrid/tree/master/bindings/unity/Samples~/KittenTts)。两个模型都支持 `model.runTtsStreaming`。使用 CargoKit 从源码构建时仍需单独启用引擎。
 
 ## 语音转文字
 

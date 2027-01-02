@@ -121,10 +121,10 @@ Each badge links to its platform setup. See the full
 
 ```yaml
 dependencies:
-  xybrid_flutter: ^0.25.1
+  xybrid_flutter: ^0.26.0
 ```
 
-The plugin needs iOS 16.0, macOS 14.0 and Android 9 (API 28) or later; the [Flutter guide](https://docs.xybrid.dev/en/docs/sdks/flutter#requirements) shows how to raise your app's minimums.
+Target iOS 16.0, macOS 14.0 and Android 10 (API 29) or later. The [Flutter guide](https://docs.xybrid.dev/en/docs/sdks/flutter#requirements) shows how to raise your app's minimums.
 
 **Run a model:**
 
@@ -140,7 +140,7 @@ final result = await model.run(XybridEnvelope.text('Hello world'));
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.25.1")
+    implementation("ai.xybrid:xybrid-kotlin:0.26.0")
 }
 ```
 
@@ -172,7 +172,7 @@ val pcm = result.audioBytes // 24 kHz mono PCM16, little-endian
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.25.1")
+    .package(url: "https://github.com/xybrid-ai/xybrid.git", from: "0.26.0")
 ]
 ```
 
@@ -189,7 +189,7 @@ let result = try await model.runAsync(envelope: Envelope.text("Hello world"))
 **Install** in a React Native 0.76+ app with the New Architecture (or an Expo SDK 52+ development build):
 
 ```sh
-npm install @xybrid/react-native@0.25.1
+npm install @xybrid/react-native@0.26.0
 ```
 
 For bare React Native, run `cd ios && pod install`. For Expo, run `npx expo prebuild`; Expo Go cannot load the native module.
@@ -231,7 +231,7 @@ Or add `https://package.openupm.com` as a scoped registry for scope `ai.xybrid`.
 https://github.com/xybrid-ai/xybrid.git?path=/bindings/unity
 ```
 
-Native libraries download automatically on import. See the
+Native libraries download automatically on import. Set the Android player minimum to API 29 or later. See the
 [Unity SDK guide](https://docs.xybrid.dev/en/docs/sdks/unity) for details.
 
 **Run a model:**
@@ -248,7 +248,7 @@ var result = model.Run(Envelope.Text("Hello world"));
 
 ```toml
 [dependencies]
-xybrid = "0.25.1"
+xybrid = "0.26.0"
 ```
 
 **Run a model:**
@@ -390,16 +390,20 @@ feature ([`TranscribeCpp` template](docs/sdk/MODEL_METADATA.md#transcribecpp)).
 
 | Model | Registry IDs | Highlights |
 |-------|--------------|------------|
-| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | English, streaming, 38 voices; Android arm64 in the Kotlin and React Native SDKs; iOS in the Swift and React Native SDKs from 0.24.0 |
+| **Phonon 31M** · Gradium | [`phonon-31m-en`](https://www.xybrid.ai/models/phonon-31m-en) | English, streaming, 38 voices. See [supported SDKs and platforms](docs/sdk/PHONON.md#prebuilt-packages) |
 | **Kokoro 82M** · hexgrad | [`kokoro-82m`](https://www.xybrid.ai/models/kokoro-82m) | 24 American and British English voices; all platforms |
 | **NeuTTS Nano / Air** · Neuphonic | [`neutts-nano-q4`](https://www.xybrid.ai/models/neutts-nano-q4) · [`neutts-air-q4`](https://www.xybrid.ai/models/neutts-air-q4) | 120M and about 500M parameters; English, 6 and 2 preset voices |
-| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-6.8m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-4.5m-en-9voices`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) | **Non-commercial use only** (CC BY-NC 4.0); English, streaming, 38 voices (4.5M: 9 built-in voices); Android arm64 in the Kotlin and React Native SDKs; not in the registry yet |
+| **Phonon 13.3M / 6.8M / 4.5M** · Gradium | [`phonon-13.3m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-6.8m-en`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) · [`phonon-4.5m-en-9voices`](docs/sdk/PHONON.md#the-non-commercial-checkpoints) | **Non-commercial use only** (CC BY-NC 4.0). English, streaming, 38 voices (9 built-in voices for 4.5M). Requires ZZZ rc.11 or later. Load a converted bundle from Hugging Face ([13.3M](https://huggingface.co/xybrid-ai/Phonon-13.3M-EN), [6.8M](https://huggingface.co/xybrid-ai/Phonon-6.8M-EN), [4.5M](https://huggingface.co/xybrid-ai/Phonon-4.5M-EN-9Voices)) as a local model, or use its registry ID once listed. |
 
 Xybrid worked with Gradium to bring Phonon text-to-speech to Android. `phonon-31m-en` runs
 on-device in Kotlin and React Native apps on arm64 devices with Android 10 or later. From 0.24.0,
-it also runs in Swift and React Native apps on iOS devices and the arm64 iOS Simulator. The
-[Phonon guide](docs/sdk/PHONON.md) covers voices, streaming, the engine notices an iOS app must
-ship, and custom builds for macOS and Linux.
+the Swift package and matching React Native pod include the engine for iOS devices and
+the arm64 simulator. npm users need a published package at 0.24.0 or later.
+
+For Flutter, Unity, Python wheels and the CLI, choose a release that lists Phonon
+for [your platform](docs/sdk/PHONON.md#prebuilt-packages). Kitten TTS 2
+loads from a converted local directory. The [speech guide](docs/sdk/PHONON.md) covers
+model files, voices, streaming and the notices to keep with your app.
 
 ### Bring your own model
 

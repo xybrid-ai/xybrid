@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+* A missing ONNX Runtime no longer causes a panic on Android, Linux or Windows.
+  Running an ONNX model returns an error that names the file, the reason and
+  how to fix it.
+* ONNX models now work in Linux and Windows apps without extra setup. The plugin
+  bundles ONNX Runtime on x86-64, which adds 22 MB on Linux and 14 MB on
+  Windows. Windows PCs also need the latest Microsoft Visual C++
+  Redistributable. A mirror set with `XYBRID_PRECOMPILED_URL_PREFIX` must also
+  serve the ONNX Runtime file from v0.26.0.
+
+## 0.26.0
+
+* **Android now requires Android 10 (API 29).** Set `minSdk = 29` or higher
+  in your app's `android/app/build.gradle.kts`.
+* The precompiled plugin includes Phonon and Kitten TTS 2 on Android arm64,
+  iOS arm64 devices and simulators, macOS on Apple Silicon and Linux x86-64-v3.
+  Load `phonon-31m-en` from the registry or supply a converted Kitten directory.
+  The pub.dev package includes the engine's terms and notices in the app's
+  license registry.
+* On Linux and macOS desktop, `XybridModelLoader.fromHuggingFace` now finds
+  GGUF models in subfolders, downloads every part of a split model and
+  reports any missing parts.
+* On the same two platforms, the loader skips separate DFlash and MTP draft
+  files and rebuilds a cache containing the wrong or incomplete model.
+  The precompiled Android, iOS and Windows libraries omit Hugging Face loading.
+
 ## 0.25.1
 
 * Fixed in the native runtime: Qwen4 tool arguments that spell `<think>`,

@@ -1,6 +1,6 @@
 //! FFI and safe speech sessions for the pinned Phonon/Kitten zzz CPU engine.
 //!
-//! `libzzz_embed.a` is a prebuilt, privately staged static archive — see
+//! `libzzz_embed.a` (`zzz_embed.lib` on MSVC) is a prebuilt, privately staged static archive — see
 //! `build.rs`, `natives-manifest.json` and the crate README. This crate owns
 //! the FFI boundary and a thin safe surface: the safe types here are what
 //! downstream code (`xybrid-core`'s adapter, anything else that wants the
@@ -24,7 +24,7 @@
 //! # Public surface
 //!
 //! - `availability()` / `UnavailableReason` — whether this process can run
-//!   the linked engine (today only `UnsupportedCpu`, on Linux x86_64)
+//!   the linked engine (today only `UnsupportedCpu`, on Linux and Windows x86_64)
 //! - [`abi_version`] / [`supports_model`] — capability probes
 //! - [`EmbedOptions`] / [`KittenOptions`] / [`EmbedError`] / [`EmbedResult`]
 //!   — C-layout types with `Default`s mirroring the header's rules
@@ -230,6 +230,9 @@ const _: () = {
 #[cfg(any(feature = "bindings", test))]
 mod api;
 #[cfg(any(feature = "bindings", test))]
+// Only the x86-64 CPU probe has to support the pinned Bazel compiler's
+// unsafe CPUID intrinsic alongside newer compilers where it is safe.
+#[cfg_attr(target_arch = "x86_64", allow(unused_unsafe))]
 mod cpu;
 #[cfg(any(feature = "bindings", test))]
 mod session;

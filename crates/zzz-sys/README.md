@@ -11,8 +11,9 @@ and linker metadata.
 | Linux x86_64 | x86-64-v3 CPU, glibc 2.28+ |
 | iOS ARM64 device / simulator | iOS 16+ |
 | Linux ARM64 | baseline ARM64 CPU, glibc 2.28+ |
+| Windows x86_64 (MSVC) | x86-64-v3 CPU, Windows 10+ |
 
-On Linux x86_64, Rust checks the complete x86-64-v3 CPU feature set and
+On Linux and Windows x86_64, Rust checks the complete x86-64-v3 CPU feature set and
 OS-enabled AVX state before every engine FFI call, including capability
 probes and native defaults. Unsupported CPUs return ABI version `0`, report
 no supported models, and reject session work with a `LoadFailed` error naming
@@ -34,6 +35,43 @@ separately. The same verifier is included in the published crate as
 `zzz_pull.py`, beside `natives-manifest.json`; run it with
 `python3 <crate-directory>/zzz_pull.py --target <target>`. It works without this
 workspace and does not include the engine binary or private credentials.
+
+### Windows x86_64
+
+Use `x86_64-pc-windows-msvc` with the dynamic Microsoft C runtime. The archive
+includes `lib/zzz_embed.lib`. Cargo reads the verified system libraries
+(`ntdll`, `kernel32`, `msvcrt`) from its receipt. Give the thread opening the
+model at least 1 MiB of free stack. Keep the executable at its normal CPU
+baseline so the runtime can reject older processors safely.
+
+For a native test, use Python 3.13 or newer and Windows PowerShell. The
+verifier checks Windows access controls on the staging directories and files.
+Only the current user, SYSTEM and local Administrators may have access. Use
+a local NTFS directory with no junctions. With an authorized local archive
+and `Phonon-31m-en.gguf` in your profile's `.zzz/models` directory, run the
+following in PowerShell from the repository root.
+
+```powershell
+$env:XYBRID_ZZZ_PYTHON = (Get-Command python.exe).Source
+$env:XYBRID_ZZZ_PREBUILT_DIR = python -I tools/scripts/zzz_pull.py --target x86_64-pc-windows-msvc --archive $archive
+if ($LASTEXITCODE) { throw "Engine staging failed" }
+$env:ZZZ_REQUIRE_FIXTURES = "1"
+cargo test -p xybrid-sdk --features tts-zzz --test zzz_phonon zzz_phonon_31m_offline_dialogue -- --exact
+```
+
+For a private cross-build, stage the same archive on macOS or Linux and pass
+the resulting directory to Bazel. Use local execution with shared caches
+disabled. Keep the engine's fourteen notices with the application.
+
+```sh
+bazel build --config=windows-msvc -c opt --//:tts_zzz=true \
+  --repo_env=XYBRID_ZZZ_PREBUILT_DIR="$XYBRID_ZZZ_PREBUILT_DIR" \
+  --remote_executor= --remote_cache= --disk_cache= //crates/xybrid-bolt:xybrid_bolt_cdylib
+```
+
+Unity releases listing Windows speech include the MSVC engine. Windows
+CLI, Flutter and default source builds leave speech disabled.
+The GNU Windows target has no engine archive.
 
 ### Python and prebuilt directory selection
 
@@ -77,7 +115,7 @@ An enabled unsupported target still fails the build, even when an override is se
 
 ## Rust bindings
 
-`xybrid-zzz-sys` carries the ABI-1 FFI for `libzzz_embed.a` plus a thin safe
+`xybrid-zzz-sys` carries the ABI-1 FFI for `libzzz_embed.a` or `zzz_embed.lib` plus a thin safe
 surface (`PhononSession`, `KittenSession`, typed `ZzzError`s). Both share the
 same streaming, cancellation and ownership machinery. Default builds are a no-op shell;
 enabling `bindings` links the pinned slice for the build target through the
@@ -90,7 +128,7 @@ The `phonon-kitten-tts2` profile supplies exactly those two models in one
 archive and exposes only the `zzz_embed` API. Single-model archives export
 overlapping symbols and cannot be linked together. Staging verifies all 18
 payload files, the exact model/API declarations and the archive's SHA-256
-before either Cargo or Bazel links it. This SDK pins engine `v0.1.0-rc.11`
+before either Cargo or Bazel links it. This SDK pins engine `v0.1.0-rc.12`
 with receipt schema 5. The full `combined` engine is not accepted.
 
 Receipt schema 4 remains accepted only for the frozen `rc.8` release. The
@@ -98,12 +136,11 @@ current schema-5 pins require the immutable 14-file notice
 inventory, including runtime terms and upstream license texts. Each archive's
 manifest entry must pin the exact schema-5 `notice_files` map; the receipt map
 and every notice's bytes must match it before staging. Changing notice bytes
-requires a new receipt schema. All six current archives were independently
+requires a new receipt schema. All seven current archives were independently
 compared with their published counterparts and inspected, staged and reverified
-through the packaged helper. Pin adoption alone does not enable speech in
-standard SDK binaries or qualify installed SDK applications. Only the Android
-SDK's arm64-v8a library and, from 0.24.0, both slices of the iOS
-XCFramework opt in; see [Android SDK](#android-sdk) and
+through the packaged helper. Speech in a release requires an explicit Bazel flag and verification of
+the linked artifact. For the release matrix and consumer checks, see
+[SDK releases](#sdk-releases), [Android SDK](#android-sdk) and
 [iOS XCFramework](#ios-xcframework).
 
 ### Additional static platforms
@@ -135,43 +172,54 @@ verification, and any attempted new target row (including a malformed or
 duplicate pin) takes the verifier path. A selected target cannot silently omit
 the engine.
 
-Outside the Android SDK's arm64-v8a library and the release iOS XCFramework,
-native SDK Cargo/Bazel linking and installed SDK runtime qualification remain
-required. Pin adoption does not
-change defaults, activate standard binaries, or qualify minimum iOS/glibc
-execution. Offline tests use synthetic archives and notices; actual published
-archive staging was verified separately.
-
 `PhononSettings::default()` reads the linked engine's defaults. Temperature `0`
 selects the GGUF's default; a positive finite value overrides it. Seed `0` is
 valid. Omitting the voice lets the engine select a bundled voice; this surface
 does not load external voice files or clone voices. Keep mapped model files
 unchanged until all session/cancellation handles are gone.
 
+## SDK releases
+
+Through 0.25.1, the Android AAR and iOS XCFramework are the only standard
+packages with ZZZ. Release preparation now also builds speech into Flutter,
+Unity, Python wheels and the CLI. See the [platform matrix and installed-package
+tests](../../docs/sdk/PHONON.md). The default Cargo and Bazel builds still
+work without the private engine. On [Windows MSVC](#windows-x86_64), Unity
+ships speech. Linux arm64 supports custom speech builds only.
+
+`tools/scripts/zzz_release.py` builds the additional libraries and executables
+in the same two trusted jobs, after the AAR or XCFramework. The jobs delete
+staged inputs and verify the exact set of linked binaries before upload.
+The Python wheels and Unity bundles share a stripped desktop Bolt library.
+The separate packaging jobs verify all fourteen notices against the pins
+using the release Android zip. It holds the same notice set as every slice.
+They preserve those bytes in Flutter's `NOTICES`, Unity's
+`<platform>/Notices/zzz/`, Python's `xybrid/notices/zzz/` and the CLI's
+`.NOTICE` sidecar. The Unity player hook adds them to StreamingAssets.
+
 ## Android SDK
 
 The Android SDK (the `ai.xybrid:xybrid-kotlin` AAR, which React Native also
 uses) links the engine, as does the iOS XCFramework (see
 [iOS XCFramework](#ios-xcframework)). The AAR's release build
-passes `--//:tts_zzz=true` and stages only the pinned `aarch64-linux-android`
-slice, which is linked statically into the AAR's arm64-v8a
-`libxybrid_bolt.so` (Android 10, API 29, the AAR's floor). Flutter, Unity,
-Python and the CLI still ship without it.
+passes `--//:tts_zzz=true` and statically links the pinned
+`aarch64-linux-android` slice into its arm64-v8a `libxybrid_bolt.so`.
+All four Android SDKs require Android 10 (API 29) in the new release builds.
 
 - armeabi-v7a and x86_64 have no pinned slice. Under the flag they build
   without speech through `//bazel/zzz:android_without_slice`, so one flag-on
   AAR build covers every ABI. Every crate that forwards `tts-zzz` uses the same
   select with that group first; `tools/scripts/tests/test_zzz_feature_wiring.py`
-  checks this per platform. Any other target without a slice (Windows, macOS
+  checks this per platform. Any other target without a slice (Windows GNU, macOS
   x86_64, Linux musl, x86 Android) still fails as incompatible when the flag is
   set.
 - The flag is target-scoped (`scope = "target"`), so build tools in the exec
   configuration never select the engine. A Bazel build therefore resolves only
   its target platform's slice, not the build host's.
-- A custom flag-on `--config=android-arm64` build (the Flutter library or the
-  Unity plugin) links the same slice, but with the API-28 toolchain those
-  libraries use. The engine still needs Android 10, so such a build must not
-  claim a lower floor.
+- Flutter and Unity use `--config=android-arm64`, whose platform
+  `//bazel/toolchains/android:arm64_api29` selects the same API-29 toolchain
+  as the AAR and keeps llama.cpp static. Flutter uses shared libc++.
+  Unity links libc++ statically. Their other Bazel ABIs stay at API 28.
 - The fourteen notices travel in the AAR at `assets/xybrid/zzz/<path>`
   (`//bazel/zzz:notices.bzl`). Analysis fails unless the verified slice
   exports exactly those files. Android merges library assets into the APK, so
@@ -215,10 +263,19 @@ Python and the CLI still ship without it.
   memcpy, strlen, expf, ..., the libc canary still referenced, the notices
   byte-exact), and `//bazel/zzz/selftest:apple_selftest` proves the mechanism
   on a fake engine in build-apple.yml.
-- The other slices still link their archive as is: the Bazel macOS, Linux and
-  Linux ARM64 arms of `BUILD.bazel`, and every Cargo build (`build.rs` links
-  `static=zzz_embed`). Their bundled runtime can interpose on the host's libc
-  in the same way; isolating them is a follow-up.
+- `//bazel/zzz:macos_engine` uses the same Mach-O isolation with Apple's
+  tools on a Mac. `//bazel/zzz:linux_engine` and `:linux_arm64_engine` use
+  the ELF rule with the hermetic LLVM executables.
+- `//bazel/zzz:windows_engine` uses `llvm-objcopy` to rename every external
+  COFF definition outside the eight-function API, including weak aliases.
+  References between archive members follow the same rename. This keeps
+  engine code that requires x86-64-v3 out of DLL startup on older CPUs.
+  CI and release preparation check the final Unity DLL's Microsoft CRT
+  imports, including `memcpy`, `strlen` and `exp`.
+
+The desktop toolchains have synthetic self-tests under `//bazel/zzz/selftest`.
+Cargo's `build.rs` still links `static=zzz_embed` directly, so its bundled
+runtime can interpose on the host's libc.
 
 ## iOS XCFramework
 

@@ -22,8 +22,7 @@ This document provides a comprehensive reference for all feature flags, platform
 | Feature | Description | Enables |
 |---------|-------------|---------|
 | **default** | Default features | `ort-download` (llama.cpp opted into via `llm-llamacpp` or platform preset) |
-| **ort-download** | Download prebuilt ONNX Runtime binaries | `ort/download-binaries`, `ort/tls-native` |
-| **ort-dynamic** | Load ONNX Runtime .so at runtime | `ort/load-dynamic` |
+| **ort-download**, **ort-dynamic** | No effect, kept for compatibility, but enabling both is a compile error. The [target platform](#ort-loading-strategy) decides how ONNX Runtime is loaded | - |
 | **ort-coreml** | Links ONNX Runtime's Core ML execution provider (the SDK does not select it yet) | `ort/coreml` |
 | **candle** | Pure Rust ML framework — the SafeTensors Whisper path. **Opt-in only**: no `platform-*` preset enables it (`asr-whispercpp` / whisper.cpp is the shipped ASR backend). Android-compatible | `candle-core`, `candle-nn`, `candle-transformers`, `safetensors`, `byteorder`, `num-traits`, `rayon` |
 | **candle-hub** | Candle + HuggingFace Hub download support | `candle`, `hf-hub` (on rustls, no OpenSSL) |
@@ -125,7 +124,7 @@ Candle is **not** in any preset. It cost ~1.3 MiB stripped on the same Android p
 | **platform-android** | Android (all ABIs) | `ort-dynamic`, `llm-llamacpp-vision`, `asr-whispercpp` | On | whisper.cpp | Dynamic ORT loading for AAR distribution; whisper.cpp for Whisper ASR on the ggml llama.cpp already links (+0.2 MiB stripped); llama.cpp has runtime SIMD detection; mistral.rs causes SIGILL on devices without ARMv8.2-A FP16 |
 | **platform-ios** | iOS (arm64, simulator) | `ort-download`, `ort-coreml`, `llm-llamacpp-vision`, `asr-whispercpp` | On | whisper.cpp | Static ORT linking; ORT's Core ML execution provider is linked but the SDK does not select it; llama.cpp uses Metal on devices and CPU on the simulator |
 | **platform-macos** | macOS (arm64, x86_64) | `ort-download`, `ort-coreml`, `llm-llamacpp-vision`, `asr-whispercpp` | On | whisper.cpp | Same as iOS - unified Apple platform features |
-| **platform-desktop** | Linux, Windows | `ort-download`, `llm-llamacpp-vision`, `asr-whispercpp` | On | whisper.cpp | Static ORT linking; llama.cpp for LLM inference and whisper.cpp for ASR (unified across all platforms); on Linux set `XYBRID_LLAMA_CPP_VULKAN=1` for Vulkan-enabled custom builds |
+| **platform-desktop** | Linux, Windows | `ort-download`, `llm-llamacpp-vision`, `asr-whispercpp` | On | whisper.cpp | ORT loaded at run time; llama.cpp for LLM inference and whisper.cpp for ASR (unified across all platforms); on Linux set `XYBRID_LLAMA_CPP_VULKAN=1` for Vulkan-enabled custom builds |
 
 > **Note**: The CLI (`xybrid-cli`) adds `huggingface` to all its platform presets so `xybrid run --huggingface` works in release builds. SDK/FFI presets do not include `huggingface` by default — add it individually if needed.
 
@@ -273,12 +272,12 @@ This sweep was green on the `codex/vision-models-support` branch in 2026-05-23 (
 
 ONNX Runtime loading varies by platform:
 
-| Platform | Strategy | Feature | Environment Variable | Notes |
-|----------|----------|---------|---------------------|-------|
-| Desktop (Linux/Windows) | Download prebuilt | `ort-download` | - | Downloads ORT binaries at build time |
-| macOS | Download prebuilt | `ort-download` | - | Downloads ORT binaries at build time |
-| iOS | XCFramework | `ort-download` | `ORT_IOS_XCFWK_LOCATION` | Must point to `onnxruntime.xcframework` |
-| Android | Dynamic loading | `ort-dynamic` | - | Loads `libonnxruntime.so` from AAR at runtime |
+| Platform | Strategy | Environment Variable | Notes |
+|----------|----------|---------------------|-------|
+| Desktop (Linux/Windows) | Loaded at run time | `ORT_DYLIB_PATH` | See [where Xybrid looks for it](INSTALLATION.md#onnx-runtime-on-linux-and-windows) |
+| macOS | Linked | - | Downloads ORT binaries at build time |
+| iOS | Linked from an XCFramework | `ORT_IOS_XCFWK_LOCATION` | Must point to `onnxruntime.xcframework` |
+| Android | Loaded at run time | - | Loads `libonnxruntime.so` from the AAR |
 
 ### iOS XCFramework Setup
 

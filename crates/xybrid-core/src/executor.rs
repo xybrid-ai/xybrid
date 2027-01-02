@@ -1470,8 +1470,8 @@ mod tests {
         use tempfile::TempDir;
 
         // Executes an Onnx stage past the boundary check, which reaches real
-        // ort initialization — under load-dynamic a missing libonnxruntime
-        // panics inside ort, so skip on runners without the binary.
+        // ort initialization. Without ONNX Runtime the loader's error would
+        // stand in for the one under test, so skip there.
         if !crate::runtime_adapter::onnx::ort_runtime_available() {
             eprintln!("skipping: onnxruntime dylib not available in this environment");
             return;

@@ -222,7 +222,7 @@ def notice_entries():
 
 def aar_entries(speech=True):
     entries = {"AndroidManifest.xml": MANIFEST, "classes.jar": b"jar", "R.txt": b""}
-    entries[GATE.LLAMA_NOTICE] = GATE.LLAMA_NOTICE_SOURCE.read_bytes()
+    entries.update({name: source.read_bytes() for name, source in GATE.NATIVE_NOTICES.items()})
     entries[GATE.PROGUARD] = GATE.PROGUARD_SOURCE.read_bytes()
     entries.update(natives(speech))
     if speech:
@@ -232,7 +232,7 @@ def aar_entries(speech=True):
 
 def dist_entries():
     entries = natives(True, prefix="")
-    entries[GATE.LLAMA_NOTICE] = GATE.LLAMA_NOTICE_SOURCE.read_bytes()
+    entries.update({name: source.read_bytes() for name, source in GATE.NATIVE_NOTICES.items()})
     entries.update(notice_entries())
     return entries
 
@@ -299,6 +299,30 @@ class GateCase(unittest.TestCase):
 
 
 class AarTests(GateCase):
+    def test_onnxruntime_notices_match_upstream(self):
+        # Unmodified files from https://github.com/microsoft/onnxruntime/tree/v1.23.2
+        # Shared by the AAR, XCFramework and other packages that include ONNX Runtime.
+        pins = {
+            "LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+            "ThirdPartyNotices.txt": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc",
+        }
+        for filename, digest in pins.items():
+            name = "assets/xybrid/onnxruntime/" + filename
+            source = ROOT / "bindings/kotlin/src/main" / name
+            self.assertEqual(source, GATE.NATIVE_NOTICES[name])
+            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)
+
+    def test_onnxruntime_notices_required_with_and_without_speech(self):
+        for speech in (True, False):
+            for filename in ("LICENSE", "ThirdPartyNotices.txt"):
+                name = GATE.ORT_ROOT + filename
+                with self.subTest(speech=speech, filename=filename):
+                    entries = aar_entries(speech)
+                    del entries[name]
+                    self.assertFails(self.aar(entries, speech), name + ": missing native notice")
+                    entries[name] = b"edited"
+                    self.assertFails(self.aar(entries, speech), name + ": bytes differ")
+
     def test_speech_aar_passes_with_gnu_and_llvm_readelf(self):
         for readelf in ("readelf", "/opt/ndk/bin/llvm-readelf"):
             with self.subTest(readelf=readelf):
@@ -688,12 +712,27 @@ class StageGradleTests(GateCase):
         self.assertPasses(self.stage())
         expected = {f"libs/{abi}/{name}" for abi in GATE.ABIS for name in EXPECTED[abi]}
         expected |= {"src/main/" + GATE.NOTICE_ROOT + name for name in NOTICES}
-        expected.add("src/main/" + GATE.LLAMA_NOTICE)
+        expected.update("src/main/" + name for name in GATE.NATIVE_NOTICES)
         self.assertEqual(self.tree() - before, expected)
+        for name, source in GATE.NATIVE_NOTICES.items():
+            self.assertEqual((self.kotlin / "src/main" / name).read_bytes(), source.read_bytes())
         self.assertEqual((self.kotlin / "src/main/assets/xybrid/zzz/LICENSES/Zig-MIT.txt").read_bytes(),
                          NOTICES["LICENSES/Zig-MIT.txt"])
         self.assertEqual((self.kotlin / "libs/x86_64/libxybrid_bolt.so").read_bytes(),
                          dist_entries()["x86_64/libxybrid_bolt.so"])
+
+    def test_preexisting_ort_notices_must_match_before_staging(self):
+        directory = self.kotlin / "src/main" / GATE.ORT_ROOT
+        directory.mkdir(parents=True)
+        license_path = directory / "LICENSE"
+        license_path.write_bytes(b"wrong")
+        self.assertFails(self.stage(), "existing native notice differs")
+        self.assertFalse((self.kotlin / "libs/arm64-v8a").exists())
+        license_path.write_bytes(dist_entries()[GATE.ORT_ROOT + "LICENSE"])
+        (directory / "extra").write_bytes(b"extra")
+        self.assertFails(self.stage(), "src/main/assets: holds other assets")
+        (directory / "extra").unlink()
+        self.assertPasses(self.stage())
 
     def test_refuses_stale_natives(self):
         (self.kotlin / "libs/arm64-v8a").mkdir()
@@ -947,7 +986,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         return blocks, with_secrets[0]
 
     def assert_inputs_deleted_before_packaging(self, blocks, last_private_use):
-        delete = first(blocks, 'rm -rf "$RUNNER_TEMP"/zzz-*')
+        delete = first(blocks, "run: bash bazel/zzz/clean_engine_inputs.sh")
         self.assertIn("if: always()", blocks[delete])
         self.assertGreater(delete, last_private_use)
         # While the inputs exist, only checkout and the repository's own cache
@@ -1093,6 +1132,11 @@ class WorkflowHygieneTests(unittest.TestCase):
         self.assertIn("'!**.md'", on)
         for path in ("'vendor/llama-cpp'", "'crates/llama-cpp-sys/**'", "'.github/llamacpp-version.json'",
                      "'.bazelrc'", "'Cargo.lock'", "'bindings/kotlin/settings.gradle.kts'",
+                     "'bindings/kotlin/src/main/assets/xybrid/onnxruntime/**'",
+                     "'tools/scripts/zzz_release.py'", "'tools/scripts/check_speech.py'",
+                     "'tools/scripts/audit_windows_dll.py'", "'tools/scripts/pefile-requirements.txt'",
+                     "'bazel/toolchains/windows_msvc/**'",
+                     "'crates/xybrid-cli/**'", "'bindings/flutter/rust/**'",
                      "'bindings/kotlin/gradle/**'", "'crates/xybrid-core/src/runtime_adapter/zzz/**'",
                      "'tools/scripts/verify_android_jni.py'", "'tools/scripts/verify_unity_android_natives.py'"):
             self.assertIn(f"      - {path}\n", on)
@@ -1105,9 +1149,27 @@ class WorkflowHygieneTests(unittest.TestCase):
         blocks, stage = self.assert_single_token_step(text, speech, "ZZZ_CI_ENABLED")
         self.assertIn("if: env.ZZZ_CI_ENABLED == 'true'", blocks[stage])
         self.assertTrue(any("::notice" in block and "ZZZ_CI_ENABLED != 'true'" in block for block in blocks))
+        verify = first(blocks, "--verify-only")
+        for index in (stage, verify):
+            self.assertIn("for target in aarch64-linux-android x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do",
+                          blocks[index])
+        self.assertIn('XYBRID_ZZZ_PREBUILT_DIR="$RUNNER_TEMP/zzz-inputs/$target"', blocks[verify])
+        self.assertIn('python3 -I tools/scripts/zzz_pull.py --target "$target" --verify-only', blocks[verify])
         build = first(blocks, "bazelisk build")
         self.assertIn("--//:tts_zzz=true", blocks[build])
-        delete = self.assert_inputs_deleted_before_packaging(blocks, build)
+        sdk = first(blocks, "zzz_release.py build elf")
+        self.assertLess(build, sdk)
+        windows = first(blocks, 'zzz_release.py build windows "$RUNNER_TEMP/sdks-windows"')
+        self.assertLess(sdk, windows)
+        delete = self.assert_inputs_deleted_before_packaging(blocks, windows)
+        audit = first(blocks, 'zzz_release.py verify windows "$RUNNER_TEMP/sdks-windows"')
+        self.assertLess(delete, audit)
+        self.assertLess(blocks[audit].index("--require-hashes -r tools/scripts/pefile-requirements.txt"),
+                        blocks[audit].index("zzz_release.py verify windows"))
+        for block in blocks:
+            if "upload-artifact" in block:
+                self.assertNotIn("sdks-windows", block)
+        self.assertLess(delete, first(blocks, "check_speech.py --cli"))
         for needle in ("aar \"$RUNNER_TEMP/aars/default.aar\"", "--no-speech", "compare-imports",
                        "cmp -s", "::warning"):
             self.assertLess(build, first(blocks, needle))
@@ -1178,7 +1240,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         spec.loader.exec_module(ci_gate)
         read = [Path(GATE.__file__), Path(GATE.PULL.__file__), Path(GATE.API_LEVEL.__file__),
                 Path(GATE.JNI.__file__), Path(GATE.ELF.__file__), GATE.GGML_BZL, GATE.GLUE,
-                GATE.LLAMA_NOTICE_SOURCE, GATE.PROGUARD_SOURCE]
+                *GATE.NATIVE_NOTICES.values(), GATE.PROGUARD_SOURCE]
         for path in read:
             relative = path.resolve().relative_to(ROOT).as_posix()
             with self.subTest(path=relative):

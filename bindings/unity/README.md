@@ -42,7 +42,7 @@ Or edit `Packages/manifest.json` directly:
     }
   ],
   "dependencies": {
-    "ai.xybrid.sdk": "0.25.1"
+    "ai.xybrid.sdk": "0.26.0"
   }
 }
 ```
@@ -59,7 +59,7 @@ https://github.com/xybrid-ai/xybrid.git?path=/bindings/unity
 Pin a version by appending a tag:
 
 ```
-https://github.com/xybrid-ai/xybrid.git?path=/bindings/unity#v0.25.1
+https://github.com/xybrid-ai/xybrid.git?path=/bindings/unity#v0.26.0
 ```
 
 (**Window → Package Manager → + → Add package from git URL**, or add it under
@@ -100,6 +100,13 @@ To (re)download on demand, use the editor menu:
 Network access is required on first import; the libraries are cached in the
 project afterward. Add `Assets/Xybrid/Plugins/` to your VCS ignore list if you
 don't want the downloaded binaries committed.
+
+On all five platforms, the player build copies ONNX Runtime's MIT license and
+third-party notices to `StreamingAssets/Xybrid/Notices/onnxruntime/` when the
+native bundle includes them. For cached or locally staged libraries, check
+`Assets/Xybrid/Plugins/<platform>/Notices/onnxruntime/` before building.
+If either `LICENSE` or `ThirdPartyNotices.txt` is missing, add it there from
+the matching [ONNX Runtime release](https://github.com/microsoft/onnxruntime/releases).
 
 ## Quick Start
 
@@ -152,6 +159,31 @@ result.ThrowIfFailed();
 // result.AudioBytes holds raw PCM: 16-bit signed little-endian, 24 kHz mono for Kokoro
 Debug.Log($"Inference completed in {result.LatencyMs}ms");
 ```
+
+### Phonon and Kitten TTS 2
+
+Choose a release that lists Phonon in its Unity release notes.
+The native bundles include ZZZ on Android arm64-v8a, iOS
+arm64 devices, Apple Silicon Macs, Linux x86-64-v3 and Windows 10+
+x86-64-v3. Windows requires the x64 Visual C++ runtime. The SDK downloads
+the engine with the native plugin. Your first registry load downloads the
+Phonon model separately.
+
+```csharp
+using var loader = Xybrid.ModelLoader.FromRegistry("phonon-31m-en");
+using var model = loader.Load();
+byte[] pcm = model.RunTts("Hello from Xybrid.");
+```
+
+For Kitten TTS 2, replace the loader with
+`Xybrid.ModelLoader.FromDirectory(kittenDir)` and supply a
+[converted local bundle](https://github.com/xybrid-ai/xybrid/tree/master/bindings/unity/Samples~/KittenTts).
+Both models return mono 24 kHz PCM16 and support `RunTtsStreaming`. The player
+build copies the engine terms into `StreamingAssets/Xybrid/Notices/zzz/`.
+The Android x86_64 and armeabi-v7a packages omit ZZZ. On Windows,
+use a release that lists Windows speech. For offline use or if the registry
+does not yet offer the Windows variant, use `Xybrid.ModelLoader.FromDirectory`
+with the [Phonon GGUF and metadata](https://github.com/xybrid-ai/xybrid/blob/master/docs/sdk/PHONON.md#getting-phonon-31m-en).
 
 ### Phoneme Timings for Lip Sync
 
@@ -314,7 +346,7 @@ on an Apple Silicon Mac, not on an Intel Mac or when opened using Rosetta.
 **iOS:** the library is built for devices running iOS 16 or later, with no
 Simulator build. Set **Target minimum iOS Version** to 16.0 or later.
 
-**Android:** Unity 6.5 removed the x86_64 architecture
+**Android:** Set **Player Settings → Android → Minimum API Level** to **Android 10 (API 29)** or higher for all ABIs. Unity 6.5 removed the x86_64 architecture
 ([announcement](https://discussions.unity.com/t/planned-breaking-changes-in-unity-6-5-updated-2026-03-27/1694205)),
 and Unity 6.3 and 6.4 offer it only in projects that already target it
 ([Android Player settings](https://docs.unity3d.com/6000.4/Documentation/Manual/class-PlayerSettingsAndroid.html)).

@@ -1,8 +1,8 @@
 # Releasing @xybrid/react-native
 
-The npm package ships with every Xybrid release; there is no separate
-React Native release. This page covers what the pipeline does for it and the
-one-time setup it needs.
+Xybrid prepares the React Native package with each release. Staging and
+approval can lag the native SDKs. See [npm recovery](#retry-react-native-staging)
+for the interrupted 0.25.1 publication.
 
 ## What ships
 
@@ -21,7 +21,15 @@ version and the Kotlin SDK pin (`tools/scripts/version-sync.sh`).
 1. **`release-prep.yml`** builds the XCFramework, then the *Patch checksums*
    job writes its SHA-256 into both `Package.swift` and
    `bindings/react-native/package.json` (`scripts/pin-ios-checksum.sh`) and
-   pushes that to the release branch.
+   pushes that to the release branch. A separate simulator job applies the
+   same pins, packs the SDK, installs that tarball in an Expo app and checks
+   the notices, Phonon batch synthesis, streaming and cancellation. It also
+   tests SwiftPM against the same zip. The draft includes
+   `xybrid-react-native-<version>.tgz` and its `.sha256` file. Staging
+   verifies the archive's SHA-256, version, XCFramework checksum and Gradle
+   pin. It also packs the tagged sources in a temporary directory and compares
+   every file's path, mode and contents. Only the original simulator-tested
+   archive goes to npm.
 2. **`release-publish.yml`**, after the release PR merges:
    - `publish-release` checks the draft's zip against both pins at the merge
      commit and, on a mismatch, stops before the release or its tag goes
@@ -47,48 +55,70 @@ version and the Kotlin SDK pin (`tools/scripts/version-sync.sh`).
      (`gh workflow run verify-react-native-published.yml -f version=<version>`;
      the job summary prints it). It installs the npm package into the Expo
      app in `consumer-smoke/` and runs FunctionGemma on an Android emulator and
-     an iOS Simulator. It also runs weekly against `latest`.
+     an iOS Simulator, including iOS speech for 0.24.0 and later. It also
+     runs weekly against `latest`.
    - After the first stable release following a prerelease, remove `next` (`npm dist-tag rm @xybrid/react-native next`) or move it to that stable version so it cannot keep installing the old prerelease.
 
-If the Kotlin publication fails, read the `publish-kotlin` /
-`verify-kotlin-maven` logs, the deployment on
-[Sonatype](https://central.sonatype.com/publishing/deployments) and
-`docs/development/maven-distribution.md`. The preserved
-`xybrid-maven-v<version>.zip` release asset is the source of truth for
-recovery; never regenerate signatures once it exists. Once Maven Central serves
-the version, rerun the failed jobs in the original release run
-(`gh run rerun <run-id> --failed`), then approve the staged package on npm.
-This does not work for 0.25.0, whose jobs still publish to R2.
+## Retry React Native staging
 
-`publish-npm` is **off** until the repository variable `NPM_PUBLISH_ENABLED`
-is `true`.
+The [v0.25.1 staging job](https://github.com/xybrid-ai/xybrid/actions/runs/52392102360/job/162081455115)
+verified Maven Central and signed the provenance statement. npm then
+returned `E401` for the staging request. Signing provenance does not grant
+permission to stage a package. Check [npm access](#npm-access) first. For
+a failure in `publish-kotlin` or `verify-kotlin-maven`, follow the
+[Maven distribution guide](../../docs/development/maven-distribution.md).
+Keep the signed Maven release asset intact.
 
-## One-time setup
+Check npm's **Staged Packages** for this version before retrying. If a
+copy is awaiting approval, review that copy. Otherwise, once the recovery
+workflow is on `master`, run the following while v0.25.1 is the latest
+public stable release.
 
-1. **Own the `@xybrid` scope.** The package is `@xybrid/react-native`, so the
-   `xybrid` organization must exist on npmjs.com (Add Organization, free for
-   public packages) and the publishing account must be able to publish in it.
-   The CocoaPods pod stays `react-native-xybrid` (pod names cannot contain
-   `@` or `/`).
-2. **Stage-only token.** Until trusted publishing is configured, save a
-   stage-only granular token with write access to `@xybrid/react-native` as the
-   repository secret `NPM_TOKEN`. Set `NPM_PUBLISH_ENABLED=true`. The first
-   package version was published separately because npm cannot stage a package
-   that does not exist yet.
-3. **Trusted publishing (optional).** On npmjs.com → package → Settings →
-   Trusted publishing, add GitHub Actions: repository `xybrid-ai/xybrid`,
-   workflow `release-publish.yml`, with **stage-only** permission. Then delete
-   the `NPM_TOKEN` secret. Every later staging request authenticates with a
-   short-lived OIDC token and carries provenance.
+```sh
+gh workflow run release-publish.yml --ref master -f tag=v0.25.1 -F react_native_only=true
+```
 
-For each release, review the staged version in npmjs.com's **Staged Packages**
-tab and approve it with 2FA. The version and its `next` or `latest` tag become
-public only after approval. Staging requires npm CLI >= 11.15.0 and Node.js >=
-22.14.0; the release workflow installs npm 11 on Node 22.
+This mode accepts only the latest published stable tag on master's history.
+It requires `NPM_PUBLISH_ENABLED=true` and leaves other publishers off.
+For tags through v0.25.1 it packs the tagged sources. Later releases must
+supply the archive and SHA-256 saved by release preparation. SwiftPM and the
+Expo app install the public XCFramework and must pass the simulator checks.
+The staging job verifies the signed Kotlin bundle against the tag, matches
+the artifacts on Central and resolves the AAR with Gradle. The same full
+package comparison runs before staging. It skips a version already public
+on npm.
 
-If npm ever rejects the OIDC token of the merge (`pull_request`) run, use the
-same pattern as pub.dev: stage from a `workflow_dispatch` of
-`release-publish.yml` on the tag.
+A maintainer reviews the staged version and approves it on npmjs.com with
+2FA. After approval, qualify the published version on both platforms.
+
+```sh
+gh workflow run verify-react-native-published.yml -f version=0.25.1
+```
+
+## npm access
+
+The package must already exist in the `@xybrid` scope. Set the repository
+variable `NPM_PUBLISH_ENABLED=true`. Both staging jobs use Node 22 and npm
+11 with `id-token: write` for trusted publishing and provenance.
+
+- **Trusted publishing** is preferred. In the npm settings for
+  [@xybrid/react-native](https://www.npmjs.com/package/@xybrid/react-native),
+  authorize GitHub Actions for repository `xybrid-ai/xybrid`, workflow file
+  `release-publish.yml`, no environment, and **stage** permission. A package
+  maintainer can inspect the current configuration with
+  `npm trust list @xybrid/react-native`. For a package without a trusted
+  publisher, the equivalent setup command is below.
+
+  ```sh
+  npm trust github @xybrid/react-native --repo xybrid-ai/xybrid \
+    --file release-publish.yml --allow-stage-publish
+  ```
+
+- **Stage-only token** is the fallback. Use an unexpired granular token
+  scoped to this package in the repository secret `NPM_REACT_NATIVE_TOKEN`.
+  If absent, the workflow retains the shared `NPM_TOKEN` fallback used by
+  older releases. Check the other npm publishers before changing that
+  shared secret. Keep tokens out of logs and workflow inputs.
 
 ## Checking a release candidate by hand
 

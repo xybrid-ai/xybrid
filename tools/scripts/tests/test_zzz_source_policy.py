@@ -601,9 +601,14 @@ class ActualRepositoryMetadataTests(unittest.TestCase):
         generated = "bindings/python/xybrid/_bolt/__init__.py"
         self.assertIn(f'PACKAGE_VERSION = "{old}"', files[generated])
         modeled = canonical_bump(files, old, new)
+        # BoltFFI resolves the workspace during generation, before the final
+        # lockfile update. A stale path constraint breaks a minor bump here.
         files[generator] = (
             "import os, shutil\nfrom pathlib import Path\n"
-            f"shutil.copyfile(os.environ['BUMPED_BOLT'], Path(__file__).resolve().parents[2] / {generated!r})\n"
+            "root = Path(__file__).resolve().parents[2]\n"
+            f"if (root / 'crates/xybrid/Cargo.toml').read_text() != {modeled['crates/xybrid/Cargo.toml']!r}:\n"
+            "    raise SystemExit('stale xybrid-sdk pin at Python generation')\n"
+            f"shutil.copyfile(os.environ['BUMPED_BOLT'], root / {generated!r})\n"
         )
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -624,7 +629,6 @@ class ActualRepositoryMetadataTests(unittest.TestCase):
             release = runpy.run_path(str(ROOT / update))
             release_date = datetime.date.today().isoformat()
             with patch.dict(os.environ, repo.environment, clear=True):
-                release["bump_internal_pins"](checkout, new)
                 result = subprocess.run(
                     ["bash", str(checkout / sync), new], cwd=checkout,
                     env={**repo.environment, "PATH": f"{binary}{os.pathsep}{os.defpath}",

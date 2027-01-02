@@ -11,10 +11,14 @@ project(${PROJECT_NAME} LANGUAGES CXX)
 include("../cargokit/cmake/cargokit.cmake")
 apply_cargokit(${PROJECT_NAME} ../rust xybrid_flutter_ffi "")
 
+include("../cmake/onnxruntime.cmake")
+xybrid_onnxruntime(onnxruntime_library)
+
 # List of absolute paths to libraries that should be bundled with the plugin.
 # This list could contain prebuilt libraries, or libraries created by an
 # external build triggered from this build file.
 set(xybrid_flutter_bundled_libraries
   "${${PROJECT_NAME}_cargokit_lib}"
+  ${onnxruntime_library}
   PARENT_SCOPE
 )

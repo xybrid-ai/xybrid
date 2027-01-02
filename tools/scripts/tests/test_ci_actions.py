@@ -115,6 +115,12 @@ class SharedActionTests(unittest.TestCase):
             'run: cargo install boltffi_cli --version "$BOLTFFI_VERSION" --locked --force', action
         )
 
+    def test_flutter_codegen_replaces_a_binary_from_the_rust_cache(self):
+        workflow = (WORKFLOWS / "build-flutter.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "run: cargo install flutter_rust_bridge_codegen@${{ env.FRB_VERSION }} --force", workflow
+        )
+
     def test_setup_rust_saves_the_cache_only_on_master(self):
         action = (ACTIONS / "setup-rust" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/master' }}", action)

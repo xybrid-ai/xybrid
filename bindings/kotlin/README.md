@@ -12,7 +12,7 @@ Add to your `build.gradle.kts`:
 
 ```gradle
 dependencies {
-    implementation("ai.xybrid:xybrid-kotlin:0.25.1")
+    implementation("ai.xybrid:xybrid-kotlin:0.26.0")
 }
 ```
 
@@ -172,6 +172,10 @@ for example to show them beside your other open-source notices. The
 Apache-2.0 license in the published POM covers xybrid's own sources; the
 engine linked into arm64-v8a comes under those runtime terms and licenses
 instead.
+
+The Android zip and the AAR also carry ONNX Runtime's MIT license and
+third-party notices under `assets/xybrid/onnxruntime/`. Keep that directory
+in your app even when building without speech.
 
 ### Speech Recognition (ASR)
 

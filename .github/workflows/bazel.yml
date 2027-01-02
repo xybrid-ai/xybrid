@@ -68,6 +68,7 @@ on:
       - "integration-tests/**"
       - "xtask/**"
       - "bindings/flutter/rust/**"
+      - "bindings/flutter/cmake/**"
       - "bindings/godot/rust/Cargo.toml"
       - "tools/windows-smoke/**"
       - "bindings/unity/Runtime/Bolt/XybridBolt.cs"
@@ -187,31 +188,26 @@ jobs:
           bazelisk build --nobuild \
             //crates/... //bindings/... //macros/... //xtask/... //integration-tests/... //:llama
 
-      # Speech (--//:tts_zzz=true) ships in the Kotlin AAR's arm64-v8a slice
-      # only; see AGENTS.md. No secrets and no staged engine slice, so fork PRs
-      # run it too. The offline tests come first: ci.yml runs them only when
-      # tools/scripts/ changes, and a BUILD-only edit that desynchronises the
-      # per-crate selects compiles fine. The release gate's tests also read
+      # Check --//:tts_zzz=true without secrets or staged engine slices so
+      # forks can run it too. A BUILD-only edit that desynchronises the
+      # per-crate selects compiles fine. The offline tests also read
       # bazel/ggml/android.bzl (the arm64 inventory) and the speech marker's
       # Rust source, which a release depends on.
       #  (a) armeabi-v7a and x86_64 have no path to zzz-sys under the flag. The
-      #      same query on the windows cdylib must find one, so (a) cannot pass
+      #      same query on the Windows GNU cdylib must find one, so (a) cannot pass
       #      vacuously.
-      #  (b) the arm64 slice selects the engine, through the isolation of
-      #      //bazel/zzz:android_engine: without a staged slice its analysis
-      #      must fail with repositories.bzl's staging message, never drop
-      #      speech silently. The whole AAR fails the same way.
-      #  (c) an explicitly requested unsupported desktop target still fails as
-      #      incompatible, through zzz-sys.
-      #  (d) the engine isolation itself (bazel/zzz/isolate.bzl), on a fake
-      #      engine: the only thing this step builds, in seconds, with the NDK
-      #      the analysis above already fetched. It fails unless only the
-      #      zzz_embed_* API stays global and a library linked from it imports
-      #      memcpy, strlen and expf from bionic (bazel/zzz/selftest).
+      #  (b) the AAR, standalone Android arm64 libraries, and desktop
+      #      packages must each require their own isolated engine. Without
+      #      staged inputs, analysis fails with repositories.bzl's message.
+      #  (c) Windows GNU remains incompatible. Only the separate MSVC
+      #      platform has a pinned slice for Unity.
+      #  (d) isolate fake Android, Linux and Windows engines. Check host
+      #      imports in the Android and Windows links. The Apple toolchain
+      #      tests run in build-apple.
       # cquery, not query (see the ggml step below), and somepath to the exact
       # zzz-sys label: filter("zzz", ...) would also match the //:tts_zzz flag
       # and the //bazel/zzz settings.
-      - name: Speech reaches only the AAR's arm64 slice (analysis, isolation self-test)
+      - name: Verify speech dependencies and engine isolation
         run: |
           set -euo pipefail
           python3 -m unittest tools/scripts/tests/test_zzz_feature_wiring.py \
@@ -256,19 +252,42 @@ jobs:
             //bindings/kotlin:bolt_so_arm64-v8a
           expect_failure "The AAR must require the staged slice" \
             "Stage the pinned slice" -- //bindings/kotlin:xybrid_kotlin_aar
+          # Check each target separately. A single failing dependency in a
+          # multi-target build would mask a package that lost speech.
+          require_engine() {
+            local engine=$1 target=$2
+            shift 2
+            expect_failure "$target must select the isolated $engine engine" \
+              "Stage the pinned slice" "zzz_${engine}//:zzz" "//bazel/zzz:${engine}_engine" -- \
+              "$@" "$target"
+          }
+          bolt=//crates/xybrid-bolt:xybrid_bolt_cdylib
+          flutter=//bindings/flutter/rust:xybrid_flutter_ffi
+          cli=//crates/xybrid-cli:xybrid
+          for target in "$bolt" "${flutter}_cdylib"; do
+            require_engine android "$target" --config=android-arm64
+          done
+          for target in "$bolt" "${flutter}_cdylib" "$cli"; do
+            require_engine linux "$target" -c opt
+          done
+          # On Linux, macos-metal can fail toolchain resolution before Bazel reports the missing slice.
+          for target in "$bolt" "${flutter}_staticlib" "$cli"; do
+            require_engine macos "$target" --config=macos -c opt
+          done
           # (a)'s positive control, then (c)
           path=$(zzz_sys_path //crates/xybrid-bolt:xybrid_bolt_cdylib --config=windows)
           grep -q '^//crates/zzz-sys:xybrid_zzz_sys ' <<<"$path" || {
-            echo "::error::Positive control: the windows cdylib should reach zzz-sys under the flag"
+            echo "::error::Positive control: the Windows GNU cdylib should reach zzz-sys under the flag"
             exit 1
           }
-          expect_failure "An unsupported desktop target must be incompatible" \
+          expect_failure "Windows GNU must be incompatible with speech" \
             "is incompatible and cannot be built" "//crates/zzz-sys:xybrid_zzz_sys" -- \
             --config=windows //crates/xybrid-bolt:xybrid_bolt_cdylib
-          echo "Speech graph: arm64-v8a only, loud elsewhere ✅"
+          echo "Speech dependencies verified for Android, Linux, macOS and Windows GNU"
           # (d)
           bazelisk build --platforms=//bazel/ggml:android_arm64_cpu_variants //bazel/zzz/selftest
-          echo "Engine isolation self-test: only the zzz_embed_* API stays global ✅"
+          bazelisk build -c opt //bazel/zzz/selftest:linux_selftest //bazel/zzz/selftest:windows_selftest
+          cat bazel-bin/bazel/zzz/selftest/windows_selftest.txt
 
       # Every first-party Rust target must stamp the workspace version: without
       # `version = XYBRID_VERSION`, rules_rust sets CARGO_PKG_VERSION to its
@@ -395,6 +414,9 @@ jobs:
           MAX_GLIBC=$(strings "$BIN" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -1)
           echo "glibc floor: $MAX_GLIBC"
           [ "$(printf '%s\n' "$MAX_GLIBC" GLIBC_2.31 | sort -V | tail -1)" = "GLIBC_2.31" ] || { echo "glibc floor regressed above 2.31: $MAX_GLIBC"; exit 1; }
+          # The release ships ONNX Runtime with the CLI. Run a model with both.
+          python3 tools/scripts/stage_unity_desktop_ort.py linux "$RUNNER_TEMP/ort"
+          python3 tools/scripts/check_cli_onnx.py "$BIN" "$RUNNER_TEMP/ort/libonnxruntime.so"
           echo "linux CLI smoke: OK ✅"
 
       # Windows .exe payload gate (static half): verify the artifact is a real
@@ -480,9 +502,8 @@ jobs:
           bazelisk build --config=remote --config=android-x86_64 \
             //bindings/flutter/rust:xybrid_flutter_ffi_cdylib
 
-      # The Unity Android natives are otherwise built only by build-unity.yml,
-      # which runs after a release is tagged. Keep their static C++ runtime a
-      # standing gate: stage each ABI as the release does and run the verifier
+      # Unity release preparation uses these same targets with speech on arm64.
+      # Check their static C++ runtime by staging each ABI and running the verifier
       # (no libc++_shared.so, no C++ runtime imports or exports, bionic still
       # dynamic, 16 KB alignment). Same cache-shared Rust graph as above.
       - name: Build + verify Unity android natives on RBE (3 ABIs)
@@ -888,6 +909,12 @@ jobs:
     if: needs.bazel-windows-msvc.outputs.rbe == 'true'
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            bindings/flutter
+            integration-tests/fixtures/tts/fake
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bazel-xybrid-flutter-windows-msvc
@@ -930,6 +957,28 @@ jobs:
 
           Write-Host "windows-MSVC Flutter DLL smoke: OK"
 
+      # An app gets ONNX Runtime beside the DLL from windows/CMakeLists.txt. Run
+      # the same CMake function, then an ONNX model through the two files.
+      - name: Run an ONNX model from Dart
+        shell: bash
+        env:
+          XYBRID_CI: '1'
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/stage.cmake" <<'CMAKE'
+          include(bindings/flutter/cmake/onnxruntime.cmake)
+          xybrid_onnxruntime(library)
+          file(COPY "${library}" DESTINATION native)
+          CMAKE
+          cmake -P "$RUNNER_TEMP/stage.cmake"
+          XYBRID_FLUTTER_NATIVE_LIBRARY=$(cygpath -w "$PWD/native/xybrid_flutter_ffi.dll")
+          XYBRID_ONNX_MODEL=$(cygpath -w "$PWD/integration-tests/fixtures/tts/fake/with_duration")
+          export XYBRID_FLUTTER_NATIVE_LIBRARY XYBRID_ONNX_MODEL
+          # Not subosito/flutter-action: it needs unzip, which this runner lacks.
+          git clone --quiet --depth 1 --branch 3.35.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          cd bindings/flutter
+          "$RUNNER_TEMP/flutter/bin/flutter" test test/onnx_native_test.dart
+
   # The run-it half of the windows .exe gate: the linux job can build and
   # byte-inspect the PE but not execute it — a real Windows runner downloads
   # the RBE-built artifact and runs it. This is the only Windows machine in
@@ -942,6 +991,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tools/scripts
+            integration-tests/fixtures/tts/fake
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bazel-xybrid-windows-exe
@@ -951,9 +1006,12 @@ jobs:
         run: |
           ls -la xybrid.exe
           ./xybrid.exe --help
-          ./xybrid.exe --version || true
+          ./xybrid.exe --version
           grep -aq 'mtmd_' xybrid.exe || { echo "MISSING vision (mtmd) markers"; exit 1; }
           grep -aq 'huggingface\.co' xybrid.exe || { echo "MISSING huggingface support"; exit 1; }
+          # The release ships ONNX Runtime with the CLI. Run a model with both.
+          python tools/scripts/stage_unity_desktop_ort.py windows "$RUNNER_TEMP/ort"
+          python tools/scripts/check_cli_onnx.py xybrid.exe "$RUNNER_TEMP/ort/onnxruntime.dll"
           echo "windows .exe smoke: OK"
 
   # Run-it half of the windows bolt-DLL proof (Unity native): a real Windows

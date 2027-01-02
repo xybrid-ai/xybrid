@@ -20,7 +20,8 @@ NEW_TARGETS = {
     "aarch64-unknown-linux-gnu": "zzz_linux_arm64",
 }
 OLD_TARGETS = (
-    "aarch64-apple-darwin", "aarch64-linux-android", "x86_64-unknown-linux-gnu"
+    "aarch64-apple-darwin", "aarch64-linux-android", "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
 )
 
 
@@ -115,6 +116,15 @@ class ZzzPlatformTests(unittest.TestCase):
                 implementation(ctx)
             ctx.execute.assert_called_once()
 
+    def test_windows_links_the_msvc_import_libraries(self):
+        ctx = context("x86_64-pc-windows-msvc", [])
+        repository_source()["zzz_prebuilt_repository"](ctx)
+        self.assertEqual("zzz_embed.lib", ctx.symlink.call_args_list[0].args[1])
+        build = ctx.file.call_args.args[1]
+        self.assertIn('static_library = "zzz_embed.lib"', build)
+        for lib in ("ntdll", "kernel32", "msvcrt"):
+            self.assertIn(f"-defaultlib:{lib}.lib", build)
+
     def test_verified_new_targets_emit_only_the_contract_system_libraries(self):
         implementation = repository_source()["zzz_prebuilt_repository"]
         for target in NEW_TARGETS:
@@ -168,13 +178,15 @@ class ZzzPlatformTests(unittest.TestCase):
             "config_setting": lambda **kw: settings.update({kw["name"]: kw}),
             "selects": types.SimpleNamespace(config_setting_group=lambda **kw: groups.append(kw)),
             # The Android engine's isolation (test_zzz_isolation.py covers it).
-            "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [],
+            "exports_files": lambda *a, **kw: None, "COFF_TOOLS": [],
+            "zzz_isolated_engine": lambda **kw: None, "ZZZ_EMBED_API": [], "LINUX_ELF_TOOLS": [],
         }
         path = ROOT / "bazel/zzz/BUILD.bazel"
         exec(compile(path.read_text(), str(path), "exec"), namespace)
         platforms = {
             "ios_enabled": {"@platforms//os:ios", "@platforms//cpu:aarch64", "@build_bazel_apple_support//constraints:device"},
             "ios_sim_enabled": {"@platforms//os:ios", "@platforms//cpu:aarch64", "@build_bazel_apple_support//constraints:simulator"},
+            "windows_enabled": {"@platforms//os:windows", "@platforms//cpu:x86_64", "@llvm//constraints/windows/abi:msvc"},
             "linux_arm64_enabled": {"@platforms//os:linux", "@platforms//cpu:aarch64", "@rules_rs//rs/platforms/constraints:glibc"},
         }
         for expected, constraints in platforms.items():

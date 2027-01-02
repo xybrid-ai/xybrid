@@ -15,6 +15,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timestamps, on the CPU and without llama.cpp. Each request runs in one
   language, set by the bundle or the request.
 
+### Fixed
+
+- **A missing ONNX Runtime no longer crashes the process.** On Linux, Windows
+  and Android, running an ONNX model without a usable ONNX Runtime now returns
+  an error that names the file, the reason and how to fix it. Xybrid also finds
+  the library beside a plugin that contains it, not only beside the executable.
+  The Rust crate still does not include ONNX Runtime on Linux and Windows. See
+  [Installation](docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows).
+- **ONNX models work with the installed CLI on Linux and Windows.** Releases now
+  carry ONNX Runtime 1.23.2 for both, and the install scripts put it beside
+  `xybrid`. On Windows they also need the latest Microsoft Visual C++
+  Redistributable.
+- **Flutter apps on Linux and Windows run ONNX models without extra setup.** The
+  plugin bundles ONNX Runtime on x86-64, which adds 22 MB on Linux and 14 MB on
+  Windows. Windows PCs also need the latest Microsoft Visual C++
+  Redistributable.
+- `xybrid --version` prints the version.
+
+## [0.26.0] - 2026-12-31
+
+### Changed
+
+- **Flutter and Unity now require Android 10 (API 29).** Set Flutter's `minSdk`
+  and Unity's **Minimum API Level** to 29 or higher. The arm64-v8a speech
+  engine needs native thread-local storage. Other Android ABIs omit ZZZ.
+- Custom `tts-zzz` builds now pin engine `v0.1.0-rc.12`. Stage the
+  [slice for your target](crates/zzz-sys/README.md) again before rebuilding.
+
+### Added
+
+- **Phonon and Kitten TTS 2 in native releases.** Flutter and Unity get the
+  engine on Android arm64, iOS arm64, Apple Silicon Macs and Linux x86-64-v3.
+  Flutter also supports the arm64 iOS simulator. Unity adds Windows 10+
+  on x86-64-v3 CPUs. Before creating a draft, release preparation runs
+  Phonon through Unity C# against the Windows and Linux resolver bundles.
+- **First prebuilt Python wheels.** Download the matching CPython 3.10–3.14
+  wheel from the [GitHub release](https://github.com/xybrid-ai/xybrid/releases).
+  These wheels are unavailable on PyPI. They require macOS 14+ on Apple
+  Silicon or Linux x86_64 with glibc 2.28+.
+- The CLI and Python wheels include Phonon and Kitten TTS 2 on Apple Silicon
+  and Linux x86_64. The SDK offers no ZZZ speech on x86 CPUs below x86-64-v3.
+  Windows CLI and Flutter omit ZZZ. Kitten TTS 2 synthesis remains
+  unverified in the Flutter, Unity, CLI and Python packages. See the
+  [speech guide](docs/sdk/PHONON.md) for notices and the separate model bundle.
+- Release preparation checks the Swift package and installed React Native
+  tarball on the iOS simulator and preserves that tarball for npm staging.
+
+### Fixed
+
+- **Split GGUF models load straight from Hugging Face.** The SDK downloaded only
+  the first part of a model published in several files, such as
+  `ggml-org/Qwen4-35B-A3B-GGUF`. It now downloads every part, and names the
+  missing ones when a repository is incomplete. Models kept in a subfolder, such
+  as `unsloth/Qwen4-35B-A3B-GGUF`, are found too.
+- **Draft files are no longer mistaken for the model.** Loading from Hugging
+  Face skips separate DFlash and MTP files. A copy cached with the wrong or an
+  incomplete model is rebuilt on the next load.
+- **React Native reports why a stream failed.** When a stream was refused or
+  failed, for example for a language the model does not speak, the app got
+  `xybrid_cancelled` with "The run was cancelled". It now gets the real error
+  code and message, and `xybrid_cancelled` only when the app cancelled.
+- **A finished speech stream no longer cancels the token it was given.** Kotlin,
+  Swift, Unity and Python apps that pull a speech stream themselves found their
+  cancellation token cancelled once the stream had completed or failed, so the
+  next run with that token stopped at once. Closing a stream that is still
+  speaking still cancels it.
+
 ## [0.25.1] - 2026-12-28
 
 ### Changed

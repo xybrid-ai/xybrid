@@ -127,7 +127,7 @@ jobs:
       # runs third-party toolchains and actions.
       - name: Delete the staged engine inputs
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/zzz-*
+        run: bash bazel/zzz/clean_engine_inputs.sh
 
       - name: Gate the AAR (arm64-v8a speech, notices, API levels)
         run: |

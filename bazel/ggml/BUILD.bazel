@@ -13,8 +13,8 @@
 # The same platform sets the AAR arm64 slice's Android floor: it also carries
 # //bazel/toolchains/android:api29, so its whole closure (libxybrid_bolt.so,
 # the Rust staticlib, //:llama_android_dl) compiles and links with the API-29
-# NDK toolchain (@androidndk_api29, Android 10). Every other Android platform
-# keeps @androidndk at API 28.
+# NDK toolchain (@androidndk_api29, Android 10). Flutter and Unity arm64 use
+# //bazel/toolchains/android:arm64_api29 with the same API floor.
 exports_files(
     ["android_system_name.cmake"],
     visibility = ["//visibility:public"],
