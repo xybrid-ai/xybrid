@@ -141,6 +141,9 @@ supported with this template.
 Uncompressed files use less memory while loading, because a gzipped pack is
 unpacked in memory first.
 
+On 32-bit ARM Linux and Android the engine needs NEON, which Rust's `armv7`
+targets leave off: build with `-C target-feature=+neon`.
+
 ### `ZzzPhonon`
 
 Phonon speech from one GGUF through the opt-in `tts-zzz` CPU backend. The

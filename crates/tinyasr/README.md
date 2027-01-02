@@ -10,6 +10,9 @@ vendored for xybrid's opt-in `asr-tinyasr` feature. Applications use it through
   package on crates.io is GPL-3.0-or-later: do not depend on it or copy from it.
 - **Models:** not included. Xybrid loads the `.tzf` language packs and Silero
   VAD file that upstream publishes, either gzipped or uncompressed.
+- **32-bit ARM:** on Linux and Android the kernels are NEON assembly, and
+  Rust's `armv7` targets leave NEON off. Build those with
+  `-C target-feature=+neon`, or the assembler rejects the kernels.
 
 ## Updating
 
