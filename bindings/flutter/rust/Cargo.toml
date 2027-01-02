@@ -12,7 +12,7 @@ name = "xybrid_flutter_ffi"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-flutter_rust_bridge = "=2.11.1"
+flutter_rust_bridge = "=2.13.0"
 # Base dependencies - features selected via platform presets below
 xybrid-sdk = { path = "../../../crates/xybrid-sdk", default-features = false }
 xybrid-core = { path = "../../../crates/xybrid-core", default-features = false }
