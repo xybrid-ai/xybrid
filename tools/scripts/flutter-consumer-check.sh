@@ -76,6 +76,12 @@ if [[ "$1" == --linux-library ]]; then
 else
   ln -s "$input" "$assets"
 fi
+# The mirror also serves ONNX Runtime, from the release the plugin names.
+ort_release="$(sed -n 's/^  set(release \(v[^)]*\))$/\1/p' "$package/cmake/onnxruntime.cmake")"
+python3 "$repo/tools/scripts/stage_unity_desktop_ort.py" linux "$work/ort"
+mkdir -p "$work/serve/$ort_release"
+mv "$work/ort/libonnxruntime.so" \
+  "$work/serve/$ort_release/xybrid-$ort_release-linux-x86_64.libonnxruntime.so"
 
 start_server() {
   rm -f "$work/port"
@@ -147,6 +153,14 @@ check_build() {
 start_server
 check_build downloaded
 
+# Use the libraries installed in the app, including their load paths. No
+# native build or checkout dependency is available in this consumer.
+export XYBRID_FLUTTER_NATIVE_LIBRARY="$app/build/linux/x64/debug/bundle/lib/libxybrid_flutter_ffi.so"
+cp "$package"/test/{onnx,speech}_native_test.dart test/
+env -u ORT_DYLIB_PATH XYBRID_CI=1 \
+  XYBRID_ONNX_MODEL="$repo/integration-tests/fixtures/tts/fake/with_duration" \
+  flutter test test/onnx_native_test.dart
+
 if [[ -n "${XYBRID_SPEECH_ANDROID_ZIP:-}" ]]; then
   # Check what Flutter's LicenseRegistry actually ships in the built app.
   python3 - "$package/NOTICES" build/linux/x64/debug/bundle/data/flutter_assets/NOTICES.Z <<'PY'
@@ -158,11 +172,7 @@ licenses, app = map(Path, sys.argv[1:])
 if licenses.read_bytes() not in gzip.decompress(app.read_bytes()):
     raise SystemExit("The Flutter app is missing the plugin's native licenses")
 PY
-  # Use the library installed by cargokit in the app, including its load path.
-  # No native build or checkout dependency is available in this consumer.
-  export XYBRID_FLUTTER_NATIVE_LIBRARY="$app/build/linux/x64/debug/bundle/lib/libxybrid_flutter_ffi.so"
   python3 "$repo/tools/scripts/zzz_release.py" check-binary "$XYBRID_FLUTTER_NATIVE_LIBRARY"
-  cp "$package/test/speech_native_test.dart" test/
   XYBRID_CI=1 XYBRID_SPEECH=1 flutter test test/speech_native_test.dart --timeout 10m
 fi
 

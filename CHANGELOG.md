@@ -13,12 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Android, running an ONNX model without a usable ONNX Runtime now returns
   an error that names the file, the reason and how to fix it. Xybrid also finds
   the library beside a plugin that contains it, not only beside the executable.
-  The Rust crate and the Flutter desktop plugin still do not include ONNX
-  Runtime on Linux and Windows. See
+  The Rust crate still does not include ONNX Runtime on Linux and Windows. See
   [Installation](docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows).
 - **ONNX models work with the installed CLI on Linux and Windows.** Releases now
   carry ONNX Runtime 1.23.2 for both, and the install scripts put it beside
   `xybrid`. On Windows they also need the latest Microsoft Visual C++
+  Redistributable.
+- **Flutter apps on Linux and Windows run ONNX models without extra setup.** The
+  plugin bundles ONNX Runtime on x86-64, which adds 22 MB on Linux and 14 MB on
+  Windows. Windows PCs also need the latest Microsoft Visual C++
   Redistributable.
 - `xybrid --version` prints the version.
 

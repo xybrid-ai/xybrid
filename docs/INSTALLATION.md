@@ -40,20 +40,22 @@ On Linux and Windows, also download [ONNX Runtime](#onnx-runtime-on-linux-and-wi
 
 ONNX models such as `kokoro-82m` and `kitten-tts-nano-0.8` need ONNX Runtime
 1.23 or newer. GGUF and whisper.cpp models do not. The install scripts put it
-beside `xybrid`. The Rust crate, the Flutter plugin and a CLI built with Cargo
-do not include it.
+beside `xybrid`, and the Flutter plugin bundles it with x86-64 apps. The Rust
+crate and a CLI built with Cargo do not include it.
 
-To add it yourself, download version 1.23.2 from the
-[Releases](https://github.com/xybrid-ai/xybrid/releases) page and save it beside
-the executable under the name on the right:
+To add it yourself, download it from the
+[latest release](https://github.com/xybrid-ai/xybrid/releases/latest) and save it
+beside the executable under the name on the right:
 
 | Platform | Download | Save as |
 |----------|----------|---------|
 | Linux x86_64 | `xybrid-v*-linux-x86_64.libonnxruntime.so` | `libonnxruntime.so` |
 | Windows x86_64 | `xybrid-v*-windows-x86_64.onnxruntime.dll` | `onnxruntime.dll` |
 
-These are Microsoft's own builds. For Linux arm64, use
-[Microsoft's archive](https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2).
+These are Microsoft's own 1.23.2 builds. For Linux arm64, save
+`lib/libonnxruntime.so.1.23.2` from
+[Microsoft's archive](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-aarch64-1.23.2.tgz)
+as `libonnxruntime.so`.
 On Windows, ONNX Runtime also needs the latest
 [Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
@@ -61,7 +63,8 @@ Xybrid uses the first of these that applies:
 
 1. The file named by `ORT_DYLIB_PATH`.
 2. `libonnxruntime.so` or `onnxruntime.dll` beside the library that contains
-   Xybrid, such as a plugin, or else beside the executable.
+   Xybrid, such as a plugin, or else beside the executable. In a Flutter app,
+   the copy that the plugin bundles comes first.
 3. The system's library search path.
 
 In a Rust project, put the library in the folder that contains `.cargo` and add
@@ -462,7 +465,7 @@ xybrid cache clear kokoro-82m  # Clear specific model
 **Installed via script:**
 
 ```bash
-bin=$(command -v xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
+bin=$(which xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
 # Optionally remove cache
 rm -rf ~/.xybrid
 ```

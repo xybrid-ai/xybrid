@@ -38,21 +38,21 @@ sudo mv xybrid-v*-macos-arm64 /usr/local/bin/xybrid
 
 ## Linux 和 Windows 上的 ONNX Runtime
 
-`kokoro-82m`、`kitten-tts-nano-0.8` 等 ONNX 模型需要 ONNX Runtime 1.23 或更高版本，GGUF 和 whisper.cpp 模型不需要。安装脚本会将它放在 `xybrid` 旁边。Rust crate、Flutter 插件以及用 Cargo 构建的 CLI 不包含它。
+`kokoro-82m`、`kitten-tts-nano-0.8` 等 ONNX 模型需要 ONNX Runtime 1.23 或更高版本，GGUF 和 whisper.cpp 模型不需要。安装脚本会将它放在 `xybrid` 旁边，Flutter 插件会将它打包到 x86-64 应用中。Rust crate 和用 Cargo 构建的 CLI 不包含它。
 
-如需自行添加，请从 [Releases](https://github.com/xybrid-ai/xybrid/releases) 页面下载 1.23.2 版本，并按右栏的文件名保存在可执行文件旁边：
+如需自行添加，请从[最新发布版本](https://github.com/xybrid-ai/xybrid/releases/latest)下载，并按右栏的文件名保存在可执行文件旁边：
 
 | 平台 | 下载 | 另存为 |
 |------|------|--------|
 | Linux x86_64 | `xybrid-v*-linux-x86_64.libonnxruntime.so` | `libonnxruntime.so` |
 | Windows x86_64 | `xybrid-v*-windows-x86_64.onnxruntime.dll` | `onnxruntime.dll` |
 
-这些文件由微软构建。Linux arm64 请使用[微软的压缩包](https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2)。在 Windows 上，ONNX Runtime 还需要最新的 [Visual C++ Redistributable（x64）](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
+这些是微软构建的 1.23.2 版本。Linux arm64 请将[微软压缩包](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-aarch64-1.23.2.tgz)中的 `lib/libonnxruntime.so.1.23.2` 另存为 `libonnxruntime.so`。在 Windows 上，ONNX Runtime 还需要最新的 [Visual C++ Redistributable（x64）](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
 
 Xybrid 使用以下第一个适用的位置：
 
 1. `ORT_DYLIB_PATH` 指定的文件。
-2. 包含 Xybrid 的库（例如插件）旁边的 `libonnxruntime.so` 或 `onnxruntime.dll`，否则为可执行文件旁边的同名文件。
+2. 包含 Xybrid 的库（例如插件）旁边的 `libonnxruntime.so` 或 `onnxruntime.dll`，否则为可执行文件旁边的同名文件。在 Flutter 应用中，插件自带的副本优先。
 3. 系统的库搜索路径。
 
 在 Rust 项目中，请将库文件放在 `.cargo` 所在的文件夹中，并在 `.cargo/config.toml` 中添加以下内容，这样 `cargo run` 和 `cargo test` 都能找到它。在 Windows 上请使用 `onnxruntime.dll`：
@@ -362,7 +362,7 @@ xybrid cache clear kokoro-82m  # 清除指定模型
 **通过脚本安装：**
 
 ```bash
-bin=$(command -v xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
+bin=$(which xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
 # （可选）删除缓存
 rm -rf ~/.xybrid
 ```

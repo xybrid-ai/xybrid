@@ -68,7 +68,7 @@ The Windows and other Android packages omit the engine.
 
 The pub.dev package includes a generated `NOTICES` file that Flutter adds
 to the app's license registry. It includes the license and third-party notices
-for ONNX Runtime linked into the iOS and macOS libraries.
+for ONNX Runtime, which iOS, macOS, Linux and Windows apps contain.
 
 **Git installs** lack this file even when CargoKit downloads a precompiled
 library with ZZZ. Include the `NOTICES` from
@@ -542,7 +542,7 @@ Native ML runtimes are resolved automatically at build time:
 - **Android**: ONNX Runtime pulled from Maven Central (`com.microsoft.onnxruntime:onnxruntime-android`)
 - **iOS**: ONNX Runtime is part of the precompiled library, so nothing extra is downloaded or installed. (Monorepo source builds fetch an ONNX Runtime xcframework from HuggingFace into `~/.xybrid/cache/ort-ios/`; simulator source builds also need `xz`.)
 - **macOS**: ONNX Runtime is part of the precompiled library.
-- **Linux/Windows**: The plugin does not include ONNX Runtime yet. To run ONNX models, [install it yourself](https://github.com/xybrid-ai/xybrid/blob/master/docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows) and set `ORT_DYLIB_PATH`, or place the library beside the app's executable.
+- **Linux/Windows**: The first x86-64 build downloads Microsoft's ONNX Runtime and bundles it with the app (22 MB on Linux, 14 MB on Windows). Windows PCs also need the latest [Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
 CargoKit downloads the Rust library from the GitHub release matching your
 Flutter package version. It verifies the Ed25519 signature on the manifest
@@ -558,7 +558,9 @@ so a populated cache works offline after `flutter clean` or in another app.
 Entries unused for 90 days are removed. Set `XYBRID_PRECOMPILED_CACHE_DIR` to
 move the cache or set it to an empty value to disable it.
 `XYBRID_PRECOMPILED_URL_PREFIX` can point to a mirror with the same
-`v<version>/<asset>` layout and original signed files.
+`v<version>/<asset>` layout and original signed files. For Linux and Windows
+apps, the mirror also needs the ONNX Runtime file from release v0.26.0. These
+builds keep it in the same cache and do not remove it.
 
 Pass `-v` to Flutter, or open the native build log in Xcode or Android Studio,
 to see download progress and the source of the library:

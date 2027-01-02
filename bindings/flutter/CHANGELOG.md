@@ -4,8 +4,12 @@
 
 * A missing ONNX Runtime no longer causes a panic on Android, Linux or Windows.
   Running an ONNX model returns an error that names the file, the reason and
-  how to fix it. Linux and Windows apps still need to
-  [supply ONNX Runtime](https://github.com/xybrid-ai/xybrid/blob/master/docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows).
+  how to fix it.
+* ONNX models now work in Linux and Windows apps without extra setup. The plugin
+  bundles ONNX Runtime on x86-64, which adds 22 MB on Linux and 14 MB on
+  Windows. Windows PCs also need the latest Microsoft Visual C++
+  Redistributable. A mirror set with `XYBRID_PRECOMPILED_URL_PREFIX` must also
+  serve the ONNX Runtime file from v0.26.0.
 
 ## 0.26.0
 

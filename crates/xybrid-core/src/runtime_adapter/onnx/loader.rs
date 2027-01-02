@@ -17,7 +17,9 @@ use crate::runtime_adapter::{AdapterError, AdapterResult};
 ///
 /// 1. the path in `ORT_DYLIB_PATH`;
 /// 2. on Linux and Windows, `libonnxruntime.so` or `onnxruntime.dll` beside
-///    the library that contains xybrid, then beside the executable;
+///    the library that contains xybrid, then beside the executable. The copy
+///    that ships with the Flutter plugin, `libxybrid_onnxruntime.so` or
+///    `xybrid_onnxruntime.dll`, comes first in each folder;
 /// 3. the same file name on the system's library search path.
 ///
 /// An application that already loaded ONNX Runtime with `ort::init_from`, or
@@ -62,6 +64,16 @@ mod dynamic {
         "onnxruntime.dll"
     } else {
         "libonnxruntime.so"
+    };
+
+    /// The Flutter plugin's copy (bindings/flutter/cmake/onnxruntime.cmake).
+    /// Flutter puts every plugin's libraries in one folder, and another
+    /// plugin's [`LIBRARY`] can be too old or too new.
+    #[cfg(any(target_os = "linux", windows))]
+    const PLUGIN_LIBRARY: &str = if cfg!(windows) {
+        "xybrid_onnxruntime.dll"
+    } else {
+        "libxybrid_onnxruntime.so"
     };
 
     /// Opens the library and commits `ort`'s default environment.
@@ -110,7 +122,7 @@ mod dynamic {
         [module_path(), std::env::current_exe().ok()]
             .into_iter()
             .flatten()
-            .filter_map(|path| Some(path.parent()?.join(LIBRARY)))
+            .flat_map(|path| [PLUGIN_LIBRARY, LIBRARY].map(|name| path.with_file_name(name)))
             .find(|path| path.is_file())
     }
 
