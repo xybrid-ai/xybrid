@@ -5,7 +5,7 @@ vendored for xybrid's opt-in `asr-tinyasr` feature. Applications use it through
 `xybrid-sdk`, not directly.
 
 - **Source:** `src/` and `LICENSE` are unmodified copies from commit
-  `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` (2026-12-29).
+  `8fe38ebb62eb4a3e20956a19eebe41331d333bcf` (2027-01-02).
 - **License:** Apache-2.0, as upstream licenses that commit. The `tinyasr` 0.1.0
   package on crates.io is GPL-3.0-or-later: do not depend on it or copy from it.
 - **Models:** not included. Xybrid loads the `.tzf` language packs and Silero

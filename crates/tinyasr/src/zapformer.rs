@@ -23,7 +23,7 @@ fn softplus(x: f32) -> f32 {
 
 /// Swash(x) = 0.25 * softplus(4*x - 1.0) - 0.08 * x - 0.07831542175, in place.
 fn swash(x: &mut [f32]) {
-    #[cfg(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128")))]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
     let x = {
         let n = x.len() / 4 * 4;
         crate::kernels::swash4(&mut x[..n]);
@@ -34,7 +34,7 @@ fn swash(x: &mut [f32]) {
 
 /// SiLU(x) = x * sigmoid(x), in place.
 fn silu(x: &mut [f32]) {
-    #[cfg(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128")))]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
     let x = {
         let n = x.len() / 4 * 4;
         crate::kernels::silu4(&mut x[..n]);

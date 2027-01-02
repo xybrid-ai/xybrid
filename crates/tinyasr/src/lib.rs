@@ -60,6 +60,7 @@ mod pool;
 mod session;
 mod text;
 mod tinypar;
+pub mod tpnc;
 mod vad;
 mod zapformer;
 
@@ -78,12 +79,13 @@ pub const SAMPLE_RATE: u32 = 16_000;
 /// Beam width of the full-context pass unless the host sets one ([`Options::beam`], [`Transcription::new`]); 1 is greedy.
 pub const DEFAULT_BEAM: usize = 4;
 
-/// Version of the library (its API and the model files it reads: 10 recognizes in exactly one language,
-/// given to [`Session::new`] / [`Transcription::new`]; 9 added Zapformer `arch=1` + 2-layer causal gated
-/// Conv1d `dec_conv2_k` decoder support on top of v8's optional `tinypar` TPAR4 paragraph / line-break formatting,
-/// plus TZF7/6/5/4/3/2/1 and Silero VAD v5/v6); C: `tinyasr_version()`.
+/// Version of the library (its API and the model files it reads: 11 adds TZF8 with optional embedded `.tpnc`
+/// punctuation & capitalization models; 10 recognizes in exactly one language, given to [`Session::new`] /
+/// [`Transcription::new`]; 9 added Zapformer `arch=1` + 2-layer causal gated Conv1d `dec_conv2_k` decoder support
+/// on top of v8's optional `tinypar` TPAR4 paragraph / line-break formatting, plus TZF7/6/5/4/3/2/1 and Silero VAD
+/// v5/v6); C: `tinyasr_version()`.
 pub fn version() -> u32 {
-    10
+    11
 }
 
 /// The place of the one language to recognize in among a model's `codes`. `lang` is one of the codes (any case, `_` or
@@ -246,6 +248,11 @@ impl Models {
         (self.asr.chunk * 20) as u32
     }
 
+    /// Whether the loaded `.tzf` model embeds a `.tpnc` punctuation & capitalization model (TZF8).
+    pub fn has_pnc(&self) -> bool {
+        self.asr.has_pnc()
+    }
+
     /// P(the speaker has finished) at the end of `turn` (the audio since the last sentence end, with the pause); None
     /// without the head or for a turn too short to decode.
     fn eou(&self, turn: &[f32], lang: usize) -> Option<f32> {
@@ -278,6 +285,11 @@ mod tests {
     use super::one_lang;
 
     #[test]
+    fn library_version_is_11() {
+        assert_eq!(crate::version(), 11);
+    }
+
+    #[test]
     fn exactly_one_language() {
         let uz = ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"];
         // the model's own codes, each variant by itself
@@ -290,6 +302,16 @@ mod tests {
         // tinylid's plain code: the first variant
         assert_eq!(one_lang(&uz, "uz"), Ok(1));
         assert_eq!(one_lang(&["nl", "no-Bokmål", "no-Nynorsk"], "no"), Ok(1));
+        // English regional pack: plain "en" -> en-US (first), plus all regional variants
+        let en = ["en-US", "en-CA", "en-GB", "en-AU"];
+        assert_eq!(one_lang(&en, "en"), Ok(0));
+        assert_eq!(one_lang(&en, "en-US"), Ok(0));
+        assert_eq!(one_lang(&en, "en_us"), Ok(0));
+        assert_eq!(one_lang(&en, "en-CA"), Ok(1));
+        assert_eq!(one_lang(&en, "en-GB"), Ok(2));
+        assert_eq!(one_lang(&en, "en_gb"), Ok(2));
+        assert_eq!(one_lang(&en, "en-AU"), Ok(3));
+        assert!(one_lang(&en, "en-NZ").is_err());
         // also when the model has only one
         assert_eq!(one_lang(&["fa"], "fa"), Ok(0));
         assert!(one_lang(&["fa"], "").is_err());

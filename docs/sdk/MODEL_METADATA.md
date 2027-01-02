@@ -133,8 +133,9 @@ prebuilt SDKs do not include it.
 Pass a recording as an audio envelope. The CPU runtime returns punctuated text
 with segment and word timestamps in milliseconds from the beginning of the
 recording. Set the envelope's `language` metadata to choose another of the
-pack's languages. TinyASR does not detect the language, and a code the pack
-lacks is an error that lists the ones it has. Live transcription is not
+pack's languages. In a pack with regional variants, a plain code such as `en`
+selects the first one. TinyASR does not detect the language, and a code the
+pack lacks is an error that lists the ones it has. Live transcription is not
 supported with this template.
 
 Uncompressed files use less memory while loading, because a gzipped pack is

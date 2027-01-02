@@ -661,16 +661,18 @@ fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f32 {
 }
 
 /// Split a slice of `Word` into individual sentence slices (ending at sentence-terminal punctuation).
-/// Never splits before a word starting with a lowercase letter (e.g., after abbreviations like "т.е." or "e.g.").
+/// Never splits on `.` before a lowercase word (`e.g. foo`, `т.е. обычную`) or after honorific/title/initial
+/// abbreviations (`Dr. Smith`, `Prof. Pamela`, `Mrs. Craig`, `U.S. Army`, `J. K. Rowling`, `г. Москва`).
+/// Hard terminal marks (`?`, `!`, `。`, `？`, `！`, etc.) always split even before lowercase-initial brands (`Ready? iPhone sales rose.`).
 fn split_into_sentences(ws: Vec<Word>) -> Vec<Vec<Word>> {
     let words: Vec<Word> = ws.into_iter().filter(|w| w.text != "\n" && w.text != "\n\n").collect();
     let mut out = Vec::new();
     let mut cur = Vec::new();
     for i in 0..words.len() {
-        let ends = is_sent_end(&words[i].text);
-        let next_lower = words.get(i + 1).is_some_and(|nw| starts_lowercase(&nw.text));
+        let next = words.get(i + 1).map(|nw| nw.text.as_str());
+        let split = is_sentence_boundary(&words[i].text, next);
         cur.push(words[i].clone());
-        if ends && !next_lower {
+        if split {
             out.push(core::mem::take(&mut cur));
         }
     }
@@ -685,16 +687,86 @@ fn starts_lowercase(s: &str) -> bool {
     s.chars().find(|c| c.is_alphabetic()).is_some_and(|c| c.is_lowercase())
 }
 
-#[inline]
-fn is_sent_end(s: &str) -> bool {
-    let t = s.trim_end_matches(|c: char| matches!(c, '"' | '\'' | '»' | '”' | ')' | ']'));
+/// Whether `word` followed by optional `next` ends a sentence for paragraphing.
+fn is_sentence_boundary(word: &str, next: Option<&str>) -> bool {
+    let t = word.trim_end_matches(|c: char| matches!(c, '"' | '\'' | '»' | '”' | ')' | ']'));
     if t.ends_with("...") || t.ends_with('…') {
         return false;
     }
     let Some(c) = t.chars().last() else {
         return false;
     };
-    matches!(c, '.' | '!' | '?' | '。' | '？' | '！' | '؟' | '।' | '॥' | '។' | '៕' | '။' | '።' | '։' | '۔' | '།')
+    if matches!(c, '!' | '?' | '。' | '？' | '！' | '؟' | '।' | '॥' | '។' | '៕' | '။' | '።' | '։' | '۔' | '།') {
+        return true;
+    }
+    if c != '.' {
+        return false;
+    }
+    let Some(nw) = next else {
+        return true;
+    };
+    if starts_lowercase(nw) {
+        return false;
+    }
+    // If the period was closed by a quote/bracket (e.g. `said "U.S."`), allow sentence end.
+    let has_closing_quote = t.len() < word.len();
+    if has_closing_quote {
+        return true;
+    }
+    !is_non_terminal_abbrev(t, nw)
+}
+
+/// True when `tok` (ending with `.`) is an abbreviation that continues into `next` rather than ending a sentence.
+fn is_non_terminal_abbrev(tok: &str, next: &str) -> bool {
+    let clean = tok.trim_start_matches(|c: char| matches!(c, '"' | '\'' | '«' | '“' | '(' | '['));
+    let Some(stem) = clean.strip_suffix('.') else {
+        return false;
+    };
+    if stem.is_empty() {
+        return false;
+    }
+    // Single uppercase initial (e.g. "J. K. Rowling", "A. C. McCoy", "В. И. Ленин")
+    let mut chars = stem.chars();
+    if let (Some(first), None) = (chars.next(), chars.next()) {
+        if first.is_uppercase() {
+            return true;
+        }
+    }
+    let low = clean.to_lowercase();
+    // Honorifics, titles, address/reference prefixes that almost never end a sentence before a following word
+    if matches!(
+        low.as_str(),
+        "mr." | "mrs." | "ms." | "dr." | "prof." | "sr." | "jr." | "st." | "rev." | "gen." | "col." | "maj."
+            | "capt." | "lt." | "sgt." | "gov." | "sen." | "rep." | "pres." | "fr." | "mt." | "ft." | "vs."
+            | "no." | "fig." | "vol." | "ch." | "sec." | "art." | "dept." | "univ." | "approx." | "est."
+            | "e.g." | "i.e." | "etc."
+            | "г." | "ул." | "д." | "кв." | "просп." | "пр." | "им." | "св." | "акад." | "проф." | "тов."
+            | "гр." | "стр." | "рис." | "гл." | "см." | "др." | "т.е." | "т.д." | "т.п."
+            | "m." | "mme." | "mlle." | "hr." | "hrn." | "bzw." | "z.b." | "d.h." | "srta." | "sra." | "dra."
+    ) {
+        return true;
+    }
+    // Multi-dot initialisms like "U.S.", "U.K.", "U.S.A.", "Ph.D.", "a.m.", "p.m." before a modifier/noun
+    // (still allow sentence end before common clause starters like "He", "The", "Then", "In", "But", "However").
+    if stem.contains('.') {
+        let next_clean = next
+            .trim_matches(|c: char| !c.is_alphabetic())
+            .to_lowercase();
+        let clause_starter = matches!(
+            next_clean.as_str(),
+            "the" | "a" | "an" | "this" | "that" | "these" | "those" | "there" | "here"
+                | "he" | "she" | "it" | "they" | "we" | "you" | "i"
+                | "and" | "but" | "or" | "so" | "yet" | "however" | "then" | "after" | "before"
+                | "when" | "while" | "if" | "although" | "because" | "since" | "in" | "on" | "at" | "for"
+        );
+        return !clause_starter;
+    }
+    false
+}
+
+#[inline]
+fn is_sent_end(s: &str) -> bool {
+    is_sentence_boundary(s, None)
 }
 
 /// Join a slice of `Word` into plain sentence text for tinypar feature extraction.
@@ -1092,10 +1164,21 @@ mod tests {
             joined_batch.contains("если вы пользуетесь,"),
             "batch mode broke mid-sentence: {joined_batch}"
         );
-        // 3. Ellipsis and lowercase-after-dot must not split sentences
+        // 3. Ellipsis, lowercase-after-dot, and honorific/initial abbreviations must not split sentences
         assert!(!is_sent_end("ну..."));
         assert!(!is_sent_end("ну…"));
         let s = split_into_sentences(mk("Мы используем т.е. обычную модель. Затем переходим дальше."));
         assert_eq!(s.len(), 2);
+        let s_en = split_into_sentences(mk("Dr. Smith met Prof. Pamela and Mrs. Craig from the U.S. Army in St. Louis. Then J. K. Rowling spoke."));
+        assert_eq!(s_en.len(), 2, "abbreviation split bug: {:?}", s_en.iter().map(|v| join_words(v)).collect::<Vec<_>>());
+        // Multi-dot initialism at actual sentence end before a clause starter still splits cleanly
+        let s_us = split_into_sentences(mk("He moved to the U.S. Then he retired."));
+        assert_eq!(s_us.len(), 2);
+        // Hard terminal punctuation (? / !) splits even before lowercase-initial brands like iPhone / eBay
+        let s_brand = split_into_sentences(mk("Ready? iPhone sales rose. Wait! eBay launched too."));
+        assert_eq!(s_brand.len(), 4, "brand after ?/! bug: {:?}", s_brand.iter().map(|v| join_words(v)).collect::<Vec<_>>());
+        // Russian city/title abbreviations before capitalized proper nouns
+        let s_ru = split_into_sentences(mk("Конференция прошла в г. Москва под руководством проф. Иванова. Итоги подвели вечером."));
+        assert_eq!(s_ru.len(), 2);
     }
 }

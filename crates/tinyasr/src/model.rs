@@ -70,6 +70,7 @@ pub struct Tensors<'a> {
     t: BTreeMap<String, (Vec<usize>, TensorMeta)>,
     src: Source<'a>,
     pub pieces: Vec<String>,
+    pnc_slice: Option<(u64, usize)>, // TZF8: optional embedded TPNC1+TVOC blob (offset, length)
 }
 
 /// A tensor as stored: f32 values, or integer codes with one scale per `group` weights of a row (TZF2).
@@ -183,6 +184,13 @@ impl<'a> Cursor<'a> {
             Cursor::File(_, p, _) => *p,
         }
     }
+    fn remaining(&self) -> u64 {
+        match self {
+            Cursor::Bytes(b, p) => (b.len() - *p) as u64,
+            #[cfg(feature = "std")]
+            Cursor::File(_, p, len) => len - *p,
+        }
+    }
     fn read_exact(&mut self, dst: &mut [u8]) -> R<()> {
         match self {
             Cursor::Bytes(b, p) => {
@@ -288,17 +296,20 @@ impl<'a> Tensors<'a> {
     fn parse_cursor(mut r: Cursor<'a>) -> R<Tensors<'a>> {
         let mut magic = [0u8; 4];
         r.read_exact(&mut magic)?;
-        let (v2, v3) = match &magic {
-            b"TZF1" => (false, false),
-            b"TZF2" => (true, false),
+        let (v2, v3, v8) = match &magic {
+            b"TZF1" => (false, false, false),
+            b"TZF2" => (true, false, false),
             // TZF4 (tinyasr 4): TZF3 + lang_dec (a version 3 library refuses it); TZF5 (tinyasr 5): may set
             // "first_block_all" = 0, which a version 4 library would ignore and decode wrongly, so it refuses TZF5;
             // TZF6 (tinyasr 6): the writing rules "lang.K.units" / "lang.K.ends" / "lang.K.trim" (Chinese: one unit per
             // character, 。？！ end a sentence), which a version 5 library would ignore (a sentence as one word);
             // TZF7 (tinyasr 7): optional VAD speech thresholds "vad_on" / "vad_off" (e.g. Arabic: ultra-soft 0.10 / 0.06),
-            // which a version 6 library would ignore
-            b"TZF3" | b"TZF4" | b"TZF5" | b"TZF6" | b"TZF7" => (true, true),
-            _ => return Err("not a tinyasr model file (TZF1/TZF2/TZF3/TZF4/TZF5/TZF6/TZF7)"),
+            // which a version 6 library would ignore;
+            // TZF8 (tinyasr 11): TZF7 + optional embedded PnC (.tpnc) model right after `pieces`: `<u32 pnc_len>`
+            // followed by exact `pnc_len` bytes of a self-contained TPNC1+TVOC blob (or 0 / EOF if absent).
+            b"TZF3" | b"TZF4" | b"TZF5" | b"TZF6" | b"TZF7" => (true, true, false),
+            b"TZF8" => (true, true, true),
+            _ => return Err("not a tinyasr model file (TZF1/TZF2/TZF3/TZF4/TZF5/TZF6/TZF7/TZF8)"),
         };
         let mut cfg = BTreeMap::new();
         for _ in 0..r.u32()? {
@@ -348,7 +359,18 @@ impl<'a> Tensors<'a> {
             t.insert(k, (dims, TensorMeta::Int { bits, group, row, raw_off, raw_len, scale_off, scale_len, st }));
         }
         let pieces = (0..r.u32()?).map(|_| r.str()).collect::<R<Vec<_>>>()?;
-        Ok(Tensors { cfg, text, t, src: r.into_source(), pieces })
+        let mut pnc_slice = None;
+        if v8 {
+            let pnc_len = r.u32()?;
+            if pnc_len > 0 {
+                let off = r.skip(pnc_len)?;
+                pnc_slice = Some((off, pnc_len));
+            }
+            if r.remaining() != 0 {
+                return Err("model file: trailing bytes after TZF8 PnC section");
+            }
+        }
+        Ok(Tensors { cfg, text, t, src: r.into_source(), pieces, pnc_slice })
     }
 
     /// A setting, which must lie in lo..=hi.
@@ -479,7 +501,7 @@ fn swoosh_r(x: &mut [f32]) {
 
 /// softplus(v - shift) - 0.08 v - c, in place.
 fn swoosh(x: &mut [f32], shift: f32, c: f32) {
-    #[cfg(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128")))]
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
     let x = {
         let n = x.len() / 4 * 4;
         crate::kernels::swoosh4(&mut x[..n], shift, c);
@@ -1239,6 +1261,17 @@ impl Lstm {
     }
 }
 
+/// The decoder context before the first token: a zero row, as training pads it (`F.pad`).
+const NO_TOKEN: u32 = u32::MAX;
+
+fn start_context(context: usize) -> Vec<u32> {
+    let mut ctx = vec![NO_TOKEN; context];
+    if context > 0 {
+        ctx[context - 1] = 0;
+    }
+    ctx
+}
+
 /// The decoder's token embeddings (vocabulary x d): f32, or int8 rows with one scale each (as in the file).
 enum Emb {
     F32(Vec<f32>, usize),
@@ -1258,6 +1291,13 @@ impl Emb {
 
     /// Writes the embedding of token `id` into `out[..d]`.
     fn row_into(&self, id: u32, out: &mut [f32]) {
+        if id == NO_TOKEN {
+            let d = match self {
+                Emb::F32(_, d) | Emb::I8 { d, .. } => *d,
+            };
+            out[..d].fill(0.0);
+            return;
+        }
         let id = id as usize;
         match self {
             Emb::F32(v, d) => out[..*d].copy_from_slice(&v[id * d..(id + 1) * d]),
@@ -1324,6 +1364,7 @@ struct DecConv2 {
 
 pub struct Model {
     head: Option<Head>,
+    pub(crate) pnc: Option<crate::tpnc::Tpnc>,
     embed: Option<Embed>,
     stacks: Vec<Stack>,
     out_down: Vec<f32>,
@@ -1764,9 +1805,17 @@ impl Model {
             None
         };
         let head = Head::load(&mut w, enc_dim, dec_dim)?;
+        let pnc = match w.pnc_slice {
+            Some((off, len)) => {
+                let raw = w.src.read_slice(off, len)?;
+                Some(crate::tpnc::Tpnc::from_bytes(&raw)?)
+            }
+            None => None,
+        };
         let (vad_on, vad_off) = vad_thresholds(&w.text)?;
         Ok(Model {
             head,
+            pnc,
             embed,
             stacks,
             out_down,
@@ -2429,7 +2478,13 @@ impl Model {
         let search = || {
             if beam > 1 {
                 if let Some(dur) = &self.dur {
-                    return self.beam_tdt(dur, enc, te, lang, beam, ctx);
+                    let best = self.beam_tdt(dur, enc, te, lang, beam, ctx);
+                    // The beam compares whole texts. On a short or cut-off clip the words are spread over many
+                    // spellings, each less likely than writing nothing, so its best can be empty where most of the
+                    // probability is on words. Greedy is cheap next to the beam: its text stays if the beam lost most.
+                    let mut dec = Decoding::new(self, lang);
+                    let greedy = self.greedy_tdt(dur, enc, te, lang, &mut dec, 0);
+                    return if lost_text(&best, &greedy) { greedy } else { best };
                 }
                 let mut hyps = self.start_beam(lang);
                 self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx);
@@ -2438,7 +2493,12 @@ impl Model {
                         h.logp += cg.finalize(h.ctx);
                     }
                 }
-                return Model::best(&hyps);
+                let best = Model::best(&hyps);
+                // The one-token-per-frame RNN-T beam can end on the all-blank hypothesis for a whole sentence of
+                // fast speech (seen on 8-28 s pieces of dictation). Greedy is cheap: keep it when the beam lost most.
+                let mut dec = Decoding::new(self, lang);
+                let g = self.greedy(enc, te, lang, &mut dec, 0);
+                return if best.len() * 2 < g.len() { g } else { best };
             }
             let mut dec = Decoding::new(self, lang);
             self.greedy(enc, te, lang, &mut dec, 0)
@@ -2473,7 +2533,7 @@ impl Model {
             let mut last = vec![0.0; HEAD_K * d];
             last[(HEAD_K - n) * d..].copy_from_slice(&enc[(te - n) * d..te * d]);
             let ids: Vec<u32> = toks.iter().map(|t| t.id).filter(|&i| i != 12).collect();
-            let mut ctx = vec![0u32; self.context];
+            let mut ctx = start_context(self.context);
             ctx.extend(&ids);
             let mut y = self.decoder_y(&ctx);
             if let Some(l) = &self.lstm {  // hybrid decoder: + the LSTM output after [blank] + the text (eou_head.py)
@@ -2493,10 +2553,19 @@ impl Model {
         self.head.is_some()
     }
 
+    pub fn has_pnc(&self) -> bool {
+        self.pnc.is_some()
+    }
+
     pub fn stream(&self, lang: usize) -> Stream<'_> {
         Stream::new(self, lang)
     }
 
+}
+
+/// Whether a beam search wrote less than half the tokens greedy did.
+fn lost_text(beam: &[Token], greedy: &[Token]) -> bool {
+    beam.len() * 2 < greedy.len()
 }
 
 /// Decoder context (last `context` tokens) and its projected output.
@@ -2513,7 +2582,7 @@ pub struct Decoding {
 
 impl Decoding {
     fn new(m: &Model, lang: usize) -> Decoding {
-        let ctx = vec![0; m.context];
+        let ctx = start_context(m.context);
         let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
         let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
         if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
@@ -2641,7 +2710,7 @@ impl<'m> Stream<'m> {
         if let Some(z) = &m.zap {
             // Sliding causal chunked window for Zapformer live streaming (memory-bounded to ~left_context + chunk)
             let step = 2 * m.chunk;
-            let max_f = 2 * (m.left + m.chunk) + 16;
+            let max_f = 2 * (m.left + m.chunk) + 13; // whole chunks + the 13 frames the front end looks ahead
             if self.zap_feats.is_empty() {
                 self.zap_feats.extend_from_slice(&feats[..win * BINS]);
             } else {
@@ -2655,17 +2724,15 @@ impl<'m> Stream<'m> {
             let nf = self.zap_feats.len() / BINS;
             let (enc, te) = z.encode(&self.zap_feats, nf, &m.lang_vec[self.lang], m.chunk, m.left);
             let out_step = (m.chunk / 2).max(1);
-            let take = out_step.min(te);
-            if take == 0 {
+            let Some((start, end)) = zap_chunk_slice(te, out_step) else {
                 return Vec::new();
-            }
-            let off = (te - take) * z.enc_dim;
-            let slice = &enc[off..te * z.enc_dim];
+            };
+            let slice = &enc[start * z.enc_dim..end * z.enc_dim];
             if self.keep_enc {
                 self.enc.extend_from_slice(slice);
             }
             let frame0 = (self.chunks * out_step) as u32;
-            return m.greedy(slice, take, self.lang, &mut self.dec, frame0);
+            return m.greedy(slice, end - start, self.lang, &mut self.dec, frame0);
         }
         let Some(emb) = &m.embed else {
             return Vec::new();
@@ -2712,12 +2779,34 @@ fn vad_thresholds(text: &BTreeMap<String, String>) -> R<(f32, f32)> {
     Ok((vad_on, vad_off))
 }
 
+/// Output frame range `(start, end)` for a Zapformer live chunk, omitting the 2 trailing frames that belong
+/// to the next, unfinished chunk.
+fn zap_chunk_slice(te: usize, out_step: usize) -> Option<(usize, usize)> {
+    let take = out_step.min(te);
+    if take == 0 {
+        return None;
+    }
+    let end = te.saturating_sub(2).max(take);
+    Some((end - take, end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs.iter().map(|&(k, v)| (k.into(), v.into())).collect()
+    }
+
+    #[test]
+    fn beam_that_lost_most_text() {
+        let toks = |n: u32| (0..n).map(|id| Token { id, frame: id, logp: 0.0 }).collect::<Vec<_>>();
+        let lost = |beam, greedy| lost_text(&toks(beam), &toks(greedy));
+        assert!(lost(0, 1)); // nothing where greedy wrote a word
+        assert!(lost(1, 8)); // a lone quote mark for a sentence
+        assert!(!lost(4, 8));
+        assert!(!lost(8, 6)); // the beam's own text otherwise, also when shorter
+        assert!(!lost(0, 0));
     }
 
     #[test]
@@ -2762,5 +2851,82 @@ mod tests {
         bad.extend_from_slice(&0u32.to_le_bytes()); // tensors
         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
         assert!(Model::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn zap_chunk_slice_omits_two_unfinished_trailing_frames() {
+        assert_eq!(zap_chunk_slice(0, 8), None);
+        assert_eq!(zap_chunk_slice(1, 8), Some((0, 1)));
+        assert_eq!(zap_chunk_slice(2, 8), Some((0, 2)));
+        assert_eq!(zap_chunk_slice(10, 8), Some((0, 8)));
+        assert_eq!(zap_chunk_slice(18, 8), Some((8, 16)));
+    }
+
+    #[test]
+    fn start_context_pads_leading_slots_with_zero_embedding() {
+        assert_eq!(start_context(0), Vec::<u32>::new());
+        assert_eq!(start_context(1), vec![0]);
+        assert_eq!(start_context(2), vec![NO_TOKEN, 0]);
+        assert_eq!(start_context(3), vec![NO_TOKEN, NO_TOKEN, 0]);
+
+        let f32_emb = Emb::F32(vec![1.0, 2.0, 3.0, 4.0], 2);
+        let mut out = vec![9.0, 9.0, 9.0];
+        f32_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0, 9.0]);
+        assert_eq!(f32_emb.row(0), vec![1.0, 2.0]);
+
+        let i8_emb = Emb::I8 { q: vec![2, -4, 6, 8], s: vec![0.5, 1.0], d: 2 };
+        let mut out = vec![7.0, 7.0];
+        i8_emb.row_into(NO_TOKEN, &mut out);
+        assert_eq!(out, vec![0.0, 0.0]);
+        assert_eq!(i8_emb.row(0), vec![1.0, -2.0]);
+    }
+
+    #[test]
+    fn tzf8_rejects_corrupt_and_trailing_bytes() {
+        let mk_tzf8_base = || {
+            let mut b = b"TZF8".to_vec();
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 cfg
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 text
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 tensors
+            b.extend_from_slice(&0u32.to_le_bytes()); // 0 pieces
+            b
+        };
+        // Truncated right after pieces (missing 4-byte pnc_len) -> Err (never silently drop PnC)
+        let b0 = mk_tzf8_base();
+        assert!(Tensors::parse(&b0).is_err());
+
+        // Zero-length PnC section -> Tensors::parse succeeds with pnc_slice = None
+        let mut b_zero = mk_tzf8_base();
+        b_zero.extend_from_slice(&0u32.to_le_bytes());
+        let tz = Tensors::parse(&b_zero).expect("TZF8 with pnc_len=0 parses");
+        assert!(tz.pnc_slice.is_none());
+
+        // Truncated length header (2 bytes instead of 4) -> Err
+        let mut b_short_len = mk_tzf8_base();
+        b_short_len.extend_from_slice(&[1, 2]);
+        assert!(Tensors::parse(&b_short_len).is_err());
+
+        // Truncated PnC payload -> Err
+        let mut b_trunc = mk_tzf8_base();
+        b_trunc.extend_from_slice(&100u32.to_le_bytes());
+        b_trunc.extend_from_slice(&[0u8; 20]);
+        assert!(Tensors::parse(&b_trunc).is_err());
+
+        // Extra garbage byte after PnC payload -> Err
+        let mut b_extra = mk_tzf8_base();
+        b_extra.extend_from_slice(&4u32.to_le_bytes());
+        b_extra.extend_from_slice(b"TPNC");
+        b_extra.push(0xFF);
+        assert!(Tensors::parse(&b_extra).is_err());
+
+        // Exact PnC slice -> Tensors::parse records exact (off, len), Model::from_bytes rejects invalid TPNC
+        let mut b_exact = mk_tzf8_base();
+        let expect_off = (b_exact.len() + 4) as u64;
+        b_exact.extend_from_slice(&8u32.to_le_bytes());
+        b_exact.extend_from_slice(b"TPNC1\0\0\0");
+        let te = Tensors::parse(&b_exact).expect("TZF8 with exact pnc_slice parses");
+        assert_eq!(te.pnc_slice, Some((expect_off, 8)));
+        assert!(Model::from_bytes(&b_exact).is_err());
     }
 }
