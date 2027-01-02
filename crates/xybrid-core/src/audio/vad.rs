@@ -36,6 +36,8 @@ use ort::value::Value;
 use std::path::Path;
 use thiserror::Error;
 
+use crate::runtime_adapter::onnx::session_builder;
+
 /// VAD-specific errors.
 #[derive(Error, Debug)]
 pub enum VadError {
@@ -255,10 +257,8 @@ impl VadSession {
             )));
         }
 
-        let session = Session::builder()
-            .map_err(|e| {
-                VadError::ModelLoadError(format!("Failed to create session builder: {}", e))
-            })?
+        let session = session_builder()
+            .map_err(|e| VadError::ModelLoadError(e.to_string()))?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| {
                 VadError::ModelLoadError(format!("Failed to set optimization level: {}", e))

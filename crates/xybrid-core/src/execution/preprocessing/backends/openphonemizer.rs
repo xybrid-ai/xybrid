@@ -16,7 +16,7 @@ use ort::value::Tensor;
 use regex::Regex;
 
 use crate::execution::types::ExecutorResult;
-use crate::runtime_adapter::AdapterError;
+use crate::runtime_adapter::{onnx::session_builder, AdapterError};
 
 use super::PhonemizerBackend;
 
@@ -181,8 +181,8 @@ impl OpenPhonemizerBackend {
         }
 
         let dictionary = Self::load_dictionary(&dict_path)?;
-        let session = Session::builder()
-            .map_err(|e| format!("Failed to create ONNX session builder: {e}"))?
+        let session = session_builder()
+            .map_err(|e| e.to_string())?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| format!("Failed to set optimization level: {e}"))?
             .commit_from_file(&model_path)

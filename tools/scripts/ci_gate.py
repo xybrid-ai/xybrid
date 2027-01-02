@@ -74,8 +74,10 @@ PATH_FILTERS = {
     # The suite exports manual observations to a local receiver, so it also
     # covers the facade those handles wrap, and runs the shared observability
     # scenario (tools/scripts/observability_capture/) end to end, so it also
-    # covers the SDK and the observability crate that export it.
-    "python_sdk": r"^(bindings/python/|tools/scripts/(gen_python_bolt\.py|build-python-bolt\.sh)$|tools/scripts/observability_capture/|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|crates/xybrid-sdk/|crates/xybrid-observability/)",
+    # covers the SDK and the observability crate that export it. It is also the
+    # one job that runs xybrid as a plugin, so it checks that the loader finds
+    # an ONNX Runtime beside the library.
+    "python_sdk": r"^(bindings/python/|crates/xybrid-core/src/runtime_adapter/onnx/loader\.rs$|tools/scripts/(gen_python_bolt\.py|build-python-bolt\.sh)$|tools/scripts/observability_capture/|crates/xybrid-bolt/|crates/xybrid-ffi-facade/|crates/xybrid-sdk/|crates/xybrid-observability/)",
     # The Web SDK job lints, tests and packs bindings/web with its sibling
     # @xybrid/observability, and has Bazel build //bindings/web/runtime:runtime
     # for CPU and WebGPU: xybrid-llama over llama-cpp-sys and the pinned

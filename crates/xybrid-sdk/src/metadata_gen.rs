@@ -1136,8 +1136,16 @@ pub(crate) struct TensorInfo {
 #[cfg(feature = "onnx-inspect")]
 fn inspect_onnx_model(path: &Path) -> Option<OnnxInfo> {
     use ort::session::Session;
+    use xybrid_core::runtime_adapter::onnx::ensure_onnx_runtime;
 
-    let session = match Session::builder().and_then(|b| b.commit_from_file(path)) {
+    let session = ensure_onnx_runtime()
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            Session::builder()
+                .and_then(|b| b.commit_from_file(path))
+                .map_err(|e| e.to_string())
+        });
+    let session = match session {
         Ok(s) => s,
         Err(e) => {
             log::warn!(

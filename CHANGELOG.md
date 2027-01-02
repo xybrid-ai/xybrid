@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A missing ONNX Runtime no longer crashes the process.** On Linux, Windows
+  and Android, running an ONNX model without a usable ONNX Runtime now returns
+  an error that names the file, the reason and how to fix it. Xybrid also finds
+  the library beside a plugin that contains it, not only beside the executable.
+  The CLI, the Rust crate and the Flutter desktop plugin still do not include
+  ONNX Runtime on Linux and Windows. See
+  [Installation](docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows).
+
 ## [0.26.0] - 2026-12-31
 
 ### Changed

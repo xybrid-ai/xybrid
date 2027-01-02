@@ -541,7 +541,8 @@ Native ML runtimes are resolved automatically at build time:
 
 - **Android**: ONNX Runtime pulled from Maven Central (`com.microsoft.onnxruntime:onnxruntime-android`)
 - **iOS**: ONNX Runtime is part of the precompiled library, so nothing extra is downloaded or installed. (Monorepo source builds fetch an ONNX Runtime xcframework from HuggingFace into `~/.xybrid/cache/ort-ios/`; simulator source builds also need `xz`.)
-- **macOS/Linux/Windows**: ONNX Runtime downloaded by the `ort` Rust crate at compile time
+- **macOS**: ONNX Runtime is part of the precompiled library.
+- **Linux/Windows**: The plugin does not include ONNX Runtime yet. To run ONNX models, [install it yourself](https://github.com/xybrid-ai/xybrid/blob/master/docs/INSTALLATION.md#onnx-runtime-on-linux-and-windows) and set `ORT_DYLIB_PATH`, or place the library beside the app's executable.
 
 CargoKit downloads the Rust library from the GitHub release matching your
 Flutter package version. It verifies the Ed25519 signature on the manifest

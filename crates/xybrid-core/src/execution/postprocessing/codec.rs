@@ -12,7 +12,7 @@ use ort::session::Session;
 use ort::value::Value;
 
 use crate::execution::types::ExecutorResult;
-use crate::runtime_adapter::AdapterError;
+use crate::runtime_adapter::{onnx::session_builder, AdapterError};
 
 /// Extract integer speech token IDs from LLM output text using a regex pattern.
 ///
@@ -47,8 +47,7 @@ pub fn extract_speech_tokens(text: &str, token_pattern: &str) -> ExecutorResult<
 
 /// Create an ONNX codec decoder session from a model file.
 pub fn create_codec_session(decoder_model_path: &Path) -> ExecutorResult<Session> {
-    Session::builder()
-        .map_err(|e| AdapterError::RuntimeError(format!("ONNX session builder failed: {}", e)))?
+    session_builder()?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| AdapterError::RuntimeError(format!("Set optimization level failed: {}", e)))?
         .commit_from_file(decoder_model_path)
