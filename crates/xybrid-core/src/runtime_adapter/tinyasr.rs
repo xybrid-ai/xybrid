@@ -21,12 +21,13 @@ use crate::ir::{
 };
 use crate::runtime_adapter::{AdapterError, AdapterResult, ModelRuntime};
 
-/// Upstream measured no gain past four threads, and slower runs once little
-/// cores join in.
+/// Upstream advises one thread per fast core, since slower cores hold the others
+/// back. It measured twice the speed with four on an Apple M5 Pro, and no gain
+/// past two on a Snapdragon 8 Elite.
 const MAX_THREADS: usize = 4;
 
-/// Largest file a gzipped model may expand to. Published packs expand to about
-/// 45 MB; the cap stops a corrupt or hostile file from exhausting memory.
+/// Largest file a gzipped model may expand to. Published packs expand to at most
+/// 50 MB; the cap stops a corrupt or hostile file from exhausting memory.
 const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
