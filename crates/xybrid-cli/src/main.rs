@@ -61,7 +61,7 @@ use xybrid_sdk::SdkError;
 
 /// Xybrid CLI - Hybrid Cloud-Edge AI Inference Pipeline Runner
 #[derive(Parser)]
-#[command(name = "xybrid")]
+#[command(name = "xybrid", version)]
 #[command(about = "Xybrid CLI - Run hybrid cloud-edge AI inference pipelines", long_about = None)]
 struct Cli {
     /// Platform API key for cloud access (does not enable observability by

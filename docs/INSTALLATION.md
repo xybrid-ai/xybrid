@@ -34,25 +34,27 @@ chmod +x xybrid-v*-macos-arm64
 sudo mv xybrid-v*-macos-arm64 /usr/local/bin/xybrid
 ```
 
+On Linux and Windows, also download [ONNX Runtime](#onnx-runtime-on-linux-and-windows).
+
 ## ONNX Runtime on Linux and Windows
 
 ONNX models such as `kokoro-82m` and `kitten-tts-nano-0.8` need ONNX Runtime
-1.23 or newer. On Linux and Windows the CLI, the Rust crate and the Flutter
-plugin do not include it. GGUF and whisper.cpp models do not need it.
+1.23 or newer. GGUF and whisper.cpp models do not. The install scripts put it
+beside `xybrid`. The Rust crate, the Flutter plugin and a CLI built with Cargo
+do not include it.
 
-Download version 1.23.2 from Microsoft for
-[Linux x86_64](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-x64-1.23.2.tgz)
-or [Windows x86_64](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-win-x64-1.23.2.zip),
-and put the library beside the `xybrid` executable:
+To add it yourself, download version 1.23.2 from the
+[Releases](https://github.com/xybrid-ai/xybrid/releases) page and save it beside
+the executable under the name on the right:
 
-```bash
-# Linux. Leave out sudo if xybrid is installed in your home directory.
-tar xzf onnxruntime-linux-x64-1.23.2.tgz
-sudo cp -L onnxruntime-linux-x64-1.23.2/lib/libonnxruntime.so \
-  "$(dirname "$(readlink -f "$(command -v xybrid)")")/"
-```
+| Platform | Download | Save as |
+|----------|----------|---------|
+| Linux x86_64 | `xybrid-v*-linux-x86_64.libonnxruntime.so` | `libonnxruntime.so` |
+| Windows x86_64 | `xybrid-v*-windows-x86_64.onnxruntime.dll` | `onnxruntime.dll` |
 
-On Windows, copy `lib\onnxruntime.dll` from the archive. It also needs the
+These are Microsoft's own builds. For Linux arm64, use
+[Microsoft's archive](https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2).
+On Windows, ONNX Runtime also needs the latest
 [Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
 Xybrid uses the first of these that applies:
@@ -460,7 +462,7 @@ xybrid cache clear kokoro-82m  # Clear specific model
 **Installed via script:**
 
 ```bash
-rm $(which xybrid)
+bin=$(command -v xybrid) && rm -f "$bin" "$bin.NOTICE" "$(dirname "$bin")/libonnxruntime.so"
 # Optionally remove cache
 rm -rf ~/.xybrid
 ```

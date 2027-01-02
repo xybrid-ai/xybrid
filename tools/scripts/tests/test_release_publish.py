@@ -476,13 +476,21 @@ class SpeechReleaseTests(unittest.TestCase):
                 self.assertIn("macOS 14+", section)
                 self.assertIn("glibc 2.28+", section)
 
-    def test_windows_installer_keeps_the_release_notice_beside_the_cli(self):
-        self.assertIn('windows-x86_64.exe}{,.NOTICE}', self.prep["create-draft-release"])
-        installer = code((ROOT / "install.ps1").read_text())
-        self.assertIn('$NoticeDest = Join-Path $InstallDir "$BinaryName.NOTICE"', installer)
-        download = installer.index('Invoke-WebRequest -Uri "$Url.NOTICE" -OutFile $Notice')
-        self.assertLess(download, installer.index('[IO.File]::Move($Notice, $NoticeDest)'))
-        self.assertLess(download, installer.index('[IO.File]::Move($Exe, $Dest)'))
+    def test_linux_and_windows_cli_ship_onnx_runtime(self):
+        draft = self.prep["create-draft-release"]
+        self.assertIn("windows-x86_64.exe}{,.NOTICE}", draft)
+        self.assertIn('xybrid-"$TAG"-{linux-x86_64.libonnxruntime.so,windows-x86_64.onnxruntime.dll}', draft)
+        linux, windows = self.prep["build-cli-linux"], self.prep["build-cli-windows"]
+        for job, runtime in ((linux, '"$BIN.libonnxruntime.so"'), (windows, '"$RUNTIME"')):
+            stage = next(step for step in steps(job) if "stage_unity_desktop_ort.py" in step)
+            # A dry run builds both too, and cli-notice rewrites the notice.
+            self.assertNotIn("        if:", stage)
+            self.assertIn(runtime, stage)
+            self.assertIn("zzz_release.py append-ort-notice", stage)
+            self.assertLess(job.index(stage), job.index("actions/attest-build-provenance"))
+        self.assertLess(linux.index("zzz_release.py cli-notice"), linux.index("append-ort-notice"))
+        self.assertLess(linux.index("strip "), linux.index("check_cli_onnx.py"))
+        self.assertIn("check_cli_onnx.py", self.prep["smoke-cli-windows"])
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell required to run the Windows installer")
     def test_windows_installer_handles_failed_replacements_and_cleanup(self):
@@ -491,12 +499,13 @@ class SpeechReleaseTests(unittest.TestCase):
         download = installer[installer.index("# --- Download ---"):installer.index("# --- Add to PATH ---")]
         script = textwrap.dedent("""\
             $ErrorActionPreference = 'Stop'
+            $Repo = 'xybrid-ai/xybrid'
             $BinaryName = 'xybrid'
             $Platform = 'windows-x86_64'
             $Version = 'v1.0.0'
             function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
                 if ([IO.Path]::GetFileName($OutFile) -ne $env:FAIL_STEP) {
-                    [IO.File]::WriteAllText($OutFile, 'new')
+                    [IO.File]::WriteAllText($OutFile, "new $(Split-Path -Leaf $Uri)")
                 }
             }
             if ($env:FAIL_STEP -eq 'cleanup') {
@@ -507,10 +516,15 @@ class SpeechReleaseTests(unittest.TestCase):
                 }
             }
         """) + download + "\nWrite-Host 'Installation continued'"
-        pair = {"xybrid.exe": "old exe", "xybrid.NOTICE": "old notice"}
+        new = {"xybrid.exe": "new xybrid-v1.0.0-windows-x86_64.exe",
+               "xybrid.NOTICE": "new xybrid-v1.0.0-windows-x86_64.exe.NOTICE",
+               "onnxruntime.dll": "new xybrid-v1.0.0-windows-x86_64.onnxruntime.dll"}
+        old = {"xybrid.exe": "old exe", "xybrid.NOTICE": "old notice", "onnxruntime.dll": "old runtime"}
+        before_onnx = {name: old[name] for name in ("xybrid.exe", "xybrid.NOTICE")}
         for original, fail in (
-            (pair, "cleanup"), (pair, "xybrid.exe"), (pair, "xybrid.NOTICE"),
-            ({"xybrid.exe": "old exe"}, "xybrid.exe"), ({}, "xybrid.exe"), (pair, ""),
+            (old, "cleanup"), (old, "xybrid.exe"), (old, "xybrid.NOTICE"), (old, "onnxruntime.dll"),
+            (before_onnx, "onnxruntime.dll"), (before_onnx, ""),
+            ({"xybrid.exe": "old exe"}, "xybrid.exe"), ({}, "xybrid.exe"), ({}, "onnxruntime.dll"), (old, ""),
         ):
             with self.subTest(original=original, fail=fail), tempfile.TemporaryDirectory() as tmp:
                 profile = Path(tmp) / "test profile"
@@ -523,12 +537,12 @@ class SpeechReleaseTests(unittest.TestCase):
                     env={**os.environ, "USERPROFILE": str(profile), "FAIL_STEP": fail},
                     capture_output=True, text=True,
                 )
-                self.assertEqual(result.returncode != 0, fail in pair, result.stderr)
-                expected = original if fail in pair else {name: "new" for name in pair}
+                self.assertEqual(result.returncode != 0, fail in new, result.stderr)
+                expected = original if fail in new else new
                 self.assertEqual({p.name: p.read_text() for p in dest.iterdir() if p.is_file()}, expected)
                 staging = [p for p in dest.iterdir() if p.is_dir()]
                 if fail == "cleanup":
-                    self.assertEqual((staging[0] / "previous.exe").read_text(), "old exe")
+                    self.assertEqual((staging[0] / "previous-xybrid.exe").read_text(), "old exe")
                 else:
                     self.assertEqual(staging, [])
 
@@ -623,7 +637,6 @@ class SpeechReleaseTests(unittest.TestCase):
         ort = mac.index('zzz_release.py append-ort-notice "$BIN.NOTICE"')
         self.assertLess(mac.index("zzz_release.py cli-notice"), ort)
         self.assertLess(ort, mac.index("actions/upload-artifact"))
-        self.assertNotIn("append-ort-notice", self.prep["build-cli-linux"])
         self.assertIn("XYBRID_SPEECH_ANDROID_ZIP", self.prep["verify-flutter-natives"])
         flutter = self.publish["publish-flutter"]
         self.assertLess(flutter.index("zzz_release.py flutter-notices"), flutter.index("dart pub publish"))

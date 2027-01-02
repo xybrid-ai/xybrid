@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the pinned desktop ONNX Runtime for Unity, Godot or Python."""
+"""Stage the pinned desktop ONNX Runtime for Unity, Godot, Python or the CLI."""
 
 from __future__ import annotations
 

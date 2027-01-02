@@ -33,6 +33,8 @@ cargo install --git https://github.com/xybrid-ai/xybrid xybrid-cli --features pl
 
 在 Linux/Windows 上将 `platform-macos` 替换为 `platform-desktop`。
 
+在 Linux 和 Windows 上，`kokoro-82m` 等 ONNX 模型需要在可执行文件旁边放置 ONNX Runtime。安装脚本会自动添加它。如果你下载二进制文件或从源码构建，请[自行添加](https://github.com/xybrid-ai/xybrid/blob/master/docs/INSTALLATION.zh.md#linux-和-windows-上的-onnx-runtime)。
+
 ### 验证
 
 ```bash
