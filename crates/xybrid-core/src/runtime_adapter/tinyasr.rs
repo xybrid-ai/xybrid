@@ -26,9 +26,18 @@ use crate::runtime_adapter::{AdapterError, AdapterResult, ModelRuntime};
 /// past two on a Snapdragon 8 Elite.
 const MAX_THREADS: usize = 4;
 
-/// Largest file a gzipped model may expand to. Published packs expand to at most
-/// 50 MB; the cap stops a corrupt or hostile file from exhausting memory.
-const MAX_UNPACKED_BYTES: u64 = 512 * 1024 * 1024;
+/// Samples given to the engine per push. It drops the audio behind each
+/// sentence it returns by shifting its buffer, so a recording pushed whole
+/// would be held twice and moved once per sentence.
+const PUSH_SAMPLES: usize = 30 * tinyasr::SAMPLE_RATE as usize;
+
+/// Largest size a gzipped language pack may expand to. Published packs expand
+/// to at most 50 MB; the cap stops a corrupt or hostile file from exhausting
+/// memory.
+const MAX_UNPACKED_PACK_BYTES: u64 = 128 * 1024 * 1024;
+
+/// The same for the Silero VAD model, which is about 2 MB.
+const MAX_UNPACKED_VAD_BYTES: u64 = 16 * 1024 * 1024;
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
@@ -120,9 +129,14 @@ impl ModelRuntime for TinyAsrRuntime {
             })?;
         let pcm = decode_wav_audio(bytes, tinyasr::SAMPLE_RATE, 1)
             .map_err(|e| AdapterError::InvalidInput(format!("Audio decode failed: {e}")))?;
-        transcription.push(&pcm);
+        let mut pieces = Vec::new();
+        for samples in pcm.chunks(PUSH_SAMPLES) {
+            transcription.push(samples);
+            pieces.extend(transcription.by_ref());
+        }
         transcription.finish();
-        transcript_envelope(transcription)
+        pieces.extend(transcription.by_ref());
+        transcript_envelope(pieces.into_iter())
     }
 }
 
@@ -132,8 +146,8 @@ fn open(model_path: &Path, vad_path: &Path) -> AdapterResult<Models> {
     };
     let mut models = if is_gzip(model_path)? || is_gzip(vad_path)? {
         Models::load(Files {
-            asr: &read_unpacked(model_path)?,
-            vad: &read_unpacked(vad_path)?,
+            asr: &read_unpacked(model_path, MAX_UNPACKED_PACK_BYTES)?,
+            vad: &read_unpacked(vad_path, MAX_UNPACKED_VAD_BYTES)?,
         })
     } else {
         // Streams the weights, so the raw file is never in memory beside them.
@@ -157,12 +171,14 @@ fn is_gzip(path: &Path) -> AdapterResult<bool> {
     Ok(head == GZIP_MAGIC)
 }
 
-fn read_unpacked(path: &Path) -> AdapterResult<Vec<u8>> {
+/// Reads a model file, unpacking it when it is gzipped, to at most `limit`
+/// bytes.
+fn read_unpacked(path: &Path, limit: u64) -> AdapterResult<Vec<u8>> {
     if !is_gzip(path)? {
         return std::fs::read(path).map_err(|e| read_error(path, e));
     }
     let file = File::open(path).map_err(|e| read_error(path, e))?;
-    unpack(BufReader::new(file), MAX_UNPACKED_BYTES).map_err(|e| read_error(path, e))
+    unpack(BufReader::new(file), limit).map_err(|e| read_error(path, e))
 }
 
 fn unpack(gzip: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
@@ -285,6 +301,21 @@ mod tests {
             ));
             assert!(!runtime.is_loaded(&model));
         }
+    }
+
+    #[test]
+    fn a_gzipped_vad_model_is_held_to_its_own_smaller_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (model, vad) = (dir.path().join("model.tzf.gz"), dir.path().join("vad.gz"));
+        std::fs::write(&model, gzip(b"not a model")).unwrap();
+        // A size a language pack may have.
+        let zeros = vec![0; MAX_UNPACKED_VAD_BYTES as usize + 1];
+        std::fs::write(&vad, gzip(&zeros)).unwrap();
+
+        let error = TinyAsrRuntime::new(&vad).load(&model).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("vad.gz"), "{error}");
+        assert!(error.contains("limit"), "{error}");
     }
 
     #[test]
