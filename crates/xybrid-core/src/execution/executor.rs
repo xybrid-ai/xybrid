@@ -1177,10 +1177,10 @@ impl TemplateExecutor {
             //
             // The restore step is necessary because `to_envelope()` builds a
             // fresh envelope from the preprocessed payload and does not carry
-            // the input's metadata across. Scoped to the runtimes that
-            // read request options rather than done unconditionally: the other runtimes have never seen
-            // request metadata here, and widening that silently would change
-            // behaviour well beyond ASR.
+            // the input's metadata across. Scoped to the ASR runtimes that
+            // read request options rather than done unconditionally: the
+            // other runtimes have never seen request metadata here, and
+            // widening that silently would change behaviour well beyond ASR.
             #[cfg(any(feature = "asr-whispercpp", feature = "asr-tinyasr"))]
             if let Some(defaults) = asr_defaults {
                 for (key, value) in &input.metadata {
@@ -3513,7 +3513,6 @@ impl TemplateExecutor {
         Ok(envelope)
     }
 
-    /// Resolve Phonon template defaults and request overrides before opening or reusing a session.
     /// Registers a TinyASR runtime for the bundle's VAD model, keeping the
     /// current one, and its loaded weights, when it already uses that file.
     #[cfg(feature = "asr-tinyasr")]
@@ -3532,6 +3531,7 @@ impl TemplateExecutor {
         }
     }
 
+    /// Resolve Phonon template defaults and request overrides before opening or reusing a session.
     #[cfg(feature = "tts-zzz")]
     fn prepare_phonon(
         &mut self,
