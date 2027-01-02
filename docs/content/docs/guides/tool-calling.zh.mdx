@@ -217,8 +217,9 @@ xybrid repl --model lfm2.5-350m
 - `--no-tools` 会为本次会话禁用工具；`/tools` 列出它们，`/tools on|off` 在
   运行时切换。
 - 搜索提供商：设置 `XYBRID_SEARCH_PROVIDER=tavily`（加 `TAVILY_API_KEY`）、
-  `brave`（加 `BRAVE_API_KEY`）或 `keenable`（无需密钥，可选
-  `KEENABLE_API_KEY`）以覆盖开放网络；不设置时默认使用 Wikipedia，无需密钥。
+  `brave`（加 `BRAVE_API_KEY`）、`specstream`（加 `SPECSTREAM_API_KEY`）或
+  `keenable`（无需密钥，可选 `KEENABLE_API_KEY`）以覆盖开放网络；不设置时默认
+  使用 Wikipedia，无需密钥。
 - 使用推理模型（如 `lfm2.5-1.2b-thinking`）时，`--show-reasoning` 会将每个
   轮次的思维链以暗色块打印，紧位于该轮次产出内容——即它的 `⚙` 工具调用或它的
   答案——的正上方，这是观察模型如何决定*是否*以及*使用哪个*工具的最清晰方式。

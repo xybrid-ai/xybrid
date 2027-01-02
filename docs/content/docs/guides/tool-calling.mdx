@@ -242,8 +242,9 @@ xybrid repl --model lfm2.5-350m
 - `--no-tools` disables tools for the session; `/tools` lists them and
   `/tools on|off` toggles at run time.
 - For open-web search, set `XYBRID_SEARCH_PROVIDER` to `tavily` (requires
-  `TAVILY_API_KEY`), `brave` (requires `BRAVE_API_KEY`), or `keenable`
-  (optional `KEENABLE_API_KEY`). The default is Wikipedia, which needs no key.
+  `TAVILY_API_KEY`), `brave` (requires `BRAVE_API_KEY`), `specstream`
+  (requires `SPECSTREAM_API_KEY`), or `keenable` (optional `KEENABLE_API_KEY`).
+  The default is Wikipedia, which needs no key.
 - With a reasoning model (e.g. `lfm2.5-1.2b-thinking`), `--show-reasoning`
   prints each turn's chain-of-thought as a dimmed block directly above what
   the turn produced — its `⚙` tool calls or its answer — the clearest way

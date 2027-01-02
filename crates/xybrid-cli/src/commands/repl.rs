@@ -918,7 +918,7 @@ fn handle_tools_command(input: &str, tools_state: &mut ToolsState) -> Option<Spe
             for tool in &tools_state.toolbox.user_tools {
                 println!("    {}  {} (user)", ui::dim(&tool.name), tool.description);
             }
-            ui::hint("Search provider: set XYBRID_SEARCH_PROVIDER=wikipedia|tavily|brave|keenable");
+            ui::hint("Search provider: set XYBRID_SEARCH_PROVIDER=wikipedia|tavily|brave|keenable|specstream");
             ui::hint("Add your own tools with --tools-file <file>");
         }
         "on" => {
