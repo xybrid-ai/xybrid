@@ -219,34 +219,35 @@ val transcript = result.text
 
 ## 结果处理
 
+推理失败时会抛出 `XybridError`，不会返回携带错误的失败结果，因此无需读取
+`error` 属性或检查失败分支。根据 `outputType` 读取输出：
+
 ```kotlin
+import ai.xybrid.XybridOutputType
+
 val result = model.run(envelope)
 
-if (result.success) {
-    when (result.outputType) {
-        "text" -> println("Text: ${result.text}")
-        "audio" -> playAudio(result.audioBytes!!)
-        "embedding" -> process(result.embedding!!)
-    }
-    println("Latency: ${result.latencyMs}ms")
-    println("Latency: ${result.latencySeconds}s")
-} else {
-    println("Error: ${result.error}")
+when (result.outputType) {
+    XybridOutputType.TEXT -> println("Text: ${result.text ?: ""}")
+    XybridOutputType.AUDIO -> result.audioBytes?.let { playAudio(it) }
+    XybridOutputType.EMBEDDING -> result.embedding?.let { process(it) }
+    else -> Unit
 }
+println("Latency: ${result.latencyMs}ms")
+println("Latency: ${result.latencySeconds}s")
 ```
 
 ### XybridResult 属性
 
 | 属性 | 类型 | 说明 |
 |----------|------|-------------|
-| `success` | `Boolean` | 推理是否成功 |
-| `error` | `String?` | 失败时的错误信息 |
-| `outputType` | `String` | `"text"`、`"audio"` 或 `"embedding"` |
+| `success` | `Boolean` | 始终为 `true`；推理失败时会抛出错误 |
+| `outputType` | `XybridOutputType` | `TEXT`、`AUDIO`、`EMBEDDING` 或 `UNKNOWN` |
 | `text` | `String?` | 文本输出（ASR、LLM） |
 | `audioBytes` | `ByteArray?` | 音频输出（TTS） |
-| `embedding` | `List<Float>?` | 嵌入向量 |
+| `embedding` | `FloatArray?` | 嵌入向量 |
 | `latencyMs` | `UInt` | 推理延迟（毫秒） |
-| `isFailure` | `Boolean` | 便捷属性：`!success` |
+| `isFailure` | `Boolean` | 结果不含任何输出时为 `true`（`outputType == UNKNOWN`） |
 | `latencySeconds` | `Double` | 延迟（秒） |
 
 ---
@@ -256,22 +257,28 @@ if (result.success) {
 SDK 使用密封异常类实现类型安全的错误处理：
 
 ```kotlin
+import ai.xybrid.XybridError
+import ai.xybrid.displayMessage
+
 try {
     val model = Xybrid.model("kokoro-82m").load()
     val result = model.runAsync(envelope)
-} catch (e: XybridException.ModelNotFound) {
-    println("Model not found: ${e.modelId}")
-} catch (e: XybridException.InferenceFailed) {
+} catch (e: XybridError.ModelNotFound) {
+    println("Model not found: ${e.id}")
+} catch (e: XybridError.InferenceError) {
     println("Inference failed: ${e.message}")
-} catch (e: XybridException.InvalidInput) {
+} catch (e: XybridError.ConfigError) {
     println("Invalid input: ${e.message}")
-} catch (e: XybridException.IoException) {
+} catch (e: XybridError.IoError) {
     println("I/O error: ${e.message}")
-} catch (e: XybridException) {
+} catch (e: XybridError) {
     // 兜底处理，提供友好错误信息
     showError(e.displayMessage)
 }
 ```
+
+捕获子类型时请使用 `XybridError`。`XybridException` 只是类型别名，
+Kotlin 不会通过它解析嵌套类型。
 
 ---
 
