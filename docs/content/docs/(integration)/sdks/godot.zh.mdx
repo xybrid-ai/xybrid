@@ -17,6 +17,14 @@ cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
 
 在编辑器中打开 `examples/godot/starter/project.godot`。启动 Godot 前设置环境变量 `XYBRID_GODOT_MODEL=lfm2.5-230m`，按 **F5** 即可运行一次推理。如果没有指定模型，示例只会初始化 SDK。
 
+如果模型已经保存在本地，可以把 `XYBRID_GODOT_MODEL_DIR` 设为存放该模型的目录（即包含 `model_metadata.json` 的目录），然后按 **F5**：
+
+```bash
+XYBRID_GODOT_MODEL_DIR=/home/you/models/lfm2.5-230m godot --editor --path examples/godot/starter
+```
+
+该目录的优先级高于 `XYBRID_GODOT_MODEL`：两者同时设置时使用本地目录，不会触发任何下载。如果目录不存在或其中没有模型，示例会直接报错，而不会退回到下载。没有设置 `XYBRID_GODOT_MODEL_DIR`（或设为空）时，示例的行为与之前一样，使用注册表模型。
+
 在自己的项目中，将同一个插件目录复制到 `res://addons/xybrid`。导出发布版之前，运行 `tools/scripts/build-godot.sh release` 并重新复制插件。扩展会启动工作线程，因此禁用了热重载。替换原生库后请重启编辑器。
 
 脚本默认针对当前机器的架构构建。在 macOS 上，脚本会为 `Xybrid Godot.framework` 添加临时签名。默认下载的 ONNX Runtime 没有适用于 Intel Mac 的预编译库。运行测试覆盖 Apple 芯片 Mac 上的 Godot 4.5.1 和 4.7.2，以及 Linux x86-64 上的 Godot 4.5.1。此预览版暂不支持移动端和 Web 导出。

@@ -17,6 +17,14 @@ cp -R bindings/godot/addons/xybrid examples/godot/starter/addons/
 
 Open `examples/godot/starter/project.godot` in the editor. Launch Godot with `XYBRID_GODOT_MODEL=lfm2.5-230m` and press **F5** to run a prompt. With no model ID, the starter only initializes the SDK.
 
+To run a model you already have on disk, set `XYBRID_GODOT_MODEL_DIR` to the directory holding it (the one containing `model_metadata.json`) and press **F5**:
+
+```bash
+XYBRID_GODOT_MODEL_DIR=/home/you/models/lfm2.5-230m godot --editor --path examples/godot/starter
+```
+
+The directory wins over `XYBRID_GODOT_MODEL`: if both are set, the local directory is used and nothing is downloaded. A directory that does not exist, or that holds no model, is reported as an error instead of falling back to a download. With `XYBRID_GODOT_MODEL_DIR` unset or blank, the starter uses the registry as before.
+
 For your own project, copy the same folder to `res://addons/xybrid`. Run `tools/scripts/build-godot.sh release` before a release export and copy the addon again. Restart the editor after replacing native code. Hot reload is disabled while the extension owns worker threads.
 
 The build uses the host architecture. On macOS it signs `Xybrid Godot.framework` ad hoc. The default ONNX Runtime download has no Intel Mac binary. Runtime tests cover Apple silicon with Godot 4.5.1 and 4.7.2, and Linux x86-64 with Godot 4.5.1. Mobile and web exports are outside this preview.

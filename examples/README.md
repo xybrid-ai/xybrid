@@ -31,6 +31,14 @@ XYBRID_GODOT_MODEL=lfm2.5-230m godot --editor --path examples/godot/starter
 Press **F5** to run the model. The first load downloads it. Without `XYBRID_GODOT_MODEL`,
 the scene only initializes the SDK. The addon uses godot-rust (MPL-2.0).
 
+To run a model that is already on disk, point `XYBRID_GODOT_MODEL_DIR` at the directory
+holding it and press **F5**. The directory wins over `XYBRID_GODOT_MODEL`, so nothing is
+downloaded, and a bad directory is reported as an error rather than retried from the registry.
+
+```bash
+XYBRID_GODOT_MODEL_DIR=/home/you/models/lfm2.5-230m godot --editor --path examples/godot/starter
+```
+
 For a headless check without model weights, run the smoke script from the repository root.
 It builds and stages the addon automatically. Set `GODOT_BIN` if needed.
 
